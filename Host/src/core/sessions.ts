@@ -5,6 +5,7 @@ import type { ConversationExport, Log } from '../contracts/extensions.ts';
 import type { AttachmentRef, Conversation, Thread } from '../contracts/records.ts';
 import { errorText, HostError } from '../contracts/errors.ts';
 import type { Store } from '../store/store.ts';
+import { worktreeRepository } from './repository.ts';
 import type { HostEventEmitter } from './service.ts';
 import * as transitions from './transitions/index.ts';
 
@@ -81,9 +82,10 @@ export class ConversationPlaces {
       const threads = ids.flatMap(id => store.conversationThreads(id));
       const { renamed, failed } = await moveSessions(this.#deps, threads, conversation.cwd, target);
       const kind = this.#inChatRoot(target) ? 'chat' : 'project';
+      const project = kind === 'project' ? await worktreeRepository(target) : null;
       const moved = store.write(tx => {
         for (const [threadId, nativeId] of renamed) transitions.movedThread(tx, threadId, nativeId);
-        return ids.map(id => transitions.moveConversation(tx, id, target, kind))[0]!;
+        return ids.map(id => transitions.moveConversation(tx, id, target, kind, project))[0]!;
       });
       log('conversation.moved', { conversationId, from: conversation.cwd, to: target, failed });
       events.emit('conversationMoved', moved, conversation);
@@ -91,8 +93,8 @@ export class ConversationPlaces {
     });
   }
 
-  /// Deletes every conversation started in a project's folder, as `delete` does; the folder and
-  /// its files stay.
+  /// Deletes every conversation started in a project's folder or listed under it, as `delete`
+  /// does; the folders and their files stay.
   async deleteProject(cwd: string): Promise<{ deleted: number }> {
     const target = resolve(cwd);
     if (this.#inChatRoot(target) || target === resolve(this.#deps.chatRoot)) throw new HostError('invalid', '聊天不是项目');
@@ -154,7 +156,7 @@ export class ConversationPlaces {
   }
 
   /// What another machine exported, written here with its ids, in `cwd`.
-  async receive(exported: ConversationExport, place: Omit<transitions.ReceivedPlace, 'kind'>): Promise<Conversation> {
+  async receive(exported: ConversationExport, place: Omit<transitions.ReceivedPlace, 'kind' | 'project'>): Promise<Conversation> {
     const { store, agents } = this.#deps;
     const top = exported.conversations[0];
     if (!top) throw new HostError('invalid', '没有对话');
@@ -162,7 +164,9 @@ export class ConversationPlaces {
     if (!isAbsolute(place.cwd) || !(await stat(place.cwd).then(info => info.isDirectory(), () => false))) throw new HostError('not_found', '这个文件夹不存在');
     if (store.conversation(top.id)) throw new HostError('invalid', '这台主机上已经有这个对话');
     const cwd = resolve(place.cwd);
-    const received = store.write(tx => transitions.receiveConversations(tx, exported, { ...place, cwd, kind: this.#inChatRoot(cwd) ? 'chat' : 'project' }));
+    const kind = this.#inChatRoot(cwd) ? 'chat' : 'project';
+    const project = kind === 'project' ? await worktreeRepository(cwd) : null;
+    const received = store.write(tx => transitions.receiveConversations(tx, exported, { ...place, cwd, kind, project }));
     this.#deps.log('conversation.received', { conversationId: received.id, from: place.from.name, conversations: exported.conversations.length });
     return received;
   }

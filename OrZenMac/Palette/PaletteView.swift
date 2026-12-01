@@ -174,7 +174,7 @@ final class PaletteView: OverlayView, NSTextFieldDelegate {
         // Where each one is, only when they are not all in one place; the machine too when they
         // are on more than one.
         func place(_ conversation: Conversation, _ host: HostModel) -> String {
-            host.placeName(conversation.isProject ? conversation.cwd : nil)
+            host.placeName(conversation.isProject ? conversation.projectPath : nil)
         }
         let machines = Set(shown.map(\.host.id)).count > 1
         let places = Set(shown.map { "\($0.host.id)|\(place($0.conversation, $0.host))" }).count > 1

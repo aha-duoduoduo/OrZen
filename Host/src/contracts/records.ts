@@ -45,6 +45,9 @@ export interface Conversation {
   titleSource: 'auto' | 'generated' | 'user';
   kind: ConversationKind;
   cwd: string;
+  /// The project it is listed under when that is not `cwd`: the repository whose git worktree
+  /// `cwd` is in. Absent for a chat, and for a project conversation in the project's own folder.
+  project?: string;
   /// The agent the next turn runs on, with its settings.
   agent: string;
   model: string | null;

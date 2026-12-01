@@ -52,6 +52,9 @@ public struct Conversation: Codable, Sendable, Equatable, Identifiable, Hashable
     public var titleSource: String?
     public var kind: String
     public var cwd: String
+    /// The project it is listed under when that is not `cwd`: the repository whose git worktree
+    /// `cwd` is in.
+    public var project: String?
     public var agent: String
     public var model: String?
     public var effort: String?
@@ -102,13 +105,15 @@ public struct Conversation: Codable, Sendable, Equatable, Identifiable, Hashable
     public var duty: String? { role == nil ? nil : ext?.relay?.duty.flatMap { $0.isEmpty ? nil : $0 } }
 
     public var isProject: Bool { kind == "project" }
+    /// The folder of the project it is listed under: the repository a worktree of it is in, or its own.
+    public var projectPath: String { project ?? cwd }
     /// A side question asked beside its parent (the `aside` extension).
     public var isAside: Bool { origin?.name == "aside" }
     /// Activity after the last read on any device.
     public var isUnread: Bool { readAt.map { $0 < activityAt } ?? true }
 
     enum CodingKeys: String, CodingKey {
-        case id, parentId, title, titleSource, kind, cwd, agent, model, effort, fast, permissionMode, compactAt, status, lastTurnStatus, continues,
+        case id, parentId, title, titleSource, kind, cwd, project, agent, model, effort, fast, permissionMode, compactAt, status, lastTurnStatus, continues,
              lastTurnQuiet, lastTurnAlert, notifications, preview, queueHeld,
              pinnedAt, archivedAt, readAt, deletedAt, forkedFrom, origin, context, agentStatus, ext, createdAt, activityAt, seq
     }
@@ -121,6 +126,7 @@ public struct Conversation: Codable, Sendable, Equatable, Identifiable, Hashable
         titleSource = try c.decodeIfPresent(String.self, forKey: .titleSource)
         kind = try c.decodeIfPresent(String.self, forKey: .kind) ?? "project"
         cwd = try c.decodeIfPresent(String.self, forKey: .cwd) ?? ""
+        project = try c.decodeIfPresent(String.self, forKey: .project)
         agent = try c.decodeIfPresent(String.self, forKey: .agent) ?? ""
         model = try c.decodeIfPresent(String.self, forKey: .model)
         effort = try c.decodeIfPresent(String.self, forKey: .effort)

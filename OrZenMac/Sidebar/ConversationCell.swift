@@ -78,7 +78,7 @@ final class ConversationCell: SidebarCell {
 
     override func configure(_ row: SidebarRow, app: AppModel, ui: WindowState, now: Date) {
         guard case .conversation(let host, let id, let dimmed, let marked) = row, let model = app.host(host), let conversation = model.conversations[id] else { return }
-        let project = marked && conversation.isProject ? conversation.cwd : nil
+        let project = marked && conversation.isProject ? conversation.projectPath : nil
         mark = project.flatMap { ProjectIcons.shared.mark(host: model, cwd: $0) }
         let open = app.selection == .conversation(host: host, id: id)
         let picked = !open && ui.picked.contains(.conversation(host: host, id: id))

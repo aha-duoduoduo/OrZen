@@ -100,9 +100,9 @@ export interface ForkChild {
 
 /// A native session read back becomes a conversation that continues it: its turns and items as
 /// they were, and the session as the conversation's, having seen all of it.
-export function importConversation(tx: Writer, agent: string, history: NativeHistory, kind: ConversationKind, archived = false): Conversation {
+export function importConversation(tx: Writer, agent: string, history: NativeHistory, kind: ConversationKind, project: string | null, archived = false): Conversation {
   const created = createConversation(tx, {
-    title: titleOf(history.title.trim().split('\n')[0]!) || IMPORTED_TITLE, kind, cwd: history.cwd, agent,
+    title: titleOf(history.title.trim().split('\n')[0]!) || IMPORTED_TITLE, kind, cwd: history.cwd, ...(project ? { project } : {}), agent,
     model: history.model, effort: null, permissionMode: null, parentId: null, origin: { kind: 'user' }
   });
   const thread = openThread(tx, { conversationId: created.id, agent, nativeId: history.nativeId, model: history.model });

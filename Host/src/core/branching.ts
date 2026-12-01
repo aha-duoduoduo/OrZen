@@ -1,9 +1,10 @@
 import { stat } from 'node:fs/promises';
-import { isAbsolute } from 'node:path';
+import { isAbsolute, resolve } from 'node:path';
 import type { AgentDriver } from '../contracts/agents.ts';
 import type { Log } from '../contracts/extensions.ts';
 import type { Conversation, Sender, Thread, Turn } from '../contracts/records.ts';
 import type { Store } from '../store/store.ts';
+import { worktreeRepository } from './repository.ts';
 import type { HostEventEmitter } from './service.ts';
 import * as transitions from './transitions/index.ts';
 import type { BranchedThread, ForkChild } from './transitions/index.ts';
@@ -52,7 +53,9 @@ export class ConversationBranches {
   }
 
   /// A native session becomes a conversation that continues it, unless one already holds it.
-  async importSession(agent: string, nativeId: string, chatRoots: string[], cwd?: string, archived = false): Promise<Conversation> {
+  /// A session in a `chatRoots` folder, or right in a `chatFolders` one (the home folder, say, and
+  /// not the projects in it), comes in as a chat; any other as a project.
+  async importSession(agent: string, nativeId: string, chatRoots: string[], cwd?: string, archived = false, chatFolders: string[] = []): Promise<Conversation> {
     const { store, agents, chatRoot } = this.#deps;
     const driver = agents.get(agent);
     if (!driver) throw new HostError('not_found', `没有 ${agent} 这个 Agent`);
@@ -66,11 +69,14 @@ export class ConversationBranches {
       history.cwd = cwd;
     }
     const roots = [chatRoot, ...chatRoots].map(root => root.replace(/\/+$/, ''));
-    const kind = roots.some(root => history.cwd.startsWith(`${root}/`)) ? 'chat' : 'project';
+    const right = history.cwd ? resolve(history.cwd) : null;
+    const kind = roots.some(root => history.cwd.startsWith(`${root}/`)) || chatFolders.some(folder => resolve(folder) === right) ? 'chat' : 'project';
+    // One that ran in a git worktree keeps that folder, and is listed under its repository's project.
+    const project = kind === 'project' ? await worktreeRepository(history.cwd) : null;
     // Read again as it is written: another import of it may have finished while this one read.
     return store.write(tx => {
       if (tx.read.holdsNativeSession(agent, nativeId)) throw new HostError('invalid', '这个会话已经导入');
-      return transitions.importConversation(tx, agent, history, kind, archived);
+      return transitions.importConversation(tx, agent, history, kind, project, archived);
     });
   }
 }

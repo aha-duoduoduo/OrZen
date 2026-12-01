@@ -3,7 +3,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import type { Extension } from '../../contracts/extensions.ts';
 import { errorText, HostError } from '../../contracts/errors.ts';
-import { ImportAll, pendingSessions } from './all.ts';
+import { ImportAll, pendingSessions, type ImportPlaces } from './all.ts';
 
 const MAX_LIST = 200;
 const MAX_IMPORT = 50;
@@ -17,11 +17,18 @@ export function importer(): Extension {
     description: '把各 Agent 原来的会话导入为对话，接着在原会话上继续',
     settings: [{
       key: 'chatRoots', label: '放进“聊天”的文件夹', description: '在这些文件夹里开过的旧会话，导入后放在“聊天”下；其余按文件夹分为项目', type: 'list',
-      default: [join(homedir(), 'Documents', 'Codex')]
+      // Where sessions started without a project are kept: the Codex app's, T3 Code's, and any
+      // app's own data (the Claude app's scratch-workspaces among it), which is never a project.
+      default: [join(homedir(), 'Documents', 'Codex'), join(homedir(), '.t3', 'scratch'),
+        join(homedir(), 'Library', 'Application Support'), join(homedir(), 'Library', 'Caches')]
+    }, {
+      key: 'chatFolders', label: '不算项目的文件夹', description: '直接在这些文件夹里开过的旧会话，导入后放在“聊天”下；它们里面的文件夹照样按文件夹分为项目', type: 'list',
+      // Folders that hold everything rather than one piece of work.
+      default: [homedir(), join(homedir(), 'Desktop'), join(homedir(), 'Documents'), join(homedir(), 'Downloads')]
     }],
     setup(host) {
-      const chatRoots = () => host.settings().chatRoots as string[];
-      const all = new ImportAll(host, chatRoots);
+      const places = (): ImportPlaces => ({ chatRoots: host.settings().chatRoots as string[], chatFolders: host.settings().chatFolders as string[] });
+      const all = new ImportAll(host, places);
       /// `{agent, cwd?, query?, limit?, archived?}`: the agent's sessions, newest first, with whether
       /// each is already imported and whether its folder still exists; `archived`, those it keeps archived.
       host.method('candidates', async params => {
@@ -51,7 +58,7 @@ export function importer(): Extension {
         const failed: { nativeId: string; error: string }[] = [];
         for (const nativeId of ids) {
           try {
-            imported.push({ nativeId, conversationId: (await host.importSession(agent, nativeId, { chatRoots: chatRoots(), archived: params.archived === true, ...(directories && Object.hasOwn(directories, nativeId) ? { cwd: required((directories as Record<string, unknown>)[nativeId], 'cwd') } : {}) })).id });
+            imported.push({ nativeId, conversationId: (await host.importSession(agent, nativeId, { ...places(), archived: params.archived === true, ...(directories && Object.hasOwn(directories, nativeId) ? { cwd: required((directories as Record<string, unknown>)[nativeId], 'cwd') } : {}) })).id });
           } catch (error) {
             failed.push({ nativeId, error: errorText(error) });
           }

@@ -23,6 +23,9 @@ export interface ImportProgress {
 
 interface Pending { agent: string; nativeId: string; archived: boolean }
 
+/// Which sessions come in as chats: the import's settings `chatRoots` and `chatFolders`.
+export interface ImportPlaces { chatRoots: string[]; chatFolders: string[] }
+
 /// The sessions of these agents no conversation holds yet, archived ones too, and the agents whose
 /// sessions could not be listed.
 export async function pendingSessions(host: HostApi, agents: string[]): Promise<{ pending: Pending[]; unlisted: { agent: string; error: string }[] }> {
@@ -47,13 +50,13 @@ export async function pendingSessions(host: HostApi, agents: string[]): Promise<
 /// again while it runs, it goes on as it is.
 export class ImportAll {
   #host: HostApi;
-  #chatRoots: () => string[];
+  #places: () => ImportPlaces;
   #progress: ImportProgress | null = null;
   #pushedAt = 0;
 
-  constructor(host: HostApi, chatRoots: () => string[]) {
+  constructor(host: HostApi, places: () => ImportPlaces) {
     this.#host = host;
-    this.#chatRoots = chatRoots;
+    this.#places = places;
   }
 
   /// The running import, or the last one; null before any.
@@ -79,7 +82,7 @@ export class ImportAll {
       this.#push(true);
       for (const { agent, nativeId, archived } of pending) {
         try {
-          await this.#host.importSession(agent, nativeId, { chatRoots: this.#chatRoots(), archived });
+          await this.#host.importSession(agent, nativeId, { ...this.#places(), archived });
           progress.imported += 1;
         } catch (error) {
           progress.failed.push({ agent, nativeId, error: errorText(error) });

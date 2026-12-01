@@ -104,7 +104,7 @@ struct ComposerSettings {
     /// conversations (a subagent's are its parent's business). The open conversation's values
     /// change on its Host after this, so `change` puts in the one just chosen.
     private func remember(_ change: (inout ProjectChoice) -> Void) {
-        let cwd = isNew ? app.draft.cwd : conversation.flatMap { $0.isProject && $0.parentId == nil ? $0.cwd : nil }
+        let cwd = isNew ? app.draft.cwd : conversation.flatMap { $0.isProject && $0.parentId == nil ? $0.projectPath : nil }
         guard let host, let cwd, let agentId else { return }
         var choice = ProjectChoice(agent: agentId, model: modelId, effort: effort, usedAt: .now)
         change(&choice)

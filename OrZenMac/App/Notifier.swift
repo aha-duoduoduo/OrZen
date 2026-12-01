@@ -109,7 +109,7 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
             guard let found = await host.notice(attention, for: new), !looking else { return }
             let route = NotificationRoute(hostId: hostId, conversationId: new.id, kind: attention.kind, requestId: found.request?.id)
             // The group it stacks in, as the push service's: its project on its machine, or the chats.
-            let thread = new.isProject ? "\(hostId)|\(new.cwd)" : "chats"
+            let thread = new.isProject ? "\(hostId)|\(new.projectPath)" : "chats"
             let buttons = found.request.flatMap(NotificationButton.category(of:))
             post(found.notice, route: route, place: app.place(of: new, on: host), thread: thread, sound: attention == .waiting, buttons: buttons)
         }

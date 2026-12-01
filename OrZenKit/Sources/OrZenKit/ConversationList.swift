@@ -7,7 +7,7 @@ import Foundation
 /// and the app then syncs the whole list again.
 public enum ConversationList {
     /// "OZL" and the version; a change to the fields needs a new version.
-    static let magic: UInt32 = 0x4F5A_4C0F
+    static let magic: UInt32 = 0x4F5A_4C10
 
     public static func encode(seq: Int, _ conversations: [Conversation]) -> Data {
         var writer = Writer()
@@ -148,6 +148,7 @@ extension Conversation {
         f.field(&titleSource)
         f.field(&kind)
         f.field(&cwd)
+        f.field(&project)
         f.field(&agent)
         f.field(&model)
         f.field(&effort)
@@ -194,8 +195,8 @@ extension Conversation {
     }
 
     /// A summary with what it holds named, as the tests make them.
-    init(id: String, parentId: String?, title: String, titleSource: String? = nil, kind: String, cwd: String, agent: String, model: String?, effort: String?,
-         fast: Bool = false, permissionMode: String?, compactAt: Int? = nil, status: ConversationStatus, lastTurnStatus: String? = nil, continues: String? = nil,
+    init(id: String, parentId: String?, title: String, titleSource: String? = nil, kind: String, cwd: String, project: String? = nil, agent: String, model: String?,
+         effort: String?, fast: Bool = false, permissionMode: String?, compactAt: Int? = nil, status: ConversationStatus, lastTurnStatus: String? = nil, continues: String? = nil,
          lastTurnQuiet: Bool = false, lastTurnAlert: String? = nil, notifications: String? = nil, preview: String = "", queueHeld: Bool, pinnedAt: String?, archivedAt: String?,
          readAt: String?, deletedAt: String?, forkedFrom: ForkOrigin? = nil, origin: Origin? = nil, context: ContextUsage?,
          agentStatus: [String: String]? = nil, ext: ConversationExt? = nil, createdAt: String, activityAt: String, seq: Int) {
@@ -205,6 +206,7 @@ extension Conversation {
         self.titleSource = titleSource
         self.kind = kind
         self.cwd = cwd
+        self.project = project
         self.agent = agent
         self.model = model
         self.effort = effort

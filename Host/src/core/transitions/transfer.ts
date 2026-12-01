@@ -8,6 +8,8 @@ import { now } from './common.ts';
 export interface ReceivedPlace {
   cwd: string;
   kind: ConversationKind;
+  /// The repository whose worktree `cwd` is in here (`Conversation.project`).
+  project: string | null;
   /// The agent the top conversation goes on with, and its permission mode when it is not the one
   /// it ran on there.
   agent: string;
@@ -23,10 +25,10 @@ export function receiveConversations(tx: Writer, exported: ConversationExport, p
   const [top] = exported.conversations;
   if (!top) throw new Error('没有对话');
   let received: Conversation | null = null;
-  for (const entry of exported.conversations) {
+  for (const { project: _there, ...entry } of exported.conversations) {
     const sameAgent = entry.id !== top.id || place.agent === entry.agent;
     const saved = tx.putConversation({
-      ...entry, cwd: place.cwd, kind: place.kind, status: 'idle', continues: null, queueHeld: false, deletedAt: null,
+      ...entry, cwd: place.cwd, kind: place.kind, ...(place.project ? { project: place.project } : {}), status: 'idle', continues: null, queueHeld: false, deletedAt: null,
       ...(sameAgent ? {} : { agent: place.agent, model: null, effort: null, permissionMode: place.permissionMode }),
       transferred: { from: place.from.machine, name: place.from.name, cwd: entry.cwd, at: time }
     });

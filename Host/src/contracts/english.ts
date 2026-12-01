@@ -88,6 +88,8 @@ export const ENGLISH: Record<string, string> = {
   '把各 Agent 原来的会话导入为对话，接着在原会话上继续': 'Imports agents’ own sessions as conversations, so you can continue them here',
   '放进“聊天”的文件夹': 'Folders for “Chat”',
   '在这些文件夹里开过的旧会话，导入后放在“聊天”下；其余按文件夹分为项目': 'Old sessions started in these folders go under “Chat”; the rest become projects by folder',
+  '不算项目的文件夹': 'Folders That Are Not Projects',
+  '直接在这些文件夹里开过的旧会话，导入后放在“聊天”下；它们里面的文件夹照样按文件夹分为项目': 'Old sessions started right in these folders go under “Chat”; the folders inside them still become projects',
   '告诉 App 这台主机的型号和系统': 'Tells the apps this host’s model and system',
   '分层管理各 Agent 的提示词：全局规则文件、按 Agent 与按模型追加的内容，各台主机一致': 'Manages each agent’s prompts in layers, global rules files and additions per agent and per model, the same on every host',
   '对话空闲到 Agent 的缓存快要失效时，先压缩上下文': 'Compacts an idle conversation’s context just before the agent’s cache runs out',

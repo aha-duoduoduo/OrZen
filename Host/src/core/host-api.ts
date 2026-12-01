@@ -105,7 +105,7 @@ export function hostApi(name: string, extensions: ExtensionHost, options: Extens
       if (!driver?.listSessions) throw new HostError('unsupported', `${agent} 不能列出会话`);
       return (await driver.listSessions(options)).map(entry => ({ ...entry, imported: store.holdsNativeSession(agent, entry.nativeId) }));
     },
-    importSession: (agent, nativeId, options) => service.importSession(agent, nativeId, options.chatRoots, options.cwd, options.archived),
+    importSession: (agent, nativeId, options) => service.importSession(agent, nativeId, options.chatRoots, options.cwd, options.archived, options.chatFolders),
     compactAt: conversationId => service.compactAt(read.requireConversation(conversationId)),
     idleCompactAfter: conversationId => service.idleCompactAfter(read.requireConversation(conversationId)),
     compact: async (conversationId, options = {}) => {
