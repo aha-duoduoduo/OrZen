@@ -1,0 +1,32 @@
+{
+  "agents": [
+    {
+      "id": "fake",
+      "name": "Fake fake",
+      "available": true,
+      "reason": null,
+      "version": "1.0.0",
+      "models": [
+        {
+          "id": "small",
+          "name": "Small",
+          "efforts": [
+            "low",
+            "high"
+          ]
+        }
+      ],
+      "permissionModes": [
+        {
+          "id": "default",
+          "name": "默认",
+          "description": null
+        }
+      ],
+      "capabilities": {
+        "import": false
+      },
+      "commands": []
+    }
+  ]
+}

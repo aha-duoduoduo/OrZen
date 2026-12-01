@@ -1,0 +1,9 @@
+{
+  "type": "extension",
+  "name": "probe",
+  "event": "progress",
+  "data": {
+    "done": 1,
+    "total": 3
+  }
+}

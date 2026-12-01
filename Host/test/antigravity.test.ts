@@ -1,0 +1,235 @@
+import assert from 'node:assert/strict';
+import { chmodSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { afterEach, beforeEach, test } from 'node:test';
+import { antigravityFlavor } from '../src/agents/acp/antigravity.ts';
+import { AntigravityQuota, parseQuota } from '../src/agents/acp/antigravity-quota.ts';
+import { AcpDriver } from '../src/agents/acp/driver.ts';
+import type { Host } from '../src/app.ts';
+import type { Extension } from '../src/contracts/extensions.ts';
+import type { Question } from '../src/contracts/records.ts';
+import { temporaryDirectory, testHost, waitFor } from './helpers.ts';
+
+let directory: ReturnType<typeof temporaryDirectory>;
+let host: Host;
+let driver: AcpDriver;
+
+/// Antigravity as main.ts makes it, on the stand-in (test/fake-agy.ts).
+function antigravity(env: Record<string, string> = {}): AcpDriver {
+  const path = join(directory.path, 'agy');
+  writeFileSync(path, `#!/bin/sh\nexec node --disable-warning=ExperimentalWarning ${join(import.meta.dirname, 'fake-agy.ts')} "$@"\n`);
+  chmodSync(path, 0o755);
+  return new AcpDriver({
+    id: 'antigravity', name: 'Antigravity', command: path, args: ['acp'],
+    env: { FAKE_AGY_LOG: join(directory.path, 'agy.log'), ...env }, flavor: antigravityFlavor
+  }, { environment: async () => process.env, hostVersion: 'test', dataDirectory: directory.path, log: () => undefined });
+}
+
+/// A tool, so the Host offers its MCP server, and words for the agent's instructions.
+const probe: Extension = {
+  name: 'probe',
+  setup(api) {
+    api.tool({ name: 'probe_tool', description: 'Says ok.', inputSchema: { type: 'object', properties: {} }, call: async () => 'ok' });
+    api.hooks.sessionOpen(() => ({ instructions: '回答要简短。' }));
+  }
+};
+
+beforeEach(async () => {
+  directory = temporaryDirectory();
+  driver = antigravity();
+  host = await testHost(directory.path, [driver], [probe]);
+});
+
+afterEach(async () => {
+  await host.close();
+  directory.remove();
+});
+
+const send = (text: string, conversationId?: string) => host.service.send({
+  requestId: crypto.randomUUID(), from: { kind: 'user' }, text,
+  ...(conversationId ? { conversationId } : { create: { agent: 'antigravity', kind: 'chat' } })
+});
+const finished = (turnId: string) => waitFor(() => {
+  const turn = host.store.turn(turnId);
+  return turn && turn.status !== 'running' && turn.status !== 'queued' && turn;
+});
+const texts = (conversationId: string, kind: string) => host.store.recentItems(conversationId, 50).filter(item => item.kind === kind);
+
+test('the conversation\'s instructions and the Host\'s own tools reach agy as it takes them', async () => {
+  const sent = await send('你好');
+  assert.equal((await finished(sent.turnId)).status, 'completed');
+  const opened = readFileSync(join(directory.path, 'agy.log'), 'utf8').split('\n').filter(Boolean).map(line => JSON.parse(line).newSession).find(Boolean);
+  // agy does not declare HTTP MCP servers but takes them; the instructions go in its own field.
+  assert.ok(opened.mcpServers.some((server: { type?: string; name: string }) => server.type === 'http' && server.name === 'orzen'));
+  assert.match(opened._meta.antigravity.systemPrompt.append, /回答要简短。/);
+});
+
+test('a question asked as a permission request is a question, answered by the option chosen', async () => {
+  const sent = await send('提问');
+  const request = await waitFor(() => host.store.pendingRequests(sent.conversationId)[0]);
+  assert.equal(request.data.request, 'question');
+  const question = (request.data.questions as Question[])[0];
+  assert.deepEqual([question!.question, question!.options.map(option => option.label)], ['用哪种颜色？', ['红色', '蓝色']]);
+  host.service.respond(request.id, { answers: { [question!.id]: ['蓝色'] } }, { kind: 'user' });
+  assert.equal((await finished(sent.turnId)).status, 'completed');
+  assert.equal(texts(sent.conversationId, 'assistant').at(-1)?.data.text, '选了 opt-blue');
+});
+
+test('a question asked by its tool waits for the user, and the answer goes as the next message', async () => {
+  const sent = await send('问我一个问题');
+  assert.equal((await finished(sent.turnId)).status, 'completed');
+  const request = await waitFor(() => host.store.pendingRequests(sent.conversationId)[0]);
+  const question = (request.data.questions as Question[])[0]!;
+  assert.deepEqual([request.data.asMessage, question.question, question.options.map(option => option.label)], [true, 'Which color?', ['red', 'blue']]);
+  assert.equal(host.store.recentItems(sent.conversationId, 50).some(item => item.data.title === 'Run ask_question' || item.nativeId?.endsWith(':call_ask')), false, 'the call that asked is not shown');
+  assert.equal(texts(sent.conversationId, 'assistant').length, 0, 'nor the question written out after it');
+  host.service.respond(request.id, { answers: { [question.id]: ['blue'] } }, { kind: 'user' });
+  await waitFor(() => texts(sent.conversationId, 'assistant').some(item => item.data.text === '收到：blue'));
+});
+
+test('its update_steps checklist is the task list, and the tool call itself is not shown', async () => {
+  const sent = await send('步骤');
+  await finished(sent.turnId);
+  const [todo] = texts(sent.conversationId, 'todo');
+  assert.deepEqual(todo?.data.entries, [{ text: '读代码', status: 'completed' }, { text: '改代码', status: 'in_progress' }, { text: '跑测试', status: 'pending' }]);
+  assert.equal(host.store.recentItems(sent.conversationId, 50).some(item => item.data.title === 'Run update_steps'), false);
+  // The next turn's checklist is its own, the first one left as it was.
+  const again = await send('步骤', sent.conversationId);
+  await finished(again.turnId);
+  assert.deepEqual(texts(sent.conversationId, 'todo').map(item => item.turnId), [sent.turnId, again.turnId]);
+});
+
+test('a message sent during a turn joins it as one more prompt, and the turn ends once both answer', async () => {
+  const sent = await send('慢慢做');
+  await waitFor(() => texts(sent.conversationId, 'assistant').length || host.store.recentItems(sent.conversationId, 50).some(item => item.kind === 'assistant'));
+  const steered = await send('顺便看看 README', sent.conversationId);
+  assert.equal(steered.turnId, sent.turnId, 'the message went into the running turn, not a queued one');
+  assert.equal((await finished(sent.turnId)).status, 'completed');
+  assert.deepEqual(texts(sent.conversationId, 'assistant').map(item => item.data.text), ['开始做', '收到插话：顺便看看 README']);
+});
+
+test('its /compact goes without what to keep, which it would take as a message', async () => {
+  const first = await send('你好');
+  await finished(first.turnId);
+  const compacted = await send('/compact 保留暗号', first.conversationId);
+  await finished(compacted.turnId);
+  assert.equal(texts(first.conversationId, 'assistant').at(-1)?.data.text, '收到：/compact');
+});
+
+test('an account Google wants verified fails the turn with what to do, not as an answer', async () => {
+  const sent = await send('验证');
+  const turn = await finished(sent.turnId);
+  assert.deepEqual([turn.status, turn.failure?.class], ['failed', 'auth']);
+  assert.match(turn.failure?.message ?? '', /验证这个账号/);
+});
+
+test('after a restart the models, their efforts and the modes are there before any session runs', async () => {
+  const sent = await send('你好');
+  await finished(sent.turnId);
+  await host.service.update(sent.conversationId, { model: 'gemini-pro' });
+  await waitFor(async () => (await driver.status()).models.find(model => model.id === 'gemini-pro')?.efforts.length === 4);
+  // Each model keeps its own efforts once a session has run on it.
+  assert.deepEqual((await driver.status()).models.find(model => model.id === 'gemini-flash')?.efforts, ['low', 'high']);
+  const restarted = await antigravity().status();
+  assert.deepEqual(restarted.models.map(model => [model.id, model.efforts.length]), [['gemini-flash', 2], ['gemini-pro', 4]]);
+  assert.deepEqual(restarted.permissionModes.map(mode => mode.id), ['default', 'plan', 'bypassPermissions']);
+});
+
+test('完全放开 is OrZen\'s own mode beside its four: the session asks as in its default, and OrZen allows what it asks', async () => {
+  await send('你好').then(sent => finished(sent.turnId));
+  const status = await driver.status();
+  assert.deepEqual(status.permissionModes.map(mode => [mode.id, mode.name]), [['default', '逐项确认'], ['plan', '先出计划'], ['bypassPermissions', '完全放开']]);
+  // New conversations start in it, as Claude Code's and Codex's do.
+  assert.equal(driver.options?.[0]?.default, 'bypassPermissions');
+  const open = await send('写文件');
+  assert.equal((await finished(open.turnId)).status, 'completed');
+  assert.equal(host.store.conversation(open.conversationId)?.permissionMode, 'bypassPermissions');
+  assert.equal(texts(open.conversationId, 'assistant').at(-1)?.data.text, '审批：allow');
+  assert.equal(host.store.recentItems(open.conversationId, 50).some(item => item.kind === 'request'), false, 'nothing was asked');
+  const log = readFileSync(join(directory.path, 'agy.log'), 'utf8');
+  assert.match(log, /"mode":"default"/, 'agy itself runs in its default mode');
+  // Asking again, it asks.
+  await host.service.update(open.conversationId, { permissionMode: 'default' });
+  const asking = await send('写文件', open.conversationId);
+  const request = await waitFor(() => host.store.pendingRequests(open.conversationId)[0]);
+  assert.equal(request.data.request, 'permission');
+  host.service.respond(request.id, { decision: 'deny' }, { kind: 'user' });
+  await finished(asking.turnId);
+  assert.equal(texts(open.conversationId, 'assistant').at(-1)?.data.text, '审批：deny');
+});
+
+test('back to its default from 完全放开, it asks again', async () => {
+  const open = await send('写文件');
+  await finished(open.turnId);
+  assert.equal(host.store.conversation(open.conversationId)?.permissionMode, 'bypassPermissions');
+  await host.service.update(open.conversationId, { permissionMode: null });
+  const asking = await send('写文件', open.conversationId);
+  const request = await waitFor(() => host.store.pendingRequests(open.conversationId)[0]);
+  assert.equal(request.data.request, 'permission');
+  host.service.respond(request.id, { decision: 'deny' }, { kind: 'user' });
+  await finished(asking.turnId);
+});
+
+test('signed out, sending says to sign in on this machine', async () => {
+  await host.close();
+  driver = antigravity({ FAKE_AGY_SIGNED_OUT: '1' });
+  host = await testHost(directory.path, [driver], [probe]);
+  await assert.rejects(send('你好'), /没有登录：在这台主机的终端运行 agy/);
+});
+
+test('its /quota screen gives Gemini\'s windows as the account\'s and the other group\'s by its name', () => {
+  const screen = [
+    '└ Models & Quota', '  Account: someone@example.com', 'GEMINI MODELS', '  Models within this group: Gemini 4 Neon',
+    '  Weekly Limit Remaining', '    [████████] 80.50%', '    Refreshes in 6d 23h 24m',
+    '  Five Hour Limit Remaining', '    [████████] 99.67%', '    Refreshes in 4h 24m',
+    'CLAUDE AND GPT MODELS', '  Weekly Limit Remaining', '    [████████] 100.00%', '    Quota available',
+    '  Five Hour Limit Remaining', '    [████████] 100.00%', '    Quota available'
+  ].join('\n');
+  const now = new Date('2026-11-25T12:00:00Z');
+  const limits = parseQuota(screen, now)!;
+  assert.equal(limits.account?.id, 'someone@example.com');
+  assert.deepEqual(limits.windows.map(window => [window.id, window.usedPercent, window.windowMinutes, window.model ?? null]), [
+    ['gemini-5h', 0.33, 300, null], ['gemini-week', 19.5, 10080, null], ['others-5h', 0, 300, 'Claude 与 GPT 5 小时'], ['others-week', 0, 10080, 'Claude 与 GPT 每周']
+  ]);
+  assert.equal(limits.windows[0]!.resetsAt, '2026-11-25T16:24:00.000Z');
+  assert.equal(limits.windows[2]!.resetsAt, null);
+});
+
+test('a Starter account\'s /quota, with a weekly window alone for Gemini, is read; one still loading is not', () => {
+  const screen = [
+    '└ Models & Quota', '  Account: someone@example.com', 'GEMINI MODELS', '  Models within this group: Gemini 4 Hydrogen, Gemini 3.8 Flash',
+    '  Weekly Limit Remaining', '    [████████] 86.59%', '    Refreshes in 6d 23h 56m',
+    'CLAUDE AND GPT MODELS', '  Weekly Limit Remaining', '    [████████] 100.00%', '    Quota available',
+    '  Five Hour Limit Remaining', '    [████████] 100.00%', '    Quota available'
+  ].join('\n');
+  const limits = parseQuota(screen, new Date('2026-11-27T00:00:00Z'))!;
+  assert.deepEqual(limits.windows.map(window => window.id), ['gemini-week', 'others-5h', 'others-week']);
+  assert.equal(parseQuota('└ Models & Quota\n  ⣟ Loading quota summary...', new Date()), null);
+});
+
+test('limits read are kept: a failed read leaves them, a restart has them, and a failure waits before the next read', async () => {
+  const folder = temporaryDirectory();
+  try {
+    const limits = { account: null, plan: null, windows: [{ id: 'gemini-week', label: '每周', usedPercent: 10, resetsAt: null, windowMinutes: 10080 }], checkedAt: '2026-11-27T00:00:00.000Z' };
+    let reads = 0;
+    const logged: string[] = [];
+    const options = { command: 'agy', dataDirectory: folder.path, environment: async () => process.env, log: (event: string) => { logged.push(event); } };
+    const first = new AntigravityQuota({ ...options, read: async () => { reads++; return limits; } });
+    assert.deepEqual(await first.limits(), limits);
+    // A new Host, whose reads fail: the kept ones answer, at once, and it does not try again within ten minutes.
+    const failing = new AntigravityQuota({ ...options, read: async () => { reads++; return null; } });
+    assert.deepEqual(await failing.limits(), limits);
+    await new Promise(resolve => setTimeout(resolve, 10));
+    assert.deepEqual(await failing.limits(), limits);
+    assert.equal(reads, 2);
+    // With nothing kept, a failure answers none, and is not tried again at once either.
+    const empty = temporaryDirectory();
+    const none = new AntigravityQuota({ ...options, dataDirectory: empty.path, read: async () => { reads++; return null; } });
+    assert.equal(await none.limits(), null);
+    assert.equal(await none.limits(), null);
+    assert.equal(reads, 3);
+    empty.remove();
+  } finally {
+    folder.remove();
+  }
+});

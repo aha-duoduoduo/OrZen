@@ -1,0 +1,93 @@
+import Foundation
+import Security
+
+/// What this app keeps in the keychain, each kind under a service of its own: the tokens machines
+/// gave this device, by machine; this device's secret for the push service; this device's own key
+/// and certificate; and, synced to every device of the owner's Apple ID, the owner's key and the
+/// machines (`Owner.swift`, docs/connection.md). The app made these items, so reading them asks
+/// nothing; the test copy (another bundle id) keeps its own.
+struct Keychain: Sendable {
+    static let machines = Keychain(service: "machine")
+    static let push = Keychain(service: "push")
+    static let device = Keychain(service: "device")
+    /// Carried by iCloud Keychain to the owner's other devices: the Mac's keychain group is the one
+    /// the phone's app has (`OrZenMac/OrZen.entitlements`). A build signed without it cannot write
+    /// one, and keeps them on this Mac.
+    static let owner = Keychain(service: "owner", synced: true)
+
+    private let service: String
+    private let synced: Bool
+
+    private init(service kind: String, synced: Bool = false) {
+        service = Identity.bundleID + "." + kind
+        self.synced = synced
+    }
+
+    func read(_ account: String) -> String? {
+        for (index, place) in places.enumerated() {
+            var query = query(account, place)
+            query[kSecReturnData as String] = true
+            query[kSecMatchLimit as String] = kSecMatchLimitOne
+            var result: CFTypeRef?
+            guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess, let data = result as? Data else { continue }
+            // Kept on this Mac before it could sync (the owner's key the machines were enrolled
+            // with): moved where the owner's other devices get it.
+            if index > 0 { move(account, data) }
+            return String(data: data, encoding: .utf8)
+        }
+        return nil
+    }
+
+    private func move(_ account: String, _ data: Data) {
+        guard let synced = places.first else { return }
+        var item = query(account, synced)
+        item[kSecValueData as String] = data
+        item[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlock
+        guard SecItemAdd(item as CFDictionary, nil) == errSecSuccess else { return }
+        SecItemDelete(query(account, [:]) as CFDictionary)
+    }
+
+    func write(_ value: String, for account: String) {
+        let data = Data(value.utf8)
+        for place in places {
+            let updated = SecItemUpdate(query(account, place) as CFDictionary, [kSecValueData as String: data] as CFDictionary)
+            if updated == errSecSuccess { return }
+            if updated == errSecMissingEntitlement { continue }
+            var item = query(account, place)
+            item[kSecValueData as String] = data
+            item[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlock
+            if SecItemAdd(item as CFDictionary, nil) != errSecMissingEntitlement { return }
+        }
+    }
+
+    /// The accounts of this kind's items, wherever they are kept.
+    func accounts() -> [String] {
+        var found: Set<String> = []
+        for place in places {
+            var query: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service,
+                                        kSecReturnAttributes as String: true, kSecMatchLimit as String: kSecMatchLimitAll]
+            query.merge(place) { $1 }
+            var result: CFTypeRef?
+            guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess, let items = result as? [[String: Any]] else { continue }
+            for item in items { if let account = item[kSecAttrAccount as String] as? String { found.insert(account) } }
+        }
+        return found.sorted()
+    }
+
+    func remove(_ account: String) {
+        for place in places { SecItemDelete(query(account, place) as CFDictionary) }
+    }
+
+    /// Where an item may be: synced first, for a kind that syncs, then this device's own.
+    private var places: [[String: Any]] {
+        let own: [String: Any] = [:]
+        guard synced else { return [own] }
+        return [[kSecAttrSynchronizable as String: true, kSecUseDataProtectionKeychain as String: true], own]
+    }
+
+    private func query(_ account: String, _ place: [String: Any]) -> [String: Any] {
+        var query: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service, kSecAttrAccount as String: account]
+        query.merge(place) { $1 }
+        return query
+    }
+}

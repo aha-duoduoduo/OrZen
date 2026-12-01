@@ -1,0 +1,20 @@
+{
+  "conversations": [],
+  "tasks": [
+    {
+      "id": "task-1",
+      "title": "审一下报告",
+      "details": "",
+      "for": null,
+      "status": "open",
+      "owner": null,
+      "note": "",
+      "release": "1.0",
+      "createdBy": "user",
+      "createdAt": "2026-01-01T00:00:00.000Z",
+      "updatedAt": "2026-01-01T00:00:00.000Z"
+    }
+  ],
+  "release": null,
+  "coordinatorName": "2026-01-01-0000abcd 协调"
+}

@@ -1,0 +1,280 @@
+import AppKit
+import OrZenKit
+import SwiftUI
+
+/// The Mac's first start: the opening while the app's own Host
+/// is installed, then, without the owner's key, whether this is the owner's first device or joins
+/// the others by an invitation (docs/connection.md), then the agents found here and UCU, then whether
+/// to import the conversations they already keep, then done. It only reads what is installed and never installs an agent; UCU,
+/// which OrZen recommends, it installs when asked (`UCUInstall`), and opens once at the end so its
+/// own window leads the user through the permissions it needs.
+@MainActor @Observable
+final class FirstLaunch {
+    enum Step: Equatable {
+        /// The opening plays and the Host is being installed.
+        case opening
+        /// The Host could not be installed or reached: why, in a line.
+        case failed(String)
+        /// No owner's key here: 首次安装 or 加入已有设备组. It goes on by itself when iCloud
+        /// Keychain brings the key meanwhile.
+        case owner
+        /// Joining by an invitation pasted or opened.
+        case joining
+        case found
+        case importing
+        case done
+    }
+
+    struct Agent: Decodable, Identifiable {
+        let id: String
+        let name: String
+        let installed: Bool
+        /// Null when its adapter cannot tell.
+        let signedIn: Bool?
+    }
+
+    private(set) var step = Step.opening
+    /// The agents installed here, in the Host's order.
+    private(set) var agents: [Agent] = []
+    private(set) var ucuInstalled = false
+    /// Install UCU on going on; on at first.
+    var installUCU = true
+    /// Sessions not imported yet, by agent; nil until the Host has counted them.
+    private(set) var counts: [String: Int]?
+    /// The import of everything chosen: how far it is, nil when skipped.
+    private(set) var progress: (done: Int, total: Int)?
+    private(set) var importing = false
+    /// The invitation link pasted.
+    var invitation = ""
+    /// Taking the invitation; why it failed, in a line.
+    private(set) var taking = false
+    private(set) var joinFailure: String?
+
+    private let app: AppModel
+    /// The conversations are imported, or none will be: the system may ask about notifications now.
+    private let settled: () -> Void
+    private var host: HostModel { app.hosts[0] }
+    /// When the opening started to play: the first `begin`, as the window shows.
+    private var began: Date?
+    private var ucuInstall: Task<URL?, Never>?
+    private var finished = false
+    /// The import is over, skipped, or there was nothing to import.
+    private var imported = false
+    private var settledOnce = false
+
+    init(app: AppModel, settled: @escaping () -> Void) {
+        self.app = app
+        self.settled = settled
+    }
+
+    /// Whether this Mac has not been set up: it never finished the first start, and holds no copy of
+    /// its Host's conversations, as a Mac that had OrZen before this step came does.
+    static var isDue: Bool {
+        #if ORZEN_TEST_HOOKS
+        if UserDefaults.standard.bool(forKey: "OrZenFirstLaunch") { return true }
+        #endif
+        let copy = SnapshotStore.folder(LocalHost.key).appendingPathComponent("conversations.bin")
+        return !UserDefaults.standard.bool(forKey: doneKey) && !FileManager.default.fileExists(atPath: copy.path)
+    }
+
+    private static let doneKey = "orzen.firstLaunchDone"
+
+    /// Installs the Host, or waits for it, and reads what this Mac has. Called as the opening starts,
+    /// and again by 重试.
+    func begin() async {
+        step = .opening
+        if began == nil { began = Date() }
+        do {
+            try await HostInstall.ensure()
+            for _ in 0..<75 where !host.isConnected { try await Task.sleep(for: .milliseconds(200)) }
+            let found: Found = try await host.request("agents.detect")
+            agents = found.agents.filter(\.installed)
+            ucuInstalled = UCUInstall.installed != nil
+            #if ORZEN_TEST_HOOKS
+            // `-OrZenNoUCU YES`: the offer to install it, as a Mac without UCU has it; nothing is
+            // installed unless into a folder of the test's (`-OrZenUCUFolder`).
+            if UserDefaults.standard.bool(forKey: "OrZenNoUCU") { ucuInstalled = false; installUCU = true }
+            #endif
+        } catch {
+            await afterOpening()
+            step = .failed(error.localizedDescription)
+            return
+        }
+        countSessions()
+        await afterOpening()
+        Owner.reload()
+        #if ORZEN_TEST_HOOKS
+        // `-OrZenAskOwner YES`: the question as a Mac without the key has it, where a test copy has one.
+        if UserDefaults.standard.bool(forKey: "OrZenAskOwner") { step = .owner; return }
+        #endif
+        if Owner.key == nil {
+            step = .owner
+            watchForKey()
+        } else {
+            step = .found
+        }
+    }
+
+    /// 首次安装: the owner's key is made here.
+    func firstDevice() {
+        _ = Owner.makeKey()
+        app.ownerArrived()
+        step = .found
+    }
+
+    func askInvitation() {
+        joinFailure = nil
+        step = .joining
+    }
+
+    func backToOwner() { step = .owner }
+
+    /// 加入: the owner's key and machines from the invitation pasted, or opened (`open`).
+    func join() {
+        guard !taking else { return }
+        guard let parsed = Invitation.parse(invitation, scheme: Identity.urlScheme) else {
+            joinFailure = String(localized: "这不是有效的 OrZen 邀请链接。")
+            return
+        }
+        taking = true
+        joinFailure = nil
+        Task {
+            defer { taking = false }
+            do {
+                _ = try await Invite.join(parsed, into: app)
+                step = .found
+            } catch {
+                joinFailure = error.localizedDescription
+            }
+        }
+    }
+
+    /// An invitation link opened while the first start asks (sent by AirDrop or Messages); false
+    /// when it is not asking.
+    func open(_ link: URL) -> Bool {
+        guard step == .owner || step == .joining else { return false }
+        invitation = link.absoluteString
+        step = .joining
+        join()
+        return true
+    }
+
+    /// iCloud Keychain may bring the owner's key while the first start asks: then it goes on.
+    private func watchForKey() {
+        Task {
+            while step == .owner || step == .joining {
+                try? await Task.sleep(for: .seconds(2))
+                guard !taking, step == .owner || step == .joining else { continue }
+                Owner.reload()
+                if Owner.key != nil {
+                    app.ownerArrived()
+                    step = .found
+                }
+            }
+        }
+    }
+
+    /// From 识别: UCU's install starts when asked, and the import is asked about unless there is
+    /// nothing to import.
+    func goOn() {
+        #if ORZEN_TEST_HOOKS
+        // Installed only into a test's own folder (`-OrZenUCUFolder`).
+        let offerOnly = UserDefaults.standard.bool(forKey: "OrZenNoUCU") && UserDefaults.standard.string(forKey: "OrZenUCUFolder") == nil
+        #else
+        let offerOnly = false
+        #endif
+        if installUCU, !ucuInstalled, ucuInstall == nil, !offerOnly {
+            // Installed, it is added to the agents here as an MCP server, as the settings' MCP page adds one.
+            ucuInstall = Task { [host] in
+                guard let placed = await UCUInstall.install() else { return nil }
+                await UCUInstall.connect(placed, on: host)
+                return placed
+            }
+        }
+        step = counts.map { $0.values.reduce(0, +) == 0 } ?? agents.isEmpty ? .done : .importing
+        if step == .done { importOver() }
+    }
+
+    func skipImport() {
+        step = .done
+        importOver()
+    }
+
+    func importAll() {
+        importing = true
+        step = .done
+        let ids = agents.map { JSONValue.string($0.id) }
+        Task {
+            defer { importOver() }
+            guard (try? await host.request("import.all", ["agents": .array(ids)]) as ImportReply) != nil else { importing = false; return }
+            while !Task.isCancelled {
+                guard let reply: ImportReply = try? await host.request("import.progress"), let now = reply.progress else { break }
+                progress = (now.done, now.total)
+                if !now.running { break }
+                try? await Task.sleep(for: .seconds(1))
+            }
+            // The count stays a moment at its end, then the line goes.
+            try? await Task.sleep(for: .seconds(1))
+            withAnimation(.easeOut(duration: 0.4)) { importing = false }
+        }
+    }
+
+    /// 开始: the first start is over.
+    func finish() {
+        guard !finished else { return }
+        finished = true
+        UserDefaults.standard.set(true, forKey: Self.doneKey)
+        settleIfOver()
+    }
+
+    private func importOver() {
+        imported = true
+        settleIfOver()
+    }
+
+    /// The conversations imported (or none to import) and the main window open: the system asks
+    /// about notifications, and UCU, installed by the first start, opens at the same time (or once
+    /// its install ends), its own window asking for the permissions it needs.
+    private func settleIfOver() {
+        guard imported, finished, !settledOnce else { return }
+        settledOnce = true
+        settled()
+        guard let ucuInstall else { return }
+        Task {
+            guard let placed = await ucuInstall.value else { return }
+            #if ORZEN_TEST_HOOKS
+            if UserDefaults.standard.string(forKey: "OrZenUCUFolder") != nil {
+                Perf.log.info("ucu would open: \(placed.path, privacy: .public)")
+                return
+            }
+            #endif
+            UCUInstall.open(placed: placed)
+        }
+    }
+
+    /// The opening plays out before what follows shows.
+    private func afterOpening() async {
+        let left = GapLight.length + 0.2 - Date().timeIntervalSince(began ?? Date())
+        if left > 0 { try? await Task.sleep(for: .seconds(left)) }
+    }
+
+    private func countSessions() {
+        guard !agents.isEmpty else { counts = [:]; return }
+        let ids = agents.map { JSONValue.string($0.id) }
+        Task {
+            let reply: Counts? = try? await host.request("import.counts", ["agents": .array(ids)])
+            counts = reply?.counts ?? [:]
+        }
+    }
+
+    private struct Found: Decodable {
+        let agents: [Agent]
+    }
+
+    private struct Counts: Decodable { let counts: [String: Int] }
+
+    private struct ImportReply: Decodable {
+        let progress: Progress?
+        struct Progress: Decodable { let running: Bool; let total: Int; let done: Int }
+    }
+}

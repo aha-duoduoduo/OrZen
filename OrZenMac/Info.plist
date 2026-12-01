@@ -1,0 +1,58 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>按住输入框说话时录音，识别成文字。</string>
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<!-- Hosts are reached over the local network and Tailscale without TLS; the connection carries a token. -->
+		<key>NSAllowsLocalNetworking</key>
+		<true/>
+	</dict>
+	<!-- Updates (OrZenMac/App/Updates.swift): Sparkle checks by itself and installs on quit; each
+	     update is signed with the key whose public half this is (scripts/release-mac.sh). -->
+	<key>SUPublicEDKey</key>
+	<string>$(ORZEN_UPDATE_KEY)</string>
+	<key>SUEnableAutomaticChecks</key>
+	<true/>
+	<key>SUAutomaticallyUpdate</key>
+	<true/>
+	<!-- Invitation links (docs/connection.md), sent by AirDrop or Messages, open the app. -->
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>$(ORZEN_BUNDLE_ID).invite</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>$(ORZEN_URL_SCHEME)</string>
+			</array>
+		</dict>
+	</array>
+	<!-- The app's identity (Config/identity.xcconfig), read by OrZenShared/Model/Identity.swift. -->
+	<key>OrZenIdentity</key>
+	<dict>
+		<key>AppGroup</key>
+		<string>$(ORZEN_APP_GROUP)</string>
+		<key>AppFolder</key>
+		<string>$(ORZEN_APP_FOLDER)</string>
+		<key>URLScheme</key>
+		<string>$(ORZEN_URL_SCHEME)</string>
+		<key>HostID</key>
+		<string>$(ORZEN_HOST_ID)</string>
+		<key>HostPort</key>
+		<string>$(ORZEN_HOST_PORT)</string>
+		<key>HostFolder</key>
+		<string>$(ORZEN_HOST_FOLDER)</string>
+		<key>UpdateFeed</key>
+		<string>$(ORZEN_UPDATE_FEED)</string>
+		<key>PushHost</key>
+		<string>$(ORZEN_PUSH_HOST)</string>
+		<key>UCUPage</key>
+		<string>$(ORZEN_UCU_PAGE)</string>
+		<key>UCUDownload</key>
+		<string>$(ORZEN_UCU_DOWNLOAD)</string>
+	</dict>
+</dict>
+</plist>

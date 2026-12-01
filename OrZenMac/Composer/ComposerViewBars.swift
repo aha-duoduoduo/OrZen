@@ -1,0 +1,94 @@
+import AppKit
+import OrZenKit
+import SwiftUI
+
+extension ComposerView {
+    // MARK: The bars
+
+    /// The whole composer becomes the effort's bar, the text kept under it.
+    func openEffort() {
+        guard let efforts, bar == nil else { return }
+        effortBar.open(levels: efforts, current: shownEffort)
+        openBar(effortBar)
+    }
+
+    /// The whole composer becomes the harness's strip, out of its button.
+    func openStrip() {
+        guard bar == nil, host != nil else { return }
+        strip.open(stripContent, width: bounds.width - 8)
+        openBar(strip)
+    }
+
+    var stripContent: ModelStrip.Content {
+        ModelStrip.Content(agents: host?.agents ?? [], current: agentId, chosen: modelId,
+                           modes: agent?.permissionModes ?? [], mode: permissionId, folders: host?.id == LocalHost.key)
+    }
+
+    private func openBar(_ view: NSView) {
+        bar = view
+        view.isHidden = false
+        window?.makeFirstResponder(view)
+        // A click anywhere else puts the composer back.
+        outsideClicks = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] event in
+            guard let self, let bar = self.bar, event.window == self.window else { return event }
+            if !bar.bounds.contains(bar.convert(event.locationInWindow, from: nil)) { self.closeBar() }
+            return event
+        }
+        morphNext = true
+        needsLayout = true
+        reportHeight()
+        // Faded out under the bar, the text is put away, so its bar of a pointer does not show
+        // through over the bar's buttons and the room between them (the user, 2026-11-26).
+        DispatchQueue.main.asyncAfter(deadline: .now() + ComposerMorph.duration) { [weak self] in
+            guard let self, self.bar === view else { return }
+            self.field.isHidden = true
+        }
+    }
+
+    /// The bar folds back into its word or button whole, fading only at the end, while the
+    /// composer comes back in the room it leaves.
+    func closeBar() {
+        guard let closing = bar else { return }
+        bar = nil
+        if let outsideClicks { NSEvent.removeMonitor(outsideClicks) }
+        outsideClicks = nil
+        let fold: CFTimeInterval = 0.42
+        morph.slowNext = fold
+        foldingBack = closing
+        morphNext = true
+        needsLayout = true
+        reportHeight()
+        field.isHidden = false
+        field.focus()
+        // Out of the way once it has faded.
+        DispatchQueue.main.asyncAfter(deadline: .now() + fold) { [weak self] in
+            guard let self else { return }
+            if self.foldingBack === closing { self.foldingBack = nil }
+            guard self.bar !== closing else { return }
+            closing.isHidden = true
+            if closing === self.effortBar { self.effortBar.close() } else { self.strip.close() }
+        }
+    }
+
+    func reportHeight() {
+        guard fittingHeight != lastHeight else { return }
+        lastHeight = fittingHeight
+        onResize?()
+    }
+
+    // Dropping files or a picture onto the composer adds them.
+    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
+        surface.highlighted = true
+        return .copy
+    }
+
+    override func draggingExited(_ sender: NSDraggingInfo?) { surface.highlighted = false }
+
+    override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        surface.highlighted = false
+        let board = sender.draggingPasteboard
+        let urls = board.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
+        let image = urls.isEmpty ? NSImage(pasteboard: board) : nil
+        return attach(urls: urls, image: image)
+    }
+}

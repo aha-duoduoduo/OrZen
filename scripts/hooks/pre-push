@@ -1,0 +1,52 @@
+#!/bin/bash
+# The repository's pre-push hook: every commit about to be pushed is checked with
+# scripts/check-public.py, as the tree it holds; one with personal information or a key stops the
+# push, as does an author's own e-mail address.
+# Set up in that clone with
+#   git config core.hooksPath scripts/hooks
+# In the maintainer's export clone (scripts/export-public.sh sets orzen.exportRepository to the
+# repository it publishes to, as owner/name) a push also has to go to that repository, to its main
+# branch only, and bring only commits the export made (Exported-From:); what came from GitHub is
+# there already. A contributor's clone has no such setting and pushes anywhere.
+set -euo pipefail
+root="$(git rev-parse --show-toplevel)"
+zero=0000000000000000000000000000000000000000
+status=0
+refuse() { echo "$1，推送已拒绝" >&2; status=1; }
+
+target="$(git config orzen.exportRepository || true)"
+# More names that must not appear, which the export keeps in the clone's .git.
+names="$(git rev-parse --path-format=absolute --git-path info/orzen-names)"
+[ -f "$names" ] || names=""
+if [ -n "$target" ]; then
+  # The URL the push really goes to (after insteadOf), as git@host:owner/name, ssh:// or https://.
+  repository="$(printf '%s\n' "$2" | sed -nE 's#^(git@[^:]+:|ssh://git@[^/]+/|https://github\.com/)([^/]+/[^/]+)$#\2#p' | sed 's#\.git$##')"
+  [ "$(printf '%s' "$repository" | tr 'A-Z' 'a-z')" = "$(printf '%s' "$target" | tr 'A-Z' 'a-z')" ] \
+    || refuse "导出副本只推到 GitHub 上的 $target，这次的目标是 $2"
+fi
+
+while read -r local_ref local_sha remote_ref remote_sha; do
+  if [ -n "$target" ] && [ "$remote_ref" != refs/heads/main ]; then
+    refuse "导出副本只推主分支，这次推的是 $remote_ref"; continue
+  fi
+  [ "$local_sha" = "$zero" ] && { [ -n "$target" ] && refuse "导出副本不删除 $remote_ref"; continue; }
+  if [ "$remote_sha" = "$zero" ]; then commits="$(git rev-list "$local_sha" --not --remotes)"
+  else commits="$(git rev-list "$local_sha" --not "$remote_sha" --remotes)"; fi
+  for commit in $commits; do
+    short="$(git rev-parse --short "$commit")"
+    if [ -n "$target" ] && ! git log -1 --format=%B "$commit" | grep -q '^Exported-From: '; then
+      refuse "提交 $short 不是导出脚本生成的（没有 Exported-From:）：开源仓库只收导出的提交，改动在开发仓库里做再导出"
+    fi
+    # Who wrote it is published too: a GitHub no-reply address only.
+    for address in $(git log -1 --format='%ae %ce' "$commit"); do
+      case "$address" in *@users.noreply.github.com|noreply@github.com) ;; *)
+        refuse "提交 $short 的作者或提交者邮箱 $address 不是 GitHub 的匿名邮箱" ;;
+      esac
+    done
+    tree="$(mktemp -d)"
+    git archive "$commit" | tar -x -C "$tree"
+    python3 "$root/scripts/check-public.py" "$tree" ${names:+--names "$names"} || refuse "提交 $short 里有不能公开的内容"
+    rm -rf "$tree"
+  done
+done
+exit "$status"

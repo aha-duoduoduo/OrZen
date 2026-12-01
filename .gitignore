@@ -1,0 +1,30 @@
+.DS_Store
+DerivedData*/
+.derived/
+*.xcresult
+*.xcuserstate
+xcuserdata/
+.build/
+node_modules
+coverage/
+.derived-data-device/
+.derived-device/
+.derived-device-residency/
+
+# Local upstream source references (independent Git repositories)
+/参考/
+
+# Local configuration and signing material
+.env
+.env.*
+!.env.example
+*.ipa
+*.mobileprovision
+*.p8
+*.p12
+*.pem
+*.key
+/Tunnel/dist
+/Host/tunnel
+/Voice/dist
+/Voice/target/

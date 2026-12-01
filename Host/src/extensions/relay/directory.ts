@@ -1,0 +1,182 @@
+import type { HostApi } from '../../contracts/extensions.ts';
+import type { Conversation } from '../../contracts/records.ts';
+import { isMerged, type Worktree } from '../shared/worktree.ts';
+
+// Where conversations are found: by id, by the name they have now or had, with their roles, and
+// the list an agent reads to choose where to send.
+
+/// How many conversations the list gives another project; the caller's own project lists them all.
+const LISTED = 8;
+const OWN_LISTED = 40;
+/// Names kept for a conversation, newest last.
+const FORMER_KEPT = 10;
+
+/// What a conversation does in its project: its role, a few words that are also its name, and
+/// what that covers.
+export interface Standing {
+  role: string;
+  duty?: string;
+  /// It coordinates the project's conversations: one in a project.
+  coordinator?: boolean;
+}
+
+/// What the extension keeps on a conversation: its standing, and the worktree it works in.
+export interface Kept extends Partial<Standing> {
+  worktree?: Worktree;
+}
+
+export function kept(conversation: Conversation): Kept {
+  return (conversation.ext.relay as Kept | undefined) ?? {};
+}
+
+/// Changes what the extension keeps on a conversation; an undefined field goes.
+export function keep(host: HostApi, conversationId: string, change: Partial<Record<keyof Kept, unknown>>): Conversation {
+  const conversation = host.read.requireConversation(conversationId);
+  const next: Record<string, unknown> = { ...kept(conversation), ...change };
+  for (const key of Object.keys(next)) if (next[key] === undefined || next[key] === null || next[key] === '') delete next[key];
+  return host.setConversationData(conversationId, Object.keys(next).length ? next : null);
+}
+
+export function standing(conversation: Conversation): Standing | null {
+  const value = kept(conversation);
+  if (typeof value.role !== 'string' || !value.role) return null;
+  return { role: value.role, ...(value.duty ? { duty: value.duty } : {}), ...(value.coordinator ? { coordinator: true } : {}) };
+}
+
+/// A project's conversations with its coordinator first, the others as they were.
+export function coordinatorFirst(conversations: Conversation[]): Conversation[] {
+  return [...conversations].sort((one, other) => Number(Boolean(standing(other)?.coordinator)) - Number(Boolean(standing(one)?.coordinator)));
+}
+
+/// The names conversations had before, as people and models rename them. A name cut from the
+/// first message is not one anyone called it by, so it is not kept.
+export class Names {
+  #host: HostApi;
+  #known = new Map<string, { last: string; source: Conversation['titleSource']; former: string[] }>();
+
+  constructor(host: HostApi) {
+    this.#host = host;
+  }
+
+  observe(conversations: Conversation[]): void {
+    for (const conversation of conversations) {
+      if (conversation.parentId || conversation.deletedAt) continue;
+      const known = this.#entry(conversation);
+      if (known.last === conversation.title) continue;
+      const former = known.source === 'auto' || !known.last ? known.former
+        : [...known.former.filter(name => name !== known.last && name !== conversation.title), known.last].slice(-FORMER_KEPT);
+      const next = { last: conversation.title, source: conversation.titleSource, former };
+      this.#known.set(conversation.id, next);
+      this.#host.state.set('names', next, conversation.id);
+    }
+  }
+
+  former(conversation: Conversation): string[] {
+    return this.#entry(conversation).former.filter(name => name !== conversation.title);
+  }
+
+  #entry(conversation: Conversation) {
+    let entry = this.#known.get(conversation.id);
+    if (!entry) {
+      entry = this.#host.state.get<{ last: string; source: Conversation['titleSource']; former: string[] }>('names', conversation.id)
+        ?? { last: conversation.title, source: conversation.titleSource, former: [] };
+      this.#known.set(conversation.id, entry);
+    }
+    return entry;
+  }
+}
+
+/// The owner under which the extension keeps a project's board and release.
+export function project(cwd: string): string {
+  return `project:${cwd}`;
+}
+
+/// The conversations a message can go to here: top ones, not deleted.
+export function reachable(host: HostApi): Conversation[] {
+  return host.read.conversations({ includeArchived: true }).filter(entry => !entry.parentId && !entry.deletedAt);
+}
+
+/// A conversation by its id or name, looked for in the project in `near` first (none: ''): the name it has now,
+/// one it had, then a part of its name when only one has it. An archived one counts only when no
+/// other does.
+export function find(host: HostApi, names: Names, near: string, wanted: string): { conversation: Conversation; former: string | null } | { error: string } {
+  const all = reachable(host);
+  const byId = all.find(entry => entry.id === wanted.trim());
+  if (byId) return { conversation: byId, former: null };
+  const name = normalized(wanted);
+  if (!name) return { error: 'Give the name or id of a conversation.' };
+  const ordered = [...all.filter(entry => entry.cwd === near), ...all.filter(entry => entry.cwd !== near)];
+  const tiers: [Conversation[], boolean][] = [
+    [ordered.filter(entry => normalized(entry.title) === name), false],
+    [ordered.filter(entry => names.former(entry).some(old => normalized(old) === name)), true],
+    [ordered.filter(entry => normalized(entry.title).includes(name)), false]
+  ];
+  for (const [found, byFormer] of tiers) {
+    const live = found.filter(entry => !entry.archivedAt);
+    const choice = live.length ? live : found;
+    if (!choice.length) continue;
+    const here = choice.filter(entry => entry.cwd === near);
+    const pick = here.length === 1 ? here : choice;
+    if (pick.length > 1) {
+      return { error: `More than one conversation is called "${wanted}": ${pick.slice(0, 8).map(entry => `${entry.id} ("${entry.title}", ${entry.agent}, in ${entry.cwd})`).join('; ')}. Give its id.` };
+    }
+    return { conversation: pick[0]!, former: byFormer ? wanted : null };
+  }
+  return { error: `No conversation is called "${wanted}". project_conversations lists them.` };
+}
+
+function normalized(name: string): string {
+  return name.trim().toLowerCase().replace(/\s+/g, ' ');
+}
+
+/// A conversation as the list gives it: how full its context is, and the worktree it works in
+/// with whether its branch is merged into the main line.
+export async function entry(names: Names, conversation: Conversation, self: string | null) {
+  const own = standing(conversation);
+  const former = names.former(conversation);
+  const worktree = kept(conversation).worktree;
+  const context = conversation.context;
+  return {
+    conversationId: conversation.id, title: conversation.title, ...(former.length ? { formerTitles: former } : {}),
+    ...(own ? { role: own.role, ...(own.duty ? { duty: own.duty } : {}), ...(own.coordinator ? { coordinator: true } : {}) } : {}),
+    agent: conversation.agent, model: conversation.model, effort: conversation.effort, status: conversation.status,
+    ...(context?.maxTokens ? { contextUsed: `${Math.round(context.usedTokens / context.maxTokens * 100)}%` } : {}),
+    ...(worktree ? { worktree: { path: worktree.path, branch: worktree.branch, merged: await isMerged(worktree) } } : {}),
+    activityAt: conversation.activityAt, ...(conversation.id === self ? { this: true } : {})
+  };
+}
+
+/// The projects on this machine with their conversations, the caller's project first and whole,
+/// the others with their latest; by the names the apps show them by. `release` says who is
+/// releasing it, when one is.
+export async function projects(host: HostApi, names: Names, self: Conversation | null, query: string, release: (cwd: string) => unknown) {
+  const words = normalized(query);
+  const found = new Map<string, Conversation[]>();
+  for (const conversation of host.read.conversations()) {
+    if (conversation.parentId || conversation.kind !== 'project') continue;
+    found.set(conversation.cwd, [...(found.get(conversation.cwd) ?? []), conversation]);
+  }
+  const ordered = [...found].sort(([one], [other]) => Number(other === self?.cwd) - Number(one === self?.cwd));
+  const listed = await Promise.all(ordered.map(async ([path, conversations]) => {
+    const name = host.read.projectName(path);
+    const own = path === self?.cwd;
+    const named = !words || path.toLowerCase().includes(words) || name.toLowerCase().includes(words);
+    const shown = named ? conversations : conversations.filter(entry => normalized(entry.title).includes(words)
+      || names.former(entry).some(old => normalized(old).includes(words)) || (standing(entry)?.role.toLowerCase().includes(words) ?? false));
+    if (!shown.length) return null;
+    const releasing = release(path);
+    return {
+      machine: host.info.name, project: path, name, ...(releasing ? { release: releasing } : {}),
+      conversations: await Promise.all(coordinatorFirst(shown).slice(0, own ? OWN_LISTED : LISTED).map(conversation => entry(names, conversation, self?.id ?? null)))
+    };
+  }));
+  return listed.filter(Boolean);
+}
+
+/// The agents a new conversation can run on here, with their models and efforts.
+export async function agentChoices(host: HostApi) {
+  return (await host.agents()).filter(agent => agent.available).map(agent => ({
+    agent: agent.id, name: agent.name,
+    models: agent.models.map(model => ({ model: model.id, ...(model.efforts.length ? { efforts: model.efforts } : {}), ...(model.default ? { default: true } : {}) }))
+  }));
+}

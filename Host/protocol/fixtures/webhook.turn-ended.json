@@ -1,0 +1,41 @@
+{
+  "id": "id-5",
+  "type": "turn.ended",
+  "occurredAt": "2026-01-01T00:00:00.000Z",
+  "host": {
+    "id": "id-2",
+    "name": "test-mac"
+  },
+  "conversation": {
+    "id": "id-3",
+    "parentId": null,
+    "title": "写一份报告",
+    "agent": "claude",
+    "preview": "报告写好了。",
+    "continues": null,
+    "notifications": null
+  },
+  "project": null,
+  "attention": 1,
+  "live": [
+    {
+      "id": "id-3",
+      "title": "写一份报告",
+      "project": null,
+      "state": "done",
+      "startedAt": "2026-01-01T00:00:00.000Z",
+      "endedAt": "2026-01-01T00:00:00.000Z",
+      "agents": []
+    }
+  ],
+  "turn": {
+    "id": "id-6",
+    "status": "completed",
+    "failure": null,
+    "quiet": false,
+    "alert": null
+  },
+  "devices": [
+    "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+  ]
+}

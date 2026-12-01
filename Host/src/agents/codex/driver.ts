@@ -1,0 +1,385 @@
+import { readFile } from 'node:fs/promises';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
+import {
+  CONVERSATION_VARIABLE,
+  type AgentCapabilities, type AgentCommand, type AgentDriver, type AgentProgram, type AgentEvent, type AgentSession, type AgentStatus, type AgentTrace, type BranchInput, type BranchResult,
+  type ContextLimit, type GenerateInput, type McpServer, type NativeConfig, type NativeHistory, type NativeSessionSummary, type OpenSessionOptions, type SessionListing, type UsageLimits, type ResetOutcome
+} from '../../contracts/agents.ts';
+import type { Log } from '../../contracts/extensions.ts';
+import { defaultPermissionOption } from '../permissions.ts';
+import { CODEX_IDLE_COMPACTION, coordinatorCompactionOption } from '../compaction.ts';
+import { rulesFile } from '../rules-file.ts';
+import { ProbeCache } from '../status.ts';
+import { CodexAppServer } from './client.ts';
+import { BUILT_IN_COMMANDS, codexSkills, generateOnce, summarizeThread } from './commands.ts';
+import { codexNativeConfig } from './config.ts';
+import { codexHistory, codexSessions } from './history.ts';
+import { CodexLimits } from './limits.ts';
+import { codexContextLimit, codexItems } from './replay.ts';
+import { writeHistory } from '../replay.ts';
+import { occupied, subagentTaskName } from './mapping.ts';
+import { codexProgram, findCodex } from './program.ts';
+import { CodexSession, PERMISSION_MODE_NAMES, PERMISSION_MODES } from './session.ts';
+import { errorText } from '../../contracts/errors.ts';
+import { parseObject } from '../jsonl.ts';
+
+
+interface CodexDriverOptions {
+  executablePath: string | null;
+  environment: () => Promise<NodeJS.ProcessEnv>;
+  hostVersion: string;
+  log: Log;
+  trace?: AgentTrace;
+}
+
+/// Codex through the App Server of the user's own Codex CLI: their login, `~/.codex/config.toml`,
+/// model providers, skills and MCP servers apply, and threads are stored in `~/.codex` as in a
+/// terminal.
+export class CodexDriver implements AgentDriver {
+  readonly id = 'codex';
+  readonly name = 'Codex';
+  readonly options = [defaultPermissionOption(PERMISSION_MODE_NAMES, 'full-access'), coordinatorCompactionOption()];
+  readonly capabilities: AgentCapabilities = { history: true, compactAt: true, idleCompaction: CODEX_IDLE_COMPACTION };
+  #options: CodexDriverOptions;
+  #server: Promise<CodexAppServer> | null = null;
+  /// A new version is installed and the server still runs the old one.
+  #outdated = false;
+  #sessions = new Map<string, CodexSession>();
+  /// Each model's faster service tier, from the last model list.
+  #fastTiers = new Map<string, string>();
+  /// Codex's own subagent threads, by the thread that started them.
+  #parents = new Map<string, string>();
+  /// Threads of single answers, by thread ID, outside any session.
+  #oneShots = new Map<string, (method: string, params: Record<string, any>) => void>();
+  #status = new ProbeCache(() => this.#check(), status => status.available);
+  #limits = new CodexLimits();
+
+  readonly nativeConfig: NativeConfig;
+  readonly program: AgentProgram;
+
+  constructor(options: CodexDriverOptions) {
+    this.#options = options;
+    this.nativeConfig = codexNativeConfig(() => this.#ensureServer(), options.environment);
+    this.program = codexProgram(options);
+  }
+
+  status(): Promise<AgentStatus> {
+    return this.#status.get();
+  }
+
+  /// Signed in to ChatGPT or with a key, or set up with a provider that needs neither.
+  async signedIn(): Promise<boolean> {
+    const response = await (await this.#ensureServer()).request('account/read', { refreshToken: false });
+    return Boolean(response.account) || response.requiresOpenaiAuth === false;
+  }
+
+  async #check(): Promise<AgentStatus> {
+    const base: AgentStatus = {
+      id: this.id, name: this.name, available: false, reason: null, version: null, models: [],
+      permissionModes: PERMISSION_MODE_NAMES, capabilities: this.capabilities, commands: BUILT_IN_COMMANDS
+    };
+    let value: AgentStatus;
+    try {
+      const server = await this.#ensureServer();
+      const models = await server.request('model/list', {});
+      const listed = (models.data ?? []).filter((model: Record<string, any>) => !model.hidden);
+      const light = listed.find((model: Record<string, any>) => /mini|nano|flash/i.test(String(model.id)))?.id;
+      // A thread started without them runs the user's config.toml model and effort, whatever the
+      // list says the model's own default is.
+      const config = (await server.request('config/read', { includeLayers: false })).config ?? {};
+      const chosen = listed.some((model: Record<string, any>) => model.id === config.model) ? config.model : listed.find((model: Record<string, any>) => model.isDefault)?.id;
+      // Filled whole before it replaces the last: a turn starting meanwhile reads the old one.
+      const tiers = new Map<string, string>();
+      value = {
+        ...base,
+        available: true,
+        version: server.version,
+        models: listed.map((model: Record<string, any>) => {
+          // The plan's faster tier, "Fast" ("priority"): twice the speed for more of the plan.
+          const tier = (model.serviceTiers ?? []).find((entry: Record<string, unknown>) => String(entry.name).toLowerCase() === 'fast' || entry.id === 'priority');
+          if (tier) tiers.set(String(model.id), String(tier.id));
+          const efforts: string[] = (model.supportedReasoningEfforts ?? []).map((option: Record<string, unknown>) => String(option.reasoningEffort));
+          const effort = efforts.includes(config.model_reasoning_effort) ? config.model_reasoning_effort : model.defaultReasoningEffort;
+          return {
+            id: String(model.id),
+            name: String(model.displayName ?? model.id),
+            efforts,
+            ...(effort ? { defaultEffort: String(effort) } : {}),
+            ...(model.id === chosen ? { default: true } : {}),
+            ...(tier ? { fast: String(tier.description ?? tier.name) } : {}),
+            ...(model.id === light ? { light: true } : {})
+          };
+        })
+      };
+      this.#fastTiers = tiers;
+    } catch (error) {
+      value = { ...base, reason: errorText(error) };
+    }
+    return value;
+  }
+
+  async open(options: OpenSessionOptions, listener: (event: AgentEvent) => void): Promise<AgentSession> {
+    const server = await this.#ensureServer();
+    const mode = PERMISSION_MODES[options.permissionMode ?? 'default'] ?? null;
+    // One App Server serves every thread, so the variable is set for each thread's commands.
+    const config = { ...mcpConfig(options.mcpServers), [`shell_environment_policy.set.${CONVERSATION_VARIABLE}`]: options.conversationId,
+      // Codex holds it below 90% of the model's window itself.
+      ...(options.compactAt ? { model_auto_compact_token_limit: options.compactAt } : {}) };
+    const settings = {
+      cwd: options.cwd,
+      ...(mode ? { approvalPolicy: mode.approvalPolicy, sandbox: mode.sandbox } : {}),
+      config,
+      ...(options.instructions ? { developerInstructions: options.instructions } : {})
+    };
+    const response = options.nativeId
+      ? await server.request('thread/resume', { threadId: options.nativeId, excludeTurns: true, ...settings }).catch(occupied)
+      : await server.request('thread/start', settings);
+    const threadId = String(response.thread.id);
+    await writeHistory({ history: options.history, nativeId: threadId }, listener, details => this.#options.log('codex.history.failed', details),
+      history => server.request('thread/inject_items', { threadId, items: codexItems(history) }));
+    const session = new CodexSession({
+      threadId, cwd: options.cwd, server, emit: listener, log: this.#options.log,
+      threadModel: typeof response.model === 'string' ? response.model : null,
+      model: options.model, effort: options.effort, fast: options.fast === true,
+      // A turn started before the models were first listed waits for the list.
+      fastTier: async model => {
+        if (!this.#fastTiers.size) await this.status().catch(() => undefined);
+        return (model ? this.#fastTiers.get(model) : undefined) ?? null;
+      },
+      trustedServers: new Set(options.mcpServers.filter(entry => entry.trusted).map(entry => entry.name)),
+      usageLimitReset: () => this.#limits.resetAt(server),
+      onClose: () => {
+        if (this.#sessions.get(threadId) === session) this.#sessions.delete(threadId);
+        this.#forgetSubagents(threadId);
+        this.#retireIfIdle();
+      }
+    });
+    this.#sessions.set(threadId, session);
+    listener({ type: 'info', ...(server.version ? { version: server.version } : {}) });
+    return session;
+  }
+
+  /// A new thread with the turns up to the last one kept that has a Codex turn ID.
+  /// In the conversation's folder now, where the thread may have started elsewhere.
+  async branch({ nativeId, cwd, turns, keep }: BranchInput): Promise<BranchResult> {
+    const server = await this.#ensureServer();
+    for (let kept = keep; kept > 0; kept -= 1) {
+      const anchor = turns[kept - 1]?.nativeTurnId;
+      if (!anchor) continue;
+      const fork = () => server.request('thread/fork', { threadId: nativeId, lastTurnId: anchor, cwd, excludeTurns: true });
+      // A thread a move left behind is archived; Codex forks it only out of the archive.
+      const response = await fork().catch(async error => {
+        if (!/is archived/i.test((error as Error).message ?? '')) throw error;
+        await server.request('thread/unarchive', { threadId: nativeId });
+        try {
+          return await fork();
+        } finally {
+          await server.request('thread/archive', { threadId: nativeId }).catch(() => undefined);
+        }
+      });
+      const threadId = String(response.thread.id);
+      // The conversation resumes the branch when it next runs.
+      await server.request('thread/unsubscribe', { threadId }).catch(() => undefined);
+      return { nativeId: threadId, kept };
+    }
+    throw new Error('这个对话没有可以分支的位置');
+  }
+
+  /// Deleted where Codex can; archived, out of its lists, while a fork still reads its history
+  /// (deleted once the fork is). One already gone is deleted.
+  async deleteSession(nativeId: string): Promise<void> {
+    const server = await this.#ensureServer();
+    try {
+      await server.request('thread/delete', { threadId: nativeId });
+    } catch (error) {
+      if (missing(error)) return;
+      if (!forkedFrom(error)) throw error;
+      await server.request('thread/archive', { threadId: nativeId }).catch(archiving => {
+        if (!missing(archiving)) throw archiving;
+      });
+    }
+  }
+
+  /// Codex lists a thread under the folder it started in, whatever folder it resumes in: the move
+  /// is a fork that runs in the new folder. The fork reads the old thread's history, which stays,
+  /// archived out of the old folder's list.
+  async moveSession(nativeId: string, _from: string, to: string): Promise<string> {
+    const server = await this.#ensureServer();
+    const response = await server.request('thread/fork', { threadId: nativeId, cwd: to, excludeTurns: true });
+    const threadId = String(response.thread.id);
+    await server.request('thread/unsubscribe', { threadId }).catch(() => undefined);
+    await this.deleteSession(nativeId);
+    return threadId;
+  }
+
+  async listSessions({ limit, cwd, query, archived }: SessionListing): Promise<NativeSessionSummary[]> {
+    return codexSessions(await this.#ensureServer(), limit, cwd ?? null, query ?? '', archived ?? false);
+  }
+
+  async readSession(nativeId: string): Promise<NativeHistory> {
+    return codexHistory(await this.#ensureServer(), nativeId);
+  }
+
+  async commands(cwd: string): Promise<AgentCommand[]> {
+    const skills = await codexSkills(await this.#ensureServer(), cwd);
+    return [...BUILT_IN_COMMANDS, ...skills.map(({ name, description }) => ({ name, description, skill: true as const }))];
+  }
+
+  async generate(input: GenerateInput): Promise<string> {
+    return generateOnce(await this.#ensureServer(), input, this.#listen);
+  }
+
+  /// Codex reads an override in its folder before AGENTS.md.
+  async rulesFile(): Promise<string> {
+    return rulesFile((await this.#options.environment()).CODEX_HOME || join(homedir(), '.codex'), ['AGENTS.override.md', 'AGENTS.md']);
+  }
+
+  async contextLimit(model: string | null, cwd: string): Promise<ContextLimit | null> {
+    const server = await this.#ensureServer();
+    const { config } = await server.request('config/read', { cwd, includeLayers: false });
+    const home = (await this.#options.environment()).CODEX_HOME || join(homedir(), '.codex');
+    const catalog = await readFile(join(home, 'models_cache.json'), 'utf8').then(parseObject, () => null);
+    const slug = model ?? config?.model;
+    return codexContextLimit(config ?? {}, (catalog?.models as Record<string, any>[] | undefined)?.find(entry => entry.slug === slug));
+  }
+
+  /// The App Server all sessions share is still the old version: it goes when none needs it, and the
+  /// next session starts the new one.
+  updated(): void {
+    this.#status.forget();
+    this.#outdated = true;
+    this.#retireIfIdle();
+  }
+
+  #retireIfIdle(): void {
+    if (!this.#outdated || this.#sessions.size) return;
+    this.#outdated = false;
+    void this.stop();
+  }
+
+  /// Codex seals what a compaction leaves, for OpenAI alone to read: a thread Codex never saves,
+  /// forked from this one, reads it and says it in words.
+  async compactionSummary(nativeId: string, cwd: string): Promise<string | null> {
+    return summarizeThread(await this.#ensureServer(), nativeId, cwd, this.#listen);
+  }
+
+  /// Routes the notifications of a thread of single answers to `handler`, until the returned
+  /// function is called.
+  readonly #listen = (threadId: string, handler: (method: string, params: Record<string, any>) => void) => {
+    this.#oneShots.set(threadId, handler);
+    return () => this.#oneShots.delete(threadId);
+  };
+
+  async limits(): Promise<UsageLimits | null> {
+    return this.#limits.read(await this.#ensureServer());
+  }
+
+  async resetLimits(reset: string): Promise<ResetOutcome> {
+    return this.#limits.consume(await this.#ensureServer(), reset);
+  }
+
+  async stop(): Promise<void> {
+    const server = this.#server;
+    this.#server = null;
+    if (server) await (await server.catch(() => null))?.stop();
+  }
+
+  /// The subagent threads under a thread whose session closed: none of them is asked about again.
+  #forgetSubagents(threadId: string): void {
+    for (const [child, parent] of this.#parents) {
+      if (parent !== threadId) continue;
+      this.#parents.delete(child);
+      this.#forgetSubagents(child);
+    }
+  }
+
+  /// The session running this thread, or the thread that started it, going up through subagents.
+  #owner(threadId: string): CodexSession | undefined {
+    let current: string | undefined = threadId;
+    for (let depth = 0; current && depth < 8; depth += 1) {
+      const session = this.#sessions.get(current);
+      if (session) return session;
+      current = this.#parents.get(current);
+    }
+    return undefined;
+  }
+
+  #ensureServer(): Promise<CodexAppServer> {
+    this.#server ??= this.#startServer().catch(error => {
+      this.#server = null;
+      throw error;
+    });
+    return this.#server;
+  }
+
+  async #startServer(): Promise<CodexAppServer> {
+    const executable = await findCodex(this.#options);
+    if (!executable) throw new Error('未找到 codex 命令');
+    const server = await CodexAppServer.start({ ...this.#options, executable });
+    server.on('notification', (method, params) => {
+      if (method === 'account/rateLimits/updated' && params.rateLimits) {
+        this.#limits.remember(params.rateLimits as Record<string, unknown>);
+        return;
+      }
+      const thread = params.thread as Record<string, unknown> | undefined;
+      if (method === 'thread/started' && typeof thread?.parentThreadId === 'string') {
+        this.#parents.set(String(thread.id), thread.parentThreadId);
+        const taskName = subagentTaskName(thread);
+        if (taskName) this.#owner(thread.parentThreadId)?.subagentNamed(String(thread.id), taskName);
+      }
+      const threadId = typeof params.threadId === 'string' ? params.threadId : null;
+      if (!threadId) return;
+      const oneShot = this.#oneShots.get(threadId);
+      if (oneShot) return oneShot(method, params);
+      const session = this.#sessions.get(threadId);
+      if (session) return session.handleNotification(method, params);
+      // A subagent's request settled: the conversation that showed it takes it down.
+      if (method === 'serverRequest/resolved') this.#owner(threadId)?.handleNotification(method, params);
+    });
+    server.on('request', request => {
+      const threadId = typeof request.params.threadId === 'string' ? request.params.threadId : null;
+      // A subagent's approvals and questions go to the conversation running the thread that
+      // started it, where the user answers them.
+      const session = threadId ? this.#owner(threadId) : undefined;
+      if (session) session.handleRequest(request);
+      else server.respondError(request.id, '没有对应的会话');
+    });
+    server.on('exit', code => {
+      this.#options.log('codex.exited', { code });
+      this.#server = null;
+      for (const session of this.#sessions.values()) session.serverExited(code);
+      this.#sessions.clear();
+    });
+    return server;
+  }
+}
+
+/// MCP servers as `config.toml` overrides for one thread.
+function mcpConfig(servers: McpServer[]): Record<string, unknown> {
+  const config: Record<string, unknown> = {};
+  for (const server of servers) {
+    const prefix = `mcp_servers.${server.name}`;
+    // Codex stops a tool call after a minute by default.
+    if (server.timeoutSeconds) config[`${prefix}.tool_timeout_sec`] = server.timeoutSeconds;
+    if (server.type === 'http') {
+      config[`${prefix}.url`] = server.url;
+      if (server.headers) config[`${prefix}.http_headers`] = server.headers;
+    } else {
+      config[`${prefix}.command`] = server.command;
+      config[`${prefix}.args`] = server.args;
+      if (server.env) config[`${prefix}.env`] = server.env;
+    }
+  }
+  return config;
+}
+
+/// Codex has no such thread: it is gone already.
+function missing(error: unknown): boolean {
+  return /not found|no rollout|does not exist|no such/i.test((error as Error).message ?? '');
+}
+
+/// A fork still reads the thread's history.
+function forkedFrom(error: unknown): boolean {
+  return /forked history still references/i.test((error as Error).message ?? '');
+}

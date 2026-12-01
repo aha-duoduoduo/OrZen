@@ -1,0 +1,87 @@
+import assert from 'node:assert/strict';
+import { chmodSync, mkdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { test } from 'node:test';
+import type { AgentProgram } from '../src/contracts/agents.ts';
+import { UCU_APP_ID, ucuProgram } from '../src/contracts/ucu.ts';
+import { detectAgents } from '../src/core/agent-detect.ts';
+import { connect, FakeDriver, temporaryDirectory, testHost } from './helpers.ts';
+
+function program(version: string | null): AgentProgram {
+  return { installable: false, version: async () => version, newest: async () => ({ version: null }), install: async () => undefined };
+}
+
+class LocalDriver extends FakeDriver {
+  readonly program: AgentProgram;
+  readonly signedIn: () => Promise<boolean | null>;
+  constructor(id: string, version: string | null, signedIn: () => Promise<boolean | null>) {
+    super(id);
+    this.program = program(version);
+    this.signedIn = signedIn;
+  }
+}
+
+test('detection says which agents here are installed and signed in, and whether UCU is, without one run elsewhere', async () => {
+  const home = temporaryDirectory();
+  let asked = 0;
+  const agents = new Map([
+    ['ready', new LocalDriver('ready', '2.0.0', async () => true)],
+    ['signed-out', new LocalDriver('signed-out', '1.0.0', async () => false)],
+    ['unsure', new LocalDriver('unsure', '1.0.0', async () => { throw new Error('no answer'); })],
+    ['missing', new LocalDriver('missing', null, async () => { asked += 1; return true; })],
+    ['elsewhere', new FakeDriver('elsewhere')]
+  ]);
+  try {
+    // Only this home's: the machine running the test may have UCU.app.
+    const search = { folders: [join(home.path, 'Applications')], spotlight: false };
+    const before = await detectAgents(agents, home.path, search);
+    assert.deepEqual(before.agents.map(({ id, installed, version, signedIn }) => ({ id, installed, version, signedIn })), [
+      { id: 'ready', installed: true, version: '2.0.0', signedIn: true },
+      { id: 'signed-out', installed: true, version: '1.0.0', signedIn: false },
+      { id: 'unsure', installed: true, version: '1.0.0', signedIn: null },
+      { id: 'missing', installed: false, version: null, signedIn: null }
+    ]);
+    assert.equal(asked, 0);
+    assert.equal(before.ucu.installed, false);
+    mkdirSync(join(home.path, '.local', 'bin'), { recursive: true });
+    writeFileSync(join(home.path, '.local', 'bin', 'ucu'), '#!/bin/sh\n');
+    chmodSync(join(home.path, '.local', 'bin', 'ucu'), 0o755);
+    assert.equal((await detectAgents(agents, home.path, search)).ucu.installed, true);
+  } finally { home.remove(); }
+});
+
+test('UCU downloaded as an app is found by its id, without the link a source install leaves', () => {
+  const home = temporaryDirectory();
+  const search = { folders: [join(home.path, 'Applications')], spotlight: false };
+  const app = (id: string) => {
+    const contents = join(home.path, 'Applications', 'UCU.app', 'Contents');
+    mkdirSync(join(contents, 'MacOS'), { recursive: true });
+    writeFileSync(join(contents, 'Info.plist'), `<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>CFBundleIdentifier</key><string>${id}</string></dict></plist>`);
+    writeFileSync(join(contents, 'MacOS', 'ucu'), '#!/bin/sh\n');
+    chmodSync(join(contents, 'MacOS', 'ucu'), 0o755);
+    return join(contents, 'MacOS', 'ucu');
+  };
+  try {
+    assert.equal(ucuProgram(home.path, search), null);
+    app('com.example.NotUCU');
+    assert.equal(ucuProgram(home.path, search), null, '同名但不是 UCU 的 App 不算');
+    const program = app(UCU_APP_ID);
+    assert.equal(ucuProgram(home.path, search), program);
+    mkdirSync(join(home.path, '.local', 'bin'), { recursive: true });
+    writeFileSync(join(home.path, '.local', 'bin', 'ucu'), '#!/bin/sh\n');
+    chmodSync(join(home.path, '.local', 'bin', 'ucu'), 0o755);
+    assert.equal(ucuProgram(home.path, search), join(home.path, '.local', 'bin', 'ucu'), '有链接时用链接');
+  } finally { home.remove(); }
+});
+
+test('apps ask the Host what is installed', async () => {
+  const directory = temporaryDirectory();
+  const host = await testHost(directory.path, [new LocalDriver('ready', '2.0.0', async () => true), new FakeDriver('elsewhere')]);
+  try {
+    const client = await connect(host.port);
+    const detected = await client.call('agents.detect');
+    assert.deepEqual(detected.agents.map((agent: { id: string }) => agent.id), ['ready']);
+    assert.equal(typeof detected.ucu.installed, 'boolean');
+    client.socket.close();
+  } finally { await host.close(); directory.remove(); }
+});

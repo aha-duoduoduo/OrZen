@@ -1,0 +1,42 @@
+import type { InitializeResponse, RequestPermissionRequest, RequestPermissionResponse, SessionUpdate } from '@agentclientprotocol/sdk';
+import type { PermissionMode } from '../../contracts/agents.ts';
+import type { Question } from '../../contracts/records.ts';
+
+/// A question an agent asks through a permission request, and how its answer goes back.
+export interface FlavorQuestion {
+  question: Question;
+  /// The answer by the chosen option's label; null when none of the options was chosen.
+  answer(label: string): RequestPermissionResponse | null;
+}
+
+/// What one ACP agent does its own way, on top of the protocol. Each is optional; without a
+/// flavor the session is plain ACP.
+export interface AcpFlavor {
+  /// A message sent during a turn is taken into it as one more `session/prompt`; that turn's
+  /// prompts all answer when the work they joined is done.
+  steersWithPrompt?(initialized: InitializeResponse): boolean;
+  /// Its own modes in the user's words, and how each treats changes, by id.
+  modes?: Record<string, Pick<PermissionMode, 'name' | 'description' | 'changes'>>;
+  /// A mode of OrZen's beside the agent's own, for one that has none that asks nothing (T3 Code's
+  /// way): the session runs in `native`, and every tool's permission request is allowed as it
+  /// comes; questions still go to the user.
+  fullAccess?: { mode: PermissionMode; native: string };
+  /// Its `/compact` takes nothing after it: words there reach the model as a message.
+  compactAlone?: boolean;
+  /// HTTP MCP servers are passed though the agent does not declare them.
+  httpMcp?: boolean;
+  /// The session's `_meta` carrying the conversation's instructions, for an agent that takes them
+  /// there instead of in `systemPrompt`; null when it does not.
+  instructionsMeta?(initialized: InitializeResponse, instructions: string): Record<string, unknown> | null;
+  /// A permission request that is a question.
+  question?(request: RequestPermissionRequest): FlavorQuestion | null;
+  /// Questions an update asks without waiting, as a tool call that ends the turn: the answer goes
+  /// to the agent as the user's next message.
+  asks?(update: SessionUpdate): Question[] | null;
+  /// For each session, what turns an update into the form the session maps, or null to drop it.
+  updates?(): (update: SessionUpdate) => SessionUpdate | null;
+  /// A failure the agent said as its answer, from what it answered in the turn; null for none.
+  failure?(said: string[]): { class: 'auth'; message: string } | null;
+  /// An error opening a session or running a turn, in words the user can act on; null to keep it.
+  explain?(error: unknown): { message: string; class: 'auth' } | null;
+}

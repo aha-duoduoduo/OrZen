@@ -1,0 +1,245 @@
+{
+  "extensions": [
+    {
+      "name": "automation",
+      "description": "额度恢复后、Host 重启后自动继续；定时与循环发送消息",
+      "source": "built-in",
+      "enabled": true,
+      "loaded": true,
+      "error": null,
+      "settings": [
+        {
+          "key": "resumeOnLimit",
+          "label": "额度恢复后自动继续",
+          "type": "boolean",
+          "default": true,
+          "value": true
+        },
+        {
+          "key": "resumeOnRestart",
+          "label": "Host 重启后自动继续",
+          "type": "boolean",
+          "default": true,
+          "value": true
+        }
+      ]
+    },
+    {
+      "name": "checkpoints",
+      "description": "每一轮开始与结束时给工作目录拍快照，可以查看改动、还原文件",
+      "source": "built-in",
+      "enabled": true,
+      "loaded": true,
+      "error": null,
+      "settings": []
+    },
+    {
+      "name": "delegate",
+      "description": "把任务交给这台主机上任意的 Agent 与模型（子代理）",
+      "source": "built-in",
+      "enabled": true,
+      "loaded": true,
+      "error": null,
+      "settings": [
+        {
+          "key": "maxDepth",
+          "label": "子代理最多几层",
+          "type": "number",
+          "default": 3,
+          "value": 3
+        },
+        {
+          "key": "waitMinutes",
+          "label": "等待结果最长分钟数",
+          "type": "number",
+          "default": 20,
+          "value": 20
+        },
+        {
+          "key": "quietMinutes",
+          "label": "子代理无活动时提醒上层对话的分钟数",
+          "type": "number",
+          "default": 30,
+          "value": 30
+        }
+      ]
+    },
+    {
+      "name": "files",
+      "description": "浏览文件夹、查看与下载对话工作目录里的文件",
+      "source": "built-in",
+      "enabled": true,
+      "loaded": true,
+      "error": null,
+      "settings": []
+    },
+    {
+      "name": "handoff",
+      "description": "换 Agent 或会话无法续接时，把对方没看过的内容交给它",
+      "source": "built-in",
+      "enabled": true,
+      "loaded": true,
+      "error": null,
+      "settings": [
+        {
+          "key": "budget",
+          "label": "文字交接上限（字符）",
+          "type": "number",
+          "default": 48000,
+          "value": 48000
+        },
+        {
+          "key": "replay",
+          "label": "把历史写进对方的会话",
+          "description": "对方看到的是真实的消息与工具调用；关掉后只用文字交接",
+          "type": "boolean",
+          "default": true,
+          "value": true
+        },
+        {
+          "key": "replayTokens",
+          "label": "写入历史的上限（Token）",
+          "description": "另外不超过距离压缩阈值剩余空间的一半；放不下的旧内容用摘要或文字",
+          "type": "number",
+          "default": 200000,
+          "value": 200000
+        },
+        {
+          "key": "replayOutput",
+          "label": "写入时单个工具输出的上限（字符）",
+          "type": "number",
+          "default": 20000,
+          "value": 20000
+        }
+      ]
+    },
+    {
+      "name": "import",
+      "description": "把各 Agent 原来的会话导入为对话，接着在原会话上继续",
+      "source": "built-in",
+      "enabled": true,
+      "loaded": true,
+      "error": null,
+      "settings": [
+        {
+          "key": "chatRoots",
+          "label": "放进“聊天”的文件夹",
+          "description": "在这些文件夹里开过的旧会话，导入后放在“聊天”下；其余按文件夹分为项目",
+          "type": "list",
+          "default": [
+            "/Users/me/Documents/Codex"
+          ],
+          "value": [
+            "/Users/me/Documents/Codex"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "library",
+      "description": null,
+      "source": "built-in",
+      "enabled": true,
+      "loaded": true,
+      "error": null,
+      "settings": []
+    },
+    {
+      "name": "limits",
+      "description": null,
+      "source": "built-in",
+      "enabled": true,
+      "loaded": true,
+      "error": null,
+      "settings": []
+    },
+    {
+      "name": "preferences",
+      "description": null,
+      "source": "built-in",
+      "enabled": true,
+      "loaded": true,
+      "error": null,
+      "settings": []
+    },
+    {
+      "name": "relay",
+      "description": "对话之间互发消息、分工合作：角色、任务板、发布状态；对方可以在另一台主机上",
+      "source": "built-in",
+      "enabled": true,
+      "loaded": true,
+      "error": null,
+      "settings": [
+        {
+          "key": "maxMessages",
+          "label": "两个对话之间的消息数上限",
+          "type": "number",
+          "default": 100,
+          "value": 100
+        },
+        {
+          "key": "coordinatorName",
+          "label": "协调对话的名字",
+          "type": "choice",
+          "default": "project-coordinator",
+          "choices": [
+            {
+              "value": "project-coordinator",
+              "label": "项目名 + 协调"
+            },
+            {
+              "value": "project",
+              "label": "项目名"
+            }
+          ],
+          "value": "project-coordinator"
+        }
+      ]
+    },
+    {
+      "name": "titles",
+      "description": "用模型给新对话起标题",
+      "source": "built-in",
+      "enabled": true,
+      "loaded": true,
+      "error": null,
+      "settings": [
+        {
+          "key": "generators",
+          "label": "起标题用的模型",
+          "description": "按对话所在的 Harness 分别设置；自动时选择便宜的模型",
+          "type": "models",
+          "default": {},
+          "value": {}
+        }
+      ]
+    },
+    {
+      "name": "usage",
+      "description": null,
+      "source": "built-in",
+      "enabled": true,
+      "loaded": true,
+      "error": null,
+      "settings": []
+    },
+    {
+      "name": "webhooks",
+      "description": "把一轮结束、等待回答等事件签名后发到推送服务，通知你的手机",
+      "source": "built-in",
+      "enabled": true,
+      "loaded": true,
+      "error": null,
+      "settings": []
+    },
+    {
+      "name": "probe",
+      "description": null,
+      "source": "built-in",
+      "enabled": true,
+      "loaded": true,
+      "error": null,
+      "settings": []
+    }
+  ]
+}

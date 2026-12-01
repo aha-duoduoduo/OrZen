@@ -1,0 +1,108 @@
+import { basename } from 'node:path';
+import type { HostApi, ItemDisplay } from '../../contracts/extensions.ts';
+import type { Conversation, ConversationKind, ItemStatus, Turn } from '../../contracts/records.ts';
+import { finalAnswer } from '../shared/conversations.ts';
+
+// The two ends of an exchange and what each is told of the other.
+
+const REPLY_LIMIT = 30_000;
+
+/// A conversation as the other end knows it: here, or on another machine (`machine`, its Host's
+/// id, and `machineName`).
+export interface Party {
+  id: string;
+  title: string;
+  cwd: string;
+  kind: ConversationKind;
+  machine?: string;
+  machineName?: string;
+}
+
+/// On a turn, under the extension's name: a message to act on and answer, the answer to one, or a
+/// notice that asks for nothing (a task's state). From another machine it says who sent it, which
+/// is not here to read, and the key of the sender's line about it.
+export interface Relayed {
+  kind: 'message' | 'reply' | 'notice';
+  from: string;
+  machine?: string;
+  party?: Party;
+  key?: string;
+  /// What it was meant for, when it went to the project's coordinator instead.
+  meant?: string;
+  /// An answer from a turn that went on with the work in the background: another comes once it is done.
+  going?: true;
+}
+
+/// A sender waiting for a turn's answer, and the key of the line its conversation keeps for it.
+export interface Ask {
+  from: string;
+  key: string;
+  machine?: string;
+}
+
+export function party(conversation: Conversation): Party {
+  return { id: conversation.id, title: conversation.title, cwd: conversation.cwd, kind: conversation.kind };
+}
+
+export function messageNote(from: Party): string {
+  return `This message comes from the agent of ${describe(from)}, not from the user. Do what it asks in your own project. ` +
+    'If you are in the middle of other work, answer it with conversation_reply once you have what it needs, then go on with your work. ' +
+    'The final answer of this turn goes back to it by itself, so do not answer only to say the message came, and end with what it needs to know.';
+}
+
+/// `going`: it went on with the work in the background, and answers again once that is done.
+export function replyNote(from: Party, going = false): string {
+  return `This message is the answer of ${describe(from)} to what you sent it with conversation_send, not from the user. ` +
+    (going
+      ? 'It goes on with that work in the background, and its answer once that is done comes to you as another message. Go on with your work meanwhile.'
+      : 'It waits for no answer: go on with your work, and send it another message only if it has more to do.');
+}
+
+/// What the coordinator is told of a message meant for another conversation of its project.
+export function redirectNote(meant: string): string {
+  return `It was meant for ${meant} in your project; you coordinate the project, so it came to you. Do what it asks, or give it to the conversation whose role covers it.`;
+}
+
+export function noticeNote(from: Party): string {
+  return `This message is a notice from the agent of ${describe(from)}, not from the user. It asks for no answer; act on it as it says, or take it into account and go on.`;
+}
+
+function describe(conversation: Party): string {
+  return `conversation ${conversation.id} ("${conversation.title}") in ${conversation.cwd}${conversation.machineName ? ` on the machine ${conversation.machineName}` : ''}`;
+}
+
+export function settled(turn: Turn): ItemStatus {
+  return turn.status === 'completed' ? 'completed' : turn.status === 'interrupted' ? 'interrupted' : 'failed';
+}
+
+export function stateName(turn: Turn): string {
+  return turn.status === 'completed' ? '已收到回答' : turn.status === 'interrupted' ? '已停止' : '没有完成';
+}
+
+/// A line in the sender's conversation that opens the other one. The apps show the other one's
+/// name as it is now when they know it; `text` is the name it had then.
+export function sentDisplay(target: Party, status: 'running' | 'done' | 'failed', title: string): ItemDisplay {
+  const name = target.kind === 'project' ? `${basename(target.cwd)} · ${target.title}` : target.title;
+  return {
+    title, text: target.machineName ? `${target.machineName} · ${name}` : name, status, conversation: target.id,
+    ...(target.machine ? { machine: target.machine } : {})
+  };
+}
+
+export function replyText(host: HostApi, turn: Turn): string {
+  if (turn.status !== 'completed') return `这一轮没有完成：${turn.failure?.message ?? turn.status}`;
+  return limited(finalAnswer(host, turn.id) || '（没有回答）');
+}
+
+export function limited(text: string): string {
+  return text.length > REPLY_LIMIT ? `${text.slice(0, REPLY_LIMIT)}…` : text;
+}
+
+export function pairKey(one: string, other: string): string {
+  return `messages:${[one, other].sort().join(':')}`;
+}
+
+/// The senders a turn answered already with `conversation_reply`, by the keys of their lines.
+export function answeredKey(turnId: string): string {
+  return `answered:${turnId}`;
+}

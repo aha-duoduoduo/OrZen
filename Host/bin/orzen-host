@@ -1,0 +1,36 @@
+#!/bin/bash
+# Starts the Host. The access token comes from ORZEN_TOKEN, the file named by
+# ORZEN_TOKEN_FILE, or on macOS the login keychain, in that order.
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+HOST_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
+source "$SCRIPT_DIR/identity.sh"
+NODE_BIN="${ORZEN_NODE_BIN:-$(command -v node || true)}"
+
+if [[ -z "$NODE_BIN" || ! -x "$NODE_BIN" ]]; then
+  echo "OrZen Host 需要 Node.js 22.18 或更新版本" >&2
+  exit 69
+fi
+if [[ "$("$NODE_BIN" -p 'const [a, b] = process.versions.node.split(".").map(Number); a > 22 || (a === 22 && b >= 18)')" != "true" ]]; then
+  echo "OrZen Host 需要 Node.js 22.18 或更新版本，当前为 $("$NODE_BIN" --version)" >&2
+  exit 69
+fi
+
+# A token file that does not exist yet gets a new token, readable only by this user.
+if [[ -z "${ORZEN_TOKEN:-}" && -n "${ORZEN_TOKEN_FILE:-}" && ! -s "$ORZEN_TOKEN_FILE" ]]; then
+  (umask 077 && mkdir -p "$(dirname "$ORZEN_TOKEN_FILE")" \
+    && "$NODE_BIN" -e 'process.stdout.write(require("crypto").randomBytes(16).toString("hex"))' > "$ORZEN_TOKEN_FILE")
+fi
+if [[ -z "${ORZEN_TOKEN:-}" && -n "${ORZEN_TOKEN_FILE:-}" ]]; then
+  ORZEN_TOKEN="$(tr -d '[:space:]' < "$ORZEN_TOKEN_FILE")"
+fi
+if [[ -z "${ORZEN_TOKEN:-}" && "$(uname)" == "Darwin" ]]; then
+  ORZEN_TOKEN="$(/usr/bin/security find-generic-password -a "$(id -un)" -s "$(identity ORZEN_HOST_ID)" -w 2>/dev/null || true)"
+fi
+export ORZEN_TOKEN="${ORZEN_TOKEN:-}"
+export ORZEN_BIND_ADDRESS="${ORZEN_BIND_ADDRESS:-0.0.0.0}"
+export ORZEN_PORT="${ORZEN_PORT:-$(identity ORZEN_HOST_PORT)}"
+
+cd "$HOST_DIR"
+exec "$NODE_BIN" --disable-warning=ExperimentalWarning src/main.ts

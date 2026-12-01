@@ -1,0 +1,12 @@
+{
+  "files": [
+    {
+      "path": "outputs/report.md",
+      "status": "A",
+      "added": 1,
+      "removed": 0
+    }
+  ],
+  "patch": "diff --git a/outputs/report.md b/outputs/report.md\nnew file mode 100644\nindex 0000000..149d8bc\n--- /dev/null\n+++ b/outputs/report.md\n@@ -0,0 +1 @@\n+# 报告\n",
+  "truncated": false
+}

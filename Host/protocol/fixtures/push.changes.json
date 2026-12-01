@@ -1,0 +1,122 @@
+{
+  "type": "changes",
+  "seq": 26,
+  "conversations": [
+    {
+      "id": "id-2",
+      "title": "把日志整理一下",
+      "kind": "chat",
+      "cwd": "/data/chats/2026-01-01-0000abcd",
+      "agent": "fake",
+      "model": null,
+      "effort": null,
+      "permissionMode": null,
+      "parentId": null,
+      "origin": {
+        "kind": "user"
+      },
+      "titleSource": "auto",
+      "status": "idle",
+      "preview": "整理好了。",
+      "queueHeld": false,
+      "pinnedAt": null,
+      "archivedAt": null,
+      "readAt": null,
+      "noticedAt": "2026-01-01T00:00:00.000Z",
+      "deletedAt": null,
+      "forkedFrom": null,
+      "context": {
+        "usedTokens": 1200,
+        "maxTokens": 200000
+      },
+      "ext": {},
+      "createdAt": "2026-01-01T00:00:00.000Z",
+      "updatedAt": "2026-01-01T00:00:00.000Z",
+      "activityAt": "2026-01-01T00:00:00.000Z",
+      "continues": null,
+      "lastTurnStatus": "failed",
+      "seq": 26
+    }
+  ],
+  "turns": [
+    {
+      "id": "id-3",
+      "conversationId": "id-2",
+      "threadId": "id-4",
+      "position": 0,
+      "status": "failed",
+      "reverted": null,
+      "copiedFrom": null,
+      "input": {
+        "text": "把日志整理一下",
+        "attachments": []
+      },
+      "from": {
+        "kind": "user",
+        "client": "iPhone"
+      },
+      "agent": "fake",
+      "agentVersion": "1.0.0",
+      "model": "small",
+      "effort": null,
+      "permissionMode": null,
+      "hostVersion": "2.0.0-dev",
+      "nativeTurnId": "native-turn",
+      "userItemId": "id-5",
+      "failure": {
+        "class": "usage_limit",
+        "message": "额度用完",
+        "code": "rate_limit",
+        "resetAt": "2026-01-01T00:00:00.000Z"
+      },
+      "stoppedBy": null,
+      "usage": [
+        {
+          "model": "small",
+          "inputTokens": 10,
+          "outputTokens": 5,
+          "cacheReadTokens": 100,
+          "cacheWriteTokens": 0,
+          "reasoningTokens": 2,
+          "costUSD": 0.01,
+          "requests": 3
+        }
+      ],
+      "context": {
+        "usedTokens": 1200,
+        "maxTokens": 200000
+      },
+      "durationMs": 0,
+      "createdAt": "2026-01-01T00:00:00.000Z",
+      "startedAt": "2026-01-01T00:00:00.000Z",
+      "firstOutputAt": "2026-01-01T00:00:00.000Z",
+      "completedAt": "2026-01-01T00:00:00.000Z",
+      "ext": {},
+      "seq": 26
+    }
+  ],
+  "items": [
+    {
+      "id": "id-6",
+      "conversationId": "id-2",
+      "turnId": "id-3",
+      "parentId": null,
+      "position": 14,
+      "nativeId": null,
+      "kind": "error",
+      "status": "completed",
+      "data": {
+        "class": "usage_limit",
+        "message": "额度用完",
+        "code": "rate_limit",
+        "resetAt": "2026-01-01T00:00:00.000Z"
+      },
+      "createdAt": "2026-01-01T00:00:00.000Z",
+      "updatedAt": "2026-01-01T00:00:00.000Z",
+      "completedAt": "2026-01-01T00:00:00.000Z",
+      "deleted": false,
+      "seq": 26
+    }
+  ],
+  "tasks": []
+}

@@ -1,0 +1,10 @@
+{
+  "type": "extension",
+  "name": "probe",
+  "event": "notification",
+  "data": {
+    "title": "整理完成",
+    "body": "日志已压缩",
+    "level": "info"
+  }
+}

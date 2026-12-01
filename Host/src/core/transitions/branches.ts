@@ -1,0 +1,175 @@
+import type { NativeHistory } from '../../contracts/agents.ts';
+import type { Conversation, ConversationKind, Item, Origin, Sender, Thread, Turn, TurnStatus } from '../../contracts/records.ts';
+import type { Writer } from '../../store/writer.ts';
+import { newId } from '../../store/ids.ts';
+import { conversation, newThread, newTurn, now, previewOf } from './common.ts';
+import { IMPORTED_TITLE } from '../../contracts/language.ts';
+import { createConversation, titleOf } from './conversations.ts';
+import { appendItem } from './items.ts';
+import { openThread } from './threads.ts';
+
+// Rewinding, forking and importing: conversations made from turns that already ran.
+
+/// A native session a rewind or fork made: a branch of an earlier one that has seen up to
+/// `seenPosition`, or, without `nativeId`, a fresh session the agent starts when next used, so
+/// the part it should know is handed over instead.
+export interface BranchedThread {
+  agent: string;
+  nativeId: string | null;
+  model: string | null;
+  seenPosition: number;
+  branchedFrom: { threadId: string; turnId: string } | null;
+}
+
+/// The agent's native session cannot go on: its next one starts fresh, handed what it should know.
+export function freshThread(tx: Writer, conversationId: string, agent: string, model: string | null): Thread {
+  return putBranchedThread(tx, conversationId, { agent, nativeId: null, model, seenPosition: -1, branchedFrom: null });
+}
+
+function putBranchedThread(tx: Writer, conversationId: string, branch: BranchedThread): Thread {
+  return tx.putThread(newThread({ conversationId, ...branch }));
+}
+
+const SUMMARY_PAGE = 200;
+
+const FINISHED = new Set<TurnStatus>(['completed', 'interrupted', 'failed']);
+
+/// The turns an agent ran and that still count: finished and not reverted.
+export function effectiveTurns(turns: Turn[]): Turn[] {
+  return turns.filter(entry => !entry.reverted && FINISHED.has(entry.status));
+}
+
+/// The conversation goes back to before `from`: that turn and the ones after it are reverted, and
+/// the agents' native sessions are replaced by `threads`. Queued messages stay queued.
+export function rewind(tx: Writer, conversationId: string, from: Turn, by: Sender, threads: BranchedThread[]): Turn[] {
+  const time = now();
+  const dropped = effectiveTurns(tx.read.conversationTurns(conversationId)).filter(entry => entry.position >= from.position);
+  for (const entry of dropped) tx.putTurn({ ...entry, reverted: { at: time, by } });
+  for (const thread of threads) putBranchedThread(tx, conversationId, thread);
+  settleSummary(tx, conversationId, time);
+  return dropped;
+}
+
+/// A new conversation with this one's turns up to and including `through`, copied, and native
+/// sessions branched at the same point.
+export function forkConversation(tx: Writer, source: Conversation, through: Turn, title: string, threads: BranchedThread[],
+  child?: ForkChild): Conversation {
+  const created = createConversation(tx, {
+    title, kind: source.kind, cwd: source.cwd, agent: source.agent, model: source.model, effort: source.effort,
+    ...(source.fast ? { fast: true } : {}),
+    permissionMode: child ? child.permissionMode : source.permissionMode, parentId: child ? source.id : null, origin: child?.origin ?? { kind: 'user' }
+  });
+  const turns = effectiveTurns(tx.read.conversationTurns(source.id)).filter(entry => entry.position <= through.position);
+  const turnIds = new Map(turns.map(entry => [entry.id, newId()]));
+  const items = tx.read.conversationItems(source.id);
+  const last = Math.max(-1, ...items.filter(item => item.turnId && turnIds.has(item.turnId)).map(item => item.position));
+  // Items outside turns (a forwarded request, an extension's note) come along when they are earlier.
+  const copied = items.filter(item => (item.turnId ? turnIds.has(item.turnId) : item.position <= last && item.status !== 'pending'));
+  const itemIds = new Map(copied.map(item => [item.id, newId()]));
+  const time = now();
+  for (const item of copied) {
+    tx.putItem(endedCopy({
+      ...item, id: itemIds.get(item.id)!, conversationId: created.id, turnId: item.turnId ? turnIds.get(item.turnId)! : null,
+      parentId: item.parentId ? itemIds.get(item.parentId) ?? null : null, data: copiedData(item)
+    }, time));
+  }
+  // A copied turn belongs to the fork's own session that has seen it: the branch of the session
+  // it ran in, cut at or after it. One no session of the fork has seen belongs to none, so that
+  // the source's session, and its later turns, never count as the fork's.
+  const branched = threads.map(thread => ({ thread: putBranchedThread(tx, created.id, thread), from: thread.branchedFrom }));
+  const sessionOf = (entry: Turn) => {
+    const own = branched.find(({ from }) => from && from.threadId === entry.threadId);
+    const cut = own?.from ? tx.read.turn(own.from.turnId) : null;
+    return own && cut && entry.position <= cut.position ? own.thread.id : null;
+  };
+  for (const entry of turns) {
+    tx.putTurn({
+      ...entry, id: turnIds.get(entry.id)!, conversationId: created.id, threadId: sessionOf(entry), copiedFrom: { conversationId: source.id, turnId: entry.id },
+      userItemId: entry.userItemId ? itemIds.get(entry.userItemId) ?? null : null
+    });
+  }
+  tx.putConversation({ ...conversation(tx, created.id), forkedFrom: { conversationId: source.id, turnId: through.id } });
+  return settleSummary(tx, created.id, now());
+}
+
+/// A fork an extension makes under the conversation it comes from, in a mode of its own.
+export interface ForkChild {
+  origin: Origin;
+  permissionMode: string | null;
+}
+
+/// A native session read back becomes a conversation that continues it: its turns and items as
+/// they were, and the session as the conversation's, having seen all of it.
+export function importConversation(tx: Writer, agent: string, history: NativeHistory, kind: ConversationKind, archived = false): Conversation {
+  const created = createConversation(tx, {
+    title: titleOf(history.title.trim().split('\n')[0]!) || IMPORTED_TITLE, kind, cwd: history.cwd, agent,
+    model: history.model, effort: null, permissionMode: null, parentId: null, origin: { kind: 'user' }
+  });
+  const thread = openThread(tx, { conversationId: created.id, agent, nativeId: history.nativeId, model: history.model });
+  const seen = new Set<string>();
+  history.turns.forEach(entry => {
+    const time = entry.startedAt ?? history.createdAt ?? now();
+    const turnId = newId();
+    const userItem = appendItem(tx, {
+      conversationId: created.id, turnId, kind: 'user', status: 'completed',
+      data: { text: entry.text, attachments: [], from: { kind: 'user' }, delivery: 'started' }
+    });
+    const ids = new Map<string, string>();
+    for (const item of entry.items) {
+      const unique = !seen.has(item.nativeId);
+      seen.add(item.nativeId);
+      const saved = appendItem(tx, {
+        conversationId: created.id, turnId, kind: item.kind, data: item.data,
+        status: item.status === 'running' || item.status === 'pending' ? 'interrupted' : item.status,
+        nativeId: unique ? item.nativeId : null, parentId: item.parentNativeId ? ids.get(item.parentNativeId) ?? null : null
+      });
+      ids.set(item.nativeId, saved.id);
+    }
+    tx.putTurn(newTurn(tx, {
+      id: turnId, conversationId: created.id, threadId: thread.id, status: entry.status, input: { text: entry.text, attachments: [] },
+      from: { kind: 'user' }, agent, model: entry.model ?? history.model, nativeTurnId: entry.nativeTurnId, userItemId: userItem.id,
+      createdAt: time, startedAt: time, completedAt: entry.completedAt ?? time, imported: true
+    }));
+  });
+  tx.putThread({ ...tx.read.thread(thread.id)!, seenPosition: tx.read.nextItemPosition(created.id) - 1 });
+  const summary = settleSummary(tx, created.id, history.updatedAt ?? now());
+  // Read where it ran: it does not come in as news.
+  return tx.putConversation({
+    ...summary, createdAt: history.createdAt ?? summary.createdAt, readAt: summary.activityAt, archivedAt: archived ? summary.activityAt : null,
+    imported: { agent, nativeId: history.nativeId, at: now() }
+  });
+}
+
+/// A copied item says what it copies, and loses the buttons of its display: they act on the
+/// original's live work, such as a subagent still running there.
+function copiedData(item: Item): Record<string, unknown> {
+  const display = item.data.display as Record<string, unknown> | undefined;
+  return { ...item.data, copiedFrom: item.id, ...(display ? { display: { ...display, actions: [] } } : {}) };
+}
+
+/// A copy still running or pending ends: what it stands for, such as a message's answer, a
+/// request's or a background command's, comes back to the original only.
+export function endedCopy(item: Item, time: string): Item {
+  if (item.status !== 'running' && item.status !== 'pending') return item;
+  const { awaiting: _awaiting, background: _background, ...data } = item.data;
+  const display = data.display as Record<string, unknown> | undefined;
+  return {
+    ...item, status: item.status === 'pending' ? 'cancelled' : 'interrupted', completedAt: item.completedAt ?? time,
+    data: display?.status === 'running' ? { ...data, display: { ...display, status: 'info' } } : data
+  };
+}
+
+/// The preview and context use of what still counts.
+function settleSummary(tx: Writer, conversationId: string, time: string): Conversation {
+  const kept = effectiveTurns(tx.read.conversationTurns(conversationId));
+  const reverted = new Set(tx.read.conversationTurns(conversationId).filter(entry => entry.reverted).map(entry => entry.id));
+  const counts = (item: Item) => item.kind === 'assistant' && item.status === 'completed' && !item.parentId && !(item.turnId && reverted.has(item.turnId));
+  // Read back a page at a time: what went back may be longer than a page.
+  let answer: Item | undefined;
+  for (let page = tx.read.recentItems(conversationId, SUMMARY_PAGE); page.length && !answer;) {
+    answer = [...page].reverse().find(counts);
+    page = page.length < SUMMARY_PAGE ? [] : tx.read.itemsBefore(conversationId, page[0]!.position, SUMMARY_PAGE);
+  }
+  const text = typeof answer?.data.text === 'string' ? previewOf(answer.data.text) : '';
+  return tx.putConversation({ ...conversation(tx, conversationId), preview: text, context: kept.at(-1)?.context ?? null, activityAt: time });
+}

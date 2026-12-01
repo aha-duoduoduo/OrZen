@@ -1,0 +1,180 @@
+import AppKit
+
+extension MainWindowController {
+    // MARK: Full screen
+
+    // In full screen the toolbar is hidden, so what slides down with the menu bar is only the
+    // title bar with the window's buttons, over the top row. The system's own transition fades
+    // between pictures of the window, without the frosted ground; the window resizes itself
+    // instead, laid out at every step: the buttons fade, the corners round or square off with
+    // the frame, and the ground stands in for the full-screen space while it is black.
+    func customWindowsToEnterFullScreen(for window: NSWindow) -> [NSWindow]? { [window] }
+    func customWindowsToExitFullScreen(for window: NSWindow) -> [NSWindow]? { [window] }
+
+    /// The buttons fade first; the toolbar goes once they are gone, before it can be moved to
+    /// the full-screen title bar.
+    func windowWillEnterFullScreen(_ notification: Notification) {
+        changingFullScreen = true
+        ground.holdStandIn()
+        ground.roundCorners(to: Theme.windowCorner)
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = Theme.quickDuration
+            titlebar?.animator().alphaValue = 0
+        } completionHandler: { [weak self] in
+            MainActor.assumeIsolated { self?.window?.toolbar?.isVisible = false }
+        }
+    }
+
+    func window(_ window: NSWindow, startCustomAnimationToEnterFullScreenWithDuration duration: TimeInterval) {
+        windowedFrame = window.frame
+        // The window is already on its full-screen space here and may not report a screen.
+        guard let screen = window.screen ?? NSScreen.main else { return }
+        ground.roundCorners(to: 0, from: Theme.windowCorner, duration: duration)
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = duration
+            context.timingFunction = Theme.transitionTiming
+            window.animator().setFrame(screen.frame, display: true)
+            // Into the buttons' place, as they are gone.
+            topBar.animator().leading = TopBar.leading(windowButtons: false)
+            topBar.animator().trailingInset = TopBar.trailing(windowButtons: false)
+        }
+    }
+
+    /// The title bar is hidden by the system now, until it slides down with the menu bar.
+    func windowDidEnterFullScreen(_ notification: Notification) {
+        changingFullScreen = false
+        titlebar?.alphaValue = 1
+        watchTitlebar()
+        ground.endCorners()
+    }
+
+    /// The title bar the system shows at the top of the screen as the window leaves goes at
+    /// once, so it does not stay behind while the window shrinks.
+    func windowWillExitFullScreen(_ notification: Notification) {
+        changingFullScreen = true
+        stopWatchingTitlebar()
+        ground.roundCorners(to: 0)
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = 0.1
+            fullScreenTitlebar?.animator().alphaValue = 0
+        }
+    }
+
+    func window(_ window: NSWindow, startCustomAnimationToExitFullScreenWithDuration duration: TimeInterval) {
+        guard let frame = windowedFrame else { return }
+        ground.roundCorners(to: Theme.windowCorner, from: 0, duration: duration)
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = duration
+            context.timingFunction = Theme.transitionTiming
+            window.animator().setFrame(frame, display: true)
+            // Back from under the title bar, if it was down as the window left full screen (the
+            // green button is on it): the sidebar's top too, or it stayed hidden (2026-11-30).
+            topBar.animator().alphaValue = 1
+            sidebarController?.titlebarDown(false)
+            titlebar?.animator().alphaValue = 0
+            // Aside before the buttons fade back in.
+            topBar.animator().leading = TopBar.leading(windowButtons: true)
+            topBar.animator().trailingInset = TopBar.trailing(windowButtons: true)
+        }
+    }
+
+    /// The toolbar and the buttons come back; the system rounds the window's corners again a
+    /// moment later, so the ground keeps its own until then.
+    func windowDidExitFullScreen(_ notification: Notification) {
+        changingFullScreen = false
+        window?.toolbar?.isVisible = true
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = Theme.quickDuration
+            titlebar?.animator().alphaValue = 1
+            topBar.animator().alphaValue = 1
+            sidebarController?.titlebarDown(false)
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+            guard let self, self.window?.styleMask.contains(.fullScreen) == false else { return }
+            self.ground.endCorners()
+        }
+        ground.releaseStandIn()
+    }
+
+    func windowDidFailToEnterFullScreen(_ window: NSWindow) {
+        changingFullScreen = false
+        topBar.leading = TopBar.leading(windowButtons: true)
+        topBar.trailingInset = TopBar.trailing(windowButtons: true)
+        window.toolbar?.isVisible = true
+        titlebar?.alphaValue = 1
+        ground.endCorners()
+        ground.releaseStandIn()
+    }
+
+    func windowDidFailToExitFullScreen(_ window: NSWindow) {
+        changingFullScreen = false
+        topBar.leading = TopBar.leading(windowButtons: false)
+        topBar.trailingInset = TopBar.trailing(windowButtons: false)
+        titlebar?.alphaValue = 1
+        ground.endCorners()
+        fullScreenTitlebar?.alphaValue = 1
+        watchTitlebar()
+    }
+
+    func windowDidChangeScreen(_ notification: Notification) { ground.prepare() }
+
+    /// In full screen the title bar that slides down with the menu bar covers the top row, so the
+    /// row fades while it is down. The system tells nothing of it; the sign is the title bar itself,
+    /// which slides down inside the window holding it in full screen as the menu bar comes, and
+    /// back up as it goes.
+    private func watchTitlebar() {
+        stopWatchingTitlebar()
+        guard let titlebar else { return }
+        titlebarTop = titlebar.convert(titlebar.bounds, to: nil).minY
+        // The view that moves is the title bar's or the one holding it, as the system has it.
+        titlebarWatch = [titlebar, titlebar.superview].compactMap { $0 }.map { view in
+            view.postsFrameChangedNotifications = true
+            return NotificationCenter.default.addObserver(forName: NSView.frameDidChangeNotification, object: view, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.followTitlebarReveal() }
+            }
+        }
+    }
+
+    private func stopWatchingTitlebar() {
+        titlebarWatch.forEach(NotificationCenter.default.removeObserver)
+        titlebarWatch = []
+        titlebarTop = nil
+        titlebarComing = false
+    }
+
+    /// Lower than it was, the title bar is coming down; higher, going back. The row follows at
+    /// the first step either way, not at every one.
+    private func followTitlebarReveal() {
+        // Out of full screen without being told, as when going there was given up halfway (another
+        // app brought forward meanwhile): the rows come back, and the watch ends.
+        guard window?.styleMask.contains(.fullScreen) == true else {
+            stopWatchingTitlebar()
+            topBar.alphaValue = 1
+            sidebarController?.titlebarDown(false)
+            return
+        }
+        guard let titlebar, let previous = titlebarTop else { return }
+        let top = titlebar.convert(titlebar.bounds, to: nil).minY
+        titlebarTop = top
+        let down = top < previous
+        guard top != previous, down != titlebarComing else { return }
+        titlebarComing = down
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = Theme.quickDuration
+            topBar.animator().alphaValue = down ? 0 : 1
+            sidebarController?.titlebarDown(down)
+        }
+    }
+
+    var sidebarController: SidebarController? { sidebar.viewController as? SidebarController }
+
+    /// The title bar's view, holding the window's buttons and the toolbar.
+    private var titlebar: NSView? { window?.standardWindowButton(.closeButton)?.superview }
+
+    /// The system's window that holds the title bar in full screen and slides down with the menu
+    /// bar: the one the window's buttons are in then.
+    private var fullScreenTitlebar: NSWindow? {
+        guard let holder = titlebar?.window, holder !== window else { return nil }
+        return holder
+    }
+}

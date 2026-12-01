@@ -1,0 +1,72 @@
+import { DEFAULT_PERMISSION_OPTION, COORDINATOR_COMPACT_OPTION, type AgentDriver, type AgentStatus } from '../contracts/agents.ts';
+import type { SettingSpec } from '../contracts/extensions.ts';
+import { HostError } from '../contracts/errors.ts';
+import type { Store } from '../store/store.ts';
+import { changedSettings, describeSettings, settingValues } from './settings.ts';
+
+/// The options adapters declare for how they run their agent on this machine, such as the name
+/// Claude Code gives its requests: saved values over the declared defaults, handed to the adapter
+/// when the Host starts and whenever they change. The apps show them as they show extensions'.
+export class AgentOptions {
+  #store: Store;
+  #agents: Map<string, AgentDriver>;
+
+  constructor(store: Store, agents: Map<string, AgentDriver>) {
+    this.#store = store;
+    this.#agents = agents;
+  }
+
+  /// Gives every adapter with options its values.
+  apply(): void {
+    for (const driver of this.#agents.values()) if (driver.options?.length) driver.configure?.(this.#values(driver));
+  }
+
+  /// The declared options with their values, for the apps; a secret only says whether it is set.
+  describe(agent: string): (SettingSpec & { value: unknown })[] {
+    return describeSettings(this.#agents.get(agent)?.options ?? [], this.#saved(agent));
+  }
+
+  /// Saves values after checking them against the declared options; null resets one.
+  configure(agent: string, values: Record<string, unknown>): void {
+    const driver = this.#agents.get(agent);
+    if (!driver?.options?.length) throw new HostError('not_found', `${agent} 没有选项`);
+    const saved = changedSettings(driver.options, this.#saved(agent), values);
+    this.#store.write(tx => tx.setState('host', 'agent-options', agent, saved));
+    driver.configure?.(this.#values(driver));
+  }
+
+  /// The permission mode the agent's conversations start in, when it has that option.
+  defaultPermission(agent: string): string | null {
+    const driver = this.#agents.get(agent);
+    const value = driver?.options?.some(spec => spec.key === DEFAULT_PERMISSION_OPTION) ? this.#values(driver)[DEFAULT_PERMISSION_OPTION] : null;
+    return typeof value === 'string' ? value : null;
+  }
+
+  /// Where a project's coordinator on the agent compacts, when it has that option; null for
+  /// where its own settings put it.
+  coordinatorCompactAt(agent: string): number | null {
+    const driver = this.#agents.get(agent);
+    if (!driver?.options?.some(spec => spec.key === COORDINATOR_COMPACT_OPTION)) return null;
+    const value = Number(this.#values(driver)[COORDINATOR_COMPACT_OPTION]);
+    return Number.isFinite(value) && value > 0 ? value : null;
+  }
+
+  #values(driver: AgentDriver): Record<string, unknown> {
+    return settingValues(driver.options ?? [], this.#saved(driver.id));
+  }
+
+  #saved(agent: string): Record<string, unknown> {
+    return this.#store.state<Record<string, unknown>>('host', 'agent-options', agent) ?? {};
+  }
+}
+
+/// Every agent's status; one that fails to report counts as unavailable.
+export function agentStatuses(agents: Map<string, AgentDriver>): Promise<AgentStatus[]> {
+  return Promise.all([...agents.values()].map(async agent => {
+    const status = await agent.status().catch((error): AgentStatus => ({
+      id: agent.id, name: agent.name, available: false, reason: String(error?.message ?? error), version: null,
+      models: [], permissionModes: [], capabilities: agent.capabilities, commands: []
+    }));
+    return { ...status, capabilities: { ...status.capabilities, import: Boolean(agent.listSessions && agent.readSession) } };
+  }));
+}

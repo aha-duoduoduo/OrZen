@@ -1,0 +1,30 @@
+{
+  "agents": [
+    {
+      "agent": "codex",
+      "limits": {
+        "plan": "pro",
+        "checkedAt": "2026-01-01T00:00:00.000Z",
+        "windows": [
+          {
+            "id": "primary",
+            "label": "5小时",
+            "usedPercent": 42,
+            "resetsAt": "2026-01-01T00:00:00.000Z",
+            "windowMinutes": 300
+          }
+        ],
+        "balances": [
+          {
+            "id": "newapi",
+            "label": "newapi（pi）",
+            "used": 0.25,
+            "remaining": null,
+            "unit": "USD",
+            "expiresAt": null
+          }
+        ]
+      }
+    }
+  ]
+}

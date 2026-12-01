@@ -1,0 +1,62 @@
+{
+  "id": "id-1",
+  "type": "request.opened",
+  "occurredAt": "2026-01-01T00:00:00.000Z",
+  "host": {
+    "id": "id-2",
+    "name": "test-mac"
+  },
+  "conversation": {
+    "id": "id-3",
+    "parentId": null,
+    "title": "写一份报告",
+    "agent": "claude",
+    "preview": "",
+    "continues": null,
+    "notifications": null
+  },
+  "project": null,
+  "attention": 1,
+  "live": [
+    {
+      "id": "id-3",
+      "title": "写一份报告",
+      "project": null,
+      "state": "waiting",
+      "startedAt": "2026-01-01T00:00:00.000Z",
+      "endedAt": null,
+      "requests": [
+        {
+          "id": "id-4",
+          "conversation": "id-3",
+          "title": "写一份报告",
+          "kind": "permission",
+          "action": "file_change",
+          "summary": "Write",
+          "decisions": [
+            "allow",
+            "allowForSession",
+            "deny"
+          ]
+        }
+      ],
+      "agents": [
+        "claude"
+      ]
+    }
+  ],
+  "request": {
+    "id": "id-4",
+    "kind": "permission",
+    "summary": "Write",
+    "from": null,
+    "decisions": [
+      "allow",
+      "allowForSession",
+      "deny"
+    ]
+  },
+  "devices": [
+    "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+  ]
+}

@@ -1,0 +1,62 @@
+# The Mac app: `xcodegen generate` makes OrZen.xcodeproj.
+name: OrZen
+include: [project-base.yml]
+options:
+  # XcodeGen marks AppIcon.icon as wrapper.icon; Xcode only opens it in Icon Composer under its own type.
+  postGenCommand: sed -i '' 's/lastKnownFileType = wrapper.icon;/lastKnownFileType = folder.iconcomposer.icon;/' OrZen.xcodeproj/project.pbxproj
+packages:
+  Sparkle:
+    url: https://github.com/sparkle-project/Sparkle
+    exactVersion: 2.10.1
+targets:
+  OrZenMac:
+    type: application
+    platform: macOS
+    scheme: {}
+    sources:
+      - path: OrZenMac
+      - path: OrZenShared
+      - path: OrZenVoice/Shared
+      - path: OrZenVoice/Mac
+    dependencies:
+      - package: OrZenKit
+      # Updates from the releases (OrZenMac/App/Updates.swift).
+      - package: Sparkle
+      # The tunnel's library: scripts/build-tunnel.sh makes it; it is not in git.
+      - framework: Tunnel/dist/OrZenTunnel.xcframework
+        embed: false
+      - sdk: libresolv.tbd
+    # The Host the app carries, and its LaunchAgent (docs/host-in-app.md).
+    postBuildScripts:
+      - name: Embed the Host
+        script: '"$SRCROOT/scripts/embed-host.sh"'
+        basedOnDependencyAnalysis: false
+        # Rewritten only when the Host put in changed, so that the app is signed again then.
+        outputFiles: ['$(TARGET_BUILD_DIR)/$(CONTENTS_FOLDER_PATH)/Resources/Host/stamp']
+    settings:
+      groups: [testHooks]
+      base:
+        PRODUCT_NAME: OrZen
+        # The phase above reads the Host bundle outside the build's inputs.
+        ENABLE_USER_SCRIPT_SANDBOXING: NO
+        # The tunnel's library is built for Apple silicon only.
+        ARCHS: arm64
+        # A test copy (scripts/dev-app.sh) builds with its own ORZEN_BUNDLE_ID and ORZEN_APP_NAME,
+        # so it keeps its own settings and cache and runs beside the OrZen in use.
+        PRODUCT_BUNDLE_IDENTIFIER: $(ORZEN_BUNDLE_ID)
+        INFOPLIST_FILE: OrZenMac/Info.plist
+        # The keychain group the phone's app has by default: the owner's key and machines sync between
+        # the two by iCloud Keychain (docs/connection.md). Signing fetches a profile that allows it.
+        CODE_SIGN_ENTITLEMENTS: OrZenMac/OrZen.entitlements
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_CFBundleDisplayName: $(ORZEN_APP_NAME)
+        INFOPLIST_KEY_CFBundleName: $(ORZEN_APP_NAME)
+        INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.developer-tools
+        MARKETING_VERSION: "0.1"
+        CURRENT_PROJECT_VERSION: "1"
+        ENABLE_HARDENED_RUNTIME: NO
+        SWIFT_STRICT_CONCURRENCY: complete
+        # UI text goes through String(localized:) and the string catalog the phone shares
+        # (OrZenShared/Localizable.xcstrings, Chinese first, English); InfoPlist.xcstrings beside it.
+        SWIFT_EMIT_LOC_STRINGS: YES
+        LOCALIZATION_PREFERS_STRING_CATALOGS: YES

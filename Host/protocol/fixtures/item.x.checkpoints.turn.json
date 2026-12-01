@@ -1,0 +1,43 @@
+{
+  "id": "id-1",
+  "conversationId": "id-2",
+  "turnId": "id-3",
+  "parentId": null,
+  "position": 3,
+  "nativeId": "checkpoints:id-3",
+  "kind": "x.checkpoints.turn",
+  "status": "completed",
+  "data": {
+    "before": "commit",
+    "after": "commit",
+    "files": [
+      {
+        "path": "outputs/report.md",
+        "status": "A",
+        "added": 1,
+        "removed": 0
+      }
+    ],
+    "total": 1,
+    "display": {
+      "title": "改动了 1 个文件",
+      "status": "info",
+      "text": "outputs/report.md",
+      "actions": [
+        {
+          "label": "查看改动",
+          "method": "checkpoints.diff",
+          "params": {
+            "conversationId": "id-2",
+            "turnId": "id-3"
+          }
+        }
+      ]
+    }
+  },
+  "createdAt": "2026-01-01T00:00:00.000Z",
+  "updatedAt": "2026-01-01T00:00:00.000Z",
+  "completedAt": "2026-01-01T00:00:00.000Z",
+  "deleted": false,
+  "seq": 15
+}

@@ -1,0 +1,121 @@
+import { stat } from 'node:fs/promises';
+import { isAbsolute } from 'node:path';
+import type { AgentDriver } from '../contracts/agents.ts';
+import type { Log } from '../contracts/extensions.ts';
+import type { Conversation, Sender, Thread, Turn } from '../contracts/records.ts';
+import type { Store } from '../store/store.ts';
+import type { HostEventEmitter } from './service.ts';
+import * as transitions from './transitions/index.ts';
+import type { BranchedThread, ForkChild } from './transitions/index.ts';
+import { errorText, HostError } from '../contracts/errors.ts';
+
+// Rewinding, forking and importing: conversations made from turns that already ran, with each
+// agent's native session branched to match.
+
+export interface BranchingDependencies {
+  store: Store;
+  agents: Map<string, AgentDriver>;
+  log: Log;
+  events: HostEventEmitter;
+  chatRoot: string;
+}
+
+export class ConversationBranches {
+  #deps: BranchingDependencies;
+
+  constructor(dependencies: BranchingDependencies) {
+    this.#deps = dependencies;
+  }
+
+  /// Reverts `target` and the turns after it, and branches each agent's native session at the
+  /// last turn kept. The conversation's session must be closed.
+  async revert(conversation: Conversation, target: Turn, by: Sender): Promise<Turn[]> {
+    const { store } = this.#deps;
+    const kept = transitions.effectiveTurns(store.conversationTurns(conversation.id)).filter(turn => turn.position < target.position);
+    const threads = await branchThreads(this.#deps, kept, conversation.cwd, store.latestThreads(conversation.id));
+    return store.write(tx => transitions.rewind(tx, conversation.id, target, by, threads));
+  }
+
+  /// A new conversation with this one's history up to and including a turn; this one stays as it is.
+  async fork(conversationId: string, throughTurnId: string, title?: string, child?: ForkChild): Promise<Conversation> {
+    const { store, events } = this.#deps;
+    const source = store.conversation(conversationId);
+    if (!source) throw new HostError('not_found', '对话不存在');
+    const through = store.turn(throughTurnId);
+    if (!through || through.conversationId !== conversationId) throw new HostError('not_found', '轮次不存在');
+    const kept = transitions.effectiveTurns(store.conversationTurns(conversationId)).filter(turn => turn.position <= through.position);
+    if (!kept.some(turn => turn.id === through.id)) throw new HostError('invalid', '只能从已完成且未回退的一轮分支');
+    const threads = await branchThreads(this.#deps, kept, source.cwd, null);
+    const fork = store.write(tx => transitions.forkConversation(tx, source, through, transitions.titleOf(title ?? '') || source.title, threads, child));
+    events.emit('conversationForked', fork, source);
+    return fork;
+  }
+
+  /// A native session becomes a conversation that continues it, unless one already holds it.
+  async importSession(agent: string, nativeId: string, chatRoots: string[], cwd?: string, archived = false): Promise<Conversation> {
+    const { store, agents, chatRoot } = this.#deps;
+    const driver = agents.get(agent);
+    if (!driver) throw new HostError('not_found', `没有 ${agent} 这个 Agent`);
+    if (!driver.readSession) throw new HostError('unsupported', `${agent} 不能导入会话`);
+    if (store.holdsNativeSession(agent, nativeId)) throw new HostError('invalid', '这个会话已经导入');
+    const history = await driver.readSession(nativeId);
+    if (cwd !== undefined) {
+      if (!isAbsolute(cwd) || !await stat(cwd).then(info => info.isDirectory(), () => false)) {
+        throw new HostError('invalid', '目标文件夹不存在');
+      }
+      history.cwd = cwd;
+    }
+    const roots = [chatRoot, ...chatRoots].map(root => root.replace(/\/+$/, ''));
+    const kind = roots.some(root => history.cwd.startsWith(`${root}/`)) ? 'chat' : 'project';
+    // Read again as it is written: another import of it may have finished while this one read.
+    return store.write(tx => {
+      if (tx.read.holdsNativeSession(agent, nativeId)) throw new HostError('invalid', '这个会话已经导入');
+      return transitions.importConversation(tx, agent, history, kind, archived);
+    });
+  }
+}
+
+/// Native sessions for what `kept` leaves: for each agent, a branch of the session that ran its
+/// last kept turn, cut there. During a rewind (`current` holds each agent's latest session), a
+/// session that already ends there stays, and an agent with no kept turn starts fresh.
+async function branchThreads(
+  { store, agents, log }: BranchingDependencies, kept: Turn[], cwd: string, current: Thread[] | null
+): Promise<BranchedThread[]> {
+  const lastByAgent = new Map<string, Turn>();
+  for (const turn of kept) if (turn.agent && turn.threadId) lastByAgent.set(turn.agent, turn);
+  const latestByAgent = new Map<string, Thread>();
+  for (const thread of current ?? []) {
+    const known = latestByAgent.get(thread.agent);
+    if (!known || thread.id > known.id) latestByAgent.set(thread.agent, thread);
+  }
+  const branches: BranchedThread[] = [];
+  for (const [agent, last] of lastByAgent) {
+    const source = store.thread(last.threadId!);
+    const ran = source ? store.threadTurns(source.id).filter(turn => turn.status !== 'queued' && turn.status !== 'cancelled') : [];
+    const keep = ran.findIndex(turn => turn.id === last.id) + 1;
+    const latest = latestByAgent.get(agent);
+    if (source && latest?.id === source.id && keep === ran.length) continue;
+    const fresh = { agent, nativeId: null, model: source?.model ?? null, seenPosition: -1, branchedFrom: null };
+    const driver = agents.get(agent);
+    if (!source?.nativeId || !driver?.branch || keep === 0) {
+      branches.push(fresh);
+      continue;
+    }
+    try {
+      const branched = await driver.branch({ nativeId: source.nativeId, cwd, turns: ran, keep });
+      const cut = ran[branched.kept - 1];
+      branches.push({
+        agent, nativeId: branched.nativeId, model: source.model,
+        seenPosition: cut ? store.lastItemPosition(cut.id) : -1,
+        branchedFrom: cut ? { threadId: source.id, turnId: cut.id } : null
+      });
+    } catch (error) {
+      log('branch.failed', { agent, error: errorText(error) });
+      branches.push(fresh);
+    }
+  }
+  for (const [agent, thread] of latestByAgent) {
+    if (!lastByAgent.has(agent)) branches.push({ agent: thread.agent, nativeId: null, model: thread.model, seenPosition: -1, branchedFrom: null });
+  }
+  return branches;
+}

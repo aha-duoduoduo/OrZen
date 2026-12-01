@@ -1,0 +1,269 @@
+import { randomUUID } from 'node:crypto';
+import { mkdirSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { basename, join } from 'node:path';
+import type { HostApi, HostEvents, HostReader, SessionOpenContext, TurnStartContext } from '../contracts/extensions.ts';
+import type { AttachmentRef, Conversation, Sender } from '../contracts/records.ts';
+import type { Store } from '../store/store.ts';
+import { agentStatuses } from './agent-options.ts';
+import type { ExtensionHost, ExtensionHostOptions, Hook } from './extensions.ts';
+import { errorText, HostError } from '../contracts/errors.ts';
+
+
+/// The interface extension `name` gets in `setup`: what it reads and does as itself, and what it
+/// registers with `extensions`, each registration handed to `undoable` to take back when it stops.
+export function hostApi(name: string, extensions: ExtensionHost, options: ExtensionHostOptions, undoable: (undo: () => void) => void): HostApi {
+  const { store, attachments, service, tasks, events, agents, info, log, paths } = options;
+  const prefix = `${name}.`;
+  const network = () => {
+    if (!extensions.machines) throw new HostError('unsupported', '主机之间的连接还没有准备好');
+    return extensions.machines;
+  };
+  const register = <T>(list: Hook<T, unknown>[], hook: Hook<T, unknown>) => {
+    list.push(hook);
+    undoable(() => list.splice(list.indexOf(hook), 1));
+  };
+  const read: HostReader = {
+    conversation: id => store.conversation(id),
+    requireConversation: id => {
+      const found = typeof id === 'string' ? store.conversation(id) : null;
+      if (!found) throw new HostError('not_found', '对话不存在');
+      return found;
+    },
+    conversations: options => store.conversations(options),
+    turn: id => store.turn(id),
+    thread: id => store.thread(id),
+    latestTurn: conversationId => store.latestTurn(conversationId),
+    runningTurn: conversationId => store.runningTurn(conversationId),
+    item: id => store.item(id),
+    recentItems: (conversationId, limit) => store.recentItems(conversationId, limit),
+    itemsAfter: (conversationId, position, limit) => store.itemsAfter(conversationId, position, limit),
+    pendingRequests: conversationId => store.pendingRequests(conversationId),
+    awaitingItems: conversationId => store.awaitingItems(conversationId),
+    children: parentId => store.children(parentId),
+    turns: (afterId, limit) => store.turnsAfter(afterId, limit),
+    conversationTurns: conversationId => store.conversationTurns(conversationId),
+    turnItems: (turnId, kind) => store.turnItems(turnId, kind),
+    nextTaskDue: () => store.nextScheduled(),
+    searchStretch: (text, below, span, cwd) => store.searchStretch(text, below, span, cwd),
+    task: id => store.task(id),
+    projectName: cwd => extensions.projectName(cwd) || basename(cwd)
+  };
+  return {
+    name,
+    info,
+    log: (event, details) => log(`${name}.${event}`, details),
+    read,
+    agents: () => agentStatuses(agents),
+    limits: async agent => (await agents.get(agent)?.limits?.()) ?? null,
+    resetLimits: (agent, reset) => {
+      const driver = agents.get(agent);
+      if (!driver?.resetLimits) throw new HostError('unsupported', `${driver?.name ?? agent} 没有可用的额度重置`);
+      return driver.resetLimits(reset);
+    },
+    rulesFile: async agent => (await agents.get(agent)?.rulesFile?.()) ?? null,
+    sessionInstructions: context => extensions.sessionInstructions(context, name),
+    queryResets: agent => {
+      const driver = agents.get(agent);
+      if (!driver?.queryResets) throw new HostError('unsupported', `${driver?.name ?? agent} 不用单独查询重置`);
+      return driver.queryResets();
+    },
+    login: async agent => (await agents.get(agent)?.login?.()) ?? null,
+    startLogin: agent => {
+      const driver = agents.get(agent);
+      if (!driver?.startLogin) throw new HostError('unsupported', `${driver?.name ?? agent} 不能在这里登录`);
+      return driver.startLogin();
+    },
+    nativeConfigs: async () => {
+      const managed = [...agents.values()].filter(driver => driver.nativeConfig);
+      // Installed is enough: one without a model yet can already be given what it will use.
+      const installed = await Promise.all(managed.map(driver => driver.status().then(status => status.available || status.version !== null, () => false)));
+      return managed.filter((_, index) => installed[index]).map(driver => ({ agent: driver.id, name: driver.name, config: driver.nativeConfig! }));
+    },
+    agentPrograms: () => [...agents.values()].flatMap(driver => (driver.program ? [{ id: driver.id, name: driver.name, program: driver.program }] : [])),
+    agentDirectory: async agent => (await agents.get(agent)?.directory?.()) ?? null,
+    agentMemory: async cwd => {
+      for (const driver of agents.values()) {
+        const folder = await driver.memoryFolder?.(cwd).catch(() => null);
+        if (folder) return { agent: driver.id, folder, itself: driver.readsMemory?.() ?? true };
+      }
+      return null;
+    },
+    generate: async (agent, input) => {
+      const driver = agents.get(agent);
+      if (!driver?.generate) throw new HostError('unsupported', `${agent} 不能单独生成文字`);
+      return driver.generate(input);
+    },
+    agentUpdated: agent => agents.get(agent)?.updated?.(),
+    contextLimit: async (agent, model, cwd) => (await agents.get(agent)?.contextLimit?.(model, cwd)) ?? null,
+    compactionSummary: async (agent, nativeId, cwd) => (await agents.get(agent)?.compactionSummary?.(nativeId, cwd)) ?? null,
+    setTitle: (conversationId, title, options) => service.setGeneratedTitle(conversationId, title, options?.replacing),
+    alertTurn: (conversationId, reason) => service.alertTurn(conversationId, reason),
+    quietTurn: (conversationId, meta) => service.quietTurn(conversationId, name, meta),
+    nativeSessions: async (agent, options) => {
+      const driver = agents.get(agent);
+      if (!driver?.listSessions) throw new HostError('unsupported', `${agent} 不能列出会话`);
+      return (await driver.listSessions(options)).map(entry => ({ ...entry, imported: store.holdsNativeSession(agent, entry.nativeId) }));
+    },
+    importSession: (agent, nativeId, options) => service.importSession(agent, nativeId, options.chatRoots, options.cwd, options.archived),
+    compactAt: conversationId => service.compactAt(read.requireConversation(conversationId)),
+    idleCompactAfter: conversationId => service.idleCompactAfter(read.requireConversation(conversationId)),
+    compact: async (conversationId, options = {}) => {
+      const conversation = read.requireConversation(conversationId);
+      // One with no turn of its own yet would take the command as a message (Antigravity 1.5.18).
+      const thread = store.latestThread(conversationId, conversation.agent);
+      if (!thread?.nativeId || !store.conversationTurns(conversationId).some(turn => turn.threadId === thread.id && turn.status === 'completed')) {
+        throw new HostError('unsupported', '这个对话还没有可以压缩的内容');
+      }
+      const keep = options.instructions?.trim();
+      return service.send({
+        requestId: randomUUID(), conversationId, text: keep ? `/compact ${keep}` : '/compact', delivery: 'queue', quiet: true,
+        from: options.asAgent ? agentSender(store, options.asAgent) : { kind: 'extension', name },
+        origin: { kind: 'extension', name }, ext: options.meta === undefined ? {} : { [name]: options.meta }
+      });
+    },
+    send: input => service.send({
+      ...input,
+      from: input.asUser?.kind === 'user' ? input.asUser : input.asAgent ? agentSender(store, input.asAgent) : { kind: 'extension', name },
+      origin: { kind: 'extension', name, ...(input.create?.role ? { role: input.create.role } : {}) },
+      ext: input.meta === undefined ? {} : { [name]: input.meta }
+    }),
+    createConversation: (input, title) => service.createConversation(input, title, { kind: 'extension', name }),
+    fork: (conversationId, throughTurnId, options = {}) => service.fork(conversationId, throughTurnId, options.title,
+      { origin: { kind: 'extension', name, ...(options.role ? { role: options.role } : {}) }, permissionMode: options.permissionMode ?? null }),
+    interrupt: conversationId => service.interrupt(conversationId, { kind: 'extension', name }),
+    rewind: (conversationId, turnId, by, options = {}) => service.rewind(conversationId, turnId, by, options.message, options.first),
+    move: (conversationId, cwd) => service.move(conversationId, cwd),
+    delete: conversationId => service.delete(conversationId),
+    archive: (conversationId, archived) => service.update(conversationId, { archived }),
+    setAgentSettings: (conversationId, settings) => service.update(conversationId, settings),
+    attachmentPath: id => attachments.get(id)?.path ?? null,
+    exportConversation: conversationId => service.exportConversation(conversationId),
+    settleExport: (conversationId, moved) => service.settleExport(conversationId, moved),
+    receiveConversation: async (exported, place, readAttachment) => {
+      const top = exported.conversations[0];
+      if (!top) throw new HostError('invalid', '没有对话');
+      for (const ref of exported.attachments) {
+        if (attachments.get(ref.id)) continue;
+        const saved = await attachments.save({ id: ref.id, name: ref.name, mimeType: ref.mimeType, conversationId: top.id, body: await readAttachment(ref) });
+        // One that broke off on the way is not kept as if whole.
+        if (saved.size !== ref.size) {
+          await attachments.remove(saved.id);
+          throw new HostError('conflict', `附件 ${ref.name} 没有传完整（${saved.size}，应为 ${ref.size}）`);
+        }
+      }
+      return service.receiveConversation(exported, place);
+    },
+    resumeQueue: conversationId => service.resumeQueue(conversationId),
+    renameModels: (agent, names) => {
+      const renamed = service.renameModels(agent, names);
+      events.emit('modelsRenamed', agent, names);
+      return renamed;
+    },
+    setConversationData: (conversationId, value) => service.setExtensionData(conversationId, name, value),
+    putItem: item => service.putExtensionItem(name, item),
+    machines: {
+      list: () => network().list(),
+      find: idOrName => network().find(idOrName),
+      ready: (id, waitMs) => network().ready(id, waitMs),
+      call: (id, method, params) => network().call(id, prefix + method, params),
+      note: (id, method, params) => network().note(id, prefix + method, params),
+      handle: handlers => undoable(network().handle(name, handlers)),
+      on: (event, listener) => undoable(network().on(event, machine => {
+        try {
+          listener(machine);
+        } catch (error) {
+          log('extension.listener.failed', { name, event, error: errorText(error) });
+        }
+      }))
+    },
+    media: {
+      keepFile: async (conversationId, path) => visibleRef(await attachments.keepFile(conversationId, path)),
+      keepBytes: async (conversationId, file, mimeType, bytes) => visibleRef(await attachments.keepBytes(conversationId, file, mimeType, bytes)),
+      setItemMedia: (itemId, media) => service.setItemMedia(itemId, media),
+      setAlertMedia: (turnId, media) => service.setAlertMedia(turnId, media)
+    },
+    on: (event, listener) => {
+      const guarded = ((...args: HostEvents[typeof event]) => {
+        try {
+          (listener as (...values: unknown[]) => void)(...args);
+        } catch (error) {
+          log('extension.listener.failed', { name, event, error: errorText(error) });
+        }
+      }) as never;
+      events.on(event, guarded);
+      undoable(() => events.off(event, guarded));
+    },
+    method: (method, handler) => {
+      const full = prefix + method;
+      if (extensions.methods.has(full)) throw new Error(`方法 ${full} 已存在`);
+      extensions.methods.set(full, handler);
+      undoable(() => extensions.methods.delete(full));
+    },
+    tool: definition => {
+      if (extensions.tools.has(definition.name)) throw new Error(`工具 ${definition.name} 已存在`);
+      extensions.tools.set(definition.name, { ...definition, extension: name });
+      undoable(() => extensions.tools.delete(definition.name));
+    },
+    tasks: {
+      handle: (kind, handler) => {
+        tasks.handle(prefix + kind, handler);
+        undoable(() => tasks.unhandle(prefix + kind));
+      },
+      schedule: input => tasks.schedule({ ...input, kind: prefix + input.kind }),
+      cancel: id => tasks.cancel(id)
+    },
+    hooks: {
+      sessionOpen: (run, options) => register(extensions.sessionHooks as Hook<SessionOpenContext, unknown>[], { extension: name, run, ...(options?.last ? { last: true } : {}) }),
+      turnStart: run => register(extensions.turnHooks as Hook<TurnStartContext, unknown>[], { extension: name, run }),
+      coordinates: run => register(extensions.coordinatorHooks as Hook<Conversation, unknown>[], { extension: name, run }),
+      projectName: run => register(extensions.projectNameHooks as Hook<string, unknown>[], { extension: name, run })
+    },
+    state: {
+      get: <T>(key: string, owner = '') => store.state<T>(name, owner, key),
+      set: (key, value, owner = '') => store.write(tx => tx.setState(name, owner, key, value))
+    },
+    settings: () => extensions.settings(name),
+    get localAddress() {
+      // Set once the server listens, before any extension is added.
+      return extensions.localAddress!;
+    },
+    routes: provide => {
+      extensions.routeProviders.add(provide);
+      undoable(() => extensions.routeProviders.delete(provide));
+    },
+    paths: {
+      get data() {
+        const folder = join(paths.dataDirectory, 'extension-data', name);
+        mkdirSync(folder, { recursive: true });
+        return folder;
+      },
+      chatRoot: paths.chatRoot, defaultDirectory: paths.defaultDirectory, home: homedir()
+    },
+    push: (target, event, data) => extensions.push(target, { type: 'extension', name, event, data }),
+    notify: notice => {
+      extensions.push({ all: true }, { type: 'extension', name, event: 'notification', data: notice });
+      const about = notice.conversationId ? store.conversation(notice.conversationId) : null;
+      if (about) events.emit('noticed', about, { title: notice.title, ...(notice.body ? { body: notice.body } : {}) });
+    },
+    ask: (conversationId, input, options) => service.ask(conversationId, 'questions' in input
+      ? { request: 'question', questions: input.questions }
+      : 'choices' in input
+        ? {
+            request: 'permission', action: 'tool', tool: input.title, title: input.title, input: {}, canAllowForSession: false, choices: input.choices,
+            ...(input.body ? { description: input.body } : {}), ...(input.image ? { image: input.image } : {}),
+            ...(input.note ? { note: input.note } : {}), ...(input.passwordRejected ? { passwordRejected: true } : {})
+          }
+        : { request: 'permission', action: 'tool', tool: input.title, input: { message: input.confirm }, canAllowForSession: false }, options?.signal)
+  };
+}
+
+function visibleRef({ id, name, mimeType, size }: AttachmentRef): AttachmentRef {
+  return { id, name, mimeType, size };
+}
+
+function agentSender(store: Store, sender: string | { machine: string; conversationId: string }): Sender {
+  if (typeof sender !== 'string') return { kind: 'agent', conversationId: sender.conversationId, machine: sender.machine };
+  if (!store.conversation(sender)) throw new HostError('not_found', '发送方对话不存在');
+  return { kind: 'agent', conversationId: sender };
+}

@@ -1,0 +1,38 @@
+{
+  "id": "id-4",
+  "conversationId": "id-2",
+  "turnId": null,
+  "parentId": null,
+  "position": 4,
+  "nativeId": "delegate:id-5",
+  "kind": "x.delegate.task",
+  "status": "running",
+  "data": {
+    "conversationId": "id-5",
+    "title": "检查错别字",
+    "agent": "claude",
+    "model": null,
+    "prompt": "检查报告里的错别字",
+    "startedBy": "user",
+    "display": {
+      "title": "子代理：检查错别字",
+      "text": "claude",
+      "status": "running",
+      "detail": "检查报告里的错别字",
+      "actions": [
+        {
+          "label": "停止",
+          "method": "turn.interrupt",
+          "params": {
+            "conversationId": "id-5"
+          }
+        }
+      ]
+    }
+  },
+  "createdAt": "2026-01-01T00:00:00.000Z",
+  "updatedAt": "2026-01-01T00:00:00.000Z",
+  "completedAt": null,
+  "deleted": false,
+  "seq": 24
+}

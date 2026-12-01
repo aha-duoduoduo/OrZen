@@ -1,0 +1,41 @@
+// The app's identity: who signs it, what it is called, where it keeps its data and how it is
+// reached. Everything else reads these: Xcode (project.yml takes this file as the project's
+// settings, the apps' Info.plist and entitlements take the values from there), the Host
+// (Host/src/identity.ts), and the scripts (Host/bin/identity.sh). A build of one's own changes
+// the values here.
+//
+// One "NAME = value" a line. `//` starts a comment, so addresses are written without a scheme.
+
+// The developer team that signs the apps.
+ORZEN_TEAM_ID = 29596WB83U
+// The app's id, and the test copy's ("OrZen 测试", scripts/dev-app.sh): one test copy, so what it is
+// allowed (UCU, the system's privacy settings) is allowed once.
+ORZEN_BUNDLE_ID = com.infinite-explorations.OrZen
+ORZEN_TEST_BUNDLE_ID = $(ORZEN_BUNDLE_ID).dev
+ORZEN_APP_GROUP = group.com.infinite-explorations.OrZen
+ORZEN_APP_NAME = OrZen
+// The app's folder in Application Support: its cache of each machine.
+ORZEN_APP_FOLDER = $(ORZEN_BUNDLE_ID)
+// Pairing links and links to a conversation: <scheme>://pair, <scheme>://conversation.
+ORZEN_URL_SCHEME = orzen
+// The Host on a Mac: its app's id, the LaunchAgent's label and the keychain item of its owner
+// token. Its data, runtime and logs are in folders of this name in ~/Library/Application Support
+// and ~/Library/Logs.
+ORZEN_HOST_ID = com.infinite-explorations.orzen-host
+ORZEN_HOST_FOLDER = com.infinite-explorations.orzen-host
+ORZEN_HOST_PORT = 8766
+// The push service, without https://.
+ORZEN_PUSH_HOST = push.orzen.app
+// Where the Mac app's updates are announced, without https://, and the public half of the key they
+// are signed with (scripts/release-mac.sh). An empty feed: no updates, as for a build of one's own.
+ORZEN_UPDATE_FEED = github.com/aha-duoduoduo/OrZen/releases/latest/download/appcast.xml
+ORZEN_UPDATE_KEY = U3n5SyeAVR94ttP+XQbuxZcSsdYzPJ80wpK/IR3ez1o=
+// The name Claude Code's requests carry when the setting below is on (the Host's Claude Code
+// adapter): under the SDK's own name they count more against the 5-hour limit. And the setting's name.
+ORZEN_CLAUDE_ENTRYPOINT = orzen
+ORZEN_CLAUDE_ENTRYPOINT_LABEL = OrZen 额度修复
+// UCU, which the Mac's first start offers to install: the page "了解" opens and the zip holding
+// UCU.app it downloads (the latest release), both without https://. Empty, the page's link is
+// left out and nothing is downloaded.
+ORZEN_UCU_PAGE = github.com/aha-duoduoduo/UCU
+ORZEN_UCU_DOWNLOAD = github.com/aha-duoduoduo/UCU/releases/latest/download/UCU.zip

@@ -1,0 +1,16 @@
+[
+  {
+    "conversationId": "id-5",
+    "parentId": "id-2",
+    "title": "检查错别字",
+    "role": "subagent",
+    "agent": "claude",
+    "model": null,
+    "status": "running",
+    "lastTurn": "running",
+    "startedBy": "user",
+    "result": "(no answer)",
+    "worktree": null,
+    "pendingRequests": 0
+  }
+]

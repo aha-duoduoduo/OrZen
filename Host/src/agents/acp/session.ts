@@ -1,0 +1,494 @@
+import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
+import { Readable, Writable } from 'node:stream';
+import { pathToFileURL } from 'node:url';
+import {
+  ClientSideConnection, ndJsonStream, PROTOCOL_VERSION,
+  type ContentBlock, type InitializeResponse, type McpServer as AcpMcpServer, type PermissionOption,
+  type PromptResponse, type RequestPermissionRequest, type RequestPermissionResponse, type SessionConfigOption,
+  type SessionModeState, type SessionNotification
+} from '@agentclientprotocol/sdk';
+import {
+  CONVERSATION_VARIABLE, type AgentEvent, type AgentSession, type AgentSettings, type AgentTrace, type AgentTurnInput, type McpServer, type OpenSessionOptions
+} from '../../contracts/agents.ts';
+import type { AgentProgram, NativeConfig, UsageLimits } from '../../contracts/agents.ts';
+import type { Log } from '../../contracts/extensions.ts';
+import type { ModelUsage, RequestAnswer } from '../../contracts/records.ts';
+import { permissionAction } from '../tools.ts';
+import { AcpUpdateMapper } from './mapping.ts';
+import type { AcpFlavor, FlavorQuestion } from './flavor.ts';
+import { isImage } from '../attachments.ts';
+import { exitEvents, withTimeout } from '../process.ts';
+
+export interface AcpAgentConfig {
+  id: string;
+  name: string;
+  command: string;
+  args: string[];
+  env: Record<string, string>;
+  /// What this agent does its own way, for one built in such as Antigravity.
+  flavor?: AcpFlavor;
+  /// How its program is brought up to date, for one built in.
+  program?: AgentProgram;
+  /// Its account's limits, for one built in that can read them.
+  limits?: () => Promise<UsageLimits | null>;
+  /// Whether it is signed in on this machine, for one built in that keeps its sign-in where it can be seen.
+  signedIn?: () => Promise<boolean | null>;
+  /// Its own servers and skills, for one built in whose configuration is known.
+  nativeConfig?: NativeConfig;
+}
+
+/// What a session learned about the agent, kept by the driver for its status.
+export interface AcpSessionInfo {
+  configOptions: SessionConfigOption[];
+  modes: SessionModeState | null;
+  commands: { name: string; description: string }[];
+}
+
+interface AcpSessionDependencies {
+  environment: () => Promise<NodeJS.ProcessEnv>;
+  hostVersion: string;
+  log: Log;
+  trace?: AgentTrace;
+  onInfo: (info: Partial<AcpSessionInfo>) => void;
+}
+
+const INITIALIZE_TIMEOUT_MS = 120_000;
+/// ACP's agreed steering extension: not in the core protocol, declared by the agent in
+/// `initialize` as `_meta.steering.supported`.
+const STEER_METHOD = '_session/steering';
+
+function supportsSteering(initialized: InitializeResponse): boolean {
+  const steering = (initialized._meta as { steering?: { supported?: unknown } } | null | undefined)?.steering;
+  return steering?.supported === true;
+}
+
+/// Starts the agent's process and connects to it over stdio.
+export async function connectAgent(
+  config: AcpAgentConfig,
+  cwd: string,
+  dependencies: Pick<AcpSessionDependencies, 'environment' | 'hostVersion' | 'log'>,
+  client: (connection: ClientSideConnection) => ClientHandlers
+): Promise<{ child: ChildProcessWithoutNullStreams; connection: ClientSideConnection; initialized: InitializeResponse }> {
+  const child = spawn(config.command, config.args, {
+    cwd,
+    env: { ...(await dependencies.environment()), ...config.env },
+    stdio: ['pipe', 'pipe', 'pipe']
+  });
+  child.stderr.setEncoding('utf8').on('data', (line: string) =>
+    dependencies.log('acp.stderr', { agent: config.id, line: line.slice(0, 2000) }));
+  const spawned = new Promise<void>((resolve, reject) => {
+    child.once('spawn', resolve);
+    child.once('error', reject);
+  });
+  await spawned;
+  const stream = ndJsonStream(
+    Writable.toWeb(child.stdin) as WritableStream<Uint8Array>,
+    Readable.toWeb(child.stdout) as ReadableStream<Uint8Array>
+  );
+  const connection = new ClientSideConnection(agent => client(agent as unknown as ClientSideConnection), stream);
+  try {
+    const initialized = await withTimeout(connection.initialize({
+      protocolVersion: PROTOCOL_VERSION,
+      // The agent reads, writes and runs commands itself, under its own permission rules.
+      clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
+      clientInfo: { name: 'orzen-host', title: 'OrZen', version: dependencies.hostVersion }
+    }), INITIALIZE_TIMEOUT_MS, `${config.name} 没有响应`);
+    return { child, connection, initialized };
+  } catch (error) {
+    child.kill();
+    throw error;
+  }
+}
+
+interface ClientHandlers {
+  requestPermission(params: RequestPermissionRequest): Promise<RequestPermissionResponse>;
+  sessionUpdate(params: SessionNotification): Promise<void>;
+}
+
+/// One conversation run by an ACP agent. An agent that declares the steering extension, or whose
+/// flavor takes a prompt sent mid-turn into the turn, takes messages into the running turn; for
+/// the others the Host queues messages sent meanwhile.
+export class AcpSession implements AgentSession {
+  readonly nativeId: string;
+  readonly canSteer: boolean;
+  #child: ChildProcessWithoutNullStreams;
+  #connection: ClientSideConnection;
+  #initialized: InitializeResponse;
+  #emit: (event: AgentEvent) => void;
+  #dependencies: AcpSessionDependencies;
+  #mapper: AcpUpdateMapper;
+  #configOptions: SessionConfigOption[] = [];
+  #pending = new Map<string, (response: RequestPermissionResponse) => void>();
+  #requests = 0;
+  #prompting = false;
+  #cancelled = false;
+  /// The turn's prompts still unanswered: the first, and those that steered it.
+  #prompts = 0;
+  /// What the agent answered in this turn, in order: a flavor may read a failure in it.
+  #said: string[] = [];
+  /// In OrZen's mode that asks nothing: every tool's permission request is allowed here.
+  #allowAll = false;
+  #flavor: AcpFlavor | undefined;
+  #transform: ((update: SessionNotification['update']) => SessionNotification['update'] | null) | null;
+
+  private constructor(state: {
+    nativeId: string; child: ChildProcessWithoutNullStreams; connection: ClientSideConnection;
+    initialized: InitializeResponse; emit: (event: AgentEvent) => void; dependencies: AcpSessionDependencies;
+    mapper: AcpUpdateMapper; flavor: AcpFlavor | undefined;
+  }) {
+    this.nativeId = state.nativeId;
+    this.#flavor = state.flavor;
+    this.#transform = state.flavor?.updates?.() ?? null;
+    this.canSteer = supportsSteering(state.initialized) || Boolean(state.flavor?.steersWithPrompt?.(state.initialized));
+    this.#child = state.child;
+    this.#connection = state.connection;
+    this.#initialized = state.initialized;
+    this.#emit = state.emit;
+    this.#dependencies = state.dependencies;
+    this.#mapper = state.mapper;
+    this.#child.once('exit', code => this.#exited(code));
+  }
+
+  static async open(
+    config: AcpAgentConfig,
+    options: OpenSessionOptions,
+    emit: (event: AgentEvent) => void,
+    dependencies: AcpSessionDependencies
+  ): Promise<AcpSession> {
+    let session: AcpSession | null = null;
+    const early: SessionNotification[] = [];
+    const trace = dependencies.trace;
+    const withConversation = { ...config, env: { ...config.env, [CONVERSATION_VARIABLE]: options.conversationId } };
+    const { child, connection, initialized } = await connectAgent(withConversation, options.cwd, dependencies, () => ({
+      requestPermission: params => {
+        trace?.('in', { requestPermission: params });
+        return session ? session.#permission(params) : Promise.resolve({ outcome: { outcome: 'cancelled' } });
+      },
+      sessionUpdate: async params => {
+        trace?.('in', { sessionUpdate: params });
+        if (session) session.#update(params);
+        else early.push(params);
+      }
+    }));
+    const flavor = config.flavor;
+    const capabilities = initialized.agentCapabilities ?? {};
+    const sessionCapabilities = capabilities.sessionCapabilities ?? {};
+    const instructionsMeta = options.instructions && !sessionCapabilities.systemPrompt
+      ? flavor?.instructionsMeta?.(initialized, options.instructions) ?? null : null;
+    const common = {
+      cwd: options.cwd,
+      mcpServers: acpServers(options.mcpServers, Boolean(capabilities.mcpCapabilities?.http || flavor?.httpMcp)),
+      ...(sessionCapabilities.additionalDirectories ? { additionalDirectories: [options.attachmentDirectory] } : {}),
+      ...(options.instructions && sessionCapabilities.systemPrompt
+        ? { systemPrompt: { mode: 'append', content: [{ type: 'text' as const, text: options.instructions }] } }
+        : {}),
+      ...(instructionsMeta ? { _meta: instructionsMeta } : {})
+    };
+    let nativeId: string;
+    let configOptions: SessionConfigOption[] = [];
+    let modes: SessionModeState | null = null;
+    try {
+      if (options.nativeId && sessionCapabilities.resume) {
+        const resumed = await connection.resumeSession({ sessionId: options.nativeId, ...common });
+        nativeId = options.nativeId;
+        configOptions = resumed.configOptions ?? [];
+        modes = resumed.modes ?? null;
+      } else if (options.nativeId && capabilities.loadSession) {
+        // Loading replays the whole history as updates; the Host already has it.
+        const loaded = await connection.loadSession({ sessionId: options.nativeId, ...common });
+        early.length = 0;
+        nativeId = options.nativeId;
+        configOptions = loaded.configOptions ?? [];
+        modes = loaded.modes ?? null;
+      } else {
+        const created = await connection.newSession(common);
+        nativeId = created.sessionId;
+        configOptions = created.configOptions ?? [];
+        modes = created.modes ?? null;
+      }
+    } catch (error) {
+      child.kill();
+      const explained = flavor?.explain?.(error);
+      throw explained ? new Error(explained.message) : error;
+    }
+    session = new AcpSession({
+      nativeId, child, connection, initialized, emit, dependencies,
+      mapper: new AcpUpdateMapper(randomBytes(4).toString('hex')), flavor
+    });
+    session.#configOptions = configOptions;
+    dependencies.onInfo({ configOptions, modes });
+    if (initialized.agentInfo?.version) emit({ type: 'info', version: initialized.agentInfo.version });
+    for (const update of early) session.#update(update);
+    await session.update({
+      model: options.model ?? undefined, effort: options.effort ?? undefined, permissionMode: options.permissionMode ?? undefined
+    }).catch(error => dependencies.log('acp.settings.failed', { agent: config.id, error: String(error) }));
+    return session;
+  }
+
+  /// The model the agent's model option is set to.
+  get model(): string | null {
+    const option = this.#configOptions.find(candidate => candidate.category === 'model' && candidate.type === 'select');
+    return option && 'currentValue' in option && typeof option.currentValue === 'string' ? option.currentValue : null;
+  }
+
+  get supportsImages(): boolean {
+    return Boolean(this.#initialized.agentCapabilities?.promptCapabilities?.image);
+  }
+
+  async send(input: AgentTurnInput): Promise<void> {
+    this.#prompting = true;
+    this.#cancelled = false;
+    this.#prompts = 0;
+    this.#said = [];
+    this.#mapper.beginTurn();
+    this.#run(await this.#prompt(input));
+  }
+
+  /// The message joins the running turn: by the steering extension, whose `session/prompt`
+  /// answers when the steered work is done too, or for a flavor that steers with prompts as one
+  /// more prompt, the turn ending once every one of them has answered. If the turn ended just
+  /// before, the agent or the Host says so instead of starting a turn the Host does not know about.
+  async steer(input: AgentTurnInput): Promise<void> {
+    if (!this.canSteer) throw new Error('这个 Agent 不支持在运行中插话');
+    // ACP text has no end marker; what the agent writes after the message is a new answer.
+    for (const event of this.#mapper.finish()) this.#out(event);
+    if (!supportsSteering(this.#initialized)) {
+      if (!this.#prompting) throw new Error('这一轮已经结束，请重新发送');
+      const prompt = await this.#prompt(input);
+      // The turn may have ended while its attachments were read.
+      if (!this.#prompting) throw new Error('这一轮已经结束，请重新发送');
+      this.#run(prompt);
+      return;
+    }
+    const response = await this.#connection.extMethod(STEER_METHOD, {
+      sessionId: this.nativeId,
+      prompt: await this.#prompt(input),
+      _meta: { steering: { idleBehavior: 'promptRequired' } }
+    });
+    if (response.outcome !== 'injected') throw new Error('这一轮已经结束，请重新发送');
+  }
+
+  /// One prompt of the turn; the turn ends as the last of them answers.
+  #run(prompt: ContentBlock[]): void {
+    this.#prompts += 1;
+    this.#dependencies.trace?.('out', { prompt });
+    void this.#connection.prompt({ sessionId: this.nativeId, prompt }).then(
+      response => {
+        this.#dependencies.trace?.('in', { promptResponse: response });
+        if (--this.#prompts > 0) return;
+        this.#endTurn();
+        // An agent may say a failure as its answer, as Antigravity does an account to verify.
+        const said = response.stopReason === 'end_turn' ? this.#flavor?.failure?.(this.#said) ?? null : null;
+        const status = response.stopReason === 'cancelled' || this.#cancelled ? 'interrupted'
+          : response.stopReason === 'refusal' || said ? 'failed' : 'completed';
+        this.#emit({
+          type: 'turnEnded', status, usage: this.#usage(response), durationMs: null,
+          failure: said ? { ...said, code: null }
+            : status === 'failed' ? { class: 'refused', message: '模型拒绝了这个请求', code: 'refusal' } : null
+        });
+      },
+      error => {
+        if (--this.#prompts > 0) return;
+        this.#endTurn();
+        const explained = this.#flavor?.explain?.(error);
+        this.#emit({
+          type: 'turnEnded', status: this.#cancelled ? 'interrupted' : 'failed', usage: null, durationMs: null,
+          failure: this.#cancelled ? null : {
+            class: explained?.class ?? 'provider',
+            message: explained?.message ?? (error instanceof Error ? error.message : String(error?.message ?? error)),
+            code: typeof error?.code === 'number' ? String(error.code) : null
+          }
+        });
+      }
+    );
+  }
+
+  async interrupt(): Promise<void> {
+    if (!this.#prompting) return;
+    this.#cancelled = true;
+    // ACP requires pending permission requests to be answered as cancelled.
+    this.#cancelPending();
+    await this.#connection.cancel({ sessionId: this.nativeId });
+  }
+
+  async update(settings: AgentSettings): Promise<'applied' | 'restart'> {
+    // Back to the agent's own default: ACP has no way to unset an option, so a new session starts
+    // in it. Allowing everything stops at once, before that session opens.
+    if (settings.permissionMode === null) this.#allowAll = false;
+    if (settings.model === null || settings.effort === null || settings.permissionMode === null) return 'restart';
+    const choose = async (category: string, value: string | null | undefined) => {
+      if (!value) return;
+      const option = this.#configOptions.find(candidate => candidate.category === category && candidate.type === 'select');
+      if (!option) return;
+      const response = await this.#connection.setSessionConfigOption({ sessionId: this.nativeId, configId: option.id, value });
+      this.#configOptions = response.configOptions ?? this.#configOptions;
+    };
+    await choose('model', settings.model);
+    await choose('thought_level', settings.effort);
+    if (settings.permissionMode) {
+      const full = this.#flavor?.fullAccess;
+      const allowAll = full?.mode.id === settings.permissionMode;
+      const mode = allowAll ? full!.native : settings.permissionMode;
+      // Asking again starts at once; allowing everything only once the agent runs in its mode.
+      if (!allowAll) this.#allowAll = false;
+      const modeOption = this.#configOptions.find(option => option.category === 'mode');
+      if (modeOption) await choose('mode', mode);
+      else await this.#connection.setSessionMode({ sessionId: this.nativeId, modeId: mode });
+      this.#allowAll = allowAll;
+    }
+    this.#dependencies.onInfo({ configOptions: this.#configOptions });
+    return 'applied';
+  }
+
+  async close(): Promise<void> {
+    this.#cancelPending();
+    if (this.#initialized.agentCapabilities?.sessionCapabilities?.close) {
+      await withTimeout(this.#connection.closeSession({ sessionId: this.nativeId }), 3_000).catch(() => undefined);
+    }
+    this.#child.kill();
+  }
+
+  #usage(response: PromptResponse): ModelUsage[] | null {
+    const usage = response.usage;
+    if (!usage) return null;
+    return [{
+      model: this.model, inputTokens: usage.inputTokens, outputTokens: usage.outputTokens,
+      cacheReadTokens: usage.cachedReadTokens ?? 0, cacheWriteTokens: usage.cachedWriteTokens ?? 0,
+      reasoningTokens: usage.thoughtTokens ?? null, costUSD: null, requests: null
+    }];
+  }
+
+  async #prompt(input: AgentTurnInput): Promise<ContentBlock[]> {
+    const blocks: ContentBlock[] = input.context.map(text => ({ type: 'text', text }));
+    for (const attachment of input.attachments) {
+      if (isImage(attachment) && this.supportsImages) {
+        blocks.push({ type: 'image', mimeType: attachment.mimeType, data: await readFile(attachment.path, 'base64') });
+      } else {
+        blocks.push({ type: 'resource_link', name: attachment.name, mimeType: attachment.mimeType, uri: pathToFileURL(attachment.path).href });
+      }
+    }
+    const text = this.#flavor?.compactAlone && /^\/compact(\s|$)/.test(input.text.trim()) ? '/compact' : input.text;
+    if (text.trim()) blocks.push({ type: 'text', text });
+    return blocks;
+  }
+
+  #update(notification: SessionNotification): void {
+    if (notification.sessionId !== this.nativeId) return;
+    const questions = this.#flavor?.asks?.(notification.update);
+    if (questions?.length && 'toolCallId' in notification.update) {
+      // The agent goes on without the answer; the Host sends it as the user's next message.
+      this.#emit({ type: 'request', nativeId: `${this.nativeId}:${notification.update.toolCallId}:ask`, data: { request: 'question', questions, asMessage: true }, respond: () => undefined });
+    }
+    const update = this.#transform ? this.#transform(notification.update) : notification.update;
+    if (!update) return;
+    for (const event of this.#mapper.map(update)) {
+      if (event.type === 'commands') this.#dependencies.onInfo({ commands: event.commands });
+      // Its default mode, which OrZen's that asks nothing runs in, is that one to the user.
+      else if (event.type === 'info' && this.#allowAll && event.permissionMode === this.#flavor?.fullAccess?.native) {
+        this.#out({ ...event, permissionMode: this.#flavor!.fullAccess!.mode.id });
+      } else this.#out(event);
+    }
+  }
+
+  /// An event of the agent's, the text it completes kept as what this turn said.
+  #out(event: AgentEvent): void {
+    if (event.type === 'item' && event.kind === 'assistant' && event.status === 'completed') this.#said.push(String(event.data.text ?? ''));
+    this.#emit(event);
+  }
+
+  #permission(params: RequestPermissionRequest): Promise<RequestPermissionResponse> {
+    const nativeId = `acp-permission-${this.#requests++}`;
+    const asked = this.#flavor?.question?.(params);
+    if (asked) return this.#question(nativeId, asked);
+    if (this.#allowAll) return Promise.resolve(permissionResponse(params.options, { decision: 'allow' }));
+    const toolCall = params.toolCall;
+    return new Promise(resolve => {
+      this.#pending.set(nativeId, resolve);
+      this.#emit({
+        type: 'request',
+        nativeId,
+        data: {
+          request: 'permission',
+          action: permissionAction(this.#mapper.tool(toolCall).kind),
+          tool: toolCall.title || toolCall.kind || 'tool',
+          input: toolCall.rawInput ?? {},
+          ...(toolCall.title ? { title: toolCall.title } : {}),
+          canAllowForSession: params.options.some(option => option.kind === 'allow_always'),
+          toolItemId: this.#mapper.toolId(toolCall.toolCallId)
+        },
+        respond: answer => {
+          if (!this.#pending.delete(nativeId)) return;
+          resolve(permissionResponse(params.options, answer));
+        }
+      });
+    });
+  }
+
+  /// A question the agent asked as a permission request: answered by one of its options, chosen
+  /// even while everything else is allowed; words of one's own answer nothing.
+  #question(nativeId: string, asked: FlavorQuestion): Promise<RequestPermissionResponse> {
+    return new Promise(resolve => {
+      this.#pending.set(nativeId, resolve);
+      this.#emit({
+        type: 'request', nativeId, data: { request: 'question', questions: [asked.question] },
+        respond: answer => {
+          if (!this.#pending.delete(nativeId)) return;
+          const chosen = 'answers' in answer ? (answer.answers[asked.question.id] ?? []).map(label => asked.answer(label)).find(Boolean) : null;
+          resolve(chosen ?? { outcome: { outcome: 'cancelled' } });
+        }
+      });
+    });
+  }
+
+  #cancelPending(): void {
+    for (const [nativeId, resolve] of this.#pending) {
+      this.#emit({ type: 'requestCancelled', nativeId });
+      resolve({ outcome: { outcome: 'cancelled' } });
+    }
+    this.#pending.clear();
+  }
+
+  #endTurn(): void {
+    this.#prompting = false;
+    this.#cancelPending();
+    for (const event of this.#mapper.finish()) this.#out(event);
+  }
+
+  #exited(code: number | null): void {
+    const running = this.#prompting;
+    if (running) this.#endTurn();
+    for (const event of exitEvents('Agent', code, { running, stopped: this.#cancelled })) this.#emit(event);
+  }
+}
+
+/// MCP servers in ACP's form. Every agent takes stdio servers; HTTP ones only when it says so.
+function acpServers(servers: McpServer[], http: boolean): AcpMcpServer[] {
+  return servers.flatMap((server): AcpMcpServer[] => {
+    if (server.type === 'stdio') {
+      return [{
+        name: server.name, command: server.command, args: server.args,
+        env: Object.entries(server.env ?? {}).map(([name, value]) => ({ name, value }))
+      }];
+    }
+    if (!http) return [];
+    return [{
+      type: 'http', name: server.name, url: server.url,
+      headers: Object.entries(server.headers ?? {}).map(([name, value]) => ({ name, value }))
+    }];
+  });
+}
+
+/// The answer mapped to one of the options the agent offered.
+function permissionResponse(options: PermissionOption[], answer: RequestAnswer): RequestPermissionResponse {
+  const decision = 'decision' in answer ? answer.decision : 'deny';
+  const preferred = decision === 'allowForSession' ? ['allow_always', 'allow_once']
+    : decision === 'allow' ? ['allow_once', 'allow_always']
+    : ['reject_once', 'reject_always'];
+  for (const kind of preferred) {
+    const option = options.find(candidate => candidate.kind === kind);
+    if (option) return { outcome: { outcome: 'selected', optionId: option.optionId } };
+  }
+  return { outcome: { outcome: 'cancelled' } };
+}

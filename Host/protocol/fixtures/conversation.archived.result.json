@@ -1,0 +1,42 @@
+{
+  "conversations": [
+    {
+      "id": "id-2",
+      "title": "写报告",
+      "kind": "chat",
+      "cwd": "/data/chats/2026-01-01-0000abcd",
+      "agent": "claude",
+      "model": null,
+      "effort": null,
+      "permissionMode": null,
+      "parentId": null,
+      "origin": {
+        "kind": "user"
+      },
+      "titleSource": "generated",
+      "status": "idle",
+      "preview": "报告写好了。",
+      "queueHeld": false,
+      "pinnedAt": null,
+      "archivedAt": "2026-01-01T00:00:00.000Z",
+      "readAt": null,
+      "noticedAt": "2026-01-01T00:00:00.000Z",
+      "deletedAt": null,
+      "forkedFrom": null,
+      "context": null,
+      "ext": {
+        "relay": {
+          "role": "写报告",
+          "coordinator": true
+        }
+      },
+      "createdAt": "2026-01-01T00:00:00.000Z",
+      "updatedAt": "2026-01-01T00:00:00.000Z",
+      "activityAt": "2026-01-01T00:00:00.000Z",
+      "continues": null,
+      "lastTurnStatus": "completed",
+      "seq": 30
+    }
+  ],
+  "hasMore": false
+}

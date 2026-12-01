@@ -1,0 +1,34 @@
+# Options, the identity, settings and the shared package, included by project.yml.
+options:
+  minimumXcodeGenVersion: 2.46.0
+  deploymentTarget:
+    macOS: "26.0"
+    iOS: "26.0"
+  createIntermediateGroups: true
+  developmentLanguage: zh-Hans
+# The app's identity (names, ids, folders, port, addresses): every ORZEN_ value below that is
+# not set here comes from it.
+configFiles:
+  Debug: Config/identity.xcconfig
+  Release: Config/identity.xcconfig
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    DEVELOPMENT_TEAM: $(ORZEN_TEAM_ID)
+    CODE_SIGN_STYLE: Automatic
+    CODE_SIGN_IDENTITY: Apple Development
+settingGroups:
+  # Test hooks: launch arguments that stand in for machines and services or open a page as a test
+  # starts, and the measuring probes. Built into every copy but the installed one
+  # (scripts/build-mac.sh --install builds with ORZEN_TEST_HOOKS=NO). Code for them is inside
+  # #if ORZEN_TEST_HOOKS.
+  testHooks:
+    ORZEN_TEST_HOOKS: YES
+    ORZEN_TEST_HOOKS_CONDITION_YES: ORZEN_TEST_HOOKS
+    ORZEN_TEST_HOOKS_EXCLUDED_NO: MotionProbe.swift
+    EXCLUDED_SOURCE_FILE_NAMES: $(inherited) $(ORZEN_TEST_HOOKS_EXCLUDED_$(ORZEN_TEST_HOOKS))
+    # ORZEN_CONDITIONS: more conditions a build of one's own can set in Config/identity.xcconfig.
+    SWIFT_ACTIVE_COMPILATION_CONDITIONS: $(inherited) $(ORZEN_CONDITIONS) $(ORZEN_TEST_HOOKS_CONDITION_$(ORZEN_TEST_HOOKS))
+packages:
+  OrZenKit:
+    path: OrZenKit
