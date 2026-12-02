@@ -3,12 +3,13 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import type { SessionConfigOption } from '@agentclientprotocol/sdk';
 import type {
-  AgentCapabilities, AgentDriver, AgentEvent, AgentModel, AgentProgram, AgentSession, AgentStatus, AgentTrace, NativeConfig, OpenSessionOptions, PermissionMode, UsageLimits
+  AgentCapabilities, AgentDriver, AgentEvent, AgentModel, AgentProgram, AgentSession, AgentStatus, AgentTrace, NativeConfig, NativeHistory, NativeSessionSummary, OpenSessionOptions, PermissionMode, SessionListing, UsageLimits
 } from '../../contracts/agents.ts';
 import type { SettingSpec } from '../../contracts/extensions.ts';
 import { defaultPermissionOption } from '../permissions.ts';
 import type { Log } from '../../contracts/extensions.ts';
 import { ProbeCache } from '../status.ts';
+import { AcpHistory } from './history.ts';
 import { AcpSession, connectAgent, type AcpAgentConfig, type AcpSessionInfo } from './session.ts';
 import { errorText } from '../../contracts/errors.ts';
 
@@ -35,6 +36,7 @@ export class AcpDriver implements AgentDriver {
   /// reports the current model's alone, as Antigravity does, gives each its own.
   #efforts = new Map<string, string[]>();
   #probe = new ProbeCache(() => this.#initialize(), probe => probe.available);
+  #history: AcpHistory;
 
   readonly capabilities: AgentCapabilities = {};
   readonly program?: AgentProgram;
@@ -47,6 +49,7 @@ export class AcpDriver implements AgentDriver {
     this.name = config.name;
     this.#config = config;
     this.#options = options;
+    this.#history = new AcpHistory(config, options);
     if (config.program) this.program = config.program;
     if (config.limits) this.limits = config.limits;
     if (config.signedIn) this.signedIn = config.signedIn;
@@ -58,14 +61,14 @@ export class AcpDriver implements AgentDriver {
   /// last session reported; a probe does not open a session, because that can start MCP servers
   /// or a sign-in.
   async status(): Promise<AgentStatus> {
-    const probe = await this.#probe.get();
+    const { canImport, ...probe } = await this.#probe.get();
     return {
       id: this.id,
       name: this.name,
       ...probe,
       models: models(this.#info.configOptions, this.#efforts),
       permissionModes: this.#permissionModes(),
-      capabilities: this.capabilities,
+      capabilities: { ...this.capabilities, import: canImport },
       commands: this.#info.commands
     };
   }
@@ -91,6 +94,19 @@ export class AcpDriver implements AgentDriver {
   /// A new version is probed again; sessions running keep the process they have.
   updated(): void {
     this.#probe.forget();
+    void this.#history.stop();
+  }
+
+  listSessions(options: SessionListing): Promise<NativeSessionSummary[]> {
+    return this.#history.list(options);
+  }
+
+  readSession(nativeId: string): Promise<NativeHistory> {
+    return this.#history.read(nativeId);
+  }
+
+  stop(): Promise<void> {
+    return this.#history.stop();
   }
 
   open(options: OpenSessionOptions, listener: (event: AgentEvent) => void): Promise<AgentSession> {
@@ -134,16 +150,20 @@ export class AcpDriver implements AgentDriver {
     }
   }
 
-  async #initialize(): Promise<Pick<AgentStatus, 'available' | 'reason' | 'version'>> {
+  async #initialize(): Promise<Pick<AgentStatus, 'available' | 'reason' | 'version'> & { canImport: boolean }> {
     try {
       const { child, initialized } = await connectAgent(this.#config, tmpdir(), this.#options, () => ({
         requestPermission: async () => ({ outcome: { outcome: 'cancelled' } }),
         sessionUpdate: async () => undefined
       }));
       child.kill();
-      return { available: true, reason: null, version: initialized.agentInfo?.version ?? null };
+      const caps = initialized.agentCapabilities;
+      return {
+        available: true, reason: null, version: initialized.agentInfo?.version ?? null,
+        canImport: Boolean(caps?.loadSession && caps?.sessionCapabilities?.list)
+      };
     } catch (error) {
-      return { available: false, reason: errorText(error), version: null };
+      return { available: false, reason: errorText(error), version: null, canImport: false };
     }
   }
 }

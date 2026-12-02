@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { chmodSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, test } from 'node:test';
 import { antigravityFlavor } from '../src/agents/acp/antigravity.ts';
@@ -8,20 +8,22 @@ import { AcpDriver } from '../src/agents/acp/driver.ts';
 import type { Host } from '../src/app.ts';
 import type { Extension } from '../src/contracts/extensions.ts';
 import type { Question } from '../src/contracts/records.ts';
-import { temporaryDirectory, testHost, waitFor } from './helpers.ts';
+import { importer } from '../src/extensions/import/index.ts';
+import { connect, temporaryDirectory, testHost, waitFor } from './helpers.ts';
 
 let directory: ReturnType<typeof temporaryDirectory>;
 let host: Host;
 let driver: AcpDriver;
 
 /// Antigravity as main.ts makes it, on the stand-in (test/fake-agy.ts).
-function antigravity(env: Record<string, string> = {}): AcpDriver {
+function antigravity(env: Record<string, string> = {}, ignoreHistoryFolders: string[] = []): AcpDriver {
   const path = join(directory.path, 'agy');
   writeFileSync(path, `#!/bin/sh\nexec node --disable-warning=ExperimentalWarning ${join(import.meta.dirname, 'fake-agy.ts')} "$@"\n`);
   chmodSync(path, 0o755);
   return new AcpDriver({
     id: 'antigravity', name: 'Antigravity', command: path, args: ['acp'],
-    env: { FAKE_AGY_LOG: join(directory.path, 'agy.log'), ...env }, flavor: antigravityFlavor
+    env: { FAKE_AGY_LOG: join(directory.path, 'agy.log'), ...env }, flavor: antigravityFlavor,
+    ...(ignoreHistoryFolders.length ? { ignoreHistoryFolders } : {})
   }, { environment: async () => process.env, hostVersion: 'test', dataDirectory: directory.path, log: () => undefined });
 }
 
@@ -231,5 +233,84 @@ test('limits read are kept: a failed read leaves them, a restart has them, and a
     empty.remove();
   } finally {
     folder.remove();
+  }
+});
+
+test('ACP history import lists newest first, decodes %20 paths, skips internal folders, imports turns and resumes', async () => {
+  await host.close();
+  const root = join(directory.path, 'workspaces');
+  const chatRoot = join(root, 'OrZen Chats');
+  const chatDir = join(chatRoot, 'chat-1');
+  const projectDir = join(root, 'project-a');
+  const quotaDir = join(directory.path, 'acp', 'antigravity-quota');
+  mkdirSync(chatDir, { recursive: true });
+  mkdirSync(projectDir, { recursive: true });
+  mkdirSync(quotaDir, { recursive: true });
+  driver = antigravity({ FAKE_AGY_HISTORY_ROOT: root, FAKE_AGY_IGNORE_DIR: quotaDir }, [quotaDir]);
+  host = await testHost(directory.path, [driver], [importer()]);
+  const client = await connect(host.port);
+  try {
+    const status = await driver.status();
+    assert.equal(status.capabilities.import, true);
+    assert.deepEqual((await client.call('import.counts', { agents: ['antigravity'] })).counts, { antigravity: 2 });
+    const candidates = await client.call('import.candidates', { agent: 'antigravity', limit: 20 });
+    assert.deepEqual(candidates.sessions.map((s: { nativeId: string }) => s.nativeId), ['agy-chat', 'agy-old'], 'newest first and quota folder excluded');
+    assert.equal(candidates.sessions[0].cwd, chatDir, 'percent-encoded path decoded');
+    assert.equal(candidates.sessions[0].folderExists, true);
+    assert.deepEqual((await client.call('import.candidates', { agent: 'antigravity', cwd: projectDir })).sessions.map((s: { nativeId: string }) => s.nativeId), ['agy-old'], 'filtered by cwd client-side');
+    assert.deepEqual((await client.call('import.candidates', { agent: 'antigravity', archived: true })).sessions, [], 'ACP has no archive');
+
+    await host.extensions.configure('import', { chatRoots: [chatRoot] });
+    const imported = await client.call('import.run', { agent: 'antigravity', nativeIds: ['agy-old', 'agy-chat'] });
+    assert.equal(imported.imported.length, 2);
+    assert.equal(imported.failed.length, 0);
+
+    const projectConv = host.store.conversation(imported.imported[0].conversationId)!;
+    const chatConv = host.store.conversation(imported.imported[1].conversationId)!;
+    assert.equal(projectConv.kind, 'project');
+    assert.equal(chatConv.kind, 'chat');
+    assert.equal(chatConv.cwd, chatDir);
+
+    const turns = host.store.conversationTurns(projectConv.id);
+    assert.deepEqual(turns.map(turn => turn.input.text), ['先帮我查一下文件', '继续问个问题']);
+    const items = host.store.recentItems(projectConv.id, 50);
+    assert.deepEqual(
+      items.map(item => [item.kind, item.kind === 'assistant' || item.kind === 'reasoning' ? String(item.data.text).trim() : item.kind === 'todo' ? (item.data.entries as { text: string }[])[0]?.text : item.data.output ?? item.data.text]),
+      [
+        ['user', '先帮我查一下文件'],
+        ['reasoning', '先看目录'],
+        ['search', 'hello'],
+        ['todo', '读文件'],
+        ['assistant', '文件内容是 hello'],
+        ['user', '继续问个问题'],
+        ['assistant', '选哪项？\n- [1] 甲\n- [2] 乙']
+      ]
+    );
+    assert.equal(items.some(item => item.data.title === 'Run ask_question' || item.data.title === 'Run update_steps'), false);
+
+    // Continuing the imported conversation resumes the native session.
+    const followUp = await send('选甲', projectConv.id);
+    assert.equal((await finished(followUp.turnId)).status, 'completed');
+    assert.equal(texts(projectConv.id, 'assistant').at(-1)?.data.text, '收到：选甲');
+    const log = readFileSync(join(directory.path, 'agy.log'), 'utf8').split('\n').filter(Boolean).map(line => JSON.parse(line));
+    assert.ok(log.some(entry => entry.loadSession?.sessionId === 'agy-old' && entry.loadSession.mcpServers.length === 0));
+    assert.ok(log.some(entry => entry.closeSession?.sessionId === 'agy-old'));
+    assert.ok(log.some(entry => entry.resumeSession?.sessionId === 'agy-old'));
+  } finally {
+    client.socket.close();
+  }
+});
+
+test('an ACP agent without list and load capabilities reports import false and counts 0', async () => {
+  await host.close();
+  driver = antigravity({ FAKE_AGY_NO_HISTORY: '1' });
+  host = await testHost(directory.path, [driver], [importer()]);
+  const client = await connect(host.port);
+  try {
+    const status = await driver.status();
+    assert.equal(status.capabilities.import, false);
+    assert.deepEqual((await client.call('import.counts', { agents: ['antigravity'] })).counts, { antigravity: 0 });
+  } finally {
+    client.socket.close();
   }
 });

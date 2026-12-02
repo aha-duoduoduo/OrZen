@@ -67,6 +67,6 @@ export function agentStatuses(agents: Map<string, AgentDriver>): Promise<AgentSt
       id: agent.id, name: agent.name, available: false, reason: String(error?.message ?? error), version: null,
       models: [], permissionModes: [], capabilities: agent.capabilities, commands: []
     }));
-    return { ...status, capabilities: { ...status.capabilities, import: Boolean(agent.listSessions && agent.readSession) } };
+    return { ...status, capabilities: { ...status.capabilities, import: status.capabilities.import ?? Boolean(agent.listSessions && agent.readSession) } };
   }));
 }

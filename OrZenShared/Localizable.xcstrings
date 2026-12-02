@@ -2689,6 +2689,16 @@
         }
       }
     },
+    "取消全选": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Deselect All"
+          }
+        }
+      }
+    },
     "取消归档": {
       "localizations": {
         "en": {

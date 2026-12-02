@@ -37,6 +37,9 @@ export interface AcpAgentConfig {
   signedIn?: () => Promise<boolean | null>;
   /// Its own servers and skills, for one built in whose configuration is known.
   nativeConfig?: NativeConfig;
+  /// Folders whose sessions are internal to OrZen (such as Antigravity's quota probe) and left out
+  /// of full session listings.
+  ignoreHistoryFolders?: string[];
 }
 
 /// What a session learned about the agent, kept by the driver for its status.

@@ -34,7 +34,8 @@ export interface AcpFlavor {
   /// to the agent as the user's next message.
   asks?(update: SessionUpdate): Question[] | null;
   /// For each session, what turns an update into the form the session maps, or null to drop it.
-  updates?(): (update: SessionUpdate) => SessionUpdate | null;
+  /// `replay` is set while reading past turns via `session/load`, where no live request cards show.
+  updates?(options?: { replay?: boolean }): (update: SessionUpdate) => SessionUpdate | null;
   /// A failure the agent said as its answer, from what it answered in the turn; null for none.
   failure?(said: string[]): { class: 'auth'; message: string } | null;
   /// An error opening a session or running a turn, in words the user can act on; null to keep it.

@@ -28,6 +28,9 @@ struct ImportSheet: View {
         return sessions.filter { $0.title.lowercased().contains(words) || $0.cwd.lowercased().contains(words) }
     }
 
+    private var selectable: [ImportCandidate] { shown.filter { !$0.imported } }
+    private var allSelected: Bool { !selectable.isEmpty && selectable.allSatisfy { chosen.contains($0.nativeId) } }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
@@ -37,7 +40,16 @@ struct ImportSheet: View {
                     CapsuleChoice(options: agents.map { .init(id: $0.id, title: $0.name) }, chosen: agent) { agent = $0 }
                 }
             }
-            TextField("", text: $query).textFieldStyle(.plain).inputBox(String(localized: "搜索标题或文件夹"), empty: query.isEmpty)
+            HStack(spacing: 8) {
+                TextField("", text: $query).textFieldStyle(.plain).inputBox(String(localized: "搜索标题或文件夹"), empty: query.isEmpty)
+                if !selectable.isEmpty {
+                    CardButton(title: allSelected ? String(localized: "取消全选") : String(localized: "全选"), style: .soft) {
+                        if allSelected { chosen.subtract(selectable.map(\.nativeId)) }
+                        else { chosen.formUnion(selectable.map(\.nativeId)) }
+                    }
+                    .disabled(importing)
+                }
+            }
             list
             footer
         }

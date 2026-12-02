@@ -73,7 +73,8 @@ export async function antigravityAgent(
     program: antigravityProgram(command, environment),
     limits: (quota => () => quota.limits())(new AntigravityQuota({ command, environment, ...options })),
     signedIn: async () => access(join((await environment()).HOME || homedir(), SIGN_IN)).then(() => true, () => false),
-    nativeConfig: antigravityNativeConfig(command, environment)
+    nativeConfig: antigravityNativeConfig(command, environment),
+    ignoreHistoryFolders: [join(options.dataDirectory, 'acp', 'antigravity-quota')]
   };
 }
 
@@ -138,7 +139,7 @@ function askCall(update: { title?: string | null }): boolean {
 /// Its checklist comes only as calls of its `update_steps` tool: the calls carrying steps are the
 /// plan, and the rest of that tool's updates, which name the call alone, are dropped. Its question
 /// tool's calls, and the question it writes out after one, are dropped too: `asks` shows it.
-function updates(): (update: SessionUpdate) => SessionUpdate | null {
+function updates(options?: { replay?: boolean }): (update: SessionUpdate) => SessionUpdate | null {
   const calls = new Set<string>();
   /// Its question tool's calls, whose later updates may name the call alone.
   const asked = new Set<string>();
@@ -157,8 +158,9 @@ function updates(): (update: SessionUpdate) => SessionUpdate | null {
     }
     if (update.sessionUpdate !== 'tool_call' && update.sessionUpdate !== 'tool_call_update') return update;
     // The question shows as a question, not as the call that asked it, nor as its text after it.
+    // While replaying past turns there is no question card, so the text written after it stays.
     if (askCall(update) || asked.has(update.toolCallId)) {
-      if (update.sessionUpdate === 'tool_call') echo = (asks(update) ?? []).map(written).join('');
+      if (update.sessionUpdate === 'tool_call' && !options?.replay) echo = (asks(update) ?? []).map(written).join('');
       if (update.status === 'completed' || update.status === 'failed') asked.delete(update.toolCallId);
       else asked.add(update.toolCallId);
       return null;

@@ -403,6 +403,7 @@ WebSocket 地址 `ws://<主机>:8765/v2/socket`，令牌放在 `Authorization: B
 
 - 每个对话启动一个 Agent 子进程，通过标准输入输出交换 JSON-RPC；环境变量取自登录 shell，再叠加配置与扩展给出的变量。Host 声明不提供文件读写与终端，Agent 自己读写文件、运行命令。
 - 续接：Agent 支持 `resume` 时用 `session/resume`；只支持 `loadSession` 时用 `session/load`，它重放的历史 Host 已有，直接丢弃；都不支持时新开会话，并记录新的原生会话。
+- 历史导入（`agents/acp/history.ts`）：Agent 在握手里同时声明 `sessionCapabilities.list` 和 `loadSession` 时，`status` 报告支持导入（`capabilities.import = true`）。列出会话用 `session/list` 读完分页、按更新时间倒序排好再截断，并自行按目录过滤、把百分号编码的目录路径还原；读取正文用 `session/load`（不传 MCP 服务）收集重放的 `user_message_chunk` 与各类条目，过同一套映射转成轮次，读完后按 `close` 能力关闭会话。连续导入复用同一个短生命周期的 ACP 进程，空闲 30 秒自动退出。ACP 没有归档概念，查归档返回空列表。
 - MCP 服务随 `session/new`、`session/resume`、`session/load` 传入；HTTP 服务需要 Agent 声明 `mcpCapabilities.http`。
 - 文字与思考片段没有结束标记：一段文字在工具调用、思考或这一轮结束时结束，以完整文字写入条目。工具按 ACP 的 `kind` 归类（`execute` → `command`，`read`/`search` → `search`，`edit`/`delete`/`move` → `file_change`，`fetch` → `web`），没有 `kind` 时按工具名归类。`plan` → `todo`，`usage_update` 是上下文用量，`current_mode_update` 是权限模式。一轮结束时 `usage` 记为当前模型的用量。
 - 权限请求按 Agent 给出的选项回答：允许对应 `allow_once`，本会话允许对应 `allow_always`，拒绝对应 `reject_once`；停止这一轮时未回答的请求按 ACP 要求回复 `cancelled`。
@@ -422,6 +423,7 @@ WebSocket 地址 `ws://<主机>:8765/v2/socket`，令牌放在 `Authorization: B
   - 对话说明：它不认标准的 `systemPrompt`，用握手里声明的扩展字段 `_meta.antigravity.systemPrompt.append`，新建和续接会话时都带上。
 - 另外：它的步骤清单只以 `update_steps` 工具调用出现，转成任务清单，这个工具调用本身不显示；它只报告当前模型的思考档位，驱动按模型记下各自的档位（所有 ACP Agent 都这样）。
 - 登录后实测（1.5.17）：模型 11 个（Gemini 4 Neon、Carbon、Argon、Hydrogen，三个 Gemini Pro 编排模型，Gemini 3.8 Flash，Claude Sonnet 4.6、Claude Opus 4.6 思考版，GPT-OSS 120B），思考强度低、中、高、额外，权限模式默认、接受编辑、自动、计划；新建会话约 1.9 秒；命令有目标、压缩、定时、浏览器、计划等。
+- 历史导入：1.5.19 在握手里声明 `sessionCapabilities.list`、`loadSession` 与 `close`，走通用 ACP 历史导入。列出会话时跳过 OrZen 读额度专用的 `acp/antigravity-quota` 目录，并还原路径里的百分号编码（如 `%20`）；重放 `ask_question` 时仍隐藏原工具调用、保留写出的问题正文，避免历史里少了提问内容。导入后用 `session/resume` 接着原会话继续。
 - 额度：协议、命令行子命令、官方文档都不提供额度。它的交互界面有 `/quota`，显示账号、两组模型（Gemini；Claude 与 GPT）各自每周与五小时的剩余比例和刷新时间。Host 在自己的 tmux 里、自己数据目录下的空文件夹中运行官方 `agy`，输入 `/quota`，读屏幕文字（`agents/acp/antigravity-quota.ts`），读完关掉；第一次会问是否信任这个文件夹，回答信任。谷歌的服务由命令行自己访问，Host 不取登录凭据、不调接口、不借用别的客户端身份。读一次约 5～30 秒（额度从谷歌的服务加载，屏幕上先显示“Loading quota summary”，等它消失再读，最多等 90 秒），每 10 分钟读一次（和 Claude Code 读额度相同），读失败或超时记日志、10 分钟后再试。读到的结果连同读取时间存在数据目录的 `acp/antigravity-limits.json`：读失败时、Host 重启后都先用它，所以圈不会消失。窗口有几个用几个：Starter 账号的 Gemini 组只有每周窗口，Claude 与 GPT 组有 5 小时和每周。Gemini 的窗口是账号的窗口（侧边栏的圈），Claude 与 GPT 那组以组名显示。
 - 其他主机：其他主机的 Host 不借用装了 agy 的主机来运行它。Claude Code 能在别的主机上用，是因为它有公开的选项关掉自带的文件与命令工具、换成那台主机经 OrZen 传来的工具；agy 的公开文档没有这种选项，照样跑会读写运行它的主机的文件，而不是发起对话的那台。
 - 不支持的：后台唤醒（一轮结束后它自己继续的工作）、子代理详情（只能读它的私有数据库，Host 不读）；不用它的无界面模式生成标题或委派。协议里不能回退对话，回退与分支和其他 ACP Agent 一样以文字交接。

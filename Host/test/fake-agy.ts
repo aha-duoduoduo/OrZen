@@ -19,11 +19,28 @@ const options = (): SessionConfigOption[] => [
 let waiting: ((text: string) => void) | null = null;
 
 const stream = ndJsonStream(Writable.toWeb(process.stdout) as WritableStream<Uint8Array>, Readable.toWeb(process.stdin) as ReadableStream<Uint8Array>);
+const hasHistory = process.env.FAKE_AGY_NO_HISTORY !== '1';
+const historyRoot = process.env.FAKE_AGY_HISTORY_ROOT || '/tmp';
+const ignoreFolder = process.env.FAKE_AGY_IGNORE_DIR || '';
+const encodedChat = `${historyRoot}/OrZen%20Chats/chat-1`;
+const projectFolder = `${historyRoot}/project-a`;
+
+const savedSessions = [
+  { sessionId: 'agy-old', cwd: projectFolder, title: '旧项目对话', updatedAt: '2026-11-20T10:00:00Z' },
+  { sessionId: 'agy-chat', cwd: encodedChat, title: '带空格路径的聊天', updatedAt: '2026-12-01T12:00:00Z' },
+  ...(ignoreFolder ? [{ sessionId: 'agy-quota', cwd: ignoreFolder, title: 'API Quota Limits', updatedAt: '2026-12-02T01:00:00Z' }] : [])
+];
+
 new AgentSideConnection(client => ({
   initialize: async () => ({
     protocolVersion: 1,
-    agentInfo: { name: 'Antigravity ACP Server', version: '1.5.17' },
-    agentCapabilities: { sessionCapabilities: { resume: {} }, promptCapabilities: { image: true }, _meta: { antigravity: { systemPrompt: { append: true } } } },
+    agentInfo: { name: 'Antigravity ACP Server', version: '1.5.19' },
+    agentCapabilities: {
+      ...(hasHistory ? { loadSession: true } : {}),
+      sessionCapabilities: { resume: {}, ...(hasHistory ? { list: {}, load: {}, close: {} } : {}) },
+      promptCapabilities: { image: true },
+      _meta: { antigravity: { systemPrompt: { append: true } } }
+    },
     authMethods: []
   }),
   newSession: async params => {
@@ -31,7 +48,41 @@ new AgentSideConnection(client => ({
     log({ newSession: { mcpServers: params.mcpServers, _meta: params._meta ?? null } });
     return { sessionId: 'agy-session-1', configOptions: options(), modes: { currentModeId: 'default', availableModes: [{ id: 'default', name: 'Default' }, { id: 'plan', name: 'Plan' }] } };
   },
-  resumeSession: async () => ({ configOptions: options() }),
+  resumeSession: async params => {
+    log({ resumeSession: { sessionId: params.sessionId, cwd: params.cwd } });
+    return { configOptions: options() };
+  },
+  listSessions: async params => {
+    if (process.env.FAKE_AGY_SIGNED_OUT === '1') throw RequestError.authRequired();
+    log({ listSessions: { cwd: params.cwd ?? null, cursor: params.cursor ?? null } });
+    // Mirror real agy 1.5.19: ignore cwd filter and paginate with oldest-first ordering.
+    if (!params.cursor) return { sessions: savedSessions.slice(0, 1), nextCursor: 'page-2' };
+    return { sessions: savedSessions.slice(1) };
+  },
+  loadSession: async params => {
+    log({ loadSession: { sessionId: params.sessionId, cwd: params.cwd, mcpServers: params.mcpServers } });
+    const send = (update: Parameters<typeof client.sessionUpdate>[0]['update']) => client.sessionUpdate({ sessionId: params.sessionId, update });
+    if (params.sessionId === 'agy-old') {
+      await send({ sessionUpdate: 'user_message_chunk', content: { type: 'text', text: '先帮我' } });
+      await send({ sessionUpdate: 'user_message_chunk', content: { type: 'text', text: '查一下文件' } });
+      await send({ sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: '先看目录' } });
+      await send({ sessionUpdate: 'tool_call', toolCallId: 'c1', title: 'Read a.txt', kind: 'read', status: 'in_progress', locations: [{ path: `${projectFolder}/a.txt` }] });
+      await send({ sessionUpdate: 'tool_call_update', toolCallId: 'c1', status: 'completed', rawOutput: 'hello' });
+      await send({ sessionUpdate: 'tool_call', toolCallId: 'steps1', title: 'Run update_steps', kind: 'other', status: 'completed', rawInput: { steps: [{ title: '读文件', status: 'done' }] } });
+      await send({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: '文件内容是 hello' } });
+      await send({ sessionUpdate: 'user_message_chunk', content: { type: 'text', text: '继续问个问题' } });
+      await send({ sessionUpdate: 'tool_call', toolCallId: 'ask1', title: 'Run ask_question', kind: 'other', status: 'completed', rawInput: { questions: [{ question: '选哪项？', options: ['甲', '乙'], is_multi_select: false }] } });
+      await send({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: '\n选哪项？\n- [1] 甲\n- [2] 乙\n' } });
+    } else if (params.sessionId === 'agy-chat') {
+      await send({ sessionUpdate: 'user_message_chunk', content: { type: 'text', text: '随便聊聊' } });
+      await send({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: '好的，聊什么？' } });
+    }
+    return { configOptions: options() };
+  },
+  closeSession: async params => {
+    log({ closeSession: { sessionId: params.sessionId } });
+    return {};
+  },
   setSessionMode: async params => {
     log({ mode: params.modeId });
     return {};
