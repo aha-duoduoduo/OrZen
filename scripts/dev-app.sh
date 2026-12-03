@@ -74,4 +74,4 @@ mkdir -p "$lease"; echo "$root" > "$lease/owner"
 touch "$app"
 open -g "$app" --args -ApplePersistenceIgnoreState YES "$@"
 for _ in $(seq 1 40); do [ -z "$(running)" ] || break; sleep 0.25; done
-echo "测试副本已打开（$test_id，用完 scripts/dev-app.sh --quit）"
+echo "测试副本已打开（${test_id}，用完 scripts/dev-app.sh --quit）"

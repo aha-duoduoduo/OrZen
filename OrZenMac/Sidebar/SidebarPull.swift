@@ -14,9 +14,9 @@ final class SidebarScroll: NSScrollView {
 
 /// Pulling the list down at its top with two fingers changes its order, as the phone's list does
 /// (`ListPull` there), with its numbers: the list comes down as a scroll view pulled past its end
-/// does, less and less; behind it a folder and a clock fade in with the fingers, and a line under
+/// does, less and less; behind it the two orders' names fade in with the fingers, and a line under
 /// the order it is in leans a third of the way toward the other. At the stop the trackpad clicks
-/// and the line springs over, the two symbols trading brightness; a let-go there changes the order,
+/// and the line springs over, the two names trading brightness; a let-go there changes the order,
 /// the rows moving to their places as the list springs back up and the mark turns half a turn.
 /// Back over the stop undoes it; let go before it, the list springs back. The distance is the
 /// fingers', not the list's. The list's top moves by its inset, so its fade goes with it. A wheel
@@ -27,13 +27,15 @@ final class SidebarPull {
     var mark: SidebarMark?
     var order: () -> ListOrder = { .projects }
     var onChange: (() -> Void)?
+    /// The list's own space above its first row: smaller in a window where the top row sits lower.
+    var baseInset: CGFloat = SidebarPull.inset
     private let scroll: NSScrollView
     /// How far the fingers have come down since the list was at its top.
     private var pull: CGFloat = 0
     private var pulling = false
     private var armed = false
     private var settling: Timer?
-    /// The list's own space above its first row.
+    /// The list's own space above its first row in full screen.
     static let inset: CGFloat = 8
     /// The fingers' travel to the stop, in the scroll's points.
     static let stop: CGFloat = 80
@@ -122,7 +124,7 @@ final class SidebarPull {
     /// The list `offset` down from its top.
     private func place(_ offset: CGFloat) {
         var insets = scroll.contentInsets
-        insets.top = Self.inset + offset
+        insets.top = baseInset + offset
         scroll.contentInsets = insets
         scroll.contentView.setBoundsOrigin(NSPoint(x: 0, y: -insets.top))
         scroll.reflectScrolledClipView(scroll.contentView)
@@ -148,25 +150,33 @@ final class SidebarPull {
     }
 }
 
-/// What the pull shows behind the list: the two orders as symbols, a line under the one a let-go
-/// gives, the one it leans to brightening as the other dims.
+/// What the pull shows behind the list: the two orders by name, as on the phone (`ListPull`), a
+/// line under the one a let-go gives, the one it leans to brightening as the other dims.
 @MainActor
 final class PullStage: NSView {
     static let height: CGFloat = 44
-    private let symbols = [CALayer(), CALayer()]
+    private let words = [
+        String(localized: "sort.projects", defaultValue: "项目"),
+        String(localized: "sort.conversations", defaultValue: "对话"),
+    ]
+    private let labels = [CALayer(), CALayer()]
+    private var widths: [CGFloat] = [0, 0]
     private let line = CALayer()
     /// The order the list is in when the pull starts: 0 by project, 1 by time.
     private var listed = 0
     private var amount: CGFloat = 0
-    /// The symbols' middles, either side of the panel's.
-    private static let apart: CGFloat = 36
+    /// The chosen order is brighter, not bolder, so nothing changes width as the choice moves.
+    private static let font = Theme.ui(.medium)
+    /// Between the two orders' middles, widened when the words are longer (English).
+    private static let spacing: CGFloat = 72
+    private static let gap: CGFloat = 24
 
     override init(frame: NSRect) {
         super.init(frame: frame)
         wantsLayer = true
         line.cornerRadius = 1
-        for layer in symbols + [line] { self.layer?.addSublayer(layer) }
-        for symbol in symbols { symbol.contentsGravity = .center }
+        for layer in labels + [line] { self.layer?.addSublayer(layer) }
+        for label in labels { label.contentsGravity = .center }
     }
     required init?(coder: NSCoder) { fatalError() }
 
@@ -175,11 +185,14 @@ final class PullStage: NSView {
 
     override func layout() {
         super.layout()
+        paint()
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        for (index, symbol) in symbols.enumerated() { symbol.frame = CGRect(x: x(index) - 12, y: 10, width: 24, height: 20) }
+        for (index, label) in labels.enumerated() {
+            let width = widths[index]
+            label.frame = CGRect(x: (x(index) - width / 2).rounded(), y: 10, width: width, height: 18)
+        }
         CATransaction.commit()
-        paint()
         lean(amount, spring: false)
     }
 
@@ -198,16 +211,32 @@ final class PullStage: NSView {
         effectiveAppearance.performAsCurrentDrawingAppearance {
             CATransaction.begin()
             CATransaction.setDisableActions(true)
-            for (symbol, name) in zip(symbols, ["folder", "clock"]) {
-                symbol.contents = Symbol.image(name, size: SidebarTop.size(of: name), color: Theme.t1)?.layerContents(forContentsScale: scale)
-                symbol.contentsScale = scale
+            for (index, (label, word)) in zip(labels, words).enumerated() {
+                let image = Self.labelImage(word, color: Theme.t1)
+                widths[index] = image.size.width
+                label.contents = image.layerContents(forContentsScale: scale)
+                label.contentsScale = scale
             }
             line.backgroundColor = Theme.t1.cgColor
             CATransaction.commit()
         }
     }
 
-    private func x(_ index: Int) -> CGFloat { bounds.midX + (index == 0 ? -1 : 1) * Self.apart }
+    private static func labelImage(_ text: String, color: NSColor) -> NSImage {
+        let string = LineText.string(text, font: font, color: color)
+        let size = string.size()
+        return NSImage(size: NSSize(width: ceil(size.width), height: ceil(size.height)), flipped: false) { _ in
+            string.draw(at: .zero)
+            return true
+        }
+    }
+
+    /// Words longer than the spacing leaves room for (“Projects / Conversations”) move apart,
+    /// keeping a gap between them, as on the phone (`ListPull`).
+    private func x(_ index: Int) -> CGFloat {
+        let span = max(Self.spacing, (widths[0] + widths[1]) / 2 + Self.gap)
+        return bounds.midX + (index == 0 ? -1 : 1) * span / 2
+    }
 
     /// A pull starts from the order the list is in.
     func begin(order: ListOrder) {
@@ -221,9 +250,9 @@ final class PullStage: NSView {
         self.amount = amount
         let lineX = x(listed) + (x(1 - listed) - x(listed)) * amount
         let values: [(CALayer, String, Any)] = [
-            (line, "position", NSValue(point: NSPoint(x: lineX, y: 35))),
-            (symbols[listed], "opacity", Float(1 - 0.6 * amount)),
-            (symbols[1 - listed], "opacity", Float(0.4 + 0.6 * amount)),
+            (line, "position", NSValue(point: NSPoint(x: lineX, y: 33))),
+            (labels[listed], "opacity", Float(1 - 0.6 * amount)),
+            (labels[1 - listed], "opacity", Float(0.4 + 0.6 * amount)),
         ]
         CATransaction.begin()
         CATransaction.setDisableActions(true)

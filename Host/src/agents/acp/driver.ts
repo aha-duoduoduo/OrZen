@@ -3,15 +3,20 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import type { SessionConfigOption } from '@agentclientprotocol/sdk';
 import type {
-  AgentCapabilities, AgentDriver, AgentEvent, AgentModel, AgentProgram, AgentSession, AgentStatus, AgentTrace, NativeConfig, NativeHistory, NativeSessionSummary, OpenSessionOptions, PermissionMode, SessionListing, UsageLimits
+  AgentCapabilities, AgentDriver, AgentEvent, AgentModel, AgentProgram, AgentSession, AgentStatus, AgentTrace, NativeConfig, NativeHistory, NativeSessionSummary, OpenSessionOptions, PermissionMode, HistoryReadOptions, SessionListing, UsageLimits
 } from '../../contracts/agents.ts';
 import type { SettingSpec } from '../../contracts/extensions.ts';
 import { defaultPermissionOption } from '../permissions.ts';
 import type { Log } from '../../contracts/extensions.ts';
 import { ProbeCache } from '../status.ts';
-import { AcpHistory } from './history.ts';
-import { AcpSession, connectAgent, type AcpAgentConfig, type AcpSessionInfo } from './session.ts';
+import { AcpHistory, excludeFolders } from './history.ts';
+import { AcpSession, connectAgent, type AcpAgentConfig, type AcpHistorySource, type AcpSessionInfo } from './session.ts';
 import { errorText } from '../../contracts/errors.ts';
+import { withTimeout } from '../process.ts';
+import type { ClientSideConnection, InitializeResponse } from '@agentclientprotocol/sdk';
+
+/// Opening a session took OpenCode 1 second on 2026-12-03; Antigravity's loads from Google's servers.
+const LEARN_TIMEOUT_MS = 60_000;
 
 
 interface AcpDriverOptions {
@@ -36,7 +41,9 @@ export class AcpDriver implements AgentDriver {
   /// reports the current model's alone, as Antigravity does, gives each its own.
   #efforts = new Map<string, string[]>();
   #probe = new ProbeCache(() => this.#initialize(), probe => probe.available);
-  #history: AcpHistory;
+  #history: AcpHistorySource;
+  /// Whether this Host has opened its session to learn the models, which it does once.
+  #learned = false;
 
   readonly capabilities: AgentCapabilities = {};
   readonly program?: AgentProgram;
@@ -49,7 +56,7 @@ export class AcpDriver implements AgentDriver {
     this.name = config.name;
     this.#config = config;
     this.#options = options;
-    this.#history = new AcpHistory(config, options);
+    this.#history = config.history ?? new AcpHistory(config, options);
     if (config.program) this.program = config.program;
     if (config.limits) this.limits = config.limits;
     if (config.signedIn) this.signedIn = config.signedIn;
@@ -58,8 +65,7 @@ export class AcpDriver implements AgentDriver {
   }
 
   /// Whether the agent starts and answers `initialize`. Models, modes and commands are what the
-  /// last session reported; a probe does not open a session, because that can start MCP servers
-  /// or a sign-in.
+  /// last session reported; until one has, the probe opens one to learn them (see `#learn`).
   async status(): Promise<AgentStatus> {
     const { canImport, ...probe } = await this.#probe.get();
     return {
@@ -97,12 +103,16 @@ export class AcpDriver implements AgentDriver {
     void this.#history.stop();
   }
 
-  listSessions(options: SessionListing): Promise<NativeSessionSummary[]> {
-    return this.#history.list(options);
+  /// The agent's sessions, without the ones the probe opened.
+  async listSessions(options: SessionListing): Promise<NativeSessionSummary[]> {
+    const sessions = await this.#history.list(options);
+    return this.#learnFolder ? excludeFolders(sessions, [this.#learnFolder]) : sessions;
   }
 
-  readSession(nativeId: string): Promise<NativeHistory> {
-    return this.#history.read(nativeId);
+  readonly historyAttachments = true;
+
+  readSession(nativeId: string, options?: HistoryReadOptions): Promise<NativeHistory> {
+    return this.#history.read(nativeId, options);
   }
 
   stop(): Promise<void> {
@@ -115,13 +125,41 @@ export class AcpDriver implements AgentDriver {
       hostVersion: this.#options.hostVersion,
       log: this.#options.log,
       ...(this.#options.trace ? { trace: this.#options.trace } : {}),
-      onInfo: info => {
-        this.#info = { ...this.#info, ...info };
-        const current = currentValue(this.#info.configOptions, 'model');
-        if (current && info.configOptions) this.#efforts.set(current, selectEntries(info.configOptions, 'thought_level').map(entry => entry.value));
-        this.#save();
-      }
+      onInfo: info => this.#remember(info)
     });
+  }
+
+  #remember(info: Partial<AcpSessionInfo>): void {
+    this.#info = { ...this.#info, ...info };
+    const current = currentValue(this.#info.configOptions, 'model');
+    if (current && info.configOptions) this.#efforts.set(current, selectEntries(info.configOptions, 'thought_level').map(entry => entry.value));
+    this.#save();
+  }
+
+  /// The folder of the Host's where the probe opens its session, left out of the session lists.
+  get #learnFolder(): string | null {
+    return this.#options.dataDirectory ? join(this.#options.dataDirectory, 'acp', `${this.id}-models`) : null;
+  }
+
+  /// An agent reports its models and modes only for a session: on a Host no session has run it on
+  /// yet, one is opened, once, with no MCP servers of OrZen's, in a folder of the Host's, then
+  /// closed, then deleted where the agent can delete it (the protocol's `session/delete`, or its own
+  /// command), so its own list keeps no empty session; else one is left in that folder.
+  async #learn(connection: ClientSideConnection, initialized: InitializeResponse): Promise<void> {
+    const folder = this.#learnFolder;
+    if (!folder || this.#learned || selectEntries(this.#info.configOptions, 'model').length || this.#info.modes) return;
+    this.#learned = true;
+    try {
+      mkdirSync(folder, { recursive: true });
+      const created = await withTimeout(connection.newSession({ cwd: folder, mcpServers: [] }), LEARN_TIMEOUT_MS, `${this.name} 没有响应`);
+      this.#remember({ configOptions: created.configOptions ?? [], modes: created.modes ?? null });
+      const capabilities = initialized.agentCapabilities?.sessionCapabilities;
+      if (capabilities?.close) await withTimeout(connection.closeSession({ sessionId: created.sessionId }), 3_000).catch(() => undefined);
+      if (capabilities?.delete) await withTimeout(connection.deleteSession({ sessionId: created.sessionId }), 10_000);
+      else await this.#config.deleteSession?.(created.sessionId);
+    } catch (error) {
+      this.#options.log('acp.models.failed', { agent: this.id, error: errorText(error) });
+    }
   }
 
   /// The file of what sessions reported: models and their efforts, modes, commands.
@@ -152,15 +190,15 @@ export class AcpDriver implements AgentDriver {
 
   async #initialize(): Promise<Pick<AgentStatus, 'available' | 'reason' | 'version'> & { canImport: boolean }> {
     try {
-      const { child, initialized } = await connectAgent(this.#config, tmpdir(), this.#options, () => ({
+      const { child, connection, initialized } = await connectAgent(this.#config, tmpdir(), this.#options, () => ({
         requestPermission: async () => ({ outcome: { outcome: 'cancelled' } }),
         sessionUpdate: async () => undefined
       }));
-      child.kill();
+      await this.#learn(connection, initialized).finally(() => child.kill());
       const caps = initialized.agentCapabilities;
       return {
         available: true, reason: null, version: initialized.agentInfo?.version ?? null,
-        canImport: Boolean(caps?.loadSession && caps?.sessionCapabilities?.list)
+        canImport: Boolean(this.#config.history || (caps?.loadSession && caps?.sessionCapabilities?.list))
       };
     } catch (error) {
       return { available: false, reason: errorText(error), version: null, canImport: false };

@@ -35,7 +35,7 @@ final class VersionsModel {
     private var watching = false
 
     /// The agents whose versions the machines page lists, in this order.
-    static let agents = [(id: "claude-code", name: "Claude Code"), (id: "codex", name: "Codex"), (id: "pi", name: "Pi"), (id: "antigravity", name: "Antigravity")]
+    static let agents = [(id: "claude-code", name: "Claude Code"), (id: "codex", name: "Codex"), (id: "pi", name: "Pi"), (id: "antigravity", name: "Antigravity"), (id: "opencode", name: "OpenCode"), (id: "deepseek", name: "DeepSeek")]
 
     /// Each machine's, as it answers.
     func load(_ hosts: [HostModel]) async {

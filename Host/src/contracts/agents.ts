@@ -141,9 +141,22 @@ export interface NativeSessionSummary {
   updatedAt: string | null;
 }
 
+export type HistoryAttachment = {
+  name: string;
+  mimeType: string;
+  uri?: string | null;
+} & ({ bytes: Uint8Array } | { bytes?: never });
+
+export interface HistoryReadOptions {
+  cwd?: string;
+  /// For repairing earlier imports, preserve the grouping used when their turns were saved.
+  legacyGrouping?: boolean;
+}
+
 /// One turn read back from a native session's own record.
 export interface HistoryTurn {
   text: string;
+  attachments?: HistoryAttachment[];
   status: 'completed' | 'interrupted' | 'failed';
   items: { nativeId: string; parentNativeId?: string | null; kind: ItemKind | `x.${string}`; status: ItemStatus; data: Record<string, unknown> }[];
   model: string | null;
@@ -163,6 +176,9 @@ export interface NativeHistory extends NativeSessionSummary {
 /// The agent option (`AgentDriver.options`) naming the permission mode conversations start in when
 /// they are not given one.
 export const DEFAULT_PERMISSION_OPTION = 'defaultPermissionMode';
+/// The agent option naming where regular conversations compact, for an agent with
+/// `capabilities.compactAt`.
+export const COMPACT_AT_OPTION = 'compactAt';
 /// The agent option naming where a project's coordinator compacts, for an agent with
 /// `capabilities.compactAt`.
 export const COORDINATOR_COMPACT_OPTION = 'coordinatorCompactAt';
@@ -532,7 +548,9 @@ export interface AgentDriver {
   /// The native sessions this machine has, newest first.
   listSessions?(options: SessionListing): Promise<NativeSessionSummary[]>;
   /// A native session's history, turn by turn.
-  readSession?(nativeId: string): Promise<NativeHistory>;
+  readSession?(nativeId: string, options?: HistoryReadOptions): Promise<NativeHistory>;
+  /// Whether earlier imports may have omitted prompt attachments.
+  historyAttachments?: true;
   /// Deletes a native session for good, with what the agent keeps beside it. One already gone
   /// is deleted. `cwd` is the folder it ran in.
   deleteSession?(nativeId: string, cwd: string): Promise<void>;

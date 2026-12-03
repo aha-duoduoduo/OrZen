@@ -89,7 +89,7 @@ export interface Conversation {
   /// coordinators says, any other conversation where the agent's own settings put it.
   compactAt?: number;
   /// The native session this conversation was imported from, and when. Absent for one started here.
-  imported?: { agent: string; nativeId: string; at: string };
+  imported?: { agent: string; nativeId: string; at: string; media?: true };
   /// The machine it moved here from (its Host's id and name), the folder it was in there, and when.
   transferred?: { from: string; name: string; cwd: string; at: string };
   context: ContextUsage | null;

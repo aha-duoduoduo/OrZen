@@ -11,6 +11,8 @@ final class ModelStrip: NSView {
     struct Content {
         var agents: [AgentInfo]
         var current: String?
+        /// The harness in use, even when hidden from the strip, so its models still show.
+        var currentAgent: AgentInfo? = nil
         /// The model chosen; nil or `default` is the agent's own.
         var chosen: String?
         var modes: [PermissionMode]
@@ -107,7 +109,7 @@ final class ModelStrip: NSView {
 
     private func fill(_ content: Content) {
         self.content = content
-        let agent = content.agents.first { $0.id == content.current }
+        let agent = content.currentAgent ?? content.agents.first { $0.id == content.current }
         if showsModes {
             let current = content.mode ?? content.modes.first?.id
             pills = content.modes.map { mode in
@@ -363,9 +365,15 @@ final class ModelStrip: NSView {
             if let mode = pills[next].mode { onMode?(mode) } else if let agent = content?.current { onModel?(agent, pills[next].model) }
         case 48:
             let available = agents.indices.filter { agents[$0].available }
-            guard let at = available.firstIndex(where: { agents[$0].id == content?.current }) ?? available.indices.first, available.count > 1 else { return }
-            let step = event.modifierFlags.contains(.shift) ? available.count - 1 : 1
-            take(.agent(available[(at + step) % available.count]))
+            guard !available.isEmpty else { return }
+            let backward = event.modifierFlags.contains(.shift)
+            if let at = available.firstIndex(where: { agents[$0].id == content?.current }) {
+                guard available.count > 1 else { return }
+                let step = backward ? available.count - 1 : 1
+                take(.agent(available[(at + step) % available.count]))
+            } else {
+                take(.agent(backward ? available[available.count - 1] : available[0]))
+            }
         case 36, 76, 53:
             onDone?()
         default:

@@ -16,6 +16,7 @@ extension TranscriptController {
             return
         }
         waitingForWidth = false
+        columnWidth = requestedColumnWidth
         guard let model, let (input, partial, _) = opening(model) else { return }
         let started = ContinuousClock.now
         let early = self.early

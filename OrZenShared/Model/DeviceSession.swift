@@ -17,18 +17,23 @@ enum DeviceSession {
     /// `previous`: the token this device has for the machine, which its record there was paired
     /// under before certificates when it was; the machine drops that record once the new one is used.
     @MainActor
-    static func open(routes: [URL], previous: String?) async throws -> Opened {
+    static func open(routes: [URL], hostId: String?, previous: String?) async throws -> Opened {
         guard let certificate = Owner.certificate else { throw HostErrorBody(code: "forbidden", message: String(localized: "这台设备还不是主人的设备")) }
+        let membership = Owner.joinedDeviceID
         var failure: Error = HostErrorBody(code: "offline", message: String(localized: "没有可用的地址"))
         for route in routes {
             guard let url = await Route.http(route, path: "/v2/session") else { continue }
             let timeout = Route.timeout(route)
             do {
                 let challenge = try JSONDecoder().decode(Challenge.self, from: try await postJSON([:], to: url, timeout: timeout))
+                guard membership == Owner.joinedDeviceID else { throw CancellationError() }
+                guard hostId == nil || challenge.hostId == hostId else { continue }
                 let proof = try Owner.prove(nonce: challenge.nonce, hostId: challenge.hostId)
                 var body: [String: JSONValue] = ["certificate": certificate, "nonce": .string(challenge.nonce), "proof": .string(proof)]
                 if let previous { body["previous"] = .string(previous) }
                 return try JSONDecoder().decode(Opened.self, from: try await postJSON(body, to: url, timeout: timeout))
+            } catch is CancellationError {
+                throw CancellationError()
             } catch let error as HostErrorBody {
                 throw error
             } catch {

@@ -1,18 +1,27 @@
 import type { SettingSpec } from '../contracts/extensions.ts';
-import { COORDINATOR_COMPACT_OPTION } from '../contracts/agents.ts';
+import { COMPACT_AT_OPTION, COORDINATOR_COMPACT_OPTION } from '../contracts/agents.ts';
 
-/// The option of each agent that can be told where to compact: where a project's coordinator,
-/// which runs for days, compacts. Its context stays far below the model's window, so each turn
-/// reads much less again (docs/compaction.md).
-export function coordinatorCompactionOption(): SettingSpec {
-  return {
-    key: COORDINATOR_COMPACT_OPTION, label: '协调者的压缩点', type: 'choice', default: '250000',
-    description: '只对项目的协调者生效；成员和其他对话按 Agent 自己的设置',
-    choices: [
-      { value: '0', label: '不提前' },
-      ...[150_000, 200_000, 250_000, 300_000, 400_000, 500_000].map(tokens => ({ value: String(tokens), label: `${tokens / 10_000} 万` }))
-    ]
-  };
+const COMPACT_CHOICES = [
+  { value: '0', label: '不提前' },
+  ...[150_000, 200_000, 250_000, 300_000, 400_000, 500_000, 600_000, 800_000].map(tokens => ({ value: String(tokens), label: `${tokens / 10_000} 万` }))
+];
+
+/// The options of each agent that can be told where to compact: regular conversations (members,
+/// chats and other non-coordinators) and a project's coordinator, which runs for days
+/// (docs/compaction.md).
+export function compactionOptions(): SettingSpec[] {
+  return [
+    {
+      key: COMPACT_AT_OPTION, label: '普通对话的压缩点', type: 'choice', default: '0',
+      description: '用于项目成员和其他对话；不提前时按 Agent 自己的设置',
+      choices: COMPACT_CHOICES
+    },
+    {
+      key: COORDINATOR_COMPACT_OPTION, label: '协调者的压缩点', type: 'choice', default: '250000',
+      description: '只对项目的协调者生效；不提前时按 Agent 自己的设置',
+      choices: COMPACT_CHOICES
+    }
+  ];
 }
 
 /// Claude Code's window for compacting at `compactAt`: it compacts 33,000 below the window it is

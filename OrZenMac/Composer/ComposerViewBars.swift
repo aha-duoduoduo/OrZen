@@ -20,7 +20,7 @@ extension ComposerView {
     }
 
     var stripContent: ModelStrip.Content {
-        ModelStrip.Content(agents: host?.agents ?? [], current: agentId, chosen: modelId,
+        ModelStrip.Content(agents: host?.composerAgents ?? [], current: agentId, currentAgent: agent, chosen: modelId,
                            modes: agent?.permissionModes ?? [], mode: permissionId, folders: host?.id == LocalHost.key)
     }
 

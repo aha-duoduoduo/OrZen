@@ -25,8 +25,20 @@ final class CardView: NSView {
     /// Lifted off what it floats over by a shadow: the front card, and the cards on the move. One
     /// behind at rest shows only its edge, which a shadow would darken from under the card in front.
     var lifted = true { didSet { if lifted != oldValue { updateShadow(animated: true) } } }
-    /// Under the last card that shows, out of sight: no material to draw.
-    var buried = false { didSet { if buried != oldValue { showMaterial() } } }
+    /// Under the last card that shows, out of sight: no body to lay out or draw.
+    var buried = false {
+        didSet {
+            guard buried != oldValue else { return }
+            body.isHidden = buried
+            showMaterial()
+            if buried {
+                layer?.shadowPath = CGMutablePath()
+                masked = nil
+            } else {
+                needsLayout = true
+            }
+        }
+    }
     private static let shadowFade: CFTimeInterval = 0.25
     /// Shown at this share of its size, laid out at the full size: a tile.
     var scale: CGFloat = 1 { didSet { if scale != oldValue { needsLayout = true } } }
@@ -35,6 +47,14 @@ final class CardView: NSView {
     /// Where the cards over it lie, in its own coordinates: it draws only what shows past them, so
     /// a card seen through another does not darken it, and every card shows as the front one does.
     var cutouts: [CGRect] = [] { didSet { if cutouts != oldValue { updateMask() } } }
+    private struct MaskGeometry: Equatable {
+        let bounds: CGRect
+        let body: CGRect
+        let radius: CGFloat
+        let cutouts: [CGRect]
+    }
+    private var masked: MaskGeometry?
+    private var groundPicture: GroundPicture?
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -66,14 +86,16 @@ final class CardView: NSView {
     /// Its ground, unless it is out of sight; the picture under a frost of the desktop behind the
     /// window, in full screen.
     private func showMaterial() {
-        material.isHidden = buried
         let behind = MaterialTuning.shared.style(.cards, in: effectiveAppearance).behindWindow
-        standIn?.isHidden = buried || material.isGlass || !behind
+        let needsPicture = !buried && !material.isGlass && behind
+        standIn?.isHidden = !needsPicture
+        if needsPicture, let groundPicture { installGround(groundPicture) }
     }
 
     /// The picture the window's ground draws, or nil once it has gone: the card's fades with it
     /// and leaves, since kept in the card, even unseen, it keeps the desktop from showing through.
     func showGround(_ picture: GroundPicture?) {
+        groundPicture = picture
         guard let picture else {
             guard let leaving = standIn else { return }
             standIn = nil
@@ -85,12 +107,17 @@ final class CardView: NSView {
             }
             return
         }
+        let behind = MaterialTuning.shared.style(.cards, in: effectiveAppearance).behindWindow
+        guard !buried, !material.isGlass, behind else { return }
+        installGround(picture)
+    }
+
+    private func installGround(_ picture: GroundPicture) {
         let view = standIn ?? GroundStandIn()
         if standIn == nil {
             standIn = view
             view.frame = body.bounds
             body.addSubview(view, positioned: .above, relativeTo: material)
-            showMaterial()
         }
         view.show(picture)
         placeGround()
@@ -98,7 +125,7 @@ final class CardView: NSView {
 
     /// The picture stays where it lies on the screen as the card moves over it.
     func placeGround() {
-        guard let standIn, let window else { return }
+        guard let standIn, !standIn.isHidden, let window else { return }
         let corner = window.convertPoint(toScreen: convert(CGPoint(x: 0, y: bounds.height), to: nil))
         standIn.place(at: corner, scale: scale)
     }
@@ -161,6 +188,7 @@ final class CardView: NSView {
 
     override func layout() {
         super.layout()
+        guard !buried else { return }
         // A tile draws its content smaller, laid out at the size of a card.
         body.frame = bounds
         body.setBoundsSize(CGSize(width: bounds.width / scale, height: bounds.height / scale))
@@ -176,6 +204,10 @@ final class CardView: NSView {
     /// Cuts out what the cards over it cover: its material, and its shadow, which would otherwise
     /// darken the glass of the card in front from under it.
     private func updateMask() {
+        guard !buried else { return }
+        let geometry = MaskGeometry(bounds: bounds, body: body.bounds, radius: material.radius, cutouts: cutouts)
+        guard geometry != masked else { return }
+        masked = geometry
         let corner = min(material.radius, bounds.width / 2, bounds.height / 2)
         let outline = CGPath(roundedRect: bounds, cornerWidth: corner, cornerHeight: corner, transform: nil)
         guard !cutouts.isEmpty, let layer = body.layer else {
@@ -185,17 +217,18 @@ final class CardView: NSView {
         }
         let mask = (layer.mask as? CAShapeLayer) ?? CAShapeLayer()
         // What any card over it covers is cut out, however they overlap.
-        let covered = cutouts.reduce(CGMutablePath() as CGPath) { covered, cutout in
+        func path(_ cutout: CGRect) -> CGPath {
             let corner = min(material.radius, cutout.width / 2, cutout.height / 2)
-            return covered.union(CGPath(roundedRect: cutout, cornerWidth: corner, cornerHeight: corner, transform: nil))
+            return CGPath(roundedRect: cutout, cornerWidth: corner, cornerHeight: corner, transform: nil)
         }
+        let covered = cutouts.dropFirst().reduce(path(cutouts[0])) { $0.union(path($1)) }
         // The cutouts are in the body's bounds, which a tile shows smaller.
         var toView = CGAffineTransform(scaleX: scale, y: scale)
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         mask.frame = body.bounds
         mask.path = CGPath(rect: body.bounds, transform: nil).subtracting(covered)
-        layer.mask = mask
+        if layer.mask !== mask { layer.mask = mask }
         self.layer?.shadowPath = covered.copy(using: &toView).map { outline.subtracting($0) } ?? outline
         CATransaction.commit()
     }
@@ -235,7 +268,7 @@ final class CardView: NSView {
     }
 
     override func hitTest(_ point: NSPoint) -> NSView? {
-        guard frame.contains(point) else { return nil }
+        guard !buried, frame.contains(point) else { return nil }
         return depth == 0 && !picksOnClick ? super.hitTest(point) ?? self : self
     }
 

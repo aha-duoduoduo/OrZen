@@ -11,7 +11,7 @@ import { folderPath, inChats } from '../shared/files.ts';
 import { find, type Names, standing } from './directory.ts';
 import { answeredIn, asksOf, bySender, carry, forgetAnswered, ownTurn, recordAnswered, workSince } from './answers.ts';
 import { flush, reply } from './outbox.ts';
-import { startingEffort } from './settings.ts';
+import { modelChoices, modelOf, same, startingEffort } from './settings.ts';
 import {
   limited, messageNote, noticeNote, pairKey, party, redirectNote, replyNote, replyText, sentDisplay, settled, stateName,
   type Ask, type Party, type Relayed
@@ -59,12 +59,50 @@ export interface MessagingOptions {
 }
 
 
-/// A new conversation's settings: those asked for, else the sender's agent, and its model on the
-/// sender's own agent; the effort asked for, else `startingEffort`.
+/// A new conversation's settings: those asked for, checked against this machine's agents when
+/// known, else the sender's agent, and its model on the sender's own agent; the effort asked for,
+/// else `startingEffort`.
 export async function inherited(host: HostApi, from: { agent: string; model?: string | null; permissionMode: string | null }, asked: { agent?: unknown; model?: unknown; effort?: unknown }) {
-  const agent = optional(asked.agent) ?? from.agent;
-  const model = optional(asked.model) ?? (agent === from.agent ? from.model ?? null : null);
-  return { agent, model, effort: optional(asked.effort) ?? await startingEffort(host, agent, model), permissionMode: inheritedPermission(from, agent) };
+  const agents = (await host.agents()).filter(entry => entry.available);
+  const wantedAgent = optional(asked.agent);
+  const matched = wantedAgent
+    ? agents.find(entry => same(entry.id, wantedAgent) || same(entry.name, wantedAgent))
+    : agents.find(entry => entry.id === from.agent);
+  if (wantedAgent && !matched) {
+    const choices = agents.map(entry => `${entry.id} (${entry.name})`).join(', ');
+    throw new Error(`No agent "${wantedAgent}" runs on this machine.${choices ? ` The agents: ${choices}.` : ''}`);
+  }
+  const agent = matched?.id ?? from.agent;
+  const wantedModel = optional(asked.model);
+  let model: string | null;
+  if (wantedModel) {
+    if (matched?.models.length) {
+      const listed = matched.models.find(entry => same(entry.id, wantedModel) || same(entry.name, wantedModel));
+      if (!listed) throw new Error(`${matched.name} has no model "${wantedModel}". Its models: ${modelChoices(matched)}.`);
+      model = listed.id;
+    } else {
+      model = wantedModel;
+    }
+  } else {
+    model = agent === from.agent ? from.model ?? null : null;
+  }
+  const wantedEffort = optional(asked.effort);
+  let effort: string | null;
+  if (wantedEffort) {
+    const entry = modelOf(matched, model);
+    if (entry) {
+      const level = entry.efforts.find(candidate => same(candidate, wantedEffort));
+      if (!level) {
+        throw new Error(entry.efforts.length ? `${entry.name} takes the efforts ${entry.efforts.join(', ')}, not "${wantedEffort}".` : `${entry.name} takes no effort.`);
+      }
+      effort = level;
+    } else {
+      effort = wantedEffort;
+    }
+  } else {
+    effort = await startingEffort(host, agent, model);
+  }
+  return { agent, model, effort, permissionMode: inheritedPermission(from, agent) };
 }
 
 /// How a sender's line ended, kept for it when the answer came before the line was written.
@@ -161,12 +199,12 @@ export class Messaging {
     let project: Awaited<ReturnType<typeof projectFolder>> | null = null;
     try {
       project = target ? null : await projectFolder(host, String(args.project));
-      const settings = await inherited(host, self, args);
+      const settings = project ? await inherited(host, self, args) : null;
       const compact = compactAsked(args.compact);
       if (compact && !this.#leads(self, target)) return { text: COMPACT_REFUSED, isError: true };
       const { reached, delivery, notCompacted } = await this.send(self, target, text, {
         title: optional(args.title), role: optional(args.role), ...(meant ? { meant: meant.what } : {}),
-        ...(project ? { create: { ...settings, kind: 'project' as const, cwd: project.path } } : {}), ...(compact ? { compact } : {})
+        ...(project && settings ? { create: { ...settings, kind: 'project' as const, cwd: project.path } } : {}), ...(compact ? { compact } : {})
       });
       const renamed = found?.former ? ` It is called "${reached.title}" now, no longer "${found.former}".` : '';
       const redirected = meant ? ` That project has a coordinator, so it went to it instead of ${meant.what}; it decides who does it.` : '';

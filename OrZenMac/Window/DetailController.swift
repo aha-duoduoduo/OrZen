@@ -26,6 +26,8 @@ final class DetailController: NSViewController {
     /// Made the first time it opens: making it took some 5 ms of the window opening.
     private var findBar: FindBar?
     private let down = DownButton()
+    /// Kept once made, but out of the view tree while a conversation shows: hidden, it was still
+    /// laid out and drawn at every step of a window resize or full-screen change.
     private var newPage: NSHostingView<NewConversationView>?
     private var observing: Observing?
     private var prefetching: Observing?
@@ -156,8 +158,8 @@ final class DetailController: NSViewController {
                 transcript.scrollView.frame = transcriptFrame
                 transcript.setInsets(transcriptInsets, fades: fades)
             }
-            if newPage?.isHidden == false { crossFade() }
-            newPage?.isHidden = true
+            if newPage?.superview != nil { crossFade() }
+            newPage?.removeFromSuperview()
             transcript.bind(model: current.host.open(current.id), host: current.host, app: app,
                             agentsKey: current.host.agents.map(\.id).joined(separator: ","))
             guard transcript !== shown else {
@@ -186,15 +188,16 @@ final class DetailController: NSViewController {
             shown?.onAway = nil
             shown = nil
             showDown(false, animated: false)
+            let page = newPage ?? NSHostingView(rootView: NewConversationView(app: app, ui: ui))
             if newPage == nil {
-                let page = NSHostingView(rootView: NewConversationView(app: app, ui: ui))
                 // The page centers in the whole area, under the title too, as the design draws it.
                 page.safeAreaRegions = []
-                view.addSubview(page, positioned: .below, relativeTo: composer)
                 newPage = page
-                view.needsLayout = true
             }
-            newPage?.isHidden = false
+            if page.superview == nil {
+                page.frame = view.bounds
+                view.addSubview(page, positioned: .below, relativeTo: composer)
+            }
         }
     }
 
@@ -341,8 +344,11 @@ final class DetailController: NSViewController {
         guard x != coveredFrom else { return }
         let moving: [NSView] = animated ? [shown?.scrollView, composer, findBar, down].compactMap { $0 } : []
         let before = moving.map { $0.frame.midX }
+        let transcript = shown
+        transcript?.rewrapsBeforeCardAnimation = coveredFrom == nil && x != nil
         coveredFrom = x
         place()
+        transcript?.rewrapsBeforeCardAnimation = false
         // Each slides from where its middle was; the text is laid out once, at its new width.
         for (view, from) in zip(moving, before) {
             if let layer = view.layer { CardMotion.slide(layer, by: CGPoint(x: from - view.frame.midX, y: 0)) }
@@ -380,7 +386,7 @@ final class DetailController: NSViewController {
             shown.scrollView.frame = transcriptFrame
             shown.setInsets(transcriptInsets, fades: fades)
         }
-        newPage?.frame = bounds
+        if newPage?.superview != nil { newPage?.frame = bounds }
         let width = min(Theme.column, room - Theme.columnMargin * 2)
         composer.frame = CGRect(x: floor((room - width) / 2), y: bounds.height - Self.composerBottom - composerHeight, width: width, height: composerHeight)
         findBar?.frame = CGRect(x: floor((room - FindBar.size.width) / 2), y: top + 8, width: FindBar.size.width, height: FindBar.size.height)

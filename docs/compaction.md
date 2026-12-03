@@ -4,19 +4,19 @@
 
 长期运行的对话上下文常年在 60 万～90 万。Claude 每次请求都要把整段上下文再读一遍，花费的大头就在这里。
 
-只有项目的协调者提前压缩（默认 25 万）：它是长对话，经常换关注的问题，不负责具体代码，25 万压缩对它几乎没有损耗；它每轮也很短，不会做到一半被压缩。
+项目的协调者默认提前压缩（默认 25 万）：它是长对话，经常换关注的问题，不负责具体代码，25 万压缩对它几乎没有损耗；它每轮也很短，不会做到一半被压缩。
 
-成员和普通对话用 Agent 自己的压缩设置：它们要连续工作，25 万就压缩时，多数压缩插在一轮已经做了 3 万以上的时候，等于做到一半被压缩。成员的任务之间，由协调者在派新问题前主动压缩（见下文“Host 发起的压缩”），同样能节约用量。
+成员和其他普通对话默认按 Agent 自己的压缩设置，也可以按需设置提前压缩（例如 40 万），减少长上下文重复读取的额度消耗。成员的任务之间，由协调者在派新问题前主动压缩（见下文“Host 发起的压缩”），同样能节约用量。
 
 ## 压缩点从哪来
 
 `Host/src/core/compaction.ts` 的 `compactionPoint` 按以下顺序取值：
 
 1. 对话自己的设置 `Conversation.compactAt`：设成数字就在那里压缩；设成 0 表示按 Agent 自己的设置。
-2. 没设时，项目的协调者（由团队扩展经钩子 `hooks.coordinates` 告诉内核，内核不读扩展的存储；不含子代理）用 Agent 的选项“协调者的压缩点”，默认 25 万，可改成不提前或 15 万～50 万。
-3. 成员和其他对话按 Agent 自己的设置。
+2. 没设时，项目的协调者（由团队扩展经钩子 `hooks.coordinates` 告诉内核，内核不读扩展的存储；不含子代理）用 Agent 的选项“协调者的压缩点”，默认 25 万，可改成不提前或 15 万～80 万。
+3. 成员和其他普通对话（含子代理）用 Agent 的选项“普通对话的压缩点”，默认不提前（按 Agent 自己的设置），可改成 15 万～80 万。
 
-只有声明了 `capabilities.compactAt` 的 Agent 才会被告知压缩点。打开会话时把它交给 Agent：
+只有声明了 `capabilities.compactAt` 的 Agent 才会显示这两项并被告知压缩点。打开会话时把它交给 Agent：
 
 | Agent | 做法 |
 |---|---|
@@ -29,7 +29,7 @@
 - 对话的上下文用量（对话列表工具里的百分比）按压缩点计算，满了就是要压缩了。
 - 换 Agent 时写入历史的量也按这个压缩点算。
 
-在 Mac 上，Agent 的选项在“设置 › Agent”里对应的 Agent 卡片下。App 里目前没有改单个对话压缩点的地方；立即压缩用输入框的 `/compact`。
+在 Mac 上，这两项在“设置 › Harness 配置”里对应的 Agent 卡片下（不支持的 Agent 不显示）。App 里目前没有改单个对话压缩点的地方；立即压缩用输入框的 `/compact`。
 
 ## Host 发起的压缩
 
@@ -88,4 +88,4 @@ Codex 0.166 对压缩那次请求报告的用量全是零，所以它的空闲�
 ## 验证
 
 - 替身测试：`Host/test/compaction.test.ts`、`Host/test/idle-compaction.test.ts`、`Host/test/antigravity.test.ts`、`Host/test/claude-mapping.test.ts`（压缩失败的那一轮记为失败）。
-- 真实 Agent：`COMPACT_AGENT=claude-code|codex|antigravity node --disable-warning=ExperimentalWarning Host/scripts/compaction-e2e.ts`。它检查：Claude Code 告知 12 万后，报告的窗口是 15.3 万；Codex 接受配置覆盖并完成压缩；Antigravity 的 `/compact` 不被模型当成消息回答。Claude Code 那一项还检查压缩进行中加入消息：自动压缩和 Host 发起的压缩都只压一次、没有失败，加入的消息在同一轮里得到回答。
+- 真实 Agent：`COMPACT_AGENT=claude-code|codex|antigravity node --disable-warning=ExperimentalWarning Host/scripts/compaction-e2e.ts`。它检查：普通对话压缩点设为 15 万后，Claude Code 报告的窗口是 18.3 万、协调对话仍保持 25 万；Codex 接受配置覆盖并完成压缩；Antigravity 的 `/compact` 不被模型当成消息回答。Claude Code 那一项还检查到点自动压缩以及压缩进行中加入消息：自动压缩和 Host 发起的压缩都只压一次、没有失败，加入的消息在同一轮里得到回答。

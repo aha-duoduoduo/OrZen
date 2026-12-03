@@ -33,16 +33,20 @@ extension MainWindowController {
         NSAnimationContext.runAnimationGroup { context in
             context.duration = duration
             context.timingFunction = Theme.transitionTiming
-            window.animator().setFrame(screen.frame, display: true)
+            // The changed views draw with the next frame. A synchronous display here makes
+            // AppKit redraw the glass and the whole view tree during every step of the resize.
+            window.animator().setFrame(screen.frame, display: false)
             // Into the buttons' place, as they are gone.
             topBar.animator().leading = TopBar.leading(windowButtons: false)
             topBar.animator().trailingInset = TopBar.trailing(windowButtons: false)
+            sidebarController?.setWindowButtons(false, animated: true)
         }
     }
 
     /// The title bar is hidden by the system now, until it slides down with the menu bar.
     func windowDidEnterFullScreen(_ notification: Notification) {
         changingFullScreen = false
+        AfterFrame.run { [weak self] in self?.ground.prepare() }
         titlebar?.alphaValue = 1
         watchTitlebar()
         ground.endCorners()
@@ -66,7 +70,7 @@ extension MainWindowController {
         NSAnimationContext.runAnimationGroup { context in
             context.duration = duration
             context.timingFunction = Theme.transitionTiming
-            window.animator().setFrame(frame, display: true)
+            window.animator().setFrame(frame, display: false)
             // Back from under the title bar, if it was down as the window left full screen (the
             // green button is on it): the sidebar's top too, or it stayed hidden (2026-11-30).
             topBar.animator().alphaValue = 1
@@ -75,6 +79,7 @@ extension MainWindowController {
             // Aside before the buttons fade back in.
             topBar.animator().leading = TopBar.leading(windowButtons: true)
             topBar.animator().trailingInset = TopBar.trailing(windowButtons: true)
+            sidebarController?.setWindowButtons(true, animated: true)
         }
     }
 
@@ -82,6 +87,7 @@ extension MainWindowController {
     /// moment later, so the ground keeps its own until then.
     func windowDidExitFullScreen(_ notification: Notification) {
         changingFullScreen = false
+        AfterFrame.run { [weak self] in self?.ground.prepare() }
         window?.toolbar?.isVisible = true
         NSAnimationContext.runAnimationGroup { context in
             context.duration = Theme.quickDuration
@@ -100,6 +106,7 @@ extension MainWindowController {
         changingFullScreen = false
         topBar.leading = TopBar.leading(windowButtons: true)
         topBar.trailingInset = TopBar.trailing(windowButtons: true)
+        sidebarController?.setWindowButtons(true, animated: false)
         window.toolbar?.isVisible = true
         titlebar?.alphaValue = 1
         ground.endCorners()
@@ -110,13 +117,18 @@ extension MainWindowController {
         changingFullScreen = false
         topBar.leading = TopBar.leading(windowButtons: false)
         topBar.trailingInset = TopBar.trailing(windowButtons: false)
+        sidebarController?.setWindowButtons(false, animated: false)
         titlebar?.alphaValue = 1
         ground.endCorners()
         fullScreenTitlebar?.alphaValue = 1
         watchTitlebar()
     }
 
-    func windowDidChangeScreen(_ notification: Notification) { ground.prepare() }
+    /// Asking for the desktop picture waits on the window server, which is busy the whole
+    /// transition; the stand-in already holds it then, and it is read once the change ends.
+    func windowDidChangeScreen(_ notification: Notification) {
+        if !changingFullScreen { ground.prepare() }
+    }
 
     /// In full screen the title bar that slides down with the menu bar covers the top row, so the
     /// row fades while it is down. The system tells nothing of it; the sign is the title bar itself,
@@ -151,6 +163,7 @@ extension MainWindowController {
             stopWatchingTitlebar()
             topBar.alphaValue = 1
             sidebarController?.titlebarDown(false)
+            sidebarController?.setWindowButtons(true, animated: false)
             return
         }
         guard let titlebar, let previous = titlebarTop else { return }

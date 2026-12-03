@@ -24,29 +24,39 @@ final class SidebarTop: NSView {
         // heavy: the user's, 11-30). The gear, solid all round, drew 15.5 at 14 (measured 11-30).
         case StepSymbols.newConversation: 18
         case StepSymbols.settings: 13
-        // Wider than tall: at 14 it drew 15.5 across beside the clock's 14.
-        case "folder": 13
         default: 14
         }
     }
     static let box: CGFloat = 28
     /// From one symbol's middle to the next.
     static let pitch: CGFloat = 30
-    /// The mark's middle, under the panel's top: below the window's buttons' row (its middle 18
-    /// down), so the mark stands clear of the window's edge.
+    /// The mark's middle, measured from the top of the sidebar panel in full screen.
     static let markMiddle: CGFloat = 36
-    /// The buttons' middle: their symbols end where the mark does (the user's, 2026-11-30: under it
-    /// they took a row of their own). The symbols' ink, 14.5 tall, sits half a point low in their
-    /// boxes (measured on macOS 27).
+    /// In a window, move the row down from its full-screen position. Measured from the visible
+    /// edges, this leaves 14 points between the window buttons and the mark, and 14 between the
+    /// mark and the first row's text, without moving the list (2026-12-03).
+    static let windowedDrop: CGFloat = 12.5
+    static func rowDrop(windowButtons: Bool) -> CGFloat { windowButtons ? windowedDrop : 0 }
+    /// The buttons' middle in full screen: their symbols end where the mark does (the user's,
+    /// 2026-11-30: under it they took a row of their own). The symbols' ink, 14.5 tall, sits half
+    /// a point low in their boxes (measured on macOS 27).
     static let buttonsMiddle: CGFloat = markMiddle + MarkButton.markSize / 2 - 8
     /// The machine's symbol and name end 1.5 points higher in their box than the symbols do.
     static let deviceDrop: CGFloat = 1.5
-    /// The top's height: the buttons and 4 points under them, where the list starts and fades out.
+    /// The top's height in full screen: the buttons and 4 points under them, where the list starts
+    /// and fades out.
     static let height: CGFloat = buttonsMiddle + box / 2 + 4
+    /// Tall enough to hold the row in a window too, without resizing during the transition.
+    static let frameHeight: CGFloat = height + windowedDrop
     /// Between the mark's drawing and the symbols or the name beside it.
     static let markGap: CGFloat = 8
     /// The machine's symbol over the rows' marks.
     static let edge = SidebarCell.inset + 8 + Theme.iconSize / 2 - box / 2
+    /// Down from the full-screen place while the window's buttons show; animated with the
+    /// full-screen transition, as `TopBar.leading` is.
+    @objc dynamic var rowDrop = SidebarTop.rowDrop(windowButtons: true) {
+        didSet { if rowDrop != oldValue { needsLayout = true } }
+    }
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -56,20 +66,32 @@ final class SidebarTop: NSView {
 
     override var isFlipped: Bool { true }
 
+    override class func defaultAnimation(forKey key: NSAnimatablePropertyKey) -> Any? {
+        key == "rowDrop" ? CABasicAnimation() : super.defaultAnimation(forKey: key)
+    }
+
+    /// Only the mark and the buttons take clicks; the rest lets them through to the title bar and
+    /// the list under the lower edge.
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        let hit = super.hitTest(point)
+        return hit === self ? nil : hit
+    }
+
     override func layout() {
         super.layout()
+        let markMiddle = Self.markMiddle + rowDrop, buttonsMiddle = Self.buttonsMiddle + rowDrop
         let box = Self.box, size = MarkButton.size
-        mark.frame = CGRect(x: ((bounds.width - size) / 2).rounded(), y: Self.markMiddle - size / 2, width: size, height: size)
+        mark.frame = CGRect(x: ((bounds.width - size) / 2).rounded(), y: markMiddle - size / 2, width: size, height: size)
         let markLeft = mark.frame.midX - MarkButton.markSize / 2, markRight = mark.frame.midX + MarkButton.markSize / 2
         // The new conversation's symbol over the rows' state column, the others before it, closer
         // in a narrow sidebar so the gear stays clear of the mark.
-        compose.frame = CGRect(x: bounds.width - SidebarCell.inset - 8 - Theme.iconSize / 2 - box / 2, y: Self.buttonsMiddle - box / 2, width: box, height: box)
+        compose.frame = CGRect(x: bounds.width - SidebarCell.inset - 8 - Theme.iconSize / 2 - box / 2, y: buttonsMiddle - box / 2, width: box, height: box)
         let pitch = min(Self.pitch, max(24, (compose.frame.midX - (markRight + Self.markGap + 7)) / 2)).rounded()
         search.frame = compose.frame.offsetBy(dx: -pitch, dy: 0)
         settings.frame = search.frame.offsetBy(dx: -pitch, dy: 0)
         // The machine's name up to the mark, its end fading out there.
         device.room = markLeft - Self.markGap - Self.edge
-        device.frame = CGRect(x: Self.edge, y: Self.buttonsMiddle - box / 2 + Self.deviceDrop, width: device.width, height: box)
+        device.frame = CGRect(x: Self.edge, y: buttonsMiddle - box / 2 + Self.deviceDrop, width: device.width, height: box)
     }
 
     /// Whether the buttons show: while the pointer is over the sidebar, or the machines' menu is

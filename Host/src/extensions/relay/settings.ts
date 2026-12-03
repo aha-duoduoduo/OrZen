@@ -134,7 +134,7 @@ export function registerSettings(host: HostApi, names: Names): void {
 }
 
 /// The model a conversation runs: the one named, else the agent's default.
-function modelOf(agent: AgentStatus | undefined, model: string | null): AgentModel | null {
+export function modelOf(agent: AgentStatus | undefined, model: string | null): AgentModel | null {
   if (!agent) return null;
   return model ? agent.models.find(entry => entry.id === model) ?? null : agent.models.find(entry => entry.default) ?? agent.models[0] ?? null;
 }
@@ -153,7 +153,7 @@ function effortOf(agent: AgentStatus | undefined, run: Run): string | null {
   return run.effort ?? entry?.defaultEffort ?? null;
 }
 
-function modelChoices(agent: AgentStatus): string {
+export function modelChoices(agent: AgentStatus): string {
   return agent.models.map(entry => (entry.efforts.length ? `${entry.id} (efforts ${entry.efforts.join(', ')})` : entry.id)).join(', ');
 }
 
@@ -166,6 +166,6 @@ function effortWord(effort: string): string {
   return EFFORT_WORDS[effort] ?? effort;
 }
 
-function same(one: string, other: string): boolean {
+export function same(one: string, other: string): boolean {
   return one.trim().toLowerCase() === other.trim().toLowerCase();
 }

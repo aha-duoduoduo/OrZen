@@ -14,16 +14,18 @@ export interface ItemInput {
   data: Record<string, unknown>;
   nativeId?: string | null;
   parentId?: string | null;
+  createdAt?: string;
+  time?: string | null;
 }
 
 export function appendItem(tx: Writer, input: ItemInput): Item {
-  const time = now();
+  const time = input.createdAt ?? now();
   const settled = input.status !== 'running' && input.status !== 'pending';
   return tx.putItem({
     id: newId(), conversationId: input.conversationId, turnId: input.turnId, parentId: input.parentId ?? null,
     position: tx.read.nextItemPosition(input.conversationId), nativeId: input.nativeId ?? null, kind: input.kind,
     status: input.status, data: stored(input.data), createdAt: time, updatedAt: time,
-    completedAt: settled ? time : null, deleted: false, seq: 0
+    completedAt: settled ? input.time === undefined ? time : input.time : null, deleted: false, seq: 0
   });
 }
 

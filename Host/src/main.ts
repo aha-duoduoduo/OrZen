@@ -2,6 +2,8 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { AcpDriver } from './agents/acp/driver.ts';
 import { antigravityAgent } from './agents/acp/antigravity.ts';
+import { openCodeAgent } from './agents/acp/opencode.ts';
+import { deepSeekAgent } from './agents/acp/deepseek.ts';
 import { ClaudeDriver } from './agents/claude/driver.ts';
 import { CodexDriver } from './agents/codex/driver.ts';
 import { RemoteDriver } from './agents/remote/driver.ts';
@@ -25,13 +27,15 @@ const local = new ClaudeDriver({ executablePath: config.claudePath, dataDirector
 // Until one is chosen: this machine's own when it is signed in, else the one its install named.
 const automatic = config.claudeMachine && !(await local.signedIn().catch(() => false)) ? config.claudeMachine : THIS_MACHINE;
 const claude = new ClaudeChoice(local, new RemoteDriver({ runner: automatic, environment, log }), automatic);
-// Antigravity is listed on a machine where its CLI is installed.
+// Antigravity, OpenCode and DeepSeek Harness are listed on a machine where their CLI is installed.
 const antigravity = await antigravityAgent(environment, { dataDirectory: config.dataDirectory, log });
+const openCode = await openCodeAgent(environment);
+const deepSeek = await deepSeekAgent(environment);
 const agents = [
   claude,
   new CodexDriver({ executablePath: config.codexPath, environment, hostVersion: packageVersion(), log, ...trace('codex') }),
   new PiDriver({ executablePath: config.piPath, environment, log, ...trace('pi') }),
-  ...[...(antigravity ? [antigravity] : []), ...config.acpAgents].map(agent => new AcpDriver(agent, { environment, hostVersion: packageVersion(), dataDirectory: config.dataDirectory, log, ...trace(agent.id) }))
+  ...[...(antigravity ? [antigravity] : []), ...(openCode ? [openCode] : []), ...(deepSeek ? [deepSeek] : []), ...config.acpAgents].map(agent => new AcpDriver(agent, { environment, hostVersion: packageVersion(), dataDirectory: config.dataDirectory, log, ...trace(agent.id) }))
 ].filter(agent => config.onlyAgents.length === 0 || config.onlyAgents.includes(agent.id));
 const launcher = LauncherLink.fromProcess();
 const host = await startHost({

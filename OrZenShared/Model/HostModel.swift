@@ -9,6 +9,7 @@ import OrZenKit
 @MainActor @Observable
 final class HostModel: Identifiable {
     let id: String
+    private let membership = Owner.joinedDeviceID
     private(set) var name: String
     private(set) var state: ConnectionState = .idle
     /// Out of reach, as the app shows it: from a try that failed until connected again. A connection
@@ -32,6 +33,9 @@ final class HostModel: Identifiable {
     var projectNames: [String: String] { preferences.projectNames }
     var newConversationDefaults: NewConversationDefaults { preferences.newConversationDefaults }
     var limitsDisplay: LimitsDisplay? { preferences.limitsDisplay }
+    var composerHarnesses: [String]? { preferences.composerHarnesses }
+    /// The harnesses shown in the composer's picker for this machine, at most four.
+    var composerAgents: [AgentInfo] { ComposerHarnesses.shown(in: agents, chosen: composerHarnesses) }
     /// An update of this machine's Host this app asked for (`HostUpdates.swift`).
     var update: HostUpdate?
     /// How many times each project's board or release changed since launch, as the Host pushed
@@ -305,6 +309,7 @@ final class HostModel: Identifiable {
 
     func renameProject(_ cwd: String, to next: String) { preferences.renameProject(cwd, to: next) }
     func changeNewConversationDefaults(_ change: (inout NewConversationDefaults) -> Void) { preferences.changeNewConversationDefaults(change) }
+    func setComposerHarnesses(_ ids: [String]?) { preferences.setComposerHarnesses(ids) }
     func shareLimitsDisplay(_ display: LimitsDisplay) { preferences.shareLimitsDisplay(display) }
 
     /// What kind of machine it is, as its Host says; remembered, for drawing it while it is offline.
@@ -398,7 +403,12 @@ final class HostModel: Identifiable {
     /// What the machine says of itself and the others, as on each connection (`onMachines`).
     func readMachines() {
         Task {
-            if let state: MachineState = try? await request("machines.state") { onMachines?(state) }
+            if let state: MachineState = try? await request("machines.state"), membership == Owner.joinedDeviceID {
+                if let prior = try? Owner.previousDeviceRevocation(), state.revoked?.contains(prior.id) == true {
+                    Owner.finishedRevokingPreviousDevice(prior.id)
+                }
+                onMachines?(state)
+            }
         }
     }
 
@@ -419,12 +429,28 @@ final class HostModel: Identifiable {
     }
 
     private func catchUp() {
+        guard membership == Owner.joinedDeviceID else { return }
+        #if os(iOS)
+        if let previous = try? Owner.previousDeviceRevocation(), offers("machines.revoke") {
+            Task {
+                guard Owner.joinedDeviceID == membership else { return }
+                do {
+                    try await connection.send("machines.revoke", ["revocation": previous.revocation], timeout: .seconds(5))
+                    Owner.finishedRevokingPreviousDevice(previous.id)
+                } catch { /* A later connection can pass it on. */ }
+            }
+        }
+        #endif
         Task { await learnTunnelRoute() }
         readMachines()
         #if os(iOS)
         // The machine's events name the phones to tell by their push keys.
-        if connection.hello?.methods.contains("webhooks.follow") == true {
-            Task { try? await connection.send("webhooks.follow", ["key": .string(PushService.key)]) }
+        if !PushService.disabledForTest, connection.hello?.methods.contains("webhooks.follow") == true {
+            let key = PushService.key
+            Task {
+                guard Owner.joinedDeviceID == membership else { return }
+                try? await connection.send("webhooks.follow", ["key": .string(key)])
+            }
         }
         #endif
         Task {

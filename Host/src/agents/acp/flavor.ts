@@ -19,8 +19,9 @@ export interface AcpFlavor {
   modes?: Record<string, Pick<PermissionMode, 'name' | 'description' | 'changes'>>;
   /// A mode of OrZen's beside the agent's own, for one that has none that asks nothing (T3 Code's
   /// way): the session runs in `native`, and every tool's permission request is allowed as it
-  /// comes; questions still go to the user.
-  fullAccess?: { mode: PermissionMode; native: string };
+  /// comes; questions still go to the user. `native` null: an agent with no modes, whose session
+  /// stays as it is.
+  fullAccess?: { mode: PermissionMode; native: string | null };
   /// Its `/compact` takes nothing after it: words there reach the model as a message.
   compactAlone?: boolean;
   /// HTTP MCP servers are passed though the agent does not declare them.

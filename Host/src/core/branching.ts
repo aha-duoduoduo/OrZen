@@ -1,6 +1,7 @@
 import { stat } from 'node:fs/promises';
 import { isAbsolute, resolve } from 'node:path';
-import type { AgentDriver } from '../contracts/agents.ts';
+import type { Attachment, AttachmentRef } from '../contracts/records.ts';
+import type { AgentDriver, NativeHistory } from '../contracts/agents.ts';
 import type { Log } from '../contracts/extensions.ts';
 import type { Conversation, Sender, Thread, Turn } from '../contracts/records.ts';
 import type { Store } from '../store/store.ts';
@@ -19,6 +20,7 @@ export interface BranchingDependencies {
   log: Log;
   events: HostEventEmitter;
   chatRoot: string;
+  attachments: { keepBytes(conversationId: string | null, name: string, mimeType: string, bytes: Uint8Array): Promise<Attachment>; remove(id: string): Promise<void> };
 }
 
 export class ConversationBranches {
@@ -55,30 +57,67 @@ export class ConversationBranches {
   /// A native session becomes a conversation that continues it, unless one already holds it.
   /// A session in a `chatRoots` folder, or right in a `chatFolders` one (the home folder, say, and
   /// not the projects in it), comes in as a chat; any other as a project.
-  async importSession(agent: string, nativeId: string, chatRoots: string[], cwd?: string, archived = false, chatFolders: string[] = []): Promise<Conversation> {
-    const { store, agents, chatRoot } = this.#deps;
+  async importSession(agent: string, nativeId: string, chatRoots: string[], cwd?: string, archived = false, chatFolders: string[] = [], repair = false, signal?: AbortSignal, existing = false): Promise<Conversation> {
+    const { store, agents, chatRoot, attachments } = this.#deps;
     const driver = agents.get(agent);
     if (!driver) throw new HostError('not_found', `没有 ${agent} 这个 Agent`);
     if (!driver.readSession) throw new HostError('unsupported', `${agent} 不能导入会话`);
-    if (store.holdsNativeSession(agent, nativeId)) throw new HostError('invalid', '这个会话已经导入');
-    const history = await driver.readSession(nativeId);
-    if (cwd !== undefined) {
-      if (!isAbsolute(cwd) || !await stat(cwd).then(info => info.isDirectory(), () => false)) {
-        throw new HostError('invalid', '目标文件夹不存在');
-      }
-      history.cwd = cwd;
+    const previous = repair || existing ? store.importedConversation(agent, nativeId) : null;
+    if (previous && existing && (!repair || previous.imported?.media)) return previous;
+    if (repair && (!driver.historyAttachments || !previous || previous.imported?.media)) throw new HostError('invalid', '这个会话不需要补查附件');
+    if (!repair && store.holdsNativeSession(agent, nativeId)) throw new HostError('invalid', '这个会话已经导入');
+    if (cwd !== undefined && (!isAbsolute(cwd) || !await stat(cwd).then(info => info.isDirectory(), () => false))) {
+      throw new HostError('invalid', '目标文件夹不存在');
     }
+    const history = await driver.readSession(nativeId, { cwd, legacyGrouping: repair });
+    signal?.throwIfAborted();
+    if (cwd !== undefined) history.cwd = cwd;
     const roots = [chatRoot, ...chatRoots].map(root => root.replace(/\/+$/, ''));
     const right = history.cwd ? resolve(history.cwd) : null;
     const kind = roots.some(root => history.cwd.startsWith(`${root}/`)) || chatFolders.some(folder => resolve(folder) === right) ? 'chat' : 'project';
     // One that ran in a git worktree keeps that folder, and is listed under its repository's project.
     const project = kind === 'project' ? await worktreeRepository(history.cwd) : null;
-    // Read again as it is written: another import of it may have finished while this one read.
-    return store.write(tx => {
-      if (tx.read.holdsNativeSession(agent, nativeId)) throw new HostError('invalid', '这个会话已经导入');
-      return transitions.importConversation(tx, agent, history, kind, project, archived);
+    if (previous && repair) {
+      const count = store.conversationTurns(previous.id).filter(turn => turn.imported).length;
+      history.turns = history.turns.slice(0, count);
+    }
+    const staged: AttachmentRef[] = [];
+    try {
+      const inputs = await importedInputs(history, async (name, mimeType, bytes) => {
+        signal?.throwIfAborted();
+        const { id, size, name: savedName, mimeType: savedType } = await attachments.keepBytes(null, name, mimeType, bytes);
+        const ref = { id, size, name: savedName, mimeType: savedType };
+        staged.push(ref);
+        return ref;
+      });
+      signal?.throwIfAborted();
+      return store.write(tx => {
+        if (previous) return transitions.repairImportedInputs(tx, previous.id, inputs);
+        if (tx.read.holdsNativeSession(agent, nativeId)) throw new HostError('invalid', '这个会话已经导入');
+        return transitions.importConversation(tx, agent, history, kind, project, archived, inputs, driver.historyAttachments);
+      });
+    } catch (error) {
+      await Promise.allSettled(staged.map(ref => attachments.remove(ref.id)));
+      throw error;
+    }
+  }
+}
+
+async function importedInputs(history: NativeHistory, keep: (name: string, mimeType: string, bytes: Uint8Array) => Promise<AttachmentRef>) {
+  const inputs = [];
+  for (const turn of history.turns) {
+    const references: string[] = [];
+    const attachments: AttachmentRef[] = [];
+    for (const file of turn.attachments ?? []) {
+      if (file.bytes !== undefined) attachments.push(await keep(file.name, file.mimeType, file.bytes));
+      else references.push(`附件：${file.name}${file.uri && file.uri !== file.name ? `（${file.uri}）` : ''}`);
+    }
+    inputs.push({
+      original: turn.text,
+      text: [turn.text, ...references].filter(Boolean).join('\n'), attachments
     });
   }
+  return inputs;
 }
 
 /// Native sessions for what `kept` leaves: for each agent, a branch of the session that ran its

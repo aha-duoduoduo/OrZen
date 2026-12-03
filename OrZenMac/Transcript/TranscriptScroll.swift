@@ -258,22 +258,23 @@ extension TranscriptController {
         updateFade()
         placeRail()
         placeThumb()
-        let width = min(Theme.column, max(240, scrollView.bounds.width - Theme.columnMargin * 2))
         if waitingForWidth, scrollView.bounds.width > 0 {
-            columnWidth = width
             openNow()
             return
         }
+        let width = requestedColumnWidth
         if width != columnWidth {
-            // A narrower column rewraps the text: rebuild the visible rows and keep the place.
-            let anchor = onScreen()
-            measureAgain(width: width)
-            table.reloadData()
-            measureAllRows()
-            updateSpacer(keep: !pinned)
-            if pinned { scrollToBottom() } else if let anchor { restore(anchor) }
-            syncScroller()
-            return
+            if rewrapsBeforeCardAnimation, rows.count <= TranscriptLayout.laidOutRows {
+                let spot = pinned ? nil : onScreen()
+                measureAgain(width: width)
+                table.reloadData()
+                measureAllRows()
+                updateSpacer(keep: !pinned)
+                if pinned { scrollToBottom() } else if let spot { restore(spot) }
+                syncScroller()
+                return
+            }
+            scheduleBuild()
         }
         let spot = pinned ? nil : onScreen()
         updateSpacer(keep: !pinned)

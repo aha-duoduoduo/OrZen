@@ -70,6 +70,13 @@ const MIGRATIONS = [
   `
   UPDATE conversations SET data = json_remove(data, '$.runMode') WHERE json_extract(data, '$.runMode') IS NOT NULL;
   UPDATE turns SET data = json_remove(data, '$.runMode') WHERE json_extract(data, '$.runMode') IS NOT NULL;
+  `,
+  // Earlier Antigravity imports used the time of import for each old answer.
+  `
+  UPDATE meta SET value = CAST(value AS INTEGER) + 1 WHERE key = 'seq';
+  UPDATE turns SET data = json_set(data, '$.startedAt', NULL, '$.completedAt', NULL),
+    seq = COALESCE((SELECT CAST(value AS INTEGER) FROM meta WHERE key = 'seq'), seq)
+    WHERE json_extract(data, '$.imported') = 1 AND json_extract(data, '$.agent') = 'antigravity';
   `
 ];
 

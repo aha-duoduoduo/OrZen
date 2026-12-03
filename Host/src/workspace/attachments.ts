@@ -61,7 +61,7 @@ export class AttachmentStore {
     return this.#once(await this.save({ name: basename(path), mimeType: mimeType(path), conversationId, body: createReadStream(path), limit: MAX_KEPT_BYTES }));
   }
 
-  async keepBytes(conversationId: string, name: string, type: string, bytes: Uint8Array): Promise<Attachment> {
+  async keepBytes(conversationId: string | null, name: string, type: string, bytes: Uint8Array): Promise<Attachment> {
     return this.#once(await this.save({ name, mimeType: type, conversationId, body: Readable.from([bytes]), limit: MAX_KEPT_BYTES }));
   }
 

@@ -14,6 +14,8 @@ final class HostPreferences {
     /// Which agents' usage rings show and in what order, as this Host keeps it; the app takes the
     /// newest of its machines' (`AppModel.limitsDisplay`).
     private(set) var limitsDisplay: LimitsDisplay?
+    /// Which harnesses show in the composer's picker on this machine (at most four); nil uses the default.
+    private(set) var composerHarnesses: [String]?
     @ObservationIgnored private let hostKey: String
     @ObservationIgnored private let connection: HostConnection
     /// A change the Host did not take, after the settings were put back.
@@ -26,6 +28,7 @@ final class HostPreferences {
         newConversationDefaults = UserDefaults.standard.data(forKey: "newConversationDefaults|\(hostKey)")
             .flatMap { try? JSONDecoder().decode(NewConversationDefaults.self, from: $0) } ?? .init()
         limitsDisplay = UserDefaults.standard.data(forKey: "limitsDisplay|\(hostKey)").flatMap { try? JSONDecoder().decode(LimitsDisplay.self, from: $0) }
+        composerHarnesses = UserDefaults.standard.stringArray(forKey: "composerHarnesses|\(hostKey)")
     }
 
     private func offers(_ method: String) -> Bool { connection.hello?.methods.contains(method) ?? false }
@@ -46,13 +49,20 @@ final class HostPreferences {
         changePreferences(next.changes(from: newConversationDefaults)) { $0.newConversation = next }
     }
 
+    /// Changes which harnesses show in this machine's composer picker, for every device.
+    func setComposerHarnesses(_ ids: [String]?) {
+        guard ids != composerHarnesses else { return }
+        changePreferences([.set(["composerHarnesses"], list: ids)]) { $0.composerHarnesses = ids }
+    }
+
     /// Changes the settings the apps share: here at once, then on the Host one setting at a time,
     /// against what it keeps then, so what another device changed meanwhile stays. One the Host
     /// does not take brings back its settings, or these as they were when it cannot be reached,
     /// and says why.
     private func changePreferences(_ changes: [PreferenceChange], here: (inout SharedPreferences) -> Void) {
         guard !changes.isEmpty else { return }
-        let before = SharedPreferences(projectNames: projectNames, newConversation: newConversationDefaults, limitsDisplay: limitsDisplay)
+        let before = SharedPreferences(projectNames: projectNames, newConversation: newConversationDefaults,
+                                       limitsDisplay: limitsDisplay, composerHarnesses: composerHarnesses)
         var mine = before
         here(&mine)
         keep(mine)
@@ -88,6 +98,16 @@ final class HostPreferences {
         UserDefaults.standard.set(try? JSONEncoder().encode(display), forKey: "limitsDisplay|\(hostKey)")
     }
 
+    private func keepComposerHarnesses(_ ids: [String]?) {
+        guard ids != composerHarnesses else { return }
+        composerHarnesses = ids
+        if let ids {
+            UserDefaults.standard.set(ids, forKey: "composerHarnesses|\(hostKey)")
+        } else {
+            UserDefaults.standard.removeObject(forKey: "composerHarnesses|\(hostKey)")
+        }
+    }
+
     /// The settings the apps share, as the Host keeps them.
     func refresh() {
         guard offers("preferences.get") else { return }
@@ -101,6 +121,7 @@ final class HostPreferences {
     func keep(_ shared: SharedPreferences) {
         keepDefaults(shared.newConversation)
         if let display = shared.limitsDisplay { keepLimitsDisplay(display) }
+        keepComposerHarnesses(shared.composerHarnesses)
         if shared.projectNames != projectNames {
             projectNames = shared.projectNames
             UserDefaults.standard.set(projectNames, forKey: "projectNames|\(hostKey)")

@@ -9,7 +9,7 @@ import { arch, platform } from 'node:os';
 import type { AgentProgram } from '../../contracts/agents.ts';
 import { findProgram, programTools } from '../program.ts';
 import type { Log } from '../../contracts/extensions.ts';
-import { AntigravityQuota } from './antigravity-quota.ts';
+import { AntigravityQuota, isAntigravityQuotaFolder } from './antigravity-quota.ts';
 import { antigravityNativeConfig } from './antigravity-config.ts';
 
 /// Where agy keeps the Google sign-in it makes (1.5.19), under the user's folder.
@@ -74,7 +74,8 @@ export async function antigravityAgent(
     limits: (quota => () => quota.limits())(new AntigravityQuota({ command, environment, ...options })),
     signedIn: async () => access(join((await environment()).HOME || homedir(), SIGN_IN)).then(() => true, () => false),
     nativeConfig: antigravityNativeConfig(command, environment),
-    ignoreHistoryFolders: [join(options.dataDirectory, 'acp', 'antigravity-quota')]
+    ignoreHistoryFolders: [join(options.dataDirectory, 'acp', 'antigravity-quota')],
+    isInternalHistoryFolder: isAntigravityQuotaFolder
   };
 }
 

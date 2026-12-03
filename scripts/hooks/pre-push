@@ -22,7 +22,7 @@ if [ -n "$target" ]; then
   # The URL the push really goes to (after insteadOf), as git@host:owner/name, ssh:// or https://.
   repository="$(printf '%s\n' "$2" | sed -nE 's#^(git@[^:]+:|ssh://git@[^/]+/|https://github\.com/)([^/]+/[^/]+)$#\2#p' | sed 's#\.git$##')"
   [ "$(printf '%s' "$repository" | tr 'A-Z' 'a-z')" = "$(printf '%s' "$target" | tr 'A-Z' 'a-z')" ] \
-    || refuse "导出副本只推到 GitHub 上的 $target，这次的目标是 $2"
+    || refuse "导出副本只推到 GitHub 上的 ${target}，这次的目标是 $2"
 fi
 
 while read -r local_ref local_sha remote_ref remote_sha; do

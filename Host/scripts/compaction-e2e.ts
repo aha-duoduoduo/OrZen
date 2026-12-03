@@ -20,12 +20,13 @@ import { startHost } from '../src/app.ts';
 import type { AgentDriver, AgentEvent } from '../src/contracts/agents.ts';
 import type { ContextUsage } from '../src/contracts/records.ts';
 import type { Extension, HostApi } from '../src/contracts/extensions.ts';
+import { relay } from '../src/extensions/relay/index.ts';
 import { hostVersion } from '../src/server/version.ts';
 import { assistantTexts, e2eConfig, runE2E, step, turnStatus } from './e2e-client.ts';
 
 const AGENT = process.env.COMPACT_AGENT ?? 'claude-code';
 const MODEL: Record<string, string | null> = { 'claude-code': 'haiku', codex: null, antigravity: 'gemini-4-hydrogen' };
-const COMPACT_AT = 120_000;
+const COMPACT_AT = 150_000;
 
 async function driver(root: string): Promise<AgentDriver> {
   const environment = loginEnvironment();
@@ -56,7 +57,7 @@ const probe: Extension = { name: 'probe', setup(given) { api = given; } };
 
 await runE2E('compaction', {
   start: async ({ root, project, token, log }) => startHost({
-    config: e2eConfig(root, project, token), log, agents: [watched(await driver(root))], extensions: [probe]
+    config: e2eConfig(root, project, token), log, agents: [watched(await driver(root))], extensions: [probe, relay()]
   }),
   steps: async ({ client, project, host }) => {
     await client.call('sync', { since: 0 });
@@ -76,8 +77,8 @@ await runE2E('compaction', {
     assert.equal(opened.at(-1)?.compactAt, null);
 
     if (AGENT !== 'antigravity') {
-      step(`单个对话设成 ${COMPACT_AT}：下一轮重开会话并告诉 Agent`);
-      await client.call('conversation.update', { id: conversationId, compactAt: COMPACT_AT });
+      step(`普通对话压缩点设成 ${COMPACT_AT}：普通对话下一轮重开并生效，协调对话仍保持 25 万`);
+      await client.call('agents.configure', { agent: AGENT, values: { compactAt: String(COMPACT_AT) } });
       const second = await client.call('message.send', {
         requestId: randomUUID(), conversationId,
         text: 'The code word is 青山. Reply with the single word OK.'
@@ -92,6 +93,25 @@ await runE2E('compaction', {
       // Claude Code measures against its compaction window, 33,000 above where it compacts.
       if (AGENT === 'claude-code') assert.equal(raw?.maxTokens, COMPACT_AT + 33_000);
       assert.ok((host.store.conversation(conversationId)!.context?.maxTokens ?? 0) <= COMPACT_AT, '圆环按压缩点算');
+
+      // Coordinator keeps its own compaction point (250,000 by default).
+      const lead = await client.call('message.send', {
+        requestId: randomUUID(), create: { agent: AGENT, kind: 'project', cwd: project, ...(model ? { model } : {}), permissionMode: 'bypassPermissions' },
+        text: 'Reply with the single word OK.'
+      });
+      await client.call('conversation.watch', { id: lead.conversationId });
+      assert.equal(await until(lead.turnId, '协调对话第一轮'), 'completed');
+      assert.equal(opened.at(-1)?.compactAt, COMPACT_AT, '设成协调者前按普通对话');
+      host.store.write(tx => {
+        const record = host.store.conversation(lead.conversationId)!;
+        tx.putConversation({ ...record, ext: { ...record.ext, relay: { role: '测试协调', coordinator: true } } });
+      });
+      const leadNext = await client.call('message.send', {
+        requestId: randomUUID(), conversationId: lead.conversationId,
+        text: 'Reply with the single word OK.'
+      });
+      assert.equal(await until(leadNext.turnId, '协调对话第二轮'), 'completed');
+      assert.equal(opened.at(-1)?.compactAt, 250_000, '成为协调者后仍用协调者默认的 25 万');
     }
 
     step('Host 发起压缩，附上保留什么');

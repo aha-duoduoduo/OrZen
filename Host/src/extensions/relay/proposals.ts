@@ -31,7 +31,12 @@ export function registerProposals(host: HostApi, messaging: Messaging): void {
       const text = String(args.text ?? '').trim();
       if (!title || !text) return { text: 'Give the conversation a title and its first message.', isError: true };
       const role = optional(args.role);
-      const settings = await inherited(host, self, args);
+      let settings: Awaited<ReturnType<typeof inherited>>;
+      try {
+        settings = await inherited(host, self, args);
+      } catch (error) {
+        return { text: errorText(error), isError: true };
+      }
       const agent = (await host.agents()).find(entry => entry.id === settings.agent);
       if (!agent?.available) return { text: `${settings.agent} cannot run here now.`, isError: true };
       const runs = [agent.name, settings.model ?? '默认模型', settings.effort ?? '默认强度'].join(' · ');

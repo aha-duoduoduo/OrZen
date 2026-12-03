@@ -22,7 +22,7 @@ import { writeHistory } from '../replay.ts';
 import { claudeHome, deleteSessionRecord, moveSessionRecord, projectFolder } from './session-files.ts';
 import { recordedCwd, sessionRecord } from './transcript.ts';
 import { CLAUDE_PERMISSION_MODES, defaultPermissionOption } from '../permissions.ts';
-import { CLAUDE_IDLE_COMPACTION, coordinatorCompactionOption } from '../compaction.ts';
+import { CLAUDE_IDLE_COMPACTION, compactionOptions } from '../compaction.ts';
 import { ClaudeSession, namedModel } from './session.ts';
 import { errorText } from '../../contracts/errors.ts';
 import { parseObject } from '../jsonl.ts';
@@ -34,7 +34,7 @@ import { identity } from '../../identity.ts';
 const ENTRYPOINT = identity.claudeEntrypoint;
 const OPTIONS: SettingSpec[] = [
   defaultPermissionOption(CLAUDE_PERMISSION_MODES, 'bypassPermissions'),
-  coordinatorCompactionOption(),
+  ...compactionOptions(),
   { key: 'entrypoint', label: identity.claudeEntrypointLabel, description: `SDK 请求以 ${ENTRYPOINT} 的名字发出，5 小时额度按终端界面的倍率计入`, type: 'boolean', default: true },
   // Claude Code 2.1.318 writes them in English with the subagent's own model when a program asks
   // for them; only its own interface may have Haiku write them, in the task's language.

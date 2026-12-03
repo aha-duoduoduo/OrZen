@@ -70,6 +70,9 @@ class TranscriptRows: NSObject {
     weak var app: AppModel?
     private var listener: UUID?
     var columnWidth: CGFloat = 0
+    /// The width requested by the view. The Mac keeps its displayed layout until the new one
+    /// arrives, so it does not have to remeasure the transcript on the main thread during a resize.
+    var requestedColumnWidth: CGFloat { columnWidth }
     /// Only the turns the conversation had itself: a side question shows what was asked on it,
     /// not the turns of the conversation it was forked from to take its context.
     var ownTurnsOnly = false
@@ -260,23 +263,26 @@ class TranscriptRows: NSObject {
     func scheduleBuild() {
         guard !waitingForWidth else { return }
         guard !building else { buildAgain = true; return }
-        guard let input = input() else { return }
+        guard var input = input() else { return }
+        input.width = requestedColumnWidth
         building = true
-        let texts = self.texts, markdown = self.markdown, model = self.model
+        let texts = input.width == columnWidth ? self.texts : [:]
+        let markdown = self.markdown, model = self.model
+        let wanted = input
         let started = ContinuousClock.now
         Task { [weak self] in
             let prepared = await Task.detached(priority: .userInitiated) {
-                TranscriptLayout.prepare(input, texts: texts, markdown: markdown)
+                TranscriptLayout.prepare(wanted, texts: texts, markdown: markdown)
             }.value
             guard let self else { return }
             self.building = false
             let built = Perf.milliseconds(since: started)
-            if self.model === model, prepared.width == self.columnWidth {
+            if self.model === model, prepared.width == self.requestedColumnWidth {
                 let applied = ContinuousClock.now
                 self.apply(prepared, initial: false)
                 let main = Perf.milliseconds(since: applied)
                 if main > 4 || built > 50 {
-                    Perf.log.info("transcript update rows=\(prepared.rows.count) items=\(input.items.count) build=\(built, format: .fixed(precision: 1)) main=\(main, format: .fixed(precision: 1))")
+                    Perf.log.info("transcript update rows=\(prepared.rows.count) items=\(wanted.items.count) build=\(built, format: .fixed(precision: 1)) main=\(main, format: .fixed(precision: 1))")
                 }
             } else if self.model === model {
                 self.buildAgain = true

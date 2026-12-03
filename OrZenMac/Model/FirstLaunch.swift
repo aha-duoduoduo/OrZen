@@ -41,9 +41,13 @@ final class FirstLaunch {
     var installUCU = true
     /// Sessions not imported yet, by agent; nil until the Host has counted them.
     private(set) var counts: [String: Int]?
+    /// Agents whose sessions could not be read, with why: not the same as having none.
+    private(set) var unreadable: [String: String] = [:]
     /// The import of everything chosen: how far it is, nil when skipped.
-    private(set) var progress: (done: Int, total: Int)?
+    private(set) var progress: ImportProgress?
     private(set) var importing = false
+    /// Why the import did not start, for 重试.
+    private(set) var importFailure: String?
     /// The invitation link pasted.
     var invitation = ""
     /// Taking the invitation; why it failed, in a line.
@@ -191,7 +195,8 @@ final class FirstLaunch {
                 return placed
             }
         }
-        step = counts.map { $0.values.reduce(0, +) == 0 } ?? agents.isEmpty ? .done : .importing
+        let nothing = counts.map { $0.values.reduce(0, +) == 0 } ?? agents.isEmpty
+        step = nothing && unreadable.isEmpty ? .done : .importing
         if step == .done { importOver() }
     }
 
@@ -202,18 +207,28 @@ final class FirstLaunch {
 
     func importAll() {
         importing = true
+        importFailure = nil
         step = .done
         let ids = agents.map { JSONValue.string($0.id) }
         Task {
+            do {
+                let _: ImportReply = try await host.request("import.all", ["agents": .array(ids)])
+            } catch {
+                importFailure = error.localizedDescription
+                importing = false
+                return
+            }
             defer { importOver() }
-            guard (try? await host.request("import.all", ["agents": .array(ids)]) as ImportReply) != nil else { importing = false; return }
+            // The Host goes on by itself, after a restart too; the window only follows it.
             while !Task.isCancelled {
-                guard let reply: ImportReply = try? await host.request("import.progress"), let now = reply.progress else { break }
-                progress = (now.done, now.total)
-                if !now.running { break }
+                if let reply: ImportReply = try? await host.request("import.progress"), let now = reply.progress {
+                    progress = now
+                    if !now.running { break }
+                }
                 try? await Task.sleep(for: .seconds(1))
             }
-            // The count stays a moment at its end, then the line goes.
+            // A clean end goes after a moment; what did not come in stays said.
+            guard progress?.clean == true else { return }
             try? await Task.sleep(for: .seconds(1))
             withAnimation(.easeOut(duration: 0.4)) { importing = false }
         }
@@ -262,8 +277,14 @@ final class FirstLaunch {
         guard !agents.isEmpty else { counts = [:]; return }
         let ids = agents.map { JSONValue.string($0.id) }
         Task {
-            let reply: Counts? = try? await host.request("import.counts", ["agents": .array(ids)])
-            counts = reply?.counts ?? [:]
+            do {
+                let reply: Counts = try await host.request("import.counts", ["agents": .array(ids)])
+                counts = reply.counts
+                unreadable = Dictionary((reply.unlisted ?? []).map { ($0.agent, $0.error) }, uniquingKeysWith: { first, _ in first })
+            } catch {
+                counts = [:]
+                unreadable = Dictionary(agents.map { ($0.id, error.localizedDescription) }, uniquingKeysWith: { first, _ in first })
+            }
         }
     }
 
@@ -271,10 +292,23 @@ final class FirstLaunch {
         let agents: [Agent]
     }
 
-    private struct Counts: Decodable { let counts: [String: Int] }
-
-    private struct ImportReply: Decodable {
-        let progress: Progress?
-        struct Progress: Decodable { let running: Bool; let total: Int; let done: Int }
+    private struct Counts: Decodable {
+        let counts: [String: Int]
+        let unlisted: [Unlisted]?
     }
+
+    struct Unlisted: Decodable { let agent: String; let error: String }
+
+    struct ImportProgress: Decodable {
+        let running: Bool
+        let total: Int
+        let done: Int
+        let imported: Int
+        let failed: [Unlisted]
+        let unlisted: [Unlisted]
+        /// Everything listed came in.
+        var clean: Bool { !running && failed.isEmpty && unlisted.isEmpty }
+    }
+
+    private struct ImportReply: Decodable { let progress: ImportProgress? }
 }

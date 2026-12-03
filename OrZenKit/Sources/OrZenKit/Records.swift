@@ -172,6 +172,7 @@ public struct Turn: Codable, Sendable, Equatable, Identifiable, Hashable {
     public var failure: Failure?
     public var durationMs: Double?
     public var createdAt: String
+    public var imported: Bool?
     public var startedAt: String?
     public var completedAt: String?
     public var userItemId: String?
@@ -226,7 +227,7 @@ public struct Turn: Codable, Sendable, Equatable, Identifiable, Hashable {
 
     enum CodingKeys: String, CodingKey {
         case id, conversationId, position, status, reverted, agent, model, failure, durationMs, createdAt,
-             startedAt, completedAt, userItemId, input, from, copiedFrom, seq, ext, alert, alertMedia
+             imported, startedAt, completedAt, userItemId, input, from, copiedFrom, seq, ext, alert, alertMedia
     }
 
     public init(from decoder: Decoder) throws {
@@ -241,6 +242,7 @@ public struct Turn: Codable, Sendable, Equatable, Identifiable, Hashable {
         failure = try c.decodeIfPresent(Failure.self, forKey: .failure)
         durationMs = try c.decodeIfPresent(Double.self, forKey: .durationMs)
         createdAt = try c.decodeIfPresent(String.self, forKey: .createdAt) ?? ""
+        imported = try c.decodeIfPresent(Bool.self, forKey: .imported)
         startedAt = try c.decodeIfPresent(String.self, forKey: .startedAt)
         input = try c.decodeIfPresent(JSONValue.self, forKey: .input)
         from = try? c.decodeIfPresent(JSONValue.self, forKey: .from)

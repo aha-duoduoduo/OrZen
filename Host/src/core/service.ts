@@ -71,12 +71,15 @@ export interface ConversationPatch {
 export interface ServiceOptions {
   /// The permission mode a conversation of this agent starts in when it is not given one.
   defaultPermission?: (agent: string) => string | null;
+  /// Where regular conversations on this agent compact, from its option; null for its own settings.
+  compactAt?: (agent: string) => number | null;
   /// Where a project's coordinator on this agent compacts, from its option; null for its own settings.
   coordinatorCompactAt?: (agent: string) => number | null;
   store: Store;
   agents: Map<string, AgentDriver>;
   hostVersion: string;
   attachmentDirectory: string;
+  attachments: ConstructorParameters<typeof ConversationBranches>[0]['attachments'];
   chatRoot: string;
   hooks: {
     sessionAdditions(context: SessionOpenContext): Promise<SessionAdditions>;
@@ -117,7 +120,7 @@ export class ConversationService {
         return Boolean(agent && agents.get(agent)?.capabilities.declineReason);
       }
     });
-    this.#branches = new ConversationBranches({ store, agents, log, events, chatRoot });
+    this.#branches = new ConversationBranches({ store, agents, log, events, chatRoot, attachments: options.attachments });
     this.#places = new ConversationPlaces({
       store, agents, log, events, chatRoot,
       lock: (conversationId, body) => this.#mutex.run(conversationId, body),
@@ -193,8 +196,10 @@ export class ConversationService {
 
   /// Where the conversation's agent compacts (`compactionPoint`).
   compactAt(conversation: Conversation): number | null {
-    return compactionPoint(conversation, this.#options.agents.get(conversation.agent), this.#options.hooks.coordinates(conversation),
-      agent => this.#options.coordinatorCompactAt?.(agent) ?? null);
+    return compactionPoint(conversation, this.#options.agents.get(conversation.agent), this.#options.hooks.coordinates(conversation), {
+      regular: agent => this.#options.compactAt?.(agent) ?? null,
+      coordinator: agent => this.#options.coordinatorCompactAt?.(agent) ?? null
+    });
   }
 
   /// How long the conversation may sit idle before the Host compacts it (`idleCompactAfter`).
@@ -320,8 +325,8 @@ export class ConversationService {
   }
 
   /// A native session becomes a conversation that continues it, unless one already holds it.
-  importSession(agent: string, nativeId: string, chatRoots: string[], cwd?: string, archived = false, chatFolders: string[] = []): Promise<Conversation> {
-    return this.#branches.importSession(agent, nativeId, chatRoots, cwd, archived, chatFolders);
+  importSession(agent: string, nativeId: string, chatRoots: string[], cwd?: string, archived = false, chatFolders: string[] = [], repair = false, signal?: AbortSignal, existing = false): Promise<Conversation> {
+    return this.#branches.importSession(agent, nativeId, chatRoots, cwd, archived, chatFolders, repair, signal, existing);
   }
 
   /// An extension's question to the user, shown and answered like an agent's request; with no

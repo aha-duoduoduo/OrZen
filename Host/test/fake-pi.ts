@@ -94,6 +94,22 @@ async function streamLong(text = longAnswer): Promise<void> {
 const scripted: Record<string, { tools?: [string, Record<string, unknown>][]; answer: string }> =
   process.env.ORZEN_PI_ANSWERS ? JSON.parse(readFileSync(process.env.ORZEN_PI_ANSWERS, 'utf8')) : {};
 
+const codeCopyAnswer = [
+  '短命令示例。',
+  '',
+  '```sh',
+  "printf '%s' short-marker",
+  '```',
+  '',
+  '长命令示例。',
+  '',
+  '```',
+  "printf '%s' " + 'sample-word '.repeat(16) + 'end-marker',
+  '```',
+  '',
+  '示例结束。'
+].join('\n');
+
 async function run(text: string): Promise<void> {
   aborted = false;
   const script = scripted[text.trim()];
@@ -109,7 +125,8 @@ async function run(text: string): Promise<void> {
     write({ type: 'agent_settled', aborted });
     return;
   }
-  const longText = text.includes('表格回答') ? tableAnswer : text.includes('长回答') ? longAnswer : null;
+  const longText = text === '代码复制测试' ? codeCopyAnswer
+    : text.includes('表格回答') ? tableAnswer : text.includes('长回答') ? longAnswer : null;
   const long = longText !== null;
   write({ type: 'agent_start' });
   // 先等 N 秒: nothing for a while, as an agent opening its session; what comes meanwhile joins the

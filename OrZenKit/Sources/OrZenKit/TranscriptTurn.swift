@@ -203,7 +203,8 @@ extension TranscriptBuilder {
         // something, at its right end.
         var actions: AnswerActions?
         if let answer = parts.answer, answer.kind == "assistant", !parts.running {
-            var found = AnswerActions(turnId: turnId, itemId: answer.id, time: answer.completedAt ?? parts.turn?.completedAt ?? answer.createdAt)
+            let time = parts.turn?.imported == true ? parts.turn?.completedAt : answer.completedAt ?? parts.turn?.completedAt ?? answer.createdAt
+            var found = AnswerActions(turnId: turnId, itemId: answer.id, time: time)
             found.translatable = Self.mostlyEnglish(answer.text)
             found.translated = showingTranslation.contains(answer.id) && translations[answer.id] != nil
             found.translating = translating.contains(answer.id)

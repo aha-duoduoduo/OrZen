@@ -922,6 +922,23 @@
         }
       }
     },
+    "composerHarnesses.host": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Host"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "主机"
+          }
+        }
+      }
+    },
     "group.archive": {
       "localizations": {
         "en": {
@@ -2781,6 +2798,16 @@
         }
       }
     },
+    "另一份邀请正在加入。请稍后重试。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Another invitation is being accepted. Try again shortly."
+          }
+        }
+      }
+    },
     "只在一边 %lld 条 · 写法不同 %lld 条 · 相同 %lld 条": {
       "localizations": {
         "en": {
@@ -4336,16 +4363,6 @@
         }
       }
     },
-    "强行离开不会通知原来的主机；如果它们还在运行，之后在那边移除这台客户端即可。": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Leaving now won’t notify them. If they’re still running, remove this client there later."
-          }
-        }
-      }
-    },
     "归档": {
       "localizations": {
         "en": {
@@ -4384,6 +4401,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Archive Conversation"
+          }
+        }
+      }
+    },
+    "当前不可用": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Currently unavailable"
           }
         }
       }
@@ -5314,6 +5341,16 @@
         }
       }
     },
+    "无法保存新身份。请解锁设备后重试。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn’t save the new identity. Unlock this device and try again."
+          }
+        }
+      }
+    },
     "无法启动 Host：%@": {
       "localizations": {
         "en": {
@@ -5504,6 +5541,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Pause"
+          }
+        }
+      }
+    },
+    "暂时无法停用原来的通知。请稍后重试。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn’t turn off notifications from the previous group. Try again shortly."
           }
         }
       }
@@ -7028,6 +7075,16 @@
         }
       }
     },
+    "离开后会停用原设备组的通知。原来的主机仍可能列出这台客户端，可以在那边移除。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Leaving stops notifications from the previous group. Its hosts may still list this client, where you can remove it."
+          }
+        }
+      }
+    },
     "离开设备组": {
       "localizations": {
         "en": {
@@ -8112,6 +8169,16 @@
         }
       }
     },
+    "输入框的 Harness": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Composer Harnesses"
+          }
+        }
+      }
+    },
     "输入路径": {
       "localizations": {
         "en": {
@@ -8526,6 +8593,16 @@
         }
       }
     },
+    "这台设备使用旧配对": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This device uses older pairing"
+          }
+        }
+      }
+    },
     "这台设备还不是主人的设备": {
       "localizations": {
         "en": {
@@ -8814,6 +8891,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "The invitation isn’t valid."
+          }
+        }
+      }
+    },
+    "邀请已过期或无法继续领取。请让邀请方重新发送邀请链接。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This invitation expired or can’t be recovered. Ask for a new invitation link."
           }
         }
       }

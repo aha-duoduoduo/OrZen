@@ -34,6 +34,13 @@ final class SidebarController: NSViewController, NSTableViewDataSource, NSTableV
     /// The pointer over the sidebar, and the machines' menu open: the top's buttons show.
     private var pointerInside = false
     private var menuOpen = false
+    /// Whether the window shows its traffic-light buttons (windowed mode vs full screen).
+    private var windowButtons = true
+    /// Where the first row starts under the panel's top: fixed in windowed and full-screen alike.
+    private static let listTop = SidebarTop.height + SidebarPull.inset
+    /// The list's own top inset: smaller in a window so scrolled rows fade out clear of the
+    /// lowered top row, while the first row keeps its place (`listTop`).
+    var scrollInset: CGFloat { windowButtons ? 4 : SidebarPull.inset }
 
     init(app: AppModel, ui: WindowState) {
         self.app = app
@@ -83,6 +90,7 @@ final class SidebarController: NSViewController, NSTableViewDataSource, NSTableV
             self?.top.mark.mark.turn()
         }
         pull.mark = top.mark.mark
+        pull.baseInset = scrollInset
         pull.order = { [weak self] in self?.app.listOrder ?? .projects }
         pull.onChange = { [weak self] in self?.toggleOrder() }
         top.device.onPick = { [weak self] scope in self?.app.listScope = scope }
@@ -183,13 +191,14 @@ final class SidebarController: NSViewController, NSTableViewDataSource, NSTableV
         let inner = panel.frame.size
         footer.frame = CGRect(x: 0, y: 0, width: inner.width, height: SidebarFooter.height)
         // The mark and the buttons (the panel starts 8 down), then the list, which scrolls up to
-        // them and fades out there.
-        top.frame = CGRect(x: 0, y: max(SidebarFooter.height, inner.height - SidebarTop.height), width: inner.width, height: SidebarTop.height)
-        scroll.frame = CGRect(x: 0, y: SidebarFooter.height, width: inner.width, height: max(0, top.frame.minY - SidebarFooter.height))
+        // them and fades out there while its first row stays at `listTop`.
+        let scrollTop = Self.listTop - scrollInset
+        top.frame = CGRect(x: 0, y: max(SidebarFooter.height, inner.height - SidebarTop.frameHeight), width: inner.width, height: SidebarTop.frameHeight)
+        scroll.frame = CGRect(x: 0, y: SidebarFooter.height, width: inner.width, height: max(0, inner.height - scrollTop - SidebarFooter.height))
         pull.stage.frame = CGRect(x: 0, y: scroll.frame.maxY - PullStage.height, width: inner.width, height: PullStage.height)
         // A pull lowers the list's top for a moment (`SidebarPull`); otherwise it is the list's own.
-        if scroll.contentInsets.top < SidebarPull.inset {
-            scroll.contentInsets = NSEdgeInsets(top: SidebarPull.inset, left: 0, bottom: 0, right: 0)
+        if scroll.contentInsets.top < scrollInset {
+            scroll.contentInsets = NSEdgeInsets(top: scrollInset, left: 0, bottom: 0, right: 0)
         }
         // Taller or shorter, the list leaves the spacer another height, in place.
         let next = fill(for: rows)
@@ -207,7 +216,7 @@ final class SidebarController: NSViewController, NSTableViewDataSource, NSTableV
     /// list's own (a pull lowers it for a moment).
     func fill(for rows: [SidebarRow]) -> CGFloat {
         let used = rows.reduce(CGFloat(0)) { $0 + $1.height }
-        return max(1, scroll.frame.height - SidebarPull.inset - used).rounded()
+        return max(1, scroll.frame.height - scrollInset - used).rounded()
     }
 
     // MARK: Order and machine
@@ -229,6 +238,25 @@ final class SidebarController: NSViewController, NSTableViewDataSource, NSTableV
     /// window's top row does, in the caller's animation.
     func titlebarDown(_ down: Bool) {
         top.animator().alphaValue = down ? 0 : 1
+    }
+
+    /// In a window the top row sits midway between the window's buttons and the first row; in full
+    /// screen it moves back up, while the list's rows stay where they are.
+    func setWindowButtons(_ shown: Bool, animated: Bool) {
+        guard shown != windowButtons else { return }
+        let previousInset = scrollInset
+        windowButtons = shown
+        let nextInset = scrollInset
+        pull.baseInset = nextInset
+        (animated ? top.animator() : top).rowDrop = SidebarTop.rowDrop(windowButtons: shown)
+        let origin = scroll.contentView.bounds.minY - (nextInset - previousInset)
+        place()
+        if scroll.contentInsets.top <= previousInset + 0.5 {
+            scroll.contentInsets.top = nextInset
+            scroll.contentView.setBoundsOrigin(NSPoint(x: 0, y: origin))
+            scroll.reflectScrolledClipView(scroll.contentView)
+            updateFade(top: scroll.contentInsets.top)
+        }
     }
 
     /// The machines, from a click on the machine shown, each with its symbol: all of them first, each saying when it is out of

@@ -1,4 +1,4 @@
-import { DEFAULT_PERMISSION_OPTION, COORDINATOR_COMPACT_OPTION, type AgentDriver, type AgentStatus } from '../contracts/agents.ts';
+import { COMPACT_AT_OPTION, COORDINATOR_COMPACT_OPTION, DEFAULT_PERMISSION_OPTION, type AgentDriver, type AgentStatus } from '../contracts/agents.ts';
 import type { SettingSpec } from '../contracts/extensions.ts';
 import { HostError } from '../contracts/errors.ts';
 import type { Store } from '../store/store.ts';
@@ -42,12 +42,22 @@ export class AgentOptions {
     return typeof value === 'string' ? value : null;
   }
 
+  /// Where regular conversations on the agent compact, when it has that option; null for where
+  /// its own settings put it.
+  compactAt(agent: string): number | null {
+    return this.#compactOption(agent, COMPACT_AT_OPTION);
+  }
+
   /// Where a project's coordinator on the agent compacts, when it has that option; null for
   /// where its own settings put it.
   coordinatorCompactAt(agent: string): number | null {
+    return this.#compactOption(agent, COORDINATOR_COMPACT_OPTION);
+  }
+
+  #compactOption(agent: string, key: string): number | null {
     const driver = this.#agents.get(agent);
-    if (!driver?.options?.some(spec => spec.key === COORDINATOR_COMPACT_OPTION)) return null;
-    const value = Number(this.#values(driver)[COORDINATOR_COMPACT_OPTION]);
+    if (!driver?.options?.some(spec => spec.key === key)) return null;
+    const value = Number(this.#values(driver)[key]);
     return Number.isFinite(value) && value > 0 ? value : null;
   }
 

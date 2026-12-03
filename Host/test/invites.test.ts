@@ -26,7 +26,9 @@ async function machines(count: number, run: (hosts: [Host, Host, Host]) => Promi
   }
 }
 
-const redeem = (host: Host, id: string) => fetch(`http://127.0.0.1:${host.port}/v2/invite`, { method: 'POST', body: JSON.stringify({ id }) });
+const redeem = (host: Host, id: string, claim?: string) => fetch(`http://127.0.0.1:${host.port}/v2/invite`, {
+  method: 'POST', body: JSON.stringify({ id, claim })
+});
 
 test('an invitation left on the machines is taken once, from any of them, after the device that left it is gone', async () => {
   await machines(2, async ([a, b]) => {
@@ -50,6 +52,33 @@ test('an invitation left on the machines is taken once, from any of them, after 
   });
 });
 
+test('a lost invitation response can be read again only by its original claimant and from the host that accepted it', async () => {
+  await machines(2, async ([a, b]) => {
+    enrollMachines([a, b]);
+    await waitFor(() => a.machines.find(b.info.id)?.online, 10_000);
+    const id = inviteId();
+    const claim = randomBytes(32).toString('base64url');
+    for (const host of [a, b]) {
+      const owner = await connect(host.port);
+      await owner.call('devices.invite', { id, blob: 'sealed' });
+      owner.socket.close();
+    }
+    const dropped = await redeem(a, id, claim);
+    assert.equal(dropped.status, 200);
+    await dropped.body?.cancel(); // The client did not receive the sealed invitation.
+    const wrong = randomBytes(32).toString('base64url');
+    assert.equal((await redeem(a, id, wrong)).status, 404);
+    const response = await redeem(a, id, claim);
+    assert.equal(response.status, 200);
+    assert.equal((await response.json() as { blob: string }).blob, 'sealed');
+    // A freshly opened connection to the other host cannot claim the same invitation again.
+    // A can make a round trip over the same peer connection after its one-way note.
+    const stop = b.machines.handle('invite-test', { call: () => true });
+    try { await a.machines.call(b.info.id, 'invite-test.ready', {}); } finally { stop(); }
+    assert.equal((await redeem(b, id, claim)).status, 404);
+  });
+});
+
 test('an invitation holds ten minutes, under an id long enough', async () => {
   let now = Date.now();
   const network: MachineNetwork = {
@@ -60,8 +89,10 @@ test('an invitation holds ten minutes, under an id long enough', async () => {
   const id = inviteId();
   assert.throws(() => invites.deposit('short', 'sealed'), { code: 'invalid' });
   invites.deposit(id, 'sealed');
+  const claim = randomBytes(32).toString('base64url');
+  assert.equal(invites.redeem(id, claim), 'sealed');
   now += 10 * 60_000 + 1;
-  assert.throws(() => invites.redeem(id), { code: 'not_found' }, '十分钟后过期');
+  assert.throws(() => invites.redeem(id, claim), { code: 'not_found' }, '十分钟后过期');
 });
 
 test('two owners made one: the machines of both reach each other, and the devices of the one handing over still come in', async () => {

@@ -21,7 +21,7 @@ install="" perf=""
 case "${1:-}" in --install) install=1; shift ;; --perf) perf=1; shift ;; esac
 for setting in "$@"; do
   case "$setting" in ORZEN_BUNDLE_ID=*|ORZEN_APP_FOLDER=*|ORZEN_APP_NAME=*|ORZEN_TEST_BUNDLE_ID=*|-derivedDataPath*|-*)
-    echo "测试副本只有一个（$test_id，“OrZen 测试”），不能换标识、名字、数据目录或构建目录；只能接 NAME=value 形式的构建设置" >&2; exit 64 ;;
+    echo "测试副本只有一个（${test_id}，“OrZen 测试”），不能换标识、名字、数据目录或构建目录；只能接 NAME=value 形式的构建设置" >&2; exit 64 ;;
   esac
 done
 if [ -n "$install" ] && [ "$(main_checkout)" != "$root" ]; then
@@ -36,6 +36,8 @@ if [ -n "$install" ]; then
   derived=DerivedData.noindex/mac settings+=(ORZEN_TEST_HOOKS=NO)
 else
   derived=DerivedData.noindex/dev settings+=("ORZEN_BUNDLE_ID=$test_id" "ORZEN_APP_FOLDER=$test_id" "ORZEN_APP_NAME=OrZen 测试" DEBUG_INFORMATION_FORMAT=dwarf)
+  # No update feed: the test copy never takes a released build in place of itself.
+  settings+=(ORZEN_UPDATE_FEED=)
   [ -n "$perf" ] || settings+=(SWIFT_COMPILATION_MODE=singlefile)
 fi
 app="$root/$derived/Build/Products/Release/OrZen.app"

@@ -52,7 +52,7 @@ targets:
         INFOPLIST_KEY_CFBundleDisplayName: $(ORZEN_APP_NAME)
         INFOPLIST_KEY_CFBundleName: $(ORZEN_APP_NAME)
         INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.developer-tools
-        MARKETING_VERSION: "0.1.1"
+        MARKETING_VERSION: "0.1.2"
         CURRENT_PROJECT_VERSION: "1"
         ENABLE_HARDENED_RUNTIME: NO
         SWIFT_STRICT_CONCURRENCY: complete

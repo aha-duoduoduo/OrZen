@@ -8,7 +8,7 @@ import {
 } from '../../contracts/agents.ts';
 import type { Log } from '../../contracts/extensions.ts';
 import { defaultPermissionOption } from '../permissions.ts';
-import { CODEX_IDLE_COMPACTION, coordinatorCompactionOption } from '../compaction.ts';
+import { CODEX_IDLE_COMPACTION, compactionOptions } from '../compaction.ts';
 import { rulesFile } from '../rules-file.ts';
 import { ProbeCache } from '../status.ts';
 import { CodexAppServer } from './client.ts';
@@ -39,7 +39,7 @@ interface CodexDriverOptions {
 export class CodexDriver implements AgentDriver {
   readonly id = 'codex';
   readonly name = 'Codex';
-  readonly options = [defaultPermissionOption(PERMISSION_MODE_NAMES, 'full-access'), coordinatorCompactionOption()];
+  readonly options = [defaultPermissionOption(PERMISSION_MODE_NAMES, 'full-access'), ...compactionOptions()];
   readonly capabilities: AgentCapabilities = { history: true, compactAt: true, idleCompaction: CODEX_IDLE_COMPACTION };
   #options: CodexDriverOptions;
   #server: Promise<CodexAppServer> | null = null;

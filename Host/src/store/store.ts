@@ -148,6 +148,15 @@ export class Store {
     return this.#statement('SELECT 1 FROM threads WHERE agent = ? AND native_id = ? LIMIT 1').get(agent, nativeId) !== undefined;
   }
 
+  importedConversation(agent: string, nativeId: string): Conversation | null {
+    const row = this.#statement('SELECT conversation_id FROM threads WHERE agent = ? AND native_id = ?').all(agent, nativeId);
+    for (const entry of row) {
+      const conversation = this.conversation(String(entry.conversation_id));
+      if (conversation && !conversation.deletedAt && conversation.imported?.agent === agent && conversation.imported.nativeId === nativeId) return conversation;
+    }
+    return null;
+  }
+
   /// Every native session the conversation has had, the oldest first.
   conversationThreads(conversationId: string): Thread[] {
     return this.#all('SELECT data, seq FROM threads WHERE conversation_id = ? ORDER BY id', [conversationId]);

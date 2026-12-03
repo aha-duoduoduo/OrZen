@@ -109,7 +109,7 @@ extension SidebarController {
         let oldKeys = old.map(Self.key), newKeys = rows.map(Self.key)
         let kept = Set(oldKeys).intersection(newKeys)
         // A pull that changed the order left the list's top lowered.
-        let lowered = scroll.contentInsets.top - SidebarPull.inset
+        let lowered = scroll.contentInsets.top - scrollInset
         NSAnimationContext.beginGrouping()
         NSAnimationContext.current.duration = Self.reordering
         NSAnimationContext.current.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
@@ -132,8 +132,8 @@ extension SidebarController {
         // The top goes back up as the rows move, from where the fingers left it: only now, as
         // the scroll view lays the table out again and the table must have the new rows to.
         if lowered > 0 {
-            scroll.contentInsets.top = SidebarPull.inset
-            scroll.contentView.setBoundsOrigin(NSPoint(x: 0, y: -SidebarPull.inset))
+            scroll.contentInsets.top = scrollInset
+            scroll.contentView.setBoundsOrigin(NSPoint(x: 0, y: -scrollInset))
             scroll.reflectScrolledClipView(scroll.contentView)
         }
         if lowered > 0, let layer = table.layer {

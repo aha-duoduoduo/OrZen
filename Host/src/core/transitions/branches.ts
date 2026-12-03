@@ -1,6 +1,7 @@
 import type { NativeHistory } from '../../contracts/agents.ts';
-import type { Conversation, ConversationKind, Item, Origin, Sender, Thread, Turn, TurnStatus } from '../../contracts/records.ts';
+import type { Conversation, ConversationKind, Item, Origin, Sender, Thread, Turn, TurnInput, TurnStatus } from '../../contracts/records.ts';
 import type { Writer } from '../../store/writer.ts';
+import { HostError } from '../../contracts/errors.ts';
 import { newId } from '../../store/ids.ts';
 import { conversation, newThread, newTurn, now, previewOf } from './common.ts';
 import { IMPORTED_TITLE } from '../../contracts/language.ts';
@@ -100,19 +101,24 @@ export interface ForkChild {
 
 /// A native session read back becomes a conversation that continues it: its turns and items as
 /// they were, and the session as the conversation's, having seen all of it.
-export function importConversation(tx: Writer, agent: string, history: NativeHistory, kind: ConversationKind, project: string | null, archived = false): Conversation {
+interface ImportedInput extends TurnInput { original: string }
+
+export function importConversation(tx: Writer, agent: string, history: NativeHistory, kind: ConversationKind, project: string | null,
+  archived: boolean, inputs: ImportedInput[], media?: true): Conversation {
   const created = createConversation(tx, {
     title: titleOf(history.title.trim().split('\n')[0]!) || IMPORTED_TITLE, kind, cwd: history.cwd, ...(project ? { project } : {}), agent,
     model: history.model, effort: null, permissionMode: null, parentId: null, origin: { kind: 'user' }
   });
   const thread = openThread(tx, { conversationId: created.id, agent, nativeId: history.nativeId, model: history.model });
   const seen = new Set<string>();
-  history.turns.forEach(entry => {
-    const time = entry.startedAt ?? history.createdAt ?? now();
+  history.turns.forEach((entry, index) => {
+    const { text, attachments } = inputs[index]!;
+    const time = entry.startedAt ?? entry.completedAt ?? history.createdAt ?? history.updatedAt ?? now();
     const turnId = newId();
     const userItem = appendItem(tx, {
       conversationId: created.id, turnId, kind: 'user', status: 'completed',
-      data: { text: entry.text, attachments: [], from: { kind: 'user' }, delivery: 'started' }
+      data: { text, attachments, from: { kind: 'user' }, delivery: 'started' },
+      time: entry.startedAt, createdAt: time
     });
     const ids = new Map<string, string>();
     for (const item of entry.items) {
@@ -121,14 +127,15 @@ export function importConversation(tx: Writer, agent: string, history: NativeHis
       const saved = appendItem(tx, {
         conversationId: created.id, turnId, kind: item.kind, data: item.data,
         status: item.status === 'running' || item.status === 'pending' ? 'interrupted' : item.status,
-        nativeId: unique ? item.nativeId : null, parentId: item.parentNativeId ? ids.get(item.parentNativeId) ?? null : null
+        nativeId: unique ? item.nativeId : null, parentId: item.parentNativeId ? ids.get(item.parentNativeId) ?? null : null,
+        time: entry.completedAt, createdAt: time
       });
       ids.set(item.nativeId, saved.id);
     }
     tx.putTurn(newTurn(tx, {
-      id: turnId, conversationId: created.id, threadId: thread.id, status: entry.status, input: { text: entry.text, attachments: [] },
+      id: turnId, conversationId: created.id, threadId: thread.id, status: entry.status, input: { text, attachments },
       from: { kind: 'user' }, agent, model: entry.model ?? history.model, nativeTurnId: entry.nativeTurnId, userItemId: userItem.id,
-      createdAt: time, startedAt: time, completedAt: entry.completedAt ?? time, imported: true
+      createdAt: time, startedAt: entry.startedAt, completedAt: entry.completedAt, imported: true
     }));
   });
   tx.putThread({ ...tx.read.thread(thread.id)!, seenPosition: tx.read.nextItemPosition(created.id) - 1 });
@@ -136,8 +143,26 @@ export function importConversation(tx: Writer, agent: string, history: NativeHis
   // Read where it ran: it does not come in as news.
   return tx.putConversation({
     ...summary, createdAt: history.createdAt ?? summary.createdAt, readAt: summary.activityAt, archivedAt: archived ? summary.activityAt : null,
-    imported: { agent, nativeId: history.nativeId, at: now() }
+    imported: { agent, nativeId: history.nativeId, at: now(), ...(media ? { media } : {}) }
   });
+}
+
+/// Refresh only the user entries saved by the old import. Later turns, branches and settings stay intact.
+export function repairImportedInputs(tx: Writer, id: string, inputs: ImportedInput[]): Conversation {
+  const current = conversation(tx, id);
+  if (!current.imported || current.imported.media) throw new HostError('invalid', '这个会话不需要补查附件');
+  const turns = tx.read.conversationTurns(id).filter(turn => turn.imported);
+  if (inputs.length < turns.length || turns.some((turn, index) => turn.input.text !== inputs[index]?.original || !turn.userItemId)) {
+    throw new HostError('invalid', '原会话的消息已变化，无法补查附件');
+  }
+  for (const [index, turn] of turns.entries()) {
+    const { text, attachments } = inputs[index]!;
+    const item = tx.read.item(turn.userItemId!)!;
+    if (!attachments.length && turn.input.text === text) continue;
+    tx.putTurn({ ...turn, input: { text, attachments } });
+    tx.putItem({ ...item, data: { ...item.data, text, attachments } });
+  }
+  return tx.putConversation({ ...current, imported: { ...current.imported, media: true } });
 }
 
 /// A copied item says what it copies, and loses the buttons of its display: they act on the

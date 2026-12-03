@@ -1,4 +1,4 @@
-import { CLAUDE_IDLE_COMPACTION, coordinatorCompactionOption } from '../compaction.ts';
+import { CLAUDE_IDLE_COMPACTION, compactionOptions } from '../compaction.ts';
 import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { hostname, platform } from 'node:os';
@@ -61,7 +61,7 @@ interface OpenSession {
 /// over the machine connections: `claude.*` there, `claude-client.*` here.
 export class RemoteDriver implements AgentDriver {
   readonly id = AGENT;
-  readonly options = [defaultPermissionOption(CLAUDE_PERMISSION_MODES, 'bypassPermissions'), coordinatorCompactionOption()];
+  readonly options = [defaultPermissionOption(CLAUDE_PERMISSION_MODES, 'bypassPermissions'), ...compactionOptions()];
   readonly name = 'Claude Code';
   readonly capabilities: AgentCapabilities = { history: true, declineReason: true, compactAt: true, idleCompaction: CLAUDE_IDLE_COMPACTION };
   #options: RemoteDriverOptions;

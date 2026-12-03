@@ -102,10 +102,15 @@ export function hostApi(name: string, extensions: ExtensionHost, options: Extens
     quietTurn: (conversationId, meta) => service.quietTurn(conversationId, name, meta),
     nativeSessions: async (agent, options) => {
       const driver = agents.get(agent);
-      if (!driver?.listSessions) throw new HostError('unsupported', `${agent} 不能列出会话`);
-      return (await driver.listSessions(options)).map(entry => ({ ...entry, imported: store.holdsNativeSession(agent, entry.nativeId) }));
+      if (!driver) throw new HostError('not_found', `没有 ${agent} 这个 Agent`);
+      if (!driver.listSessions) throw new HostError('unsupported', `${agent} 不能列出会话`);
+      return (await driver.listSessions(options)).map(entry => {
+        const imported = store.holdsNativeSession(agent, entry.nativeId);
+        const previous = imported && driver.historyAttachments ? store.importedConversation(agent, entry.nativeId) : null;
+        return { ...entry, imported, ...(previous && !previous.imported?.media ? { repairable: true as const } : {}) };
+      });
     },
-    importSession: (agent, nativeId, options) => service.importSession(agent, nativeId, options.chatRoots, options.cwd, options.archived, options.chatFolders),
+    importSession: (agent, nativeId, options) => service.importSession(agent, nativeId, options.chatRoots, options.cwd, options.archived, options.chatFolders, options.repair, options.signal, options.existing),
     compactAt: conversationId => service.compactAt(read.requireConversation(conversationId)),
     idleCompactAfter: conversationId => service.idleCompactAfter(read.requireConversation(conversationId)),
     compact: async (conversationId, options = {}) => {

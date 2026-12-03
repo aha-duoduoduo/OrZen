@@ -277,9 +277,9 @@ export class HostServer {
     });
   }
 
-  /// `{id}`: the invitation's sealed contents, once.
+  /// `{id, claim?}`: the sealed contents for one claimant, with retries on this Host.
   async #invite(request: IncomingMessage, response: ServerResponse): Promise<void> {
-    await this.#small(request, response, async params => ({ status: 200, body: { blob: this.#options.invites.redeem(params.id), host: this.#options.host } }));
+    await this.#small(request, response, async params => ({ status: 200, body: { blob: this.#options.invites.redeem(params.id, params.claim), host: this.#options.host } }));
   }
 
   /// A small JSON request, answered with what `handle` makes of it, or the Host's error.

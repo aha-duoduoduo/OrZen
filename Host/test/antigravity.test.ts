@@ -3,13 +3,14 @@ import { chmodSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, test } from 'node:test';
 import { antigravityFlavor } from '../src/agents/acp/antigravity.ts';
-import { AntigravityQuota, parseQuota } from '../src/agents/acp/antigravity-quota.ts';
+import { AntigravityQuota, parseQuota, promptReady, quotaChosen } from '../src/agents/acp/antigravity-quota.ts';
 import { AcpDriver } from '../src/agents/acp/driver.ts';
 import type { Host } from '../src/app.ts';
 import type { Extension } from '../src/contracts/extensions.ts';
 import type { Question } from '../src/contracts/records.ts';
 import { importer } from '../src/extensions/import/index.ts';
-import { connect, temporaryDirectory, testHost, waitFor } from './helpers.ts';
+import { relay } from '../src/extensions/relay/index.ts';
+import { callTool, connect, FakeDriver, temporaryDirectory, testHost, waitFor } from './helpers.ts';
 
 let directory: ReturnType<typeof temporaryDirectory>;
 let host: Host;
@@ -137,6 +138,43 @@ test('after a restart the models, their efforts and the modes are there before a
   assert.deepEqual(restarted.permissionModes.map(mode => mode.id), ['default', 'plan', 'bypassPermissions']);
 });
 
+test('on a Host no session has run it on, the models and modes are learned from a session opened in a folder of the Host\'s, which the lists leave out', async () => {
+  const folder = join(directory.path, 'fresh');
+  mkdirSync(folder);
+  const learnFolder = join(folder, 'acp', 'antigravity-models');
+  const fresh = new AcpDriver({
+    id: 'antigravity', name: 'Antigravity', command: join(directory.path, 'agy'), args: ['acp'],
+    env: { FAKE_AGY_LOG: join(folder, 'agy.log'), FAKE_AGY_IGNORE_DIR: learnFolder }, flavor: antigravityFlavor
+  }, { environment: async () => process.env, hostVersion: 'test', dataDirectory: folder, log: () => undefined });
+  const status = await fresh.status();
+  assert.deepEqual(status.models.map(model => model.id), ['gemini-flash', 'gemini-pro']);
+  assert.deepEqual(status.permissionModes.map(mode => mode.id), ['default', 'plan', 'bypassPermissions']);
+  const opened = readFileSync(join(folder, 'agy.log'), 'utf8').split('\n').filter(line => line.includes('"newSession"'));
+  assert.equal(opened.length, 1);
+  assert.deepEqual(JSON.parse(opened[0]!).newSession.mcpServers, []);
+  const listed = await fresh.listSessions({ limit: 50 });
+  assert.ok(listed.length > 0);
+  assert.ok(!listed.some(session => session.cwd === learnFolder));
+  await fresh.stop();
+});
+
+test('the session opened to learn the models is deleted where the agent can delete it: through the protocol, or else its own command', async () => {
+  const learn = async (env: Record<string, string>, deleteSession?: (id: string) => Promise<void>) => {
+    const folder = join(directory.path, `fresh-${Object.keys(env).length}-${Boolean(deleteSession)}`);
+    mkdirSync(folder);
+    await new AcpDriver({
+      id: 'antigravity', name: 'Antigravity', command: join(directory.path, 'agy'), args: ['acp'],
+      env: { FAKE_AGY_LOG: join(folder, 'agy.log'), ...env }, flavor: antigravityFlavor, ...(deleteSession ? { deleteSession } : {})
+    }, { environment: async () => process.env, hostVersion: 'test', dataDirectory: folder, log: () => undefined }).status();
+    return readFileSync(join(folder, 'agy.log'), 'utf8');
+  };
+  assert.match(await learn({ FAKE_AGY_DELETE: '1' }), /"deleteSession":\{"sessionId":"agy-session-1"\}/);
+  const deleted: string[] = [];
+  const logged = await learn({}, async id => { deleted.push(id); });
+  assert.deepEqual(deleted, ['agy-session-1']);
+  assert.doesNotMatch(logged, /deleteSession/);
+});
+
 test('完全放开 is OrZen\'s own mode beside its four: the session asks as in its default, and OrZen allows what it asks', async () => {
   await send('你好').then(sent => finished(sent.turnId));
   const status = await driver.status();
@@ -170,6 +208,55 @@ test('back to its default from 完全放开, it asks again', async () => {
   assert.equal(request.data.request, 'permission');
   host.service.respond(request.id, { decision: 'deny' }, { kind: 'user' });
   await finished(asking.turnId);
+});
+
+test('a stale model or unsupported effort on open does not drop 完全放开 on the first turn', async () => {
+  const stale = await host.service.send({
+    requestId: crypto.randomUUID(), from: { kind: 'user' }, text: '写文件',
+    create: { agent: 'antigravity', kind: 'chat', model: 'gemini-4-argon', effort: 'max' }
+  });
+  assert.equal((await finished(stale.turnId)).status, 'completed');
+  assert.equal(host.store.conversation(stale.conversationId)?.permissionMode, 'bypassPermissions');
+  assert.equal(texts(stale.conversationId, 'assistant').at(-1)?.data.text, '审批：allow');
+  assert.equal(host.store.recentItems(stale.conversationId, 50).some(item => item.kind === 'request'), false, 'nothing was asked');
+});
+
+test('a coordinator creating an Antigravity conversation validates model and effort and auto-accepts from turn 1', async () => {
+  // Probe models first so Antigravity lists gemini-flash / gemini-pro.
+  await send('你好').then(sent => finished(sent.turnId));
+  await host.close();
+  const project = join(directory.path, 'proj');
+  mkdirSync(project, { recursive: true });
+  const claude = new FakeDriver('claude-code');
+  driver = antigravity();
+  host = await testHost(directory.path, [claude, driver], [relay()]);
+  const lead = await host.service.send({
+    requestId: crypto.randomUUID(), from: { kind: 'user' }, text: '协调',
+    create: { agent: 'claude-code', kind: 'project', cwd: project, permissionMode: 'bypassPermissions' }
+  });
+  await callTool(claude.latest, 'team_set_role', { role: '协调', coordinator: true });
+  // Stale model or unsupported effort is refused instead of opening a misconfigured conversation.
+  const badModel = await callTool(claude.latest, 'conversation_send', {
+    project, title: '坏模型', agent: 'antigravity', model: 'gemini-4-argon', text: '写文件'
+  });
+  assert.equal(badModel.isError, true);
+  assert.match(badModel.text, /no model "gemini-4-argon"/);
+  const badEffort = await callTool(claude.latest, 'conversation_send', {
+    project, title: '坏强度', agent: 'antigravity', model: 'gemini-flash', effort: 'max', text: '写文件'
+  });
+  assert.equal(badEffort.isError, true);
+  assert.match(badEffort.text, /takes the efforts low, high/);
+  // Valid settings start in 完全放开 and auto-accept on turn 1.
+  const ok = await callTool(claude.latest, 'conversation_send', {
+    project, title: '新任务', role: '新任务', agent: 'Antigravity', model: 'gemini-pro', effort: 'HIGH', text: '写文件'
+  });
+  assert.equal(ok.isError, false, ok.text);
+  const created = host.store.conversations().find(entry => entry.id !== lead.conversationId && entry.agent === 'antigravity')!;
+  assert.deepEqual([created.model, created.effort, created.permissionMode], ['gemini-pro', 'high', 'bypassPermissions']);
+  const firstTurn = host.store.conversationTurns(created.id)[0]!;
+  assert.equal((await finished(firstTurn.id)).status, 'completed');
+  assert.equal(texts(created.id, 'assistant').at(-1)?.data.text, '审批：allow');
+  assert.equal(host.store.recentItems(created.id, 50).some(item => item.kind === 'request'), false, 'auto-accepted on turn 1');
 });
 
 test('signed out, sending says to sign in on this machine', async () => {
@@ -207,6 +294,20 @@ test('a Starter account\'s /quota, with a weekly window alone for Gemini, is rea
   const limits = parseQuota(screen, new Date('2026-11-27T00:00:00Z'))!;
   assert.deepEqual(limits.windows.map(window => window.id), ['gemini-week', 'others-5h', 'others-week']);
   assert.equal(parseQuota('└ Models & Quota\n  ⣟ Loading quota summary...', new Date()), null);
+});
+
+test('its prompt is ready by the hint under it, whichever mode it is in, and Enter waits for the quota command to be chosen', () => {
+  const rule = '─'.repeat(40);
+  // Its default mode names no mode before the model (agy 1.5.19 and 1.5.23).
+  assert.ok(promptReady(`>\n${rule}\n? for shortcuts            Gemini 4 Neon · high`));
+  assert.ok(promptReady(`>\n${rule}\n? for shortcuts`));
+  assert.ok(promptReady(`>\n${rule}\nauto · Gemini 4 Neon · high`));
+  assert.ok(!promptReady('Do you trust the contents of this project?'));
+  const menu = (prompt: string, chosen: string) => `> ${prompt}\n${rule}\n> ${chosen}  View model quota usage\n  ↑/↓ Navigate · enter Select · tab Complete`;
+  assert.ok(quotaChosen(menu('/quota', '/usage (quota)')));
+  assert.ok(quotaChosen(menu('/quota', '/quota')));
+  assert.ok(!quotaChosen(menu('/', '/add-dir')));
+  assert.ok(!quotaChosen(`> /quota\n${rule}\n   No matches`));
 });
 
 test('limits read are kept: a failed read leaves them, a restart has them, and a failure waits before the next read', async () => {

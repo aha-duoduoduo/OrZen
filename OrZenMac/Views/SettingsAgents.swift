@@ -23,6 +23,9 @@ struct AgentsSection: View {
                     .settingsMenu()
                 }
             }
+            if host.agents.count > 1 {
+                ComposerHarnessesCard(host: host)
+            }
             ForEach(agents.filter { !$0.models.isEmpty || $0.login != nil || !($0.options ?? []).isEmpty }) { agent in
                 AgentCard(model: model, host: host, agent: agent)
                 if agent.id == "pi" { PiTables(model: model) }
@@ -93,5 +96,51 @@ private struct AgentCard: View {
         guard let ends = TimeText.date(login.expiresAt) else { return account }
         let when = ends <= .now ? String(localized: "已经过期") : String(localized: "\(TimeText.reset(ends)) 到期")
         return account.isEmpty ? when : "\(account) · \(when)"
+    }
+}
+
+/// Which harnesses show in the composer's picker on this machine, at most four.
+private struct ComposerHarnessesCard: View {
+    var host: HostModel
+
+    var body: some View {
+        let shown = Set(host.composerAgents.map(\.id))
+        let full = shown.count >= ComposerHarnesses.limit
+        let sole = shown.count <= 1
+        SettingsGroupLabel(text: String(localized: "输入框的 Harness")) {
+            Text(verbatim: "\(shown.count) / \(ComposerHarnesses.limit)")
+                .font(.system(size: Theme.metaSize).monospacedDigit())
+                .foregroundStyle(Color(Theme.t3))
+        }
+        SettingsCard {
+            ForEach(Array(host.agents.enumerated()), id: \.element.id) { index, agent in
+                let on = shown.contains(agent.id)
+                let locked = on ? sole : full
+                let muted = !on && full
+                let detail = agent.available ? nil : (agent.reason ?? String(localized: "当前不可用"))
+                HStack(spacing: 10) {
+                    Image(nsImage: HarnessIcon.image(agent: agent.id, size: 14, color: .black))
+                        .renderingMode(.template)
+                        .foregroundStyle(Color(on ? Theme.t1 : Theme.t3))
+                        .frame(width: 16)
+                        .opacity(muted ? 0.5 : 1)
+                    SettingsWords(title: agent.name, detail: detail)
+                        .opacity(muted ? 0.5 : 1)
+                    Spacer(minLength: 12)
+                    Toggle("", isOn: Binding(get: { on }, set: { next in
+                        if let updated = ComposerHarnesses.toggled(agent.id, on: next, in: host.agents, chosen: host.composerHarnesses) {
+                            host.setComposerHarnesses(updated)
+                        }
+                    }))
+                    .toggleStyle(.switch).labelsHidden()
+                    .accessibilityLabel(Text(verbatim: agent.name))
+                    .disabled(locked)
+                }
+                .padding(.horizontal, Theme.rowPad)
+                .padding(.vertical, 10)
+                .frame(minHeight: Theme.settingsRow)
+                .overlay(alignment: .top) { if index > 0 { SettingsLine(inset: Theme.rowPad + 26) } }
+            }
+        }
     }
 }

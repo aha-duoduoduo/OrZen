@@ -12,7 +12,7 @@ import {
 import {
   CONVERSATION_VARIABLE, type AgentEvent, type AgentSession, type AgentSettings, type AgentTrace, type AgentTurnInput, type McpServer, type OpenSessionOptions
 } from '../../contracts/agents.ts';
-import type { AgentProgram, NativeConfig, UsageLimits } from '../../contracts/agents.ts';
+import type { AgentProgram, HistoryReadOptions, NativeConfig, NativeHistory, NativeSessionSummary, SessionListing, UsageLimits } from '../../contracts/agents.ts';
 import type { Log } from '../../contracts/extensions.ts';
 import type { ModelUsage, RequestAnswer } from '../../contracts/records.ts';
 import { permissionAction } from '../tools.ts';
@@ -20,6 +20,13 @@ import { AcpUpdateMapper } from './mapping.ts';
 import type { AcpFlavor, FlavorQuestion } from './flavor.ts';
 import { isImage } from '../attachments.ts';
 import { exitEvents, withTimeout } from '../process.ts';
+
+/// Where an agent's past sessions are listed and read from.
+export interface AcpHistorySource {
+  list(options: SessionListing): Promise<NativeSessionSummary[]>;
+  read(nativeId: string, options?: HistoryReadOptions): Promise<NativeHistory>;
+  stop(): Promise<void>;
+}
 
 export interface AcpAgentConfig {
   id: string;
@@ -40,6 +47,13 @@ export interface AcpAgentConfig {
   /// Folders whose sessions are internal to OrZen (such as Antigravity's quota probe) and left out
   /// of full session listings.
   ignoreHistoryFolders?: string[];
+  isInternalHistoryFolder?: (cwd: string) => Promise<boolean>;
+  /// Deletes one of its sessions with its own command, for one built in whose protocol offers no
+  /// `session/delete`, such as OpenCode.
+  deleteSession?: (sessionId: string) => Promise<void>;
+  /// Its history read another way than the protocol's `session/list` and `session/load`, for one
+  /// built in that offers no load, such as DeepSeek Harness, whose own session files are read.
+  history?: AcpHistorySource;
 }
 
 /// What a session learned about the agent, kept by the driver for its status.
@@ -133,6 +147,9 @@ export class AcpSession implements AgentSession {
   #said: string[] = [];
   /// In OrZen's mode that asks nothing: every tool's permission request is allowed here.
   #allowAll = false;
+  /// True while opening or switching into full access, so a mode update naming its native mode
+  /// is still reported as full access instead of overwriting the conversation's mode.
+  #enteringAllowAll = false;
   #flavor: AcpFlavor | undefined;
   #transform: ((update: SessionNotification['update']) => SessionNotification['update'] | null) | null;
 
@@ -223,10 +240,25 @@ export class AcpSession implements AgentSession {
     session.#configOptions = configOptions;
     dependencies.onInfo({ configOptions, modes });
     if (initialized.agentInfo?.version) emit({ type: 'info', version: initialized.agentInfo.version });
-    for (const update of early) session.#update(update);
-    await session.update({
-      model: options.model ?? undefined, effort: options.effort ?? undefined, permissionMode: options.permissionMode ?? undefined
-    }).catch(error => dependencies.log('acp.settings.failed', { agent: config.id, error: String(error) }));
+    const wantAllowAll = Boolean(flavor?.fullAccess && options.permissionMode === flavor.fullAccess.mode.id);
+    if (wantAllowAll) session.#enteringAllowAll = true;
+    try {
+      for (const update of early) session.#update(update);
+      const apply = async (setting: string, work: () => Promise<unknown>) => {
+        try {
+          await work();
+        } catch (error) {
+          dependencies.log('acp.settings.failed', { agent: config.id, setting, error: String(error) });
+        }
+      };
+      // Permission mode goes independently of model and effort: an unknown model or unsupported
+      // effort must not skip allowing tool calls when the conversation is set to full access.
+      if (options.permissionMode) await apply('permissionMode', () => session.update({ permissionMode: options.permissionMode }));
+      if (options.model) await apply('model', () => session.update({ model: options.model }));
+      if (options.effort) await apply('effort', () => session.update({ effort: options.effort }));
+    } finally {
+      session.#enteringAllowAll = false;
+    }
     return session;
   }
 
@@ -321,28 +353,47 @@ export class AcpSession implements AgentSession {
     // in it. Allowing everything stops at once, before that session opens.
     if (settings.permissionMode === null) this.#allowAll = false;
     if (settings.model === null || settings.effort === null || settings.permissionMode === null) return 'restart';
-    const choose = async (category: string, value: string | null | undefined) => {
-      if (!value) return;
-      const option = this.#configOptions.find(candidate => candidate.category === category && candidate.type === 'select');
-      if (!option) return;
-      const response = await this.#connection.setSessionConfigOption({ sessionId: this.nativeId, configId: option.id, value });
-      this.#configOptions = response.configOptions ?? this.#configOptions;
+    let failure: unknown = null;
+    const attempt = async (work: () => Promise<void>) => {
+      try {
+        await work();
+      } catch (error) {
+        failure ??= error;
+      }
     };
-    await choose('model', settings.model);
-    await choose('thought_level', settings.effort);
-    if (settings.permissionMode) {
-      const full = this.#flavor?.fullAccess;
-      const allowAll = full?.mode.id === settings.permissionMode;
-      const mode = allowAll ? full!.native : settings.permissionMode;
-      // Asking again starts at once; allowing everything only once the agent runs in its mode.
-      if (!allowAll) this.#allowAll = false;
+    if (settings.permissionMode) await attempt(() => this.#applyMode(settings.permissionMode!));
+    if (settings.model) await attempt(() => this.#choose('model', settings.model));
+    if (settings.effort) await attempt(() => this.#choose('thought_level', settings.effort));
+    this.#dependencies.onInfo({ configOptions: this.#configOptions });
+    if (failure) throw failure;
+    return 'applied';
+  }
+
+  async #choose(category: string, value: string | null | undefined): Promise<void> {
+    if (!value) return;
+    const option = this.#configOptions.find(candidate => candidate.category === category && candidate.type === 'select');
+    if (!option) return;
+    const response = await this.#connection.setSessionConfigOption({ sessionId: this.nativeId, configId: option.id, value });
+    this.#configOptions = response.configOptions ?? this.#configOptions;
+  }
+
+  async #applyMode(permissionMode: string): Promise<void> {
+    const full = this.#flavor?.fullAccess;
+    const allowAll = full?.mode.id === permissionMode;
+    const mode = allowAll ? full!.native : permissionMode;
+    // Asking again starts at once; allowing everything only once the agent runs in its mode.
+    if (!allowAll) this.#allowAll = false;
+    this.#enteringAllowAll = allowAll;
+    try {
       const modeOption = this.#configOptions.find(option => option.category === 'mode');
-      if (modeOption) await choose('mode', mode);
+      if (mode === null) {
+        // No modes of its own: only OrZen's allowing changes.
+      } else if (modeOption) await this.#choose('mode', mode);
       else await this.#connection.setSessionMode({ sessionId: this.nativeId, modeId: mode });
       this.#allowAll = allowAll;
+    } finally {
+      this.#enteringAllowAll = false;
     }
-    this.#dependencies.onInfo({ configOptions: this.#configOptions });
-    return 'applied';
   }
 
   async close(): Promise<void> {
@@ -389,7 +440,7 @@ export class AcpSession implements AgentSession {
     for (const event of this.#mapper.map(update)) {
       if (event.type === 'commands') this.#dependencies.onInfo({ commands: event.commands });
       // Its default mode, which OrZen's that asks nothing runs in, is that one to the user.
-      else if (event.type === 'info' && this.#allowAll && event.permissionMode === this.#flavor?.fullAccess?.native) {
+      else if (event.type === 'info' && (this.#allowAll || this.#enteringAllowAll) && event.permissionMode === this.#flavor?.fullAccess?.native) {
         this.#out({ ...event, permissionMode: this.#flavor!.fullAccess!.mode.id });
       } else this.#out(event);
     }

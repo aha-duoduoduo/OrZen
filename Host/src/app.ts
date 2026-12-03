@@ -79,7 +79,7 @@ export async function startHost({ config, agents, extensions = [], log, version 
   const tasks = new TaskRunner({ store, log });
   let extensionHost: ExtensionHost | null = null;
   const service = new ConversationService({
-    store, agents: drivers, defaultPermission: agent => agentOptions.defaultPermission(agent), coordinatorCompactAt: agent => agentOptions.coordinatorCompactAt(agent), hostVersion: version, attachmentDirectory: attachments.directory, chatRoot: config.chatRoot, events, log,
+    store, agents: drivers, defaultPermission: agent => agentOptions.defaultPermission(agent), compactAt: agent => agentOptions.compactAt(agent), coordinatorCompactAt: agent => agentOptions.coordinatorCompactAt(agent), hostVersion: version, attachmentDirectory: attachments.directory, attachments, chatRoot: config.chatRoot, events, log,
     hooks: {
       sessionAdditions: context => extensionHost!.sessionAdditions(context),
       revision: () => extensionHost?.revision ?? 0,

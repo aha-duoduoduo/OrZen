@@ -31,6 +31,17 @@ final class DraftStore {
         }
     }
 
+    static func newConversationKey(owner: String?, host: String) -> String {
+        "new|\(owner ?? "legacy")|\(host)"
+    }
+
+    /// The phone used to keep one unscoped draft. Keep it with the current host before changing groups.
+    func scopeLegacyNewDraft(to key: String) {
+        guard let prior = drafts.removeValue(forKey: "new") else { return }
+        if drafts[key] == nil { drafts[key] = prior }
+        write()
+    }
+
     func draft(_ key: String) -> Draft? { drafts[key] }
 
     /// The draft opened again: its files still wait, on `host`.

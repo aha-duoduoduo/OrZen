@@ -409,13 +409,19 @@ enum NoticeMetrics {
 enum CodeMetrics {
     static let bottom: CGFloat = 12
     static let footer: CGFloat = 28
+    static let copyTarget: CGFloat = 44
+    static let padding: CGFloat = 16
 
     /// A block that names its language has a line for the name; one that does not starts with
     /// the same space it ends with.
-    static func header(_ language: String?) -> CGFloat { language == nil ? bottom : 32 }
+    static func header(_ language: String?) -> CGFloat { language == nil ? bottom : copyTarget }
+
+    static func textWidth(_ width: CGFloat, bare: Bool) -> CGFloat {
+        max(0, width - padding - (bare ? copyTarget + 6 : padding))
+    }
 
     static func height(lines: Int, folded: Bool, language: String?) -> CGFloat {
-        header(language) + CGFloat(lines) * Theme.codeLine + bottom + (folded ? footer - bottom : 0)
+        max(copyTarget, header(language) + CGFloat(lines) * Theme.codeLine + (folded ? footer : bottom))
     }
 
     /// Lines longer than the box fade out at its edge, and in at the other once scrolled `x` in, so

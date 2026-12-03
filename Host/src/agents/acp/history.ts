@@ -1,8 +1,10 @@
 import { realpath, stat } from 'node:fs/promises';
+import { basename } from 'node:path';
 import { tmpdir } from 'node:os';
 import type { ChildProcessWithoutNullStreams } from 'node:child_process';
-import type { ClientSideConnection, InitializeResponse, ListSessionsResponse, SessionInfo, SessionNotification, SessionUpdate } from '@agentclientprotocol/sdk';
-import type { AgentItemEvent, HistoryTurn, NativeHistory, NativeSessionSummary, SessionListing } from '../../contracts/agents.ts';
+import type { ClientSideConnection, ContentBlock, InitializeResponse, ListSessionsResponse, SessionInfo, SessionNotification, SessionUpdate } from '@agentclientprotocol/sdk';
+import type { AgentItemEvent, HistoryAttachment, HistoryReadOptions, HistoryTurn, NativeHistory, NativeSessionSummary, SessionListing } from '../../contracts/agents.ts';
+import { mimeType } from '../../contracts/media-types.ts';
 import { HostError } from '../../contracts/errors.ts';
 import type { Log } from '../../contracts/extensions.ts';
 import { withTimeout } from '../process.ts';
@@ -13,7 +15,7 @@ import { connectAgent, type AcpAgentConfig } from './session.ts';
 const IDLE_CLOSE_MS = 30_000;
 const LIST_TIMEOUT_MS = 60_000;
 const LOAD_TIMEOUT_MS = 120_000;
-const MAX_PAGES = 100;
+
 
 interface AcpHistoryOptions {
   environment: () => Promise<NodeJS.ProcessEnv>;
@@ -53,15 +55,15 @@ export class AcpHistory {
         throw new HostError('unsupported', `${this.#config.name} 不能列出会话`);
       }
       const all = await this.#fetchSummaries(connection, options.cwd ?? null);
-      const filtered = options.cwd
-        ? await filterByFolder(all, options.cwd)
-        : await excludeFolders(all, this.#config.ignoreHistoryFolders ?? []);
-      return filtered.sort(newestFirst).slice(0, Math.max(0, options.limit));
+      const located = options.cwd ? await filterByFolder(all, options.cwd) : all;
+      const filtered = await excludeFolders(located, this.#config.ignoreHistoryFolders ?? [], this.#config.isInternalHistoryFolder);
+      const query = options.query?.trim().toLowerCase();
+      return filtered.filter(entry => !query || entry.title.toLowerCase().includes(query) || entry.cwd.toLowerCase().includes(query)).sort(newestFirst).slice(0, Math.max(0, options.limit));
     });
   }
 
   /// One session's replayed history, turn by turn.
-  read(nativeId: string): Promise<NativeHistory> {
+  read(nativeId: string, options: HistoryReadOptions = {}): Promise<NativeHistory> {
     return this.#enqueue(async () => {
       const { connection, initialized } = await this.#connect();
       if (!initialized.agentCapabilities?.loadSession) {
@@ -73,13 +75,17 @@ export class AcpHistory {
         summary = this.#summaries.get(nativeId);
       }
       if (!summary) throw new HostError('not_found', `找不到这个 ${this.#config.name} 会话`);
+      const cwd = options.cwd ?? (summary.cwd || tmpdir());
+      if (!await stat(cwd).then(info => info.isDirectory(), () => false)) {
+        throw new HostError('invalid', '原文件夹不在了，请选择新的文件夹');
+      }
       const updates: SessionUpdate[] = [];
       this.#capture = notification => {
         if (notification.sessionId === nativeId) updates.push(notification.update);
       };
       try {
         await withTimeout(
-          connection.loadSession({ sessionId: nativeId, cwd: summary.cwd || tmpdir(), mcpServers: [] }),
+          connection.loadSession({ sessionId: nativeId, cwd, mcpServers: [] }),
           LOAD_TIMEOUT_MS,
           `读取 ${this.#config.name} 会话超时`
         );
@@ -92,10 +98,10 @@ export class AcpHistory {
         }
       }
       const turns = acpTurns(updates, {
-        prefix: nativeId,
+        prefix: nativeId, legacyGrouping: options.legacyGrouping === true,
         ...(this.#config.flavor?.updates ? { transform: this.#config.flavor.updates({ replay: true }) } : {})
       });
-      return { ...summary, model: null, turns };
+      return { ...summary, cwd, model: null, turns };
     });
   }
 
@@ -141,7 +147,7 @@ export class AcpHistory {
     const seenCursors = new Set<string>();
     let cursor: string | null = null;
     try {
-      for (let page = 0; page < MAX_PAGES; page++) {
+      for (;;) {
         const response: ListSessionsResponse = await withTimeout(
           connection.listSessions({ ...(cwd ? { cwd } : {}), ...(cursor ? { cursor } : {}) }),
           LIST_TIMEOUT_MS,
@@ -151,7 +157,8 @@ export class AcpHistory {
           if (info.sessionId && !found.has(info.sessionId)) found.set(info.sessionId, info);
         }
         const next = typeof response.nextCursor === 'string' && response.nextCursor ? response.nextCursor : null;
-        if (!next || seenCursors.has(next)) break;
+        if (!next) break;
+        if (seenCursors.has(next)) throw new Error(`${this.#config.name} 重复返回同一页，无法读完会话列表`);
         seenCursors.add(next);
         cursor = next;
       }
@@ -188,13 +195,14 @@ export class AcpHistory {
 /// or plan update arrives, the next `user_message_chunk` starts a new turn.
 export function acpTurns(
   updates: Iterable<SessionUpdate>,
-  options: { prefix: string; transform?: (update: SessionUpdate) => SessionUpdate | null }
+  options: { prefix: string; legacyGrouping?: boolean; transform?: (update: SessionUpdate) => SessionUpdate | null }
 ): HistoryTurn[] {
   const mapper = new AcpUpdateMapper(options.prefix);
   const turns: { turn: HistoryTurn; items: Map<string, AgentItemEvent> }[] = [];
   let items = new Map<string, AgentItemEvent>();
   let current: HistoryTurn | null = null;
   let receivingUser = false;
+  let messageId: string | null = null;
 
   const add = (event: AgentItemEvent) => {
     const previous = items.get(event.nativeId);
@@ -207,12 +215,14 @@ export function acpTurns(
     turns.push({ turn: current, items });
     current = null;
     receivingUser = false;
+    messageId = null;
   };
 
   for (const raw of updates) {
     if (raw.sessionUpdate === 'user_message_chunk') {
       const text = raw.content.type === 'text' ? raw.content.text : '';
-      if (!current || !receivingUser) {
+      const newMessage = !options.legacyGrouping && messageId != null && raw.messageId != null && messageId !== raw.messageId;
+      if (!current || !receivingUser || newMessage) {
         finish();
         mapper.beginTurn();
         items = new Map();
@@ -221,6 +231,9 @@ export function acpTurns(
       } else {
         current.text += text;
       }
+      messageId = raw.messageId ?? messageId;
+      const attachment = historyAttachment(raw.content);
+      if (attachment) (current.attachments ??= []).push(attachment);
       continue;
     }
     const update = options.transform ? options.transform(raw) : raw;
@@ -238,6 +251,35 @@ export function acpTurns(
       nativeId, parentNativeId: parentNativeId ?? null, kind, status, data
     }))
   }));
+}
+
+/// Keep embedded bytes. A link is a reference to show, never a reason to retrieve a file or URL.
+function historyAttachment(content: ContentBlock): HistoryAttachment | null {
+  switch (content.type) {
+    case 'text': return null;
+    case 'image':
+    case 'audio': {
+      const uri = content.type === 'image' ? content.uri : null;
+      const type = content.mimeType;
+      const suffix = type.split('/')[1]?.replace(/[^a-z0-9]/gi, '') || 'bin';
+      return { name: resourceName(uri) || `${content.type === 'image' ? '图片' : '音频'}.${suffix}`,
+        mimeType: type, uri, bytes: Buffer.from(content.data, 'base64') };
+    }
+    case 'resource_link':
+      return { name: content.name || resourceName(content.uri) || '附件', uri: content.uri, mimeType: content.mimeType ?? mimeType(content.name) };
+    case 'resource': {
+      const resource = content.resource;
+      const binary = 'blob' in resource;
+      const name = resourceName(resource.uri) || (binary ? '附件' : '附件.txt');
+      return { name, uri: resource.uri, mimeType: resource.mimeType ?? mimeType(name),
+        bytes: binary ? Buffer.from(resource.blob, 'base64') : Buffer.from(resource.text) };
+    }
+  }
+}
+
+function resourceName(uri?: string | null): string {
+  if (!uri || uri.startsWith('data:')) return '';
+  try { return decodeURIComponent(basename(new URL(uri).pathname)); } catch { return basename(uri); }
 }
 
 async function sessionSummary(info: SessionInfo): Promise<NativeSessionSummary> {
@@ -282,8 +324,8 @@ async function filterByFolder(sessions: NativeSessionSummary[], cwd: string): Pr
   return kept;
 }
 
-async function excludeFolders(sessions: NativeSessionSummary[], ignored: string[]): Promise<NativeSessionSummary[]> {
-  if (!ignored.length) return sessions;
+export async function excludeFolders(sessions: NativeSessionSummary[], ignored: string[], internal?: (cwd: string) => Promise<boolean>): Promise<NativeSessionSummary[]> {
+  if (!ignored.length && !internal) return sessions;
   const roots = await Promise.all(ignored.map(canonicalFolder));
   const kept: NativeSessionSummary[] = [];
   for (const session of sessions) {
@@ -292,7 +334,7 @@ async function excludeFolders(sessions: NativeSessionSummary[], ignored: string[
       continue;
     }
     const folder = await canonicalFolder(session.cwd);
-    if (!roots.some(root => folder === root || folder.startsWith(`${root}/`))) kept.push(session);
+    if (!roots.some(root => folder === root || folder.startsWith(`${root}/`)) && !await internal?.(folder)) kept.push(session);
   }
   return kept;
 }

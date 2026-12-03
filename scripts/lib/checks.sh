@@ -35,7 +35,7 @@ link_from_main() {
     # A path whose folder this checkout has not is skipped.
     if [ ! -e "$root/$path" ] && [ -e "$main/$path" ] && [ -d "$(dirname "$root/$path")" ]; then
       ln -s "$main/$path" "$root/$path"
-      echo "（从主目录链接了 $path）"
+      echo "（从主目录链接了 ${path}）"
     fi
   done
 }

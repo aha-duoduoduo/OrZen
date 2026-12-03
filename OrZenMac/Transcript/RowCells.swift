@@ -23,7 +23,10 @@ class TranscriptCell: NSView {
     /// The reading column inside this row, centered at the row's current width, so rows stay
     /// aligned with the composer while the window resizes.
     var column: CGRect {
-        CGRect(x: floor((bounds.width - columnWidth) / 2) + indent, y: gap, width: columnWidth - indent, height: max(0, bounds.height - gap))
+        // On a shrink the old layout can still be on screen. Keep its leading words visible
+        // while the right edge gives way, until the background build fits the new width.
+        let left = max(0, floor((bounds.width - columnWidth) / 2)) + indent
+        return CGRect(x: left, y: gap, width: columnWidth - indent, height: max(0, bounds.height - gap))
     }
 
     func place(gap: CGFloat, width: CGFloat, indent: CGFloat = 0) {
@@ -375,7 +378,7 @@ final class CodeCell: TranscriptCell {
 
     private let box = FillView(fill: Theme.raise, radius: Theme.codeRadius)
     private let language = NSTextField(labelWithString: "")
-    private let copy = NSButton()
+    private let copy = CodeCopyButton()
     private let scroll = SidewaysScrollView()
     private let text = TranscriptTextView()
     private let more = NSButton()
@@ -398,8 +401,8 @@ final class CodeCell: TranscriptCell {
         copy.contentTintColor = Theme.t3
         copy.target = self
         copy.action = #selector(copyCode)
-        box.addSubview(copy)
         scroll.drawsBackground = false
+        scroll.clipsToBounds = true
         scroll.hasHorizontalScroller = true
         scroll.hasVerticalScroller = false
         scroll.autohidesScrollers = true
@@ -419,6 +422,7 @@ final class CodeCell: TranscriptCell {
         more.target = self
         more.action = #selector(openAll)
         box.addSubview(more)
+        box.addSubview(copy)
     }
     required init?(coder: NSCoder) { fatalError() }
 
@@ -441,11 +445,12 @@ final class CodeCell: TranscriptCell {
         super.layout()
         box.frame = column
         language.frame = CGRect(x: 16, y: (header - 16) / 2, width: column.width - 64, height: 16)
-        // Without a header line the button sits in the block's corner, over the code.
-        copy.frame = CGRect(x: column.width - 8 - 24, y: bare ? 6 : (header - 24) / 2, width: 24, height: 24)
+        let target = CodeMetrics.copyTarget
+        copy.frame = CGRect(x: column.width - target, y: 0, width: target, height: target)
+        let textWidth = CodeMetrics.textWidth(column.width, bare: bare)
         let visibleHeight = codeSize.height
-        scroll.frame = CGRect(x: 16, y: header, width: column.width - 32, height: visibleHeight)
-        text.frame = CGRect(x: 0, y: 0, width: max(codeSize.width + 2, column.width - 32), height: visibleHeight)
+        scroll.frame = CGRect(x: CodeMetrics.padding, y: header, width: textWidth, height: visibleHeight)
+        text.frame = CGRect(x: 0, y: 0, width: max(codeSize.width + 2, textWidth), height: visibleHeight)
         more.frame = CGRect(x: 16, y: header + visibleHeight + 4, width: column.width - 32, height: 20)
         more.alignment = .left
         updateEdges()
@@ -488,14 +493,21 @@ final class CodeCell: TranscriptCell {
             fade.duration = 0.15
             copy.layer?.add(fade, forKey: "copied")
         }
+        let label = copied ? String(localized: "已拷贝") : String(localized: "拷贝代码")
+        copy.setAccessibilityLabel(label)
         copy.image = NSImage(systemSymbolName: copied ? StepSymbols.copied : StepSymbols.copy,
-                             accessibilityDescription: copied ? String(localized: "已拷贝") : String(localized: "拷贝代码"))?
+                             accessibilityDescription: label)?
             .withSymbolConfiguration(.init(pointSize: 11, weight: copied ? .semibold : .regular))
     }
 
     @objc private func openAll() { onOpen?() }
 
     override func highlight(_ query: String?, current: Int?) { text.highlight(query, current: current) }
+}
+
+/// The first click copies even if the window was behind another one.
+private final class CodeCopyButton: NSButton {
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 }
 
 /// A Markdown table, drawn directly: header in the meta size, a hairline under each row.

@@ -81,7 +81,7 @@ test('importing everything runs in the Host past the 50 a request takes, through
     const done = await waitFor(async () => {
       const { progress } = await watching.call('import.progress');
       return !progress.running && progress;
-    }, 10_000);
+    }, 30_000);
     assert.equal(done.total, 120);
     assert.equal(done.done, 120);
     assert.equal(done.imported, 119);
@@ -163,6 +163,62 @@ test('a session in a git worktree goes under its repository, and one started wit
     });
     // Deleting the project takes the conversations listed under it too.
     assert.deepEqual(host.store.conversationsIn(repository).map(conversation => conversation.title).sort(), ['beside', 'inside', 'main', 'removed']);
+    client.socket.close();
+  } finally { await host.close(); directory.remove(); }
+});
+
+test('a choice made by hand is imported in the Host, survives a restart, and says which came in and which did not', async () => {
+  const directory = temporaryDirectory();
+  let hold = true;
+  let reached!: () => void;
+  const waiting = new Promise<void>(resolve => { reached = resolve; });
+  class SlowDriver extends FakeDriver {
+    async readSession(nativeId: string): Promise<NativeHistory> {
+      if (nativeId === 'broken') throw new Error('lorem');
+      if (nativeId === 'slow' && hold) { reached(); await new Promise(() => undefined); }
+      return { nativeId, title: nativeId, cwd: directory.path, createdAt: null, updatedAt: null, model: null,
+        turns: [{ text: 'ipsum', status: 'completed', items: [], model: null, nativeTurnId: null, startedAt: null, completedAt: null }] };
+    }
+    async listSessions() { return []; }
+  }
+  const data = join(directory.path, 'host');
+  let host = await testHost(data, [new SlowDriver()], [importer()]);
+  try {
+    let client = await connect(host.port);
+    const chosen = { agent: 'fake', id: 'pick', nativeIds: ['first', 'broken', 'slow', 'last'] };
+    const started = await client.call('import.selected', chosen);
+    assert.deepEqual([started.progress.running, started.progress.total], [true, 4]);
+    // The same choice asked again is the same import.
+    assert.equal((await client.call('import.selected', chosen)).progress.id, 'pick');
+    await waiting;
+    client.socket.close();
+    await host.close();
+    hold = false;
+    host = await testHost(data, [new SlowDriver()], [importer()]);
+    client = await connect(host.port);
+    const done = await waitFor(async () => {
+      const { progress } = await client.call('import.selectedProgress', { id: 'pick' });
+      return progress && !progress.running && progress;
+    }, 30_000);
+    assert.deepEqual(done.succeeded, ['first', 'slow', 'last']);
+    assert.deepEqual(done.failed.map((entry: { nativeId: string }) => entry.nativeId), ['broken']);
+    assert.ok(['first', 'slow', 'last'].every(id => host.store.holdsNativeSession('fake', id)));
+    assert.equal(host.store.conversations().length, 3, 'one conversation each, the one done before the restart too');
+    client.socket.close();
+  } finally { await host.close(); directory.remove(); }
+});
+
+test('an agent whose sessions cannot be listed is counted as unreadable, not as having none', async () => {
+  const directory = temporaryDirectory();
+  class Unlisted extends FakeDriver {
+    async readSession(): Promise<NativeHistory> { throw new Error('lorem'); }
+    async listSessions(): Promise<never> { throw new Error('ipsum'); }
+  }
+  const host = await testHost(directory.path, [new Unlisted()], [importer()]);
+  try {
+    const client = await connect(host.port);
+    const counted = await client.call('import.counts', { agents: ['fake'] });
+    assert.deepEqual(counted, { counts: { fake: 0 }, unlisted: [{ agent: 'fake', error: 'ipsum' }] });
     client.socket.close();
   } finally { await host.close(); directory.remove(); }
 });

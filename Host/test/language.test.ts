@@ -93,14 +93,21 @@ test('a question’s choices keep their words: the answer is read back by them',
   assert.deepEqual(english.data.questions[0], { id: 'code', header: 'Sign In', question: 'Choose one', options: [{ label: '取消', description: 'Done in the browser' }] });
 });
 
-test('every built-in extension’s description and settings have English', async () => {
+test('every built-in extension’s description and settings, and compaction options, have English', async () => {
   const { discover } = await import('../src/core/loader.ts');
+  const { compactionOptions } = await import('../src/agents/compaction.ts');
   const found = await discover(new URL('../src/extensions', import.meta.url).pathname, 'built-in');
   for (const { extension } of found) {
     const texts = [extension.description ?? '', ...(extension.settings ?? []).flatMap(setting => [setting.label, setting.description ?? '', ...(setting.choices ?? []).map(choice => choice.label)])];
     for (const text of texts.filter(text => HAN.test(text))) {
       const english = translate(text);
       assert.ok(english !== null && !HAN.test(english), `${extension.name}: ${text}`);
+    }
+  }
+  for (const option of compactionOptions()) {
+    for (const text of [option.label, option.description ?? '', ...(option.choices ?? []).map(choice => choice.label)].filter(text => HAN.test(text))) {
+      const english = translate(text);
+      assert.ok(english !== null && !HAN.test(english), `compaction.${option.key}: ${text}`);
     }
   }
 });

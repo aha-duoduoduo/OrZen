@@ -184,6 +184,15 @@ final class TranscriptController: TranscriptRows, NSTableViewDataSource, NSTable
         if pinned { scrollToBottom() } else if let spot { restore(spot) }
     }
 
+    override var requestedColumnWidth: CGFloat {
+        guard scrollView.bounds.width > 0 else { return columnWidth }
+        return min(Theme.column, max(240, scrollView.bounds.width - Theme.columnMargin * 2))
+    }
+
+    /// Opening the cards changes the width just once, before the animation. A short transcript
+    /// can rewrap there rather than rebuilding visible rows while the deck is on its way in.
+    var rewrapsBeforeCardAnimation = false
+
     /// `ahead` is for a conversation that may open soon: it is built off the main thread, and its
     /// rows are made once the build lands, so resting on it never holds up the main thread.
     func bind(model: ConversationModel, host: HostModel, app: AppModel, agentsKey: String, ahead: Bool = false) {
@@ -253,6 +262,7 @@ final class TranscriptController: TranscriptRows, NSTableViewDataSource, NSTable
     override func apply(_ prepared: PreparedLayout, initial: Bool) {
         // The first rows, here or from the background, open at the place kept with the model.
         let initial = initial || rows.isEmpty
+        let rewrapped = prepared.width != columnWidth
         // What a catch-up brought, or what came out of sight, is there at once: nothing moves in.
         let quiet = initial || prepared.quiet
         // A row the person just opened or closed stays where it is; otherwise what is on screen does.
@@ -269,28 +279,33 @@ final class TranscriptController: TranscriptRows, NSTableViewDataSource, NSTable
         let rewritten = rewriting
         rewriting = []
         let before = initial || rewritten.isEmpty ? [:] : snapshot(rewritten)
+        columnWidth = prepared.width
         keep(prepared)
         wordFade.note(rows, texts: texts, live: pacer.live, initial: quiet, in: table)
         // The Host's record took the place of the message shown while it went: the flight goes on to it.
         if let flying, index(of: flying) == nil { self.flying = model?.recordOf[flying] }
-        // Rows going in above what is on screen would, for a moment, slide what is there out of
-        // view, and the table would make views for the rows that slid in, only to go back to
-        // the place kept a moment later. Hidden while it changes, it makes none.
+        // Rewrapping or inserting above the reader moves the visible range before its anchor is
+        // restored. Keep the table hidden across both changes so it makes only the final views.
         let above = !initial && rows.count > previous.count && previous.first.map { first in rows.first?.id != first.id } == true
-        if above { table.isHidden = true }
-        defer { if above { table.isHidden = false } }
-        if initial { table.reloadData() } else { update(from: previous, heights: previousHeights, rising: holding == nil && !quiet, easing: !before.isEmpty) }
+        let temporarilyHidden = (above || rewrapped) && !table.isHidden
+        if temporarilyHidden { table.isHidden = true }
+        defer { if temporarilyHidden { table.isHidden = false } }
+        if initial || rewrapped {
+            table.reloadData()
+        } else {
+            update(from: previous, heights: previousHeights, rising: holding == nil && !quiet, easing: !before.isEmpty)
+        }
         measureAllRows()
         if !before.isEmpty { rewrite(rewritten, from: before) }
         showWaiting()
         let following = pinned && holding == nil
-        updateSpacer(easing: !quiet, keep: !initial && !following)
+        updateSpacer(easing: !quiet && !rewrapped, keep: !initial && !following)
         if initial, !pinned, let anchor, !anchor.rows.contains(where: { index(of: $0.id) != nil }), model?.hasMoreBefore == true {
             pendingAnchor = anchor
         }
         if following {
             // A conversation opening is at its foot at once, and so is one caught up.
-            if quiet {
+            if quiet || rewrapped {
                 scrollToBottom()
             } else if !before.isEmpty, spacer <= 1, oldSpacer <= 1 {
                 easeToFoot(from: origin)

@@ -130,12 +130,16 @@ struct FirstLaunchView: View {
     private func tile(_ agent: FirstLaunch.Agent) -> some View {
         let signedOut = agent.signedIn == false
         let count = model.counts?[agent.id]
+        let unreadable = model.unreadable[agent.id]
         return VStack(spacing: 10) {
             Image(nsImage: HarnessIcon.image(agent: agent.id, size: 26, color: signedOut ? Theme.t3 : Theme.t1))
             Text(agent.name).font(.system(size: 13)).foregroundStyle(Color(signedOut ? Theme.t3 : Theme.t2)).lineLimit(1).minimumScaleFactor(0.8)
             ZStack {
                 Text("未登录").opacity(signedOut && step == .found ? 1 : 0)
-                Text(count.map { "\($0)" } ?? " ").monospacedDigit().opacity(step == .importing ? 1 : 0)
+                Text(unreadable != nil ? String(localized: "读取失败") : count.map { "\($0)" } ?? " ").monospacedDigit()
+                    .foregroundStyle(Color(unreadable != nil ? Theme.fail : Theme.faint))
+                    .help(unreadable ?? "")
+                    .opacity(step == .importing ? 1 : 0)
             }
             .font(.system(size: 12)).foregroundStyle(Color(Theme.faint))
             .padding(.top, -6)
@@ -246,6 +250,14 @@ struct FirstLaunchView: View {
                     done()
                 }
                 if model.importing { importProgress.padding(.top, 22).transition(.opacity) }
+                if let failure = model.importFailure {
+                    VStack(spacing: 8) {
+                        Text(failure).font(.system(size: 12)).foregroundStyle(Color(Theme.fail)).multilineTextAlignment(.center)
+                        CardButton(title: String(localized: "重试"), style: .soft, small: true) { model.importAll() }
+                    }
+                    .frame(width: 420)
+                    .padding(.top, 22)
+                }
             }
             .padding(.top, 236)
             .transition(.opacity.animation(.easeOut(duration: 0.4).delay(0.5)))
@@ -265,7 +277,9 @@ struct FirstLaunchView: View {
 
     /// The import of everything going on behind: a thin line and how many of how many.
     private var importProgress: some View {
-        let done = model.progress?.done ?? 0, total = model.progress?.total ?? 0
+        let progress = model.progress
+        let done = progress?.done ?? 0, total = progress?.total ?? 0
+        let missed = (progress?.failed.count ?? 0) + (progress?.unlisted.count ?? 0)
         return VStack(spacing: 8) {
             ZStack(alignment: .leading) {
                 Capsule().fill(Color(Theme.sel))
@@ -273,9 +287,16 @@ struct FirstLaunchView: View {
             }
             .frame(width: 120, height: 2)
             // Counted first: the words come in with the numbers, not one line over another.
-            Text(String(localized: "导入 \(done) / \(total)"))
-                .font(.system(size: 12)).monospacedDigit().foregroundStyle(Color(Theme.faint))
-                .opacity(total > 0 ? 1 : 0)
+            Group {
+                if let progress, !progress.running, missed > 0 {
+                    // Kept said: those can be tried again in the settings.
+                    Text(String(localized: "导入了 \(progress.imported) 个，\(missed) 个没有成功，可在设置的“导入旧会话”里重试"))
+                        .foregroundStyle(Color(Theme.fail))
+                } else {
+                    Text(String(localized: "导入 \(done) / \(total)")).foregroundStyle(Color(Theme.faint)).opacity(total > 0 ? 1 : 0)
+                }
+            }
+            .font(.system(size: 12)).monospacedDigit().multilineTextAlignment(.center).frame(width: 420)
         }
         .animation(.easeOut(duration: 0.3), value: done)
     }

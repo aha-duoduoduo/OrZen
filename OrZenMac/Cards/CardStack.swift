@@ -169,9 +169,11 @@ final class CardStackController: NSViewController {
 
     func setShown(_ shown: Bool) {
         guard shown != isShown else { return }
+        // The first list update is synchronous. Build the deck before showing it, so that
+        // present() fans it out once instead of rearranging it as the list arrives.
+        if shown { decks.subagents?.start() } else { decks.subagents?.stop() }
         isShown = shown
         turn += 1
-        if shown { decks.subagents?.start() } else { decks.subagents?.stop() }
         if shown { present() } else { putAway() }
         onState?()
     }
@@ -181,9 +183,9 @@ final class CardStackController: NSViewController {
     private func present() {
         guard let deck, app.current != nil else { return }
         arrange(animated: false)
-        cutouts.lift(moving: true)
+        cutouts.lift(moving: true, fanning: true)
         let front = slot(0)
-        for (index, card) in deck.cards.enumerated() {
+        for (index, card) in deck.cards.prefix(Self.behind + 1).enumerated() {
             guard let view = card.view else { continue }
             view.layer?.removeAnimation(forKey: "grow")
             CardMotion.set(view, alpha: 0)
@@ -461,7 +463,7 @@ final class CardStackController: NSViewController {
 
     func cardView(_ card: Card) -> CardView {
         if let view = card.view {
-            view.showGround(groundPicture)
+            if view.superview == nil { view.showGround(groundPicture) }
             return view
         }
         let view = CardView()
@@ -500,7 +502,7 @@ final class CardStackController: NSViewController {
     /// A card going behind lets what it shows go, so it stops following its conversation or
     /// playing its page.
     func hideContent(_ card: Card, animated: Bool) {
-        guard let view = card.view, card.content.view.superview === view.stage else { return }
+        guard let view = card.view, card.content.isViewLoaded, card.content.view.superview === view.stage else { return }
         guard animated else { return card.content.view.removeFromSuperview() }
         CardMotion.fade(card.content.view, to: 0, duration: 0.12) { [weak self, weak card] in
             guard let self, let card, self.deck?.cards.first !== card, card.content.view.superview === card.view?.stage else { return }
@@ -510,7 +512,7 @@ final class CardStackController: NSViewController {
 
     /// A card off the screen: put away, closed, or of another conversation.
     func remove(_ card: Card) {
-        if let view = card.view, card.content.view.superview === view.stage { card.content.view.removeFromSuperview() }
+        if let view = card.view, card.content.isViewLoaded, card.content.view.superview === view.stage { card.content.view.removeFromSuperview() }
         card.view?.removeFromSuperview()
     }
 }

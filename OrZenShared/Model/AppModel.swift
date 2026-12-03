@@ -88,8 +88,8 @@ final class AppModel {
     var groupChoices: [String: Bool] = [:] { didSet { save(groupChoices, "groups") } }
     /// A project found by search, for the list to bring into sight (`locate`); the list clears it.
     var locating: ProjectRef?
-    /// Groups showing all their conversations, not the first ten: until the app quits.
-    var unfolded: Set<String> = []
+    /// Groups showing all their conversations, not just the first ten, kept between launches.
+    var unfolded: Set<String> = [] { didSet { save(unfolded, "unfolded") } }
     /// Under their projects, or all of them by time.
     var listOrder = ListOrder.projects { didSet { save(listOrder, "listOrder") } }
     /// Which machine the list shows, nil for all of them: kept across launches, all again once that
@@ -132,6 +132,7 @@ final class AppModel {
         draft = load("draft") ?? Draft()
         if host(draft.host) == nil, let first = hosts.first { draft.host = first.id }
         groupChoices = load("groups") ?? [:]
+        unfolded = load("unfolded") ?? []
         listOrder = load("listOrder") ?? .projects
         projectChoices = load("projectChoices") ?? [:]
         // The Mac reopens the conversation it showed; the phone opens on its list.
@@ -149,7 +150,7 @@ final class AppModel {
             }
             host.onFailure = { [weak self] in self?.lastError = $0 }
             host.onMachines = { [weak self, weak host] state in
-                guard let self, let host else { return }
+                guard let self, let host, self.hosts.contains(where: { $0 === host }) else { return }
                 if let own, host === own { self.ownHost(state.hostId) }
                 self.learnMachines(state)
                 if !state.enrolled, let key = Owner.key { Task { await self.enroll(host, state, with: key) } }
@@ -167,10 +168,14 @@ final class AppModel {
     /// the device's certificate gets a new one.
     private static func host(_ record: MachineRecord) -> HostModel {
         let id = record.id
-        let host = HostModel(id: id, name: record.name, routes: record.urls, hostId: record.hostId, token: { MachineStore.token(for: id) }, renew: {
+        let membership = Owner.joinedDeviceID
+        let account = MachineStore.tokenAccount(id, membership: membership)
+        let host = HostModel(id: id, name: record.name, routes: record.urls, hostId: record.hostId, token: { MachineStore.token(for: account) }, renew: {
+            guard Owner.joinedDeviceID == membership else { throw CancellationError() }
             let routes = MachineStore.load().first { $0.id == id }?.urls ?? record.urls
-            let opened = try await DeviceSession.open(routes: routes, previous: MachineStore.token(for: id))
-            Keychain.machines.write(opened.token, for: id)
+            let opened = try await DeviceSession.open(routes: routes, hostId: record.hostId, previous: MachineStore.token(for: account))
+            guard Owner.joinedDeviceID == membership else { throw CancellationError() }
+            Keychain.machines.write(opened.token, for: account)
             return opened.token
         })
         return host
@@ -179,9 +184,14 @@ final class AppModel {
     /// What a machine tells of itself that this device keeps: its way in through the tunnel, and
     /// its name, shown while it does not answer.
     private func watch(_ host: HostModel) {
-        host.onTunnelRoute = { [weak self, id = host.id] route in self?.learnTunnelRoute(id, route) }
-        host.onName = { [weak self, id = host.id] name in
-            guard let self, let index = self.machines.firstIndex(where: { $0.id == id }), self.machines[index].name != name else { return }
+        host.onTunnelRoute = { [weak self, weak host] route in
+            guard let self, let host, self.hosts.contains(where: { $0 === host }) else { return }
+            self.learnTunnelRoute(host.id, route)
+        }
+        host.onName = { [weak self, weak host] name in
+            guard let self, let host, self.hosts.contains(where: { $0 === host }) else { return }
+            let id = host.id
+            guard let index = self.machines.firstIndex(where: { $0.id == id }), self.machines[index].name != name else { return }
             self.machines[index].name = name
             MachineStore.save(self.machines)
         }
@@ -204,7 +214,7 @@ final class AppModel {
         for record in machines where record.hostId.map(removed.contains) == true { removeMachine(record.id) }
         Owner.learn(state.owned.filter { !removed.contains($0.hostId) }, owner: state.owner)
         let here = Set(hosts.compactMap { $0.connection.hello?.host.id } + machines.compactMap(\.hostId))
-        for owned in state.owned where !here.contains(owned.hostId) && !owned.routes.isEmpty {
+        for owned in state.owned where !here.contains(owned.hostId) && !removed.contains(owned.hostId) && !owned.routes.isEmpty {
             adopt(MachineRecord(id: owned.hostId, hostId: owned.hostId, name: owned.name, routes: owned.routes))
         }
     }
@@ -234,6 +244,20 @@ final class AppModel {
         hosts.append(host)
         if self.host(draft.host) == nil { draft.host = host.id }
         host.start()
+    }
+
+    func replaceMembership(previous: String?, revocation: JSONValue?) {
+        let former = hosts
+        MachineStore.clear(previous, machines: machines)
+        hosts = []
+        machines = []
+        editing = nil
+        selection = .new
+        alsoShown = []
+        draft = Draft()
+        listScope = nil
+        ownerArrived()
+        Self.closePreviousHosts(former, revocation: revocation)
     }
 
     /// The owner's key came by an invitation (`Invite`): this device signs its certificate with the
@@ -310,11 +334,11 @@ final class AppModel {
             record.routes = Array(NSOrderedSet(array: routes + record.routes)) as? [String] ?? routes
             machines[index] = record
             MachineStore.save(machines)
-            Keychain.machines.write(token, for: record.id)
+            Keychain.machines.write(token, for: MachineStore.tokenAccount(record.id, membership: Owner.joinedDeviceID))
             host(record.id)?.paired(token: token, routes: record.urls)
             return
         }
-        Keychain.machines.write(token, for: hostId)
+        Keychain.machines.write(token, for: MachineStore.tokenAccount(hostId, membership: Owner.joinedDeviceID))
         adopt(MachineRecord(id: hostId, hostId: hostId, name: name, routes: routes))
     }
 
@@ -392,7 +416,7 @@ final class AppModel {
         if forgetting, let hostId = machines.first(where: { $0.id == id })?.hostId { Owner.forget(hostId) }
         machines.removeAll { $0.id == id }
         MachineStore.save(machines)
-        Keychain.machines.remove(id)
+        Keychain.machines.remove(MachineStore.tokenAccount(id, membership: Owner.joinedDeviceID))
     }
 
     func start() {
@@ -573,7 +597,7 @@ final class AppModel {
 
     func draftAgent(on host: HostModel, draft: Draft? = nil) -> AgentInfo? {
         if let id = (draft ?? self.draft).agent, let agent = host.agent(id), agent.available { return agent }
-        return host.agents.first { $0.available }
+        return host.composerAgents.first { $0.available } ?? host.agents.first { $0.available }
     }
 
     /// `open`: false starts it in the background (⌘↩ on the new page), the page staying for the
@@ -606,8 +630,6 @@ final class AppModel {
         }
     }
 
-    /// Moves a conversation to a folder on its machine, saying so when an agent's session could
-    /// not go along.
     /// Moves a conversation to a folder on another machine: its records go there with their ids and
     /// it is gone here; open, it opens there.
     func transfer(host: HostModel, id: String, to target: HostModel, cwd: String, agent: String? = nil) {

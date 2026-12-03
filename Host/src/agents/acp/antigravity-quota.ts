@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { stat } from 'node:fs/promises';
+import { basename, dirname, join } from 'node:path';
 import type { UsageLimits, UsageWindow } from '../../contracts/agents.ts';
 import type { Log } from '../../contracts/extensions.ts';
 import { errorText } from '../../contracts/errors.ts';
@@ -12,6 +13,17 @@ import { findProgram } from '../program.ts';
 const FRESH_MS = 10 * 60_000;
 /// Its summary loads from Google's servers, which took some 30 seconds on 2026-11-27.
 const READ_TIMEOUT_MS = 90_000;
+
+const QUOTA_FOLDER = 'antigravity-quota';
+const QUOTA_MARK = '.orzen-antigravity-quota';
+
+/// Recognize both marked folders and the layout used by an older Host on this machine.
+export async function isAntigravityQuotaFolder(folder: string): Promise<boolean> {
+  const acp = dirname(folder);
+  if (basename(folder) !== QUOTA_FOLDER || basename(acp) !== 'acp') return false;
+  const file = (path: string) => stat(path).then(info => info.isFile(), () => false);
+  return await file(join(folder, QUOTA_MARK)) || await file(join(dirname(acp), 'host.sqlite'));
+}
 
 /// Antigravity's limits as its own CLI shows them: its interactive interface, in a terminal of the
 /// Host's, asked `/quota`, the screen read. No protocol or command offers them (agy 1.5.17), and
@@ -36,7 +48,7 @@ export class AntigravityQuota {
   /// `read` stands in for the CLI in tests.
   constructor(options: { command: string; dataDirectory: string; environment: () => Promise<NodeJS.ProcessEnv>; log: Log; read?: () => Promise<UsageLimits | null> }) {
     this.#command = options.command;
-    this.#folder = join(options.dataDirectory, 'acp', 'antigravity-quota');
+    this.#folder = join(options.dataDirectory, 'acp', QUOTA_FOLDER);
     // Each Host's own: two on one machine (a test's beside the user's) do not close each other's.
     this.#session = `quota-${createHash('sha256').update(this.#folder).digest('hex').slice(0, 8)}`;
     this.#file = join(options.dataDirectory, 'acp', 'antigravity-limits.json');
@@ -84,6 +96,7 @@ export class AntigravityQuota {
     }
     const tmux = new Tmux(path, 'orzen-antigravity');
     mkdirSync(this.#folder, { recursive: true });
+    writeFileSync(join(this.#folder, QUOTA_MARK), '');
     await tmux.kill(this.#session);
     const env = Object.fromEntries(Object.entries({ ...environment, AGY_CLI_DISABLE_AUTO_UPDATE: 'true', TERM: 'xterm-256color' })
       .filter((entry): entry is [string, string] => typeof entry[1] === 'string'));
@@ -92,7 +105,7 @@ export class AntigravityQuota {
       const deadline = Date.now() + READ_TIMEOUT_MS;
       let askedAt = 0;
       while (Date.now() < deadline) {
-        await new Promise(resolve => setTimeout(resolve, 500));
+        await pause(500);
         if (await tmux.exited(this.#session)) throw new Error(`agy 退出了：${lastLines(await tmux.capture(this.#session))}`);
         const screen = await tmux.capture(this.#session);
         // Its own folder, which holds nothing: trusted the first time it is asked.
@@ -102,16 +115,12 @@ export class AntigravityQuota {
         }
         const limits = askedAt ? parseQuota(screen, new Date()) : null;
         if (limits) return limits;
-        // Once its prompt is up; asked again should the first keys have come before it took them.
-        const ready = /·\s*(Gemini|Claude|GPT|Orchestrator)/.test(screen);
-        if (ready && (!askedAt || (Date.now() - askedAt > 8_000 && !screen.includes('Models & Quota')))) {
-          if (askedAt) await tmux.keys(this.#session, 'Escape');
-          await tmux.keys(this.#session, '-l', '/quota');
-          // Its command menu filters as the words come; Enter before that picks another command.
-          await new Promise(resolve => setTimeout(resolve, 1_000));
-          await tmux.keys(this.#session, 'Enter');
-          askedAt = Date.now();
-        }
+        // The panel opened is loading; asked a moment ago, it may be about to open.
+        if (askedAt && (screen.includes('Models & Quota') || Date.now() - askedAt < 8_000)) continue;
+        if (!askedAt && !promptReady(screen)) continue;
+        // Whatever is open instead (a notice, a menu, an earlier try) is closed first.
+        if (askedAt) await tmux.keys(this.#session, 'Escape');
+        if (await this.#ask(tmux)) askedAt = Date.now();
       }
       throw new Error(`没有读到额度：${lastLines(await tmux.capture(this.#session))}`);
     } catch (error) {
@@ -121,7 +130,44 @@ export class AntigravityQuota {
       await tmux.kill(this.#session);
     }
   }
+
+  /// Types `/quota` a key at a time into an emptied prompt, and presses Enter once the prompt holds
+  /// it and its command menu has the quota command chosen: keys sent before its menu took them
+  /// are not lost to a command never sent. False, with the prompt emptied, when it did not take them.
+  async #ask(tmux: Tmux): Promise<boolean> {
+    await tmux.keys(this.#session, 'C-u');
+    for (const key of '/quota') {
+      await tmux.keys(this.#session, '-l', key);
+      await pause(60);
+    }
+    for (let waited = 0; waited < 3_000; waited += 250) {
+      await pause(250);
+      if (quotaChosen(await tmux.capture(this.#session))) {
+        await tmux.keys(this.#session, 'Enter');
+        return true;
+      }
+    }
+    await tmux.keys(this.#session, 'C-u');
+    return false;
+  }
 }
+
+/// Its prompt is up and takes keys: the hint under it, or the mode and model it shows (agy 1.5.17
+/// showed no hint). The model alone is not enough, nor a mode before it: in its default mode the
+/// line is `Gemini 4 Neon · high`, with no `·` before the model (2026-12-03).
+export function promptReady(screen: string): boolean {
+  return /\? for shortcuts/.test(screen) || /·\s*(Gemini|Claude|GPT|Orchestrator)/.test(screen);
+}
+
+/// The prompt holds `/quota` and its command menu has a quota command chosen: `/usage (quota)`
+/// in agy 1.5.19, `/quota` itself before.
+export function quotaChosen(screen: string): boolean {
+  const lines = screen.split('\n').map(line => line.trim());
+  const prompt = lines.findIndex(line => /^>\s*\/quota$/.test(line));
+  return prompt >= 0 && lines.slice(prompt + 1).some(line => /^>\s*\/\S+.*quota/i.test(line));
+}
+
+const pause = (milliseconds: number) => new Promise(resolve => setTimeout(resolve, milliseconds));
 
 /// The `/quota` screen: the account, then each group of models with its weekly and five-hour
 /// windows, what is left of each and when it refreshes. Gemini's are the account's windows; the
@@ -169,6 +215,7 @@ function refreshes(line: string, now: Date): string | null {
   return minutes ? new Date(now.getTime() + minutes * 60_000).toISOString() : null;
 }
 
+/// The screen's last lines, each in brackets: a line `>` is the prompt, empty.
 function lastLines(screen: string): string {
-  return screen.split('\n').map(line => line.trim()).filter(Boolean).slice(-3).join(' / ').slice(0, 300);
+  return screen.split('\n').map(line => line.trim().replace(/─{3,}/g, '───')).filter(Boolean).slice(-3).map(line => `「${line}」`).join(' ').slice(0, 300);
 }

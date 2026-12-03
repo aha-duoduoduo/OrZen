@@ -16,8 +16,15 @@ struct MachineRecord: Codable, Equatable, Identifiable {
     var urls: [URL] { routes.compactMap(Route.url) }
 }
 
+@MainActor
 enum MachineStore {
-    private static let key = "orzen.machines"
+    private static func key(_ membership: String?) -> String {
+        membership.map { "orzen.machines." + $0 } ?? "orzen.machines"
+    }
+
+    static func tokenAccount(_ id: String, membership: String?) -> String {
+        membership.map { $0 + "|" + id } ?? id
+    }
 
     static func load() -> [MachineRecord] {
         #if ORZEN_TEST_HOOKS
@@ -28,21 +35,32 @@ enum MachineStore {
                 return MachineRecord(id: "test-\(parts[0])", hostId: nil, name: parts[0], routes: [parts[1]])
             }
         }
+        if Owner.joinedDeviceID == nil, let value = UserDefaults.standard.string(forKey: "OrZenLegacyPairing"),
+           let data = Data(base64Encoded: value), let record = try? JSONDecoder().decode(MachineRecord.self, from: data),
+           UserDefaults.standard.data(forKey: key(nil)) == nil {
+            Keychain.machines.write("test-paired-device", for: record.id)
+            return [record]
+        }
         #endif
-        guard let data = UserDefaults.standard.data(forKey: key) else { return [] }
+        guard let data = UserDefaults.standard.data(forKey: key(Owner.joinedDeviceID)) else { return [] }
         return (try? JSONDecoder().decode([MachineRecord].self, from: data)) ?? []
     }
 
     static func save(_ records: [MachineRecord]) {
-        UserDefaults.standard.set(try? JSONEncoder().encode(records), forKey: key)
+        UserDefaults.standard.set(try? JSONEncoder().encode(records), forKey: key(Owner.joinedDeviceID))
+    }
+
+    static func clear(_ membership: String?, machines: [MachineRecord]) {
+        UserDefaults.standard.removeObject(forKey: key(membership))
+        for machine in machines { Keychain.machines.remove(tokenAccount(machine.id, membership: membership)) }
     }
 
     /// A machine's token: `test` for the temporary Hosts of `-OrZenTestMachines`.
-    static func token(for id: String) -> String? {
+    nonisolated static func token(for account: String) -> String? {
         #if ORZEN_TEST_HOOKS
         if UserDefaults.standard.string(forKey: "OrZenTestMachines") != nil { return "test" }
         #endif
-        return Keychain.machines.read(id)
+        return Keychain.machines.read(account)
     }
 }
 

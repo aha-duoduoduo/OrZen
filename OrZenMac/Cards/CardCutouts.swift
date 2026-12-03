@@ -17,14 +17,17 @@ final class CardCutouts {
 
     /// The cards lifted while they move, and settled a moment after the last move unless a swipe
     /// still holds the front one.
-    func lift(moving: Bool) {
+    /// When fanning out, the last exposed card and the cards behind it would move together.
+    /// Leave those fully covered cards buried through the fade as well.
+    func lift(moving: Bool, fanning: Bool = false) {
         guard let stack, let deck = stack.deck else { return }
         turn += 1
         let turn = turn
         for (index, card) in deck.cards.enumerated() {
             guard let view = card.view else { continue }
-            view.lifted = moving || index == 0
-            view.buried = !moving && !stack.tiled && index > CardStackController.behind
+            let buried = (!moving || fanning) && !stack.tiled && index > CardStackController.behind
+            view.buried = buried
+            view.lifted = !buried && (moving || index == 0)
         }
         follow(moving)
         guard moving else { return }
@@ -36,22 +39,23 @@ final class CardCutouts {
 
     /// Cuts each card's material where a card over it lies, as they show now.
     func cutOut() {
-        guard let stack, let deck = stack.deck else { return }
+        guard let stack, !stack.tiled, let deck = stack.deck else { return }
         let shown = deck.cards.compactMap { card -> (view: CardView, frame: CGRect, z: CGFloat, whole: Bool)? in
-            guard let view = card.view, view.superview === stack.view, let layer = view.layer else { return nil }
+            guard let view = card.view, !view.buried, view.superview === stack.view, let layer = view.layer else { return nil }
             let now = layer.presentation() ?? layer
             return (view, frameInStack(of: view, shown: now), layer.zPosition, now.opacity > 0.99)
         }
         for card in shown {
-            guard !stack.tiled else {
-                card.view.cutouts = []
-                continue
-            }
             let scale = card.frame.width / max(1, card.view.bounds.width)
-            card.view.cutouts = shown.filter { $0.whole && $0.z > card.z && $0.frame.intersects(card.frame) }.map { over in
-                CGRect(x: (over.frame.minX - card.frame.minX) / scale, y: (over.frame.minY - card.frame.minY) / scale,
-                       width: over.frame.width / scale, height: over.frame.height / scale)
+            var cutouts: [CGRect] = []
+            if scale > 0 {
+                for over in shown where over.whole && over.z > card.z && over.frame.intersects(card.frame) {
+                    let cutout = CGRect(x: (over.frame.minX - card.frame.minX) / scale, y: (over.frame.minY - card.frame.minY) / scale,
+                                        width: over.frame.width / scale, height: over.frame.height / scale)
+                    if !cutouts.contains(cutout) { cutouts.append(cutout) }
+                }
             }
+            card.view.cutouts = cutouts
         }
     }
 

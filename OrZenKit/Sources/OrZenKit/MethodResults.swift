@@ -180,11 +180,15 @@ public struct SharedPreferences: Decodable, Sendable {
     public var newConversation: NewConversationDefaults
     /// Which agents' usage rings show, and in what order, as last set anywhere.
     public var limitsDisplay: LimitsDisplay?
+    /// Which harnesses show in the composer's picker on this machine (at most four); nil uses the default.
+    public var composerHarnesses: [String]?
 
-    public init(projectNames: [String: String], newConversation: NewConversationDefaults = .init(), limitsDisplay: LimitsDisplay? = nil) {
+    public init(projectNames: [String: String], newConversation: NewConversationDefaults = .init(),
+                limitsDisplay: LimitsDisplay? = nil, composerHarnesses: [String]? = nil) {
         self.projectNames = projectNames
         self.newConversation = newConversation
         self.limitsDisplay = limitsDisplay
+        self.composerHarnesses = composerHarnesses
     }
 
     public init(from decoder: Decoder) throws {
@@ -194,9 +198,10 @@ public struct SharedPreferences: Decodable, Sendable {
             agent: try container.decodeIfPresent(String.self, forKey: .defaultAgent),
             agents: (try? container.decodeIfPresent([String: NewConversationDefaults.Agent].self, forKey: .agents)) ?? [:])
         limitsDisplay = try? container.decodeIfPresent(LimitsDisplay.self, forKey: .limitsDisplay)
+        composerHarnesses = try? container.decodeIfPresent([String].self, forKey: .composerHarnesses)
     }
 
-    private enum CodingKeys: String, CodingKey { case projectNames, defaultAgent, agents, limitsDisplay }
+    private enum CodingKeys: String, CodingKey { case projectNames, defaultAgent, agents, limitsDisplay, composerHarnesses }
 }
 
 /// The agent a new conversation on a machine starts with, and each agent's model and reasoning
@@ -242,6 +247,7 @@ public struct PreferenceChange: Equatable, Sendable {
     public var value: JSONValue
 
     public static func set(_ path: [String], _ value: String?) -> Self { .init(path: path, value: value.map { .string($0) } ?? .null) }
+    public static func set(_ path: [String], list value: [String]?) -> Self { .init(path: path, value: value.map { .array($0.map { .string($0) }) } ?? .null) }
 
     public var params: [String: JSONValue] { ["path": .array(path.map { .string($0) }), "value": value] }
 }

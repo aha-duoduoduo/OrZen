@@ -4,7 +4,7 @@
 // `interaction_` ID; 步骤 reports a checklist by the `update_steps` tool; 慢 waits for a message
 // sent during the turn, which agy takes as one more prompt, and both prompts answer once that
 // work is done; 验证 answers as agy does while the account is to be verified. FAKE_AGY_SIGNED_OUT=1 refuses sessions as agy does before a sign-in.
-import { appendFileSync } from 'node:fs';
+import { appendFileSync, existsSync } from 'node:fs';
 import { Readable, Writable } from 'node:stream';
 import { AgentSideConnection, ndJsonStream, RequestError, type SessionConfigOption } from '@agentclientprotocol/sdk';
 
@@ -26,6 +26,7 @@ const encodedChat = `${historyRoot}/OrZen%20Chats/chat-1`;
 const projectFolder = `${historyRoot}/project-a`;
 
 const savedSessions = [
+  ...(process.env.FAKE_AGY_MEDIA ? [{ sessionId: 'agy-media', cwd: process.env.FAKE_AGY_MEDIA, title: '图片', updatedAt: '2026-11-21T10:00:00Z' }] : []),
   { sessionId: 'agy-old', cwd: projectFolder, title: '旧项目对话', updatedAt: '2026-11-20T10:00:00Z' },
   { sessionId: 'agy-chat', cwd: encodedChat, title: '带空格路径的聊天', updatedAt: '2026-12-01T12:00:00Z' },
   ...(ignoreFolder ? [{ sessionId: 'agy-quota', cwd: ignoreFolder, title: 'API Quota Limits', updatedAt: '2026-12-02T01:00:00Z' }] : [])
@@ -37,7 +38,7 @@ new AgentSideConnection(client => ({
     agentInfo: { name: 'Antigravity ACP Server', version: '1.5.19' },
     agentCapabilities: {
       ...(hasHistory ? { loadSession: true } : {}),
-      sessionCapabilities: { resume: {}, ...(hasHistory ? { list: {}, load: {}, close: {} } : {}) },
+      sessionCapabilities: { resume: {}, ...(hasHistory ? { list: {}, load: {}, close: {} } : {}), ...(process.env.FAKE_AGY_DELETE === '1' ? { delete: {} } : {}) },
       promptCapabilities: { image: true },
       _meta: { antigravity: { systemPrompt: { append: true } } }
     },
@@ -55,12 +56,24 @@ new AgentSideConnection(client => ({
   listSessions: async params => {
     if (process.env.FAKE_AGY_SIGNED_OUT === '1') throw RequestError.authRequired();
     log({ listSessions: { cwd: params.cwd ?? null, cursor: params.cursor ?? null } });
+    // FAKE_AGY_PAGES=n: n pages of three, oldest first; FAKE_AGY_SAME_CURSOR=1: every page says the same next one.
+    const pages = Number(process.env.FAKE_AGY_PAGES ?? 0);
+    if (pages) {
+      const page = params.cursor ? Number(params.cursor.slice('page-'.length)) : 0;
+      const sessions = [0, 1, 2].map(index => {
+        const number = page * 3 + index;
+        return { sessionId: `agy-${number}`, cwd: historyRoot, title: `lorem ${number}`, updatedAt: new Date(Date.UTC(2026, 0, 1) + number * 60_000).toISOString() };
+      });
+      if (process.env.FAKE_AGY_SAME_CURSOR === '1') return { sessions, nextCursor: 'page-1' };
+      return { sessions, ...(page + 1 < pages ? { nextCursor: `page-${page + 1}` } : {}) };
+    }
     // Mirror real agy 1.5.19: ignore cwd filter and paginate with oldest-first ordering.
     if (!params.cursor) return { sessions: savedSessions.slice(0, 1), nextCursor: 'page-2' };
     return { sessions: savedSessions.slice(1) };
   },
   loadSession: async params => {
     log({ loadSession: { sessionId: params.sessionId, cwd: params.cwd, mcpServers: params.mcpServers } });
+    if (!existsSync(params.cwd)) throw new Error(`no such folder: ${params.cwd}`);
     const send = (update: Parameters<typeof client.sessionUpdate>[0]['update']) => client.sessionUpdate({ sessionId: params.sessionId, update });
     if (params.sessionId === 'agy-old') {
       await send({ sessionUpdate: 'user_message_chunk', content: { type: 'text', text: '先帮我' } });
@@ -73,11 +86,23 @@ new AgentSideConnection(client => ({
       await send({ sessionUpdate: 'user_message_chunk', content: { type: 'text', text: '继续问个问题' } });
       await send({ sessionUpdate: 'tool_call', toolCallId: 'ask1', title: 'Run ask_question', kind: 'other', status: 'completed', rawInput: { questions: [{ question: '选哪项？', options: ['甲', '乙'], is_multi_select: false }] } });
       await send({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: '\n选哪项？\n- [1] 甲\n- [2] 乙\n' } });
+    } else if (params.sessionId === 'agy-media') {
+      // An image alone, then two messages in a row told apart by their ids.
+      await send({ sessionUpdate: 'user_message_chunk', messageId: 'm1', content: { type: 'image', mimeType: 'image/png', data: Buffer.from('png').toString('base64') } });
+      await send({ sessionUpdate: 'user_message_chunk', messageId: 'm1', content: { type: 'resource_link', uri: 'file:///tmp/lorem.pdf', name: 'lorem.pdf' } });
+      await send({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: '看到了' } });
+      await send({ sessionUpdate: 'user_message_chunk', messageId: 'm2', content: { type: 'text', text: '乙' } });
+      await send({ sessionUpdate: 'user_message_chunk', messageId: 'm3', content: { type: 'text', text: '丙' } });
+      await send({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: '好' } });
     } else if (params.sessionId === 'agy-chat') {
       await send({ sessionUpdate: 'user_message_chunk', content: { type: 'text', text: '随便聊聊' } });
       await send({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: '好的，聊什么？' } });
     }
     return { configOptions: options() };
+  },
+  deleteSession: async params => {
+    log({ deleteSession: { sessionId: params.sessionId } });
+    return {};
   },
   closeSession: async params => {
     log({ closeSession: { sessionId: params.sessionId } });
@@ -85,10 +110,18 @@ new AgentSideConnection(client => ({
   },
   setSessionMode: async params => {
     log({ mode: params.modeId });
+    await client.sessionUpdate({ sessionId: params.sessionId, update: { sessionUpdate: 'current_mode_update', currentModeId: params.modeId } });
     return {};
   },
   setSessionConfigOption: async params => {
-    if (params.configId === 'model') model = String(params.value);
+    if (params.configId === 'model') {
+      const wanted = String(params.value);
+      if (!Object.hasOwn(EFFORTS, wanted)) throw RequestError.invalidParams(undefined, `Unknown model ID: ${wanted}`);
+      model = wanted;
+    } else if (params.configId === 'thinking') {
+      const wanted = String(params.value);
+      if (!EFFORTS[model]!.includes(wanted)) throw RequestError.invalidParams(undefined, `Thinking level "${wanted}" is not offered for model "${model}"`);
+    }
     return { configOptions: options() };
   },
   authenticate: async () => ({}),

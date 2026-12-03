@@ -47,17 +47,23 @@ struct Keychain: Sendable {
         SecItemDelete(query(account, [:]) as CFDictionary)
     }
 
-    func write(_ value: String, for account: String) {
+    @discardableResult
+    func write(_ value: String, for account: String) -> Bool {
+        #if ORZEN_TEST_HOOKS
+        if account == "joined.pending", UserDefaults.standard.bool(forKey: "OrZenFailInviteStorage") { return false }
+        #endif
         let data = Data(value.utf8)
         for place in places {
             let updated = SecItemUpdate(query(account, place) as CFDictionary, [kSecValueData as String: data] as CFDictionary)
-            if updated == errSecSuccess { return }
+            if updated == errSecSuccess { return true }
             if updated == errSecMissingEntitlement { continue }
             var item = query(account, place)
             item[kSecValueData as String] = data
             item[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlock
-            if SecItemAdd(item as CFDictionary, nil) != errSecMissingEntitlement { return }
+            let added = SecItemAdd(item as CFDictionary, nil)
+            if added != errSecMissingEntitlement { return added == errSecSuccess }
         }
+        return false
     }
 
     /// The accounts of this kind's items, wherever they are kept.
