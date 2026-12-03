@@ -38,8 +38,14 @@ final class SidebarFooter: NSView {
         blocked.isHidden = true
         addSubview(blocked)
         observing = Observing { [weak self] in self?.refresh() }
+        NotificationCenter.default.addObserver(self, selector: #selector(fontScaleChanged), name: FontScale.didChangeNotification, object: nil)
     }
     required init?(coder: NSCoder) { fatalError() }
+
+    @objc private func fontScaleChanged() {
+        for item in items { item.needsDisplay = true }
+        needsLayout = true
+    }
 
     override var isFlipped: Bool { true }
 

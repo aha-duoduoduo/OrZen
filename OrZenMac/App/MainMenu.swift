@@ -60,6 +60,11 @@ enum MainMenu {
             item(String(localized: "上一张卡片"), #selector(MainWindowController.previousCard(_:)), String(UnicodeScalar(NSLeftArrowFunctionKey)!), [.command, .option]),
             item(String(localized: "平铺卡片"), #selector(MainWindowController.toggleTiles(_:))),
             item(String(localized: "新的旁问"), #selector(MainWindowController.newAside(_:))),
+            .separator(),
+            item(String(localized: "放大"), #selector(AppDelegate.zoomIn(_:)), "+"),
+            item(String(localized: "缩小"), #selector(AppDelegate.zoomOut(_:)), "-"),
+            item(String(localized: "实际大小"), #selector(AppDelegate.resetZoom(_:)), "0"),
+            .separator(),
             item(String(localized: "进入全屏幕"), #selector(NSWindow.toggleFullScreen(_:)), "f", [.command, .control]),
         ]))
 

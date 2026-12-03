@@ -38,7 +38,9 @@ final class TopBar: NSView {
     /// The sidebar's size for the same title, heavier. The row's one gray, the symbols' and the
     /// project's at its other end: the title stands out by its size and weight, not by being
     /// brighter than everything beside it (2026-11-11).
-    private let titleLine = TitleLine(font: Theme.ui(.medium), color: Theme.t2)
+    private static var titleFont: NSFont { .systemFont(ofSize: min(Theme.uiSize, 17), weight: .medium) }
+    private static var subtitleFont: NSFont { .systemFont(ofSize: min(Theme.capSize, 13)) }
+    private let titleLine = TitleLine(font: TopBar.titleFont, color: Theme.t2)
     /// The conversation whose title shows: another one's shows at once.
     private var titled: String?
     private let subtitleLabel = NSTextField(labelWithString: "")
@@ -52,14 +54,21 @@ final class TopBar: NSView {
 
     override init(frame: NSRect) {
         super.init(frame: frame)
-        subtitleLabel.font = .systemFont(ofSize: Theme.capSize)
+        subtitleLabel.font = Self.subtitleFont
         subtitleLabel.textColor = Theme.t3
         subtitleLabel.lineBreakMode = .byTruncatingTail
         subtitleLabel.cell?.truncatesLastVisibleLine = true
         tiles.isHidden = true
         for view in [sidebar, agents, tiles, titleLine, subtitleLabel] as [NSView] { addSubview(view) }
+        NotificationCenter.default.addObserver(self, selector: #selector(fontScaleChanged), name: FontScale.didChangeNotification, object: nil)
     }
     required init?(coder: NSCoder) { fatalError() }
+
+    @objc private func fontScaleChanged() {
+        titleLine.setFont(Self.titleFont)
+        subtitleLabel.font = Self.subtitleFont
+        needsLayout = true
+    }
 
     override var isFlipped: Bool { true }
 

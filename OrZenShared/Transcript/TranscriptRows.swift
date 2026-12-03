@@ -70,6 +70,7 @@ class TranscriptRows: NSObject {
     weak var app: AppModel?
     private var listener: UUID?
     var columnWidth: CGFloat = 0
+    var fontScale: CGFloat = Theme.fontScale
     /// The width requested by the view. The Mac keeps its displayed layout until the new one
     /// arrives, so it does not have to remeasure the transcript on the main thread during a resize.
     var requestedColumnWidth: CGFloat { columnWidth }
@@ -265,8 +266,9 @@ class TranscriptRows: NSObject {
         guard !building else { buildAgain = true; return }
         guard var input = input() else { return }
         input.width = requestedColumnWidth
+        input.fontScale = Theme.fontScale
         building = true
-        let texts = input.width == columnWidth ? self.texts : [:]
+        let texts = input.width == columnWidth && input.fontScale == fontScale ? self.texts : [:]
         let markdown = self.markdown, model = self.model
         let wanted = input
         let started = ContinuousClock.now
@@ -277,7 +279,7 @@ class TranscriptRows: NSObject {
             guard let self else { return }
             self.building = false
             let built = Perf.milliseconds(since: started)
-            if self.model === model, prepared.width == self.requestedColumnWidth {
+            if self.model === model, prepared.width == self.requestedColumnWidth, prepared.fontScale == Theme.fontScale {
                 let applied = ContinuousClock.now
                 self.apply(prepared, initial: false)
                 let main = Perf.milliseconds(since: applied)

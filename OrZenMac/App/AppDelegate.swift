@@ -163,13 +163,33 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
     @objc func nextConversation(_ sender: Any?) { app.selectConversation(offset: 1) }
     @objc func previousConversation(_ sender: Any?) { app.selectConversation(offset: -1) }
+    @objc func zoomIn(_ sender: Any?) { FontScale.shared.zoomIn() }
+    @objc func zoomOut(_ sender: Any?) { FontScale.shared.zoomOut() }
+    @objc func resetZoom(_ sender: Any?) { FontScale.shared.reset() }
 
-    /// ⌃⇥ and ⌃⇧⇥ move between conversations, ⌘1 to ⌘9 jump to the sidebar's first nine: taken
-    /// before the text views, which would use Tab for themselves.
+    /// ⌃⇥ and ⌃⇧⇥ move between conversations, ⌘1 to ⌘9 jump to the sidebar's first nine, and
+    /// ⌘+ / ⌘= / ⌘- / ⌘0 scale the text: taken before the text views, which would use Tab or
+    /// swallow ⌘= on layouts where + needs Shift.
     private func watchKeys() {
         NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-            guard let self, event.window === self.window.window else { return event }
+            guard let self else { return event }
             let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting([.numericPad, .function, .capsLock])
+            if flags == .command || (event.keyCode == 24 && flags == [.command, .shift]) {
+                switch event.keyCode {
+                case 24, 69: // = / + and numpad +
+                    FontScale.shared.zoomIn()
+                    return nil
+                case 27, 78 where flags == .command: // - and numpad -
+                    FontScale.shared.zoomOut()
+                    return nil
+                case 29, 82 where flags == .command: // 0 and numpad 0
+                    FontScale.shared.reset()
+                    return nil
+                default:
+                    break
+                }
+            }
+            guard event.window === self.window.window else { return event }
             if event.keyCode == 48, flags == .control || flags == [.control, .shift] {
                 self.app.selectConversation(offset: flags.contains(.shift) ? -1 : 1)
                 return nil
@@ -206,6 +226,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             item.title = conversation?.parentId != nil ? String(localized: "打开上层对话") : String(localized: "打开原对话")
             item.isHidden = conversation?.parentId == nil && conversation?.forkedFrom == nil
             return !item.isHidden
+        case #selector(zoomIn(_:)): return FontScale.shared.canZoomIn
+        case #selector(zoomOut(_:)): return FontScale.shared.canZoomOut
+        case #selector(resetZoom(_:)): return !FontScale.shared.isDefault
         default: return true
         }
     }

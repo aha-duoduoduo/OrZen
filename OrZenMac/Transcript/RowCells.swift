@@ -429,6 +429,7 @@ final class CodeCell: TranscriptCell {
     func configure(code: String, shown: NSAttributedString, size: CGSize, language: String?, hiddenLines: Int, onOpen: @escaping () -> Void) {
         if code != self.code { showCopied(false, animated: false) }
         self.code = code
+        self.language.font = .systemFont(ofSize: Theme.capSize)
         self.language.stringValue = language ?? ""
         header = CodeMetrics.header(language)
         bare = language == nil
@@ -444,14 +445,15 @@ final class CodeCell: TranscriptCell {
     override func layout() {
         super.layout()
         box.frame = column
-        language.frame = CGRect(x: 16, y: (header - 16) / 2, width: column.width - 64, height: 16)
+        let langHeight = max(16, ceil(language.intrinsicContentSize.height))
+        language.frame = CGRect(x: 16, y: floor((header - langHeight) / 2), width: column.width - 64, height: langHeight)
         let target = CodeMetrics.copyTarget
-        copy.frame = CGRect(x: column.width - target, y: 0, width: target, height: target)
+        copy.frame = CGRect(x: column.width - target, y: bare ? 0 : floor((header - target) / 2), width: target, height: target)
         let textWidth = CodeMetrics.textWidth(column.width, bare: bare)
         let visibleHeight = codeSize.height
         scroll.frame = CGRect(x: CodeMetrics.padding, y: header, width: textWidth, height: visibleHeight)
         text.frame = CGRect(x: 0, y: 0, width: max(codeSize.width + 2, textWidth), height: visibleHeight)
-        more.frame = CGRect(x: 16, y: header + visibleHeight + 4, width: column.width - 32, height: 20)
+        more.frame = CGRect(x: 16, y: header + visibleHeight + 4, width: column.width - 32, height: Theme.metaLine)
         more.alignment = .left
         updateEdges()
     }

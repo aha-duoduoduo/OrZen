@@ -27,9 +27,9 @@ final class ComposerView: NSView {
     var onFly: ((NSImage, CGRect, @escaping () -> Void) -> ((String?) -> Void)?)?
 
     var fittingHeight: CGFloat { boxHeight }
-    /// One row: the buttons with 8 around them, a capsule.
-    private static let rowHeight = Theme.control + 16
-    static let radius = rowHeight / 2
+    /// One row: the buttons with 8 around them, or taller when larger text needs more room, a capsule.
+    private static var rowHeight: CGFloat { max(Theme.control + 16, ComposerField.line + 24) }
+    static var radius: CGFloat { rowHeight / 2 }
     /// The text's inset from the box's sides once it has a row of its own.
     private static let textInset: CGFloat = 16
     private var boxHeight: CGFloat {
@@ -191,9 +191,17 @@ final class ComposerView: NSView {
         suggestions.onChoose = { [weak self] item in self?.take(item) }
         send.action = { [weak self] in self?.pressSend() }
         observing = Observing { [weak self] in self?.refresh() }
+        NotificationCenter.default.addObserver(self, selector: #selector(fontScaleChanged), name: FontScale.didChangeNotification, object: nil)
             voice = ComposerVoice(composer: self)
         }
     required init?(coder: NSCoder) { fatalError() }
+
+    @objc private func fontScaleChanged() {
+        surface.refreshRadius()
+        harness.refreshFont()
+        needsLayout = true
+        reportHeight()
+    }
 
     /// Gone with a bar open, as when its window closes: the clicks it watched for go too.
     deinit {
@@ -414,8 +422,8 @@ final class ComposerView: NSView {
         // The box stands on the composer's bottom edge and grows upward.
         morph.place(surface, frame: CGRect(x: 0, y: bounds.height - height, width: width, height: height), animated: animated)
         let writing: CGFloat = bar == nil ? 1 : 0
-        let row = height - 8 - Theme.control
         let control = Theme.control
+        let row = twoRows ? height - 8 - control : floor((height - control) / 2)
         // Send at the right end, fast mode and the effort before it; the harness at the left.
         let sendWidth = send.width(height: control)
         let sendFrame = CGRect(x: width - 8 - sendWidth, y: row, width: sendWidth, height: control)
@@ -427,7 +435,7 @@ final class ComposerView: NSView {
         if !effortWord.isHidden { right = effortFrame.minX }
         let fieldFrame = twoRows
             ? CGRect(x: Self.textInset, y: extrasHeight + 12, width: fieldWidth, height: field.height)
-            : CGRect(x: 8 + control + 6, y: 12, width: fieldWidth, height: field.height)
+            : CGRect(x: 8 + control + 6, y: floor((height - field.height) / 2), width: fieldWidth, height: field.height)
         // In one row, what is written may run the whole line: the effort and fast mode fade to a
         // trace once something is written, and leave once the text reaches them.
         var trailing = writing

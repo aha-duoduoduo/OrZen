@@ -63,6 +63,7 @@ final class ConversationCell: SidebarCell {
         /// A pin before its state, pinned; by time the pinned are under 置顶, which says it.
         var pin: Bool
         var coordinator: Bool
+        var fontScale: CGFloat
     }
 
     required init(frame: NSRect) {
@@ -87,7 +88,8 @@ final class ConversationCell: SidebarCell {
         let next = Shown(conversation: conversation, selected: selected, picked: picked, dimmed: dimmed, renaming: renaming,
                          symbol: marked ? (project == nil ? "bubble.left" : "folder") : nil, mark: mark.map { ObjectIdentifier($0.mask) },
                          pin: !marked && conversation.pinnedAt != nil,
-                         coordinator: conversation.isCoordinator && (!marked || conversation.archivedAt != nil))
+                         coordinator: conversation.isCoordinator && (!marked || conversation.archivedAt != nil),
+                         fontScale: Theme.fontScale)
         guard next != shown else { return }
         let startsRenaming = renaming && shown?.renaming != true
         let changing = shown?.conversation.id == conversation.id

@@ -27,8 +27,10 @@ final class SettingsController: NSViewController {
 /// machine it shows at the row's end for what is set per machine; its groups under it.
 struct SettingsView: View {
     @State var model: SettingsModel
+    private let fontScale = FontScale.shared
 
     var body: some View {
+        let _ = fontScale.scale
         HStack(spacing: 0) {
             navigation
             VStack(alignment: .leading, spacing: 0) {
@@ -165,6 +167,7 @@ private struct SettingsNavRow: View {
 /// and files open, how this Mac reaches the others, and last the appearance and its materials.
 private struct GeneralSection: View {
     var model: SettingsModel
+    private let fontScale = FontScale.shared
     @State private var apps = OpenWith.installed
     @State private var opener = OpenWith.preferred?.id ?? ""
     @State private var relayOnly = Tunnel.relayOnly
@@ -219,6 +222,19 @@ private struct GeneralSection: View {
             SettingsRow(title: String(localized: "外观"), first: true) {
                 CapsuleChoice(options: AppearanceMode.allCases.map { .init(id: $0, title: $0.title) }, chosen: model.appearance) {
                     model.appearance = $0
+                }
+            }
+            SettingsRow(title: String(localized: "字体大小"), detail: String(localized: "⌘+ 放大，⌘- 缩小，⌘0 恢复默认")) {
+                HStack(spacing: 8) {
+                    if !fontScale.isDefault {
+                        CardButton(title: String(localized: "恢复默认"), style: .soft, small: true) { fontScale.reset() }
+                    }
+                    Slider(value: Binding(get: { fontScale.scale }, set: { fontScale.scale = $0 }),
+                           in: FontScale.range, step: FontScale.sliderStep)
+                        .frame(width: 150)
+                    Text(verbatim: fontScale.percentText)
+                        .font(.orzenMeta).monospacedDigit().foregroundStyle(Color(Theme.t2))
+                        .frame(width: 40, alignment: .trailing)
                 }
             }
             Button { model.section = .materials } label: {

@@ -119,7 +119,7 @@ enum TextStyles {
         var left: CGFloat = 0
         var right: CGFloat = 0
 
-        static let read = Prose(size: Theme.readSize, line: Theme.readLine, color: Theme.t1, strong: Theme.t1)
+        static var read: Prose { Prose(size: Theme.readSize, line: Theme.readLine, color: Theme.t1, strong: Theme.t1) }
         static func detail(left: CGFloat) -> Prose {
             Prose(size: Theme.metaSize, line: Theme.metaLine, color: Theme.t2, strong: Theme.t1, left: left, right: DetailMetrics.padding.right)
         }
@@ -146,8 +146,10 @@ enum TextStyles {
             // box they only turn bold.
             let reading = prose.size == Theme.readSize
             // The first level a clear step over the second, which is itself one over the text.
-            let size: CGFloat = !reading ? prose.size : level <= 1 ? 20 : level == 2 ? 16 : Theme.readSize + 0.5
-            let headingLine = !reading ? line : level <= 1 ? line + 4 : level == 2 ? line + 2 : line
+            let h1 = (20 * Theme.fontScale * 2).rounded() / 2
+            let h2 = (16 * Theme.fontScale * 2).rounded() / 2
+            let size: CGFloat = !reading ? prose.size : level <= 1 ? h1 : level == 2 ? h2 : Theme.readSize + 0.5
+            let headingLine = !reading ? line : level <= 1 ? line + (4 * Theme.fontScale).rounded() : level == 2 ? line + (2 * Theme.fontScale).rounded() : line
             return inline(runs, font: .systemFont(ofSize: size, weight: .semibold), color: Theme.t1, line: headingLine,
                           paragraph: prose.paragraph(firstIndent: opening(runs), line: headingLine))
         case .quote(let runs):

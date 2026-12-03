@@ -18,6 +18,7 @@ struct LayoutInput: Sendable {
     var opensAll = false
     var openedBlocks: Set<String>
     var width: CGFloat
+    var fontScale: CGFloat = Theme.fontScale
     /// The machine and conversation, for the keys of the images the rows show.
     var imageScope: String
     /// The task waiting to send the last turn on by itself.
@@ -86,6 +87,7 @@ struct PreparedLayout: @unchecked Sendable {
     var texts: [String: MeasuredText]
     var markdown: [String: (text: String, blocks: [MarkdownBlock])]
     var width: CGFloat
+    var fontScale: CGFloat = Theme.fontScale
     var revision: Int
     var quiet = false
 }
@@ -163,7 +165,7 @@ enum TranscriptLayout {
             if let text { measured[row.id] = text }
             heights[row.id] = Theme.gap(row.gap) + contentHeight(row, width: input.width, text: text, opened: input.openedBlocks, scope: input.imageScope, measurer: measurer)
         }
-        return PreparedLayout(rows: rows, heights: heights, texts: measured, markdown: kept, width: input.width, revision: input.revision,
+        return PreparedLayout(rows: rows, heights: heights, texts: measured, markdown: kept, width: input.width, fontScale: input.fontScale, revision: input.revision,
                               quiet: input.quiet)
     }
 
@@ -281,7 +283,7 @@ enum TranscriptLayout {
 /// naming them, in rows that end at the column's right edge.
 enum AttachmentMetrics {
     static let tile: CGFloat = 88
-    static let chip: CGFloat = 44
+    static var chip: CGFloat { max(44, Theme.metaLine + ceil(Theme.capSize * 1.45) + 10) }
     static let gap: CGFloat = 6
 
     static func chipWidth(_ attachment: AttachmentRef) -> CGFloat {
@@ -339,8 +341,8 @@ enum ImageMetrics {
 /// Your message past twelve lines: its first ten, fading out, and a line under them to open the
 /// rest. A pasted log or file no longer fills the screen.
 enum BubbleMetrics {
-    static let shown = 10 * Theme.readLine
-    static let footer: CGFloat = 22
+    static var shown: CGFloat { 10 * Theme.readLine }
+    static var footer: CGFloat { max(22, Theme.metaLine + 4) }
     static func folds(_ height: CGFloat) -> Bool { height > 12 * Theme.readLine + 1 }
     static func hiddenLines(_ height: CGFloat) -> Int { max(1, Int(((height - shown) / Theme.readLine).rounded())) }
 
@@ -372,7 +374,7 @@ enum RelayMetrics {
 enum DetailMetrics {
     static let foldLines = 12
     static let padding = PlatformInsets(top: 8, left: 12, bottom: 8, right: 12)
-    static let footer: CGFloat = 22
+    static var footer: CGFloat { max(22, Theme.metaLine + 4) }
     /// A thought in English: a row under its words, the translate button at its right end.
     static let translateRow: CGFloat = 24
 
@@ -408,13 +410,13 @@ enum NoticeMetrics {
 
 enum CodeMetrics {
     static let bottom: CGFloat = 12
-    static let footer: CGFloat = 28
+    static var footer: CGFloat { max(28, Theme.metaLine + 10) }
     static let copyTarget: CGFloat = 44
     static let padding: CGFloat = 16
 
     /// A block that names its language has a line for the name; one that does not starts with
     /// the same space it ends with.
-    static func header(_ language: String?) -> CGFloat { language == nil ? bottom : copyTarget }
+    static func header(_ language: String?) -> CGFloat { language == nil ? bottom : max(copyTarget, ceil(Theme.capSize * 1.5) + 16) }
 
     static func textWidth(_ width: CGFloat, bare: Bool) -> CGFloat {
         max(0, width - padding - (bare ? copyTarget + 6 : padding))

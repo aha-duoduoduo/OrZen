@@ -152,7 +152,7 @@ final class EarlyBuild: @unchecked Sendable {
     /// Built for the same rows at the same width. Whether the build is quiet only goes through
     /// to what it gives, which `openNow` sets.
     func fits(_ other: LayoutInput) -> Bool {
-        input.width == other.width && input.revision == other.revision && input.items.count == other.items.count
+        input.width == other.width && input.fontScale == other.fontScale && input.revision == other.revision && input.items.count == other.items.count
             && input.cwd == other.cwd && input.defaultAgent == other.defaultAgent
     }
 

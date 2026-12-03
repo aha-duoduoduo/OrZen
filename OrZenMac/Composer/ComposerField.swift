@@ -18,7 +18,7 @@ final class ComposerField: NSScrollView, NSTextViewDelegate {
         return (image, textView.convert(rect, to: nil))
     }
 
-    static let line: CGFloat = 20
+    static var line: CGFloat { (20 * Theme.fontScale).rounded() }
     static let maxLines: CGFloat = 8
 
     /// The text or the height changed.
@@ -88,7 +88,7 @@ final class ComposerField: NSScrollView, NSTextViewDelegate {
     override init(frame: NSRect) {
         super.init(frame: frame)
         drawsBackground = false
-        hasVerticalScroller = true
+        hasVerticalScroller = false
         autohidesScrollers = true
         scrollerStyle = .overlay
         textView.delegate = self
@@ -103,13 +103,9 @@ final class ComposerField: NSScrollView, NSTextViewDelegate {
         textView.textContainer?.widthTracksTextView = true
         textView.isVerticallyResizable = true
         textView.autoresizingMask = [.width]
-        let paragraph = NSMutableParagraphStyle()
-        paragraph.minimumLineHeight = Self.line
-        paragraph.maximumLineHeight = Self.line
-        textView.defaultParagraphStyle = paragraph
-        textView.typingAttributes = [.font: NSFont.systemFont(ofSize: Theme.readSize), .foregroundColor: Theme.t1, .paragraphStyle: paragraph,
-                                     .baselineOffset: TextStyles.lift(.systemFont(ofSize: Theme.readSize), line: Self.line)]
+        applyFontScale()
         documentView = textView
+        NotificationCenter.default.addObserver(self, selector: #selector(fontScaleChanged), name: FontScale.didChangeNotification, object: nil)
         // Composing text changes the text without telling the delegate.
         textView.onMarkedChange = { [weak self] in
             self?.measure()
@@ -120,6 +116,34 @@ final class ComposerField: NSScrollView, NSTextViewDelegate {
         textView.onScrolledToCaret = { [weak self] in self?.showEnd() }
     }
     required init?(coder: NSCoder) { fatalError() }
+
+    private func applyFontScale() {
+        let font = NSFont.systemFont(ofSize: Theme.readSize)
+        let line = Self.line
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.minimumLineHeight = line
+        paragraph.maximumLineHeight = line
+        let lift = TextStyles.lift(font, line: line)
+        textView.font = font
+        textView.minSize = NSSize(width: 0, height: line)
+        textView.defaultParagraphStyle = paragraph
+        textView.typingAttributes = [.font: font, .foregroundColor: Theme.t1, .paragraphStyle: paragraph, .baselineOffset: lift]
+        if let storage = textView.textStorage, storage.length > 0 {
+            let whole = NSRange(location: 0, length: storage.length)
+            storage.beginEditing()
+            storage.addAttributes([.font: font, .paragraphStyle: paragraph, .baselineOffset: lift], range: whole)
+            storage.endEditing()
+        } else {
+            textView.frame.size.height = line
+        }
+    }
+
+    @objc private func fontScaleChanged() {
+        applyFontScale()
+        measure()
+        textView.needsDisplay = true
+        onChange?()
+    }
 
     func focus() { window?.makeFirstResponder(textView) }
 
@@ -286,13 +310,17 @@ final class ComposerField: NSScrollView, NSTextViewDelegate {
         guard let layout = textView.layoutManager, let container = textView.textContainer else { return }
         layout.ensureLayout(for: container)
         let used = max(Self.line, ceil(layout.usedRect(for: container).height))
+        let next = min(used, Self.line * Self.maxLines)
+        let scrolls = used > next + 0.5
+        if hasVerticalScroller != scrolls { hasVerticalScroller = scrolls }
+        if !scrolls, textView.frame.height > next { textView.frame.size.height = next }
         if used != textHeight {
             textHeight = used
             layFade()
         }
-        let next = min(used, Self.line * Self.maxLines)
         guard next != height else { return }
         height = next
+        layFade()
         onChange?()
     }
 }

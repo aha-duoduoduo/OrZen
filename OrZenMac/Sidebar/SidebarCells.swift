@@ -42,10 +42,12 @@ class SidebarCell: HoverView {
 final class EmptyCell: SidebarCell {
     private var text = NSAttributedString()
     private var shown: SidebarRow?
+    private var shownScale: CGFloat = 0
 
     override func configure(_ row: SidebarRow, app: AppModel, ui: WindowState, now: Date) {
-        guard row != shown, case .empty(let value) = row else { return }
+        guard (row != shown || shownScale != Theme.fontScale), case .empty(let value) = row else { return }
         shown = row
+        shownScale = Theme.fontScale
         text = LineText.string(value, font: Theme.meta(), color: Theme.t3)
         needsDisplay = true
     }

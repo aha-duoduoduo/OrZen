@@ -17,7 +17,10 @@ struct NewConversationView: View {
     /// than the other tab showing for a moment.
     @State private var usageLoaded = false
 
+    private let fontScale = FontScale.shared
+
     var body: some View {
+        let _ = fontScale.scale
         PageStack(spacing: 28, clear: Theme.topBar) {
             BrandMark()
                 .fill(Color(Theme.t3))
@@ -45,7 +48,7 @@ struct NewConversationView: View {
                 } choose: { chooseFolder() }
             }
         }
-        .frame(width: 400)
+        .frame(width: (400 * (1 + (Theme.fontScale - 1) * 0.5)).rounded())
         // Under the palette or the folder picker the page steps away: its pieces would show
         // around the panel's edges as if they were part of it.
         .opacity(ui.choosingFolder != nil || ui.paletteOpen ? 0 : 1)

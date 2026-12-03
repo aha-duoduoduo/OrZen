@@ -1,6 +1,80 @@
+import Observation
 import OrZenKit
+import os
 import QuartzCore
 import SwiftUI
+
+/// User-chosen text scale on the Mac: saved in defaults, changed from Settings › 通用 › 显示 or
+/// ⌘+ / ⌘- / ⌘0. Readable from any thread (`FontScale.current`) so background transcript builds
+/// stay consistent, and observable on the main actor so SwiftUI and AppKit views update live.
+@MainActor @Observable
+final class FontScale {
+    static let shared = FontScale()
+    nonisolated static let didChangeNotification = Notification.Name("OrZenFontScaleDidChange")
+    nonisolated static let range: ClosedRange<Double> = 0.8...1.6
+    nonisolated static let keyStep: Double = 0.1
+    nonisolated static let sliderStep: Double = 0.05
+    nonisolated private static let key = "orzen.fontScale"
+
+    nonisolated private static let locked = OSAllocatedUnfairLock<CGFloat>(initialState: CGFloat(savedValue()))
+
+    /// Thread-safe scale read by `Theme` and background transcript builds.
+    nonisolated static var current: CGFloat {
+        #if os(macOS)
+        locked.withLock { $0 }
+        #else
+        1
+        #endif
+    }
+
+    nonisolated private static func savedValue() -> Double {
+        let raw = UserDefaults.standard.double(forKey: key)
+        guard raw > 0 else { return 1 }
+        return clamp(raw)
+    }
+
+    nonisolated private static func clamp(_ value: Double) -> Double {
+        let clamped = min(max(value, range.lowerBound), range.upperBound)
+        return (clamped / sliderStep).rounded() * sliderStep
+    }
+
+    var scale: Double {
+        didSet {
+            let normalized = Self.clamp(scale)
+            if normalized != scale {
+                scale = normalized
+                return
+            }
+            guard abs(normalized - oldValue) > 0.0001 else { return }
+            Self.locked.withLock { $0 = CGFloat(normalized) }
+            UserDefaults.standard.set(normalized, forKey: Self.key)
+            NotificationCenter.default.post(name: Self.didChangeNotification, object: self)
+        }
+    }
+
+    private init() {
+        let saved = Self.savedValue()
+        scale = saved
+        Self.locked.withLock { $0 = CGFloat(saved) }
+    }
+
+    var canZoomIn: Bool { scale < Self.range.upperBound - 0.001 }
+    var canZoomOut: Bool { scale > Self.range.lowerBound + 0.001 }
+    var isDefault: Bool { abs(scale - 1) < 0.001 }
+    var percentText: String { "\(Int((scale * 100).rounded()))%" }
+
+    func zoomIn() {
+        let next = (floor(scale / Self.keyStep + 0.001) + 1) * Self.keyStep
+        scale = Self.clamp(next)
+    }
+
+    func zoomOut() {
+        let next = (ceil(scale / Self.keyStep - 0.001) - 1) * Self.keyStep
+        scale = Self.clamp(next)
+    }
+
+    func reset() { scale = 1 }
+}
 
 /// The design spec in one place (canvas `tokens()`): the colors are the same everywhere; the sizes
 /// are the Mac's, or one size up for touch on the iPhone and iPad. Views use these names, never raw
@@ -150,21 +224,25 @@ enum Theme {
     /// A failed step, its icon and its count: the removed lines' red, the steps' lines keeping one red.
     static let stepFail = removedText
 
-    // MARK: Type (Mac: 11 · 12 · 13 · 14; touch: 13 · 13 · 15 · 17)
+    // MARK: Type (Mac: 11 · 12 · 13 · 14 scaled by FontScale; touch: 13 · 13 · 15 · 17)
+
+    nonisolated static var fontScale: CGFloat { FontScale.current }
+    private nonisolated static func scaled(_ value: CGFloat) -> CGFloat { (value * fontScale * 2).rounded() / 2 }
+    private nonisolated static func scaledLine(_ value: CGFloat) -> CGFloat { (value * fontScale).rounded() }
 
     #if os(macOS)
-    static let capSize: CGFloat = 11
-    static let metaSize: CGFloat = 12
-    static let uiSize: CGFloat = 13
-    static let readSize: CGFloat = 14
+    nonisolated static var capSize: CGFloat { scaled(11) }
+    nonisolated static var metaSize: CGFloat { scaled(12) }
+    nonisolated static var uiSize: CGFloat { scaled(13) }
+    nonisolated static var readSize: CGFloat { scaled(14) }
     /// Reading line height (1.71 of the reading size: Chinese text needs more room between lines
     /// than Latin); the transcript's spacing is built from it, as Claude's is from its body line.
-    static let readLine: CGFloat = 24
-    static let metaLine: CGFloat = 18
-    static let codeLine: CGFloat = 18
-    static let tableLine: CGFloat = 20
+    nonisolated static var readLine: CGFloat { scaledLine(24) }
+    nonisolated static var metaLine: CGFloat { scaledLine(18) }
+    nonisolated static var codeLine: CGFloat { scaledLine(18) }
+    nonisolated static var tableLine: CGFloat { scaledLine(20) }
     /// The time, speed and size on media.
-    static let mediaSize: CGFloat = 11
+    nonisolated static var mediaSize: CGFloat { scaled(11) }
     #else
     static let capSize: CGFloat = 13
     static let metaSize: CGFloat = 13
@@ -192,11 +270,12 @@ enum Theme {
     static let sidebarWidth: CGFloat = 248
     /// The window's top row (window buttons, search, title); the columns start their content under it.
     static let topBar: CGFloat = 52
-    /// The reading column; it stays 720 and centered at any window width.
-    static let column: CGFloat = 720
+    /// The reading column; 720 at 100%, growing or shrinking gently with text scale so larger text
+    /// keeps a comfortable line length (and clamped to the window's room).
+    nonisolated static var column: CGFloat { (720 * (1 + (fontScale - 1) * 0.65)).rounded() }
     static let columnMargin: CGFloat = 32
-    static let row: CGFloat = 30
-    static let label: CGFloat = 28
+    nonisolated static var row: CGFloat { max(26, scaledLine(30)) }
+    nonisolated static var label: CGFloat { max(24, scaledLine(28)) }
     /// The chevron's line under a folded group.
     static let fold: CGFloat = 20
     static let control: CGFloat = 28
@@ -209,7 +288,7 @@ enum Theme {
     static let symbolBeside: CGFloat = 11
     static let symbolRow: CGFloat = 13
     /// The row of an answer's actions: copy, branch, translate, its time.
-    static let actionsHeight: CGFloat = 24
+    nonisolated static var actionsHeight: CGFloat { max(24, scaledLine(24)) }
     /// A settings row's least height, one line, and a card's inner edge, its corner's radius.
     static let settingsRow: CGFloat = 40
     static let rowPad: CGFloat = 16
@@ -301,14 +380,14 @@ extension AnyTransition {
 }
 
 extension Font {
-    static let orzenCap = Font.system(size: Theme.capSize)
-    static let orzenMeta = Font.system(size: Theme.metaSize)
-    static let orzenUI = Font.system(size: Theme.uiSize)
-    static let orzenMono = Font.system(size: Theme.metaSize, design: .monospaced)
+    static var orzenCap: Font { Font.system(size: Theme.capSize) }
+    static var orzenMeta: Font { Font.system(size: Theme.metaSize) }
+    static var orzenUI: Font { Font.system(size: Theme.uiSize) }
+    static var orzenMono: Font { Font.system(size: Theme.metaSize, design: .monospaced) }
     /// A sheet's title: above its rows' words, as a page's title is.
     #if os(macOS)
-    static let orzenSheetTitle = Font.system(size: 15, weight: .semibold)
+    static var orzenSheetTitle: Font { Font.system(size: (15 * Theme.fontScale * 2).rounded() / 2, weight: .semibold) }
     #else
-    static let orzenSheetTitle = Font.system(size: 17, weight: .semibold)
+    static var orzenSheetTitle: Font { Font.system(size: 17, weight: .semibold) }
     #endif
 }

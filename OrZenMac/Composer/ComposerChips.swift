@@ -26,6 +26,8 @@ final class HarnessChip: PressView {
 
     private var button: CGRect { CGRect(x: 0, y: (bounds.height - Theme.control) / 2, width: Theme.control, height: Theme.control) }
 
+    func refreshFont() { changed() }
+
     private func changed() {
         title = LineText.string(model, font: Theme.meta(), color: Theme.t3)
         titleWidth = LineText.width(title)

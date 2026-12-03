@@ -82,6 +82,11 @@ final class DetailController: NSViewController {
             transcript.pendingFind = pending.query
             if transcript === self.shown { self.findPending() }
         }
+        NotificationCenter.default.addObserver(self, selector: #selector(fontScaleChanged), name: FontScale.didChangeNotification, object: nil)
+    }
+
+    @objc private func fontScaleChanged() {
+        place()
     }
 
     func focusComposer() { composer.focus() }
