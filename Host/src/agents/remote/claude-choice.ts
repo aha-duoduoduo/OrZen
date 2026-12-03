@@ -1,6 +1,6 @@
 import type {
   AgentCommand, AgentDriver, AgentEvent, AgentLogin, AgentSession, AgentStatus, BranchInput, BranchResult, ContextLimit, GenerateInput,
-  LoginFlow, NativeHistory, NativeSessionSummary, OpenSessionOptions, ResetOutcome, SessionListing, UsageLimits
+  LimitsRead, LoginFlow, NativeHistory, NativeSessionSummary, OpenSessionOptions, ResetOutcome, SessionListing, UsageLimits
 } from '../../contracts/agents.ts';
 import type { SettingSpec } from '../../contracts/extensions.ts';
 import type { MachineNetwork } from '../../contracts/machines.ts';
@@ -139,7 +139,7 @@ export class ClaudeChoice implements AgentDriver {
     await gathering.catch(() => undefined);
   }
 
-  limits(): Promise<UsageLimits | null> { return this.#used().limits!(); }
+  limits(options?: LimitsRead): Promise<UsageLimits | null> { return this.#used().limits!(options); }
   resetLimits(reset: string): Promise<ResetOutcome> { return this.#used().resetLimits!(reset); }
   queryResets(): Promise<void> { return this.#used().queryResets!(); }
   branch(input: BranchInput): Promise<BranchResult> { return this.#used().branch!(input); }

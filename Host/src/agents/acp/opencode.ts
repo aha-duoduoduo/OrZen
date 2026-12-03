@@ -4,6 +4,8 @@ import { promisify } from 'node:util';
 import { join } from 'node:path';
 import type { AgentProgram } from '../../contracts/agents.ts';
 import { findProgram, programTools } from '../program.ts';
+import { rulesFile } from '../rules-file.ts';
+import { openCodeLimits } from './opencode-usage.ts';
 import type { AcpFlavor } from './flavor.ts';
 import type { AcpAgentConfig } from './session.ts';
 
@@ -17,7 +19,14 @@ export const openCodeFlavor: AcpFlavor = {
   },
   // Its build mode asks only what its own settings say to ask; as for Antigravity, OrZen's mode
   // that asks nothing allows those requests as they come.
-  fullAccess: { mode: { id: 'bypassPermissions', name: '完全放开', description: '不再询问，所有操作直接执行' }, native: 'build' }
+  fullAccess: { mode: { id: 'bypassPermissions', name: '完全放开', description: '不再询问，所有操作直接执行' }, native: 'build' },
+  // Its protocol takes no instructions: its own config's `instructions` names files it adds to
+  // the system prompt, and a config given in OPENCODE_CONFIG_CONTENT is merged over the user's.
+  launchInstructions: {
+    extension: '.md',
+    content: instructions => instructions,
+    launch: file => ({ env: { OPENCODE_CONFIG_CONTENT: JSON.stringify({ instructions: [file] }) } })
+  }
 };
 
 /// OpenCode as an ACP agent when `opencode` is installed on this machine; null when it is not.
@@ -30,6 +39,13 @@ export async function openCodeAgent(environment: () => Promise<NodeJS.ProcessEnv
     env: { OPENCODE_DISABLE_AUTOUPDATE: 'true' },
     flavor: openCodeFlavor,
     program: openCodeProgram(command, environment),
+    // Its Go subscription's limits, with the key it signed in with.
+    limits: async () => openCodeLimits(await environment()),
+    // Its user-wide rules, in its own folder (docs: opencode.ai/docs/rules).
+    rulesFile: async () => {
+      const values = await environment();
+      return rulesFile(join(values.XDG_CONFIG_HOME || join(values.HOME || homedir(), '.config'), 'opencode'), ['AGENTS.md']);
+    },
     // Its protocol closes sessions but does not delete them; its own command does.
     deleteSession: async sessionId => {
       await promisify(execFile)(command, ['session', 'delete', sessionId], { env: { ...(await environment()), OPENCODE_DISABLE_AUTOUPDATE: 'true' }, timeout: 30_000 });

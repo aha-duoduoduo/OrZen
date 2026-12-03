@@ -82,7 +82,10 @@ export class CodexDriver implements AgentDriver {
     let value: AgentStatus;
     try {
       const server = await this.#ensureServer();
-      const models = await server.request('model/list', {});
+      const [models, account] = await Promise.all([
+        server.request('model/list', {}),
+        server.request('account/read', { refreshToken: false }).catch(() => null)
+      ]);
       const listed = (models.data ?? []).filter((model: Record<string, any>) => !model.hidden);
       const light = listed.find((model: Record<string, any>) => /mini|nano|flash/i.test(String(model.id)))?.id;
       // A thread started without them runs the user's config.toml model and effort, whatever the
@@ -95,6 +98,10 @@ export class CodexDriver implements AgentDriver {
         ...base,
         available: true,
         version: server.version,
+        capabilities: {
+          ...base.capabilities,
+          ...(account && Object.hasOwn(account, 'account') ? { usageWindows: account.account?.type === 'chatgpt' } : {})
+        },
         models: listed.map((model: Record<string, any>) => {
           // The plan's faster tier, "Fast" ("priority"): twice the speed for more of the plan.
           const tier = (model.serviceTiers ?? []).find((entry: Record<string, unknown>) => String(entry.name).toLowerCase() === 'fast' || entry.id === 'priority');

@@ -22,16 +22,19 @@ public struct LimitWindow: Codable, Sendable, Equatable, Hashable, Identifiable 
         case 300: String(localized: "5 小时", bundle: .module)
         case 1440: String(localized: "每天", bundle: .module)
         case 10080: String(localized: "每周", bundle: .module)
+        case 43200: String(localized: "每月", bundle: .module)
         default: label
         }
     }
 
     /// The windows shown at a glance (the rings, the sidebar's popover, the phone's menu), shortest
-    /// first: the account's shortest and longest, or, with only one of the account's, a model's own
-    /// inside it (Claude's Fable when there is no 5-hour window).
+    /// first: the account's shortest and longest up to a week (OpenCode's weekly, not its monthly),
+    /// or, with only one of the account's, a model's own inside it (Claude's Fable when there is no
+    /// 5-hour window).
     public static func glance(_ windows: [LimitWindow]) -> [LimitWindow] {
         let account = windows.filter { $0.model == nil }.sorted { ($0.windowMinutes ?? 0) < ($1.windowMinutes ?? 0) }
-        if let shortest = account.first, let longest = account.last, account.count > 1 { return [shortest, longest] }
+        let longest = account.last { ($0.windowMinutes ?? 0) <= 10080 } ?? account.last
+        if let shortest = account.first, let longest, account.count > 1 { return [shortest, longest] }
         let model = windows.first { $0.model != nil }
         return [model, account.first].compactMap(\.self)
     }

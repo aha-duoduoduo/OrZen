@@ -20,7 +20,7 @@ struct PromptsSection: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .task(id: host.id) {
-                let loaded = PromptsModel(host: host)
+                let loaded = PromptsModel(host: host, app: model.app)
                 prompts = loaded
                 await loaded.load()
             }
@@ -50,8 +50,8 @@ struct PromptsSection: View {
     /// The agent, and the model whose prompt the right shows.
     private func choices(_ prompts: PromptsModel) -> some View {
         HStack(spacing: 10) {
-            CapsuleChoice(options: PromptsModel.agents.map { id in
-                .init(id: id, title: prompts.agentName(id), dimmed: prompts.host.agent(id) == nil)
+            CapsuleChoice(options: prompts.agents.map { id in
+                .init(id: id, title: prompts.agentName(id), dimmed: prompts.host.agent(id)?.isInstalled != true)
             }, chosen: prompts.agent) { id in
                 prompts.agent = id
                 prompts.model = nil
@@ -77,7 +77,9 @@ struct PromptsSection: View {
         // The Host lists itself first; the app names this Mac otherwise than by its Host's id.
         let here = prompts.machines.first?.files?.first { $0.agent == prompts.agent }
         SettingsGroupLabel(text: String(localized: "全局规则文件")) {
-            CardButton(title: String(localized: "对照…"), style: .soft, small: true) { sheet = .compare }
+            if prompts.agents.count > 1 {
+                CardButton(title: String(localized: "对照…"), style: .soft, small: true) { sheet = .compare }
+            }
         }
         SettingsCard {
             Button { sheet = .rules } label: {

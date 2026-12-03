@@ -292,7 +292,7 @@ WebSocket 地址 `ws://<主机>:8765/v2/socket`，令牌放在 `Authorization: B
 | `host.updateStatus` | | 本次运行里更新的进度 `{status: idle \| staging \| switching \| failed, id, step?, error?}`；切换之后 Host 重新启动，结果看 `hello.update` |
 | `devices.list` | | 只限主令牌和你的设备。连过这台主机的客户端：编号、名称、系统、最近在线 |
 | `devices.invite` | `id`、`blob` | 只限主令牌和你的设备。存一份加密的邀请，十分钟内由新设备凭链接取走一次（`POST /v2/invite`） |
-| `agents.list` | | 各 Agent 是否可用、版本、模型与思考强度（含没选时的默认强度 `defaultEffort`：Codex 取模型目录的默认值，Claude Code 取用户设置的 `effortLevel`、没有时为 high，Pi 取设置里给这个模型的 `modelThinkingLevels`，没有时取 `defaultThinkingLevel`，再没有为 medium，模型没有这一档时按 Pi 的规则取相近的）、快速模式（模型有 `fast` 时可开，值是 Agent 对代价的说明）、权限模式（编号、显示名称、说明）、能力、斜杠命令（缓存 5 分钟） |
+| `agents.list` | | 各 Agent 是否装了（`installed`：能启动，或程序答得出版本，没登录也算；借用别台的 Claude Code 能用时算）、是否可用、版本、模型与思考强度（含没选时的默认强度 `defaultEffort`：Codex 取模型目录的默认值，Claude Code 取用户设置的 `effortLevel`、没有时为 high，Pi 取设置里给这个模型的 `modelThinkingLevels`，没有时取 `defaultThinkingLevel`，再没有为 medium，模型没有这一档时按 Pi 的规则取相近的）、快速模式（模型有 `fast` 时可开，值是 Agent 对代价的说明）、权限模式（编号、显示名称、说明）、能力（`usageWindows` 表示已识别的账号能提供用量窗口，独立于数字读到的时间）、斜杠命令（缓存 5 分钟） |
 | `agents.detect` | | 首次启动用：这台主机上运行的每个 Agent 装了没有（`installed`、`version`）、登录没有（`signedIn`，没装或看不出时为 `null`；Claude Code 读它的登录，Codex 读账号，Pi 看有没有能用的模型，Antigravity 看它的登录文件），以及 UCU（`~/.local/bin/ucu`）装了没有。只读，不安装、不开始登录；别的主机运行的 Agent 不列 |
 | `agents.commands` | `agent`、`cwd` | 这个 Agent 在某个工作目录下的斜杠命令，包括项目自己的 Skill（带 `skill: true`：Claude Code 是 SDK 没标 `builtin` 的命令，Codex 是 `skills/list` 列出的，Pi 是 `source` 为 `skill` 的）；输入框里以 `/名字` 开头的消息由 Agent 执行 |
 | `sync` | `since`、`previews?` | `since` 之后变化的对话摘要（0 表示全部未归档、未删除的），之后持续推送。带 `deletedAt` 的是已删除的对话，客户端移除它。`previews: false` 不带每个对话最后回答的开头（列表用不到，约占第一次同步的三分之一） |
@@ -414,7 +414,7 @@ WebSocket 地址 `ws://<主机>:8765/v2/socket`，令牌放在 `Authorization: B
 
 谷歌给第三方界面的正式入口是命令行的 ACP 服务 `agy acp`，所以它是 ACP 适配器上的一个内置 Agent（`agents/acp/antigravity.ts`），不另写适配器。
 
-- 安装与登录：用户自己的 `agy`，官方脚本装在 `~/.local/bin`。Host 启动时找到它才列出这个 Agent（`main.ts`），没装的主机不出现。登录在终端运行一次 `agy`、浏览器里用个人谷歌账号登录；没登录时开对话报“没有登录”（`-32000`）。谷歌要求验证账号时，agy 只回答一行“⚠ Verification Required”，Host 把这一轮记为失败（`auth`），写明在终端运行 agy 点开“Verify your account”验证。
+- 安装与登录：用户自己的 `agy`，官方脚本装在 `~/.local/bin`。Antigravity、OpenCode、DeepSeek 不论装没装都在 `agents.list` 里，没装时 `installed` 为假；Host 在没找到时最多每 30 秒再找一次（`agents/late.ts`），用户之后装上，不用重启 Host 就列出来，App 每 30 秒问一次，所以一分钟内出现在设置里。登录在终端运行一次 `agy`、浏览器里用个人谷歌账号登录；没登录时开对话报“没有登录”（`-32000`）。谷歌要求验证账号时，agy 只回答一行“⚠ Verification Required”，Host 把这一轮记为失败（`auth`），写明在终端运行 agy 点开“Verify your account”验证。
 - 版本：它默认在后台替换自己，一周三到五版。Host 启动它时带 `AGY_CLI_DISABLE_AUTO_UPDATE=true`，在 Mac 设置的“设备与连接”页手动更新：最新版本读官方安装脚本用的发布清单，更新运行 `agy update`。启动参数加 `--disable-telemetry`。
 - 和通用 ACP 不同的四处（`agents/acp/flavor.ts` 列出各项，`session.ts` 按它处理）：
   - 插话：1.5.0 起，一轮运行中再发一条 `session/prompt` 就并入这一轮。Host 对它允许插话，这一轮的几条 prompt 都返回后才结束。
@@ -442,6 +442,7 @@ WebSocket 地址 `ws://<主机>:8765/v2/socket`，令牌放在 `Authorization: B
 | 插话 | 1.5.0 起运行中再发一条 prompt | 同 | 是 | 官方说明 Steering |
 | 提问 | 权限请求里 `interaction_` 开头的转成提问 | 同；1.5.17 实际用 `ask_question` 工具并在聊天里写出问题，OrZen 把工具调用里的问题显示成提问卡片，回答作为下一条消息 | 是 | 官方说明：不支持表单的客户端“show the question in chat”，回答就是下一条消息 |
 | 对话说明 | `_meta.antigravity.systemPrompt.append` | 同 | 是 | 握手里它自己声明支持 |
+| 全局规则文件 | — | `~/.gemini/config/AGENTS.md`；它还读 `~/.gemini/AGENTS.md`、两处的 `GEMINI.md`，已有哪个就写哪个 | — | 官方说明 antigravity.google/docs/rules；`~/.gemini/GEMINI.md` 和 Gemini CLI 共用，所以不选它 |
 | 客户端的工具（MCP） | 以网络地址传入（它没声明也能用） | 同 | 是 | |
 | 步骤清单 | `update_steps` 工具调用转成计划 | 转成任务清单 | 是 | |
 | 权限模式 | 自己的四种模式对照到它的模式；“完全放开”让会话停在默认、审批请求由 T3 代为批准 | 它的四种模式（名字换成中文）加 OrZen 的“完全放开”：会话停在默认，工具的审批请求由 OrZen 直接批准，提问仍交给用户；新对话默认用它，和 Claude Code、Codex 一样 | 是 | 都通过协议的会话模式选项。官方参数 `--dangerously-skip-permissions` 也能跳过审批，但对整个进程生效，对话中途改回逐项确认要重启进程；1.5.17 实测两种做法下子代理的命令都马上执行（T3 记录过的子代理审批卡 60 秒没有出现），所以照 T3 |
@@ -453,11 +454,11 @@ WebSocket 地址 `ws://<主机>:8765/v2/socket`，令牌放在 `Authorization: B
 
 ### OpenCode
 
-装了 `opencode` 的主机列出 OpenCode（`agents/acp/opencode.ts`），走它自己的 ACP 服务（`opencode acp`），和编辑器接它的方式一样。模型从会话报来的选项读，用它官方的模型和它自己的设置（登录、提供方都在 OpenCode 里配）。它有两个模式：直接动手（build）、先出计划（plan，不修改文件）；另有 OrZen 自己的“完全放开”，会话在 build 里运行、它发来的权限请求一律允许，和 Antigravity 一样。历史导入走标准的 `session/list` 与 `session/load`，用和 Antigravity 相同的代码（`acp/history.ts`），导入后在原会话上 `session/resume` 接着做。启动时带 `OPENCODE_DISABLE_AUTOUPDATE=true`，在 Mac 设置的版本页用它自己的 `opencode upgrade` 更新到 npm 上的最新版。
+装了 `opencode` 的主机列出 OpenCode（`agents/acp/opencode.ts`），走它自己的 ACP 服务（`opencode acp`），和编辑器接它的方式一样。模型从会话报来的选项读，用它官方的模型和它自己的设置（登录、提供方都在 OpenCode 里配）。它有两个模式：直接动手（build）、先出计划（plan，不修改文件）；另有 OrZen 自己的“完全放开”，会话在 build 里运行、它发来的权限请求一律允许，和 Antigravity 一样。历史导入走标准的 `session/list` 与 `session/load`，用和 Antigravity 相同的代码（`acp/history.ts`），导入后在原会话上 `session/resume` 接着做。启动时带 `OPENCODE_DISABLE_AUTOUPDATE=true`，在 Mac 设置的版本页用它自己的 `opencode upgrade` 更新到 npm 上的最新版。它的协议不收对话说明（握手里没有 `systemPrompt`）：OrZen 加的和用户追加的写进数据目录 `acp/instructions/opencode-<对话>.md`，启动时用 `OPENCODE_CONFIG_CONTENT` 的 `instructions` 指给它，它合并在用户自己的配置之上、加进系统提示。全局规则文件是 `~/.config/opencode/AGENTS.md`（有 `XDG_CONFIG_HOME` 时在那里）；这个文件不存在时它读 `~/.claude/CLAUDE.md`。
 
 ### DeepSeek
 
-装了 `dsh`（DeepSeek Harness，DeepSeek 官方的编程 Harness，npm 包 `@deepseek-ai/dsh`）的主机列出 DeepSeek（`agents/acp/deepseek.ts`），走它自己的 ACP 配置档（`dsh --profile acp`）。用的是它官方的 DeepSeek 路线和官方模型名，只是地址指向用户自建的 XAPI：地址写在 `~/.dsh/profiles/acp/cordis.patch.yml` 的 `llm-deepseek` 条目（它不许把地址放进环境文件），密钥在 `~/.dsh/.env` 的 `DEEPSEEK_API_KEY`（权限 600）；两样都不在仓库里，Host 不经手。它没有模式，按自己的审批策略问；OrZen 的“完全放开”不选模式，直接允许它发来的请求（`fullAccess.native` 为空）。它把所有工具都报成 `other`，按工具名归成命令、读文件、改文件、搜索、网页，实时和导入一样。思考强度是它报的 off、low、high、max，上下文用量随每轮报来。
+装了 `dsh`（DeepSeek Harness，DeepSeek 官方的编程 Harness，npm 包 `@deepseek-ai/dsh`）的主机列出 DeepSeek（`agents/acp/deepseek.ts`），走它自己的 ACP 配置档（`dsh --profile acp`）。用的是它官方的 DeepSeek 路线和官方模型名，只是地址指向用户自建的 XAPI：地址写在 `~/.dsh/profiles/acp/cordis.patch.yml` 的 `llm-deepseek` 条目（它不许把地址放进环境文件），密钥在 `~/.dsh/.env` 的 `DEEPSEEK_API_KEY`（权限 600）；两样都不在仓库里，Host 不经手。它没有模式，按自己的审批策略问；OrZen 的“完全放开”不选模式，直接允许它发来的请求（`fullAccess.native` 为空）。它把所有工具都报成 `other`，按工具名归成命令、读文件、改文件、搜索、网页，实时和导入一样。思考强度是它报的 off、low、high、max，上下文用量随每轮报来。它的协议也不收对话说明：写进 `acp/instructions/deepseek-<对话>.yml` 这个配置补丁，启动时 `--patch` 给它，设它系统提示的 `personaSuffix`（排在它自己的说明之后）；那段文字按模板解析，`{{名字}}` 必须是它的变量，所以连着的两个左花括号拆开。全局规则文件是 `$DSH_HOME/AGENTS.md`（默认 `~/.dsh`），它会话开始时读，之后再读 `~/.agents/AGENTS.md`。
 
 它的 ACP 服务没有 `session/load`，历史直接读它自己存的会话文件（`deepseek-history.ts`）：`$DSH_HOME/sessions/<文件夹>/<编号>/session.v4.jsonl.zstd`，每行一条记录、每次写入一个 zstd 帧（Node 自带的解压只解第一帧，所以先按帧切开）。记录换成 ACP 的更新再走同一套映射，每一轮的时间、结束方式和模型取自它的轮次记录；子代理的会话不列。文件版本不是 4 或解不开时报“会话格式变了”，首次引导和导入窗口显示“读取失败”，以后格式变了再改。导入后用 `session/resume` 在原会话上接着做。
 

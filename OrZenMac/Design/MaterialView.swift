@@ -34,6 +34,9 @@ final class MaterialView: NSView {
 
     /// Corners of its own, kept under a frost too: a panel drawn in another surface's material.
     private let shape: CGFloat?
+    private var sidebarInWindow = true
+    /// Keep the latest windowed measurement while the system moves the window into full screen.
+    private var windowedSidebarRadius = Theme.sidebarCorner
 
     init(_ surface: MaterialTuning.Surface, corners: CGFloat? = nil) {
         self.surface = surface
@@ -58,12 +61,42 @@ final class MaterialView: NSView {
         apply()
     }
 
+    @available(macOS 27.0, *)
+    override var cornerConfiguration: NSViewCornerConfiguration? {
+        if surface == .sidebar, sidebarInWindow { return .uniformCorners(radius: .containerConcentric) }
+        return super.cornerConfiguration
+    }
+
+    @available(macOS 27.0, *)
+    override func viewDidChangeEffectiveCornerRadii() {
+        super.viewDidChangeEffectiveCornerRadii()
+        if surface == .sidebar { fitSidebarCorners(inWindow: sidebarInWindow) }
+    }
+
+    func fitSidebarCorners(inWindow: Bool) {
+        if sidebarInWindow != inWindow {
+            sidebarInWindow = inWindow
+            if #available(macOS 27.0, *) { invalidateCornerConfiguration() }
+        }
+        if inWindow, let window, !window.styleMask.contains(.fullScreen), let outer = window.windowFrameCornerRadius {
+            if #available(macOS 27.0, *), let inset = effectiveCornerRadii?.bottomLeft, inset > 0 {
+                windowedSidebarRadius = inset
+            } else {
+                windowedSidebarRadius = max(0, outer - Theme.sidebarInset)
+            }
+        }
+        if radius != sidebarRadius { apply() }
+    }
+
+    private var sidebarRadius: CGFloat { sidebarInWindow ? windowedSidebarRadius : Theme.sidebarCorner }
+
     func refreshRadius() { apply() }
 
     private func apply() {
         let look = MaterialTuning.look(of: effectiveAppearance)
         let style = MaterialTuning.shared.style(surface, look)
         isGlass = style.glass
+        radius = shape ?? (surface == .sidebar ? sidebarRadius : (isGlass ? surface.radius : style.radius))
         if isGlass {
             if frost.superview != nil { frost.removeFromSuperview() }
             if glass.superview == nil {
@@ -72,7 +105,6 @@ final class MaterialView: NSView {
             }
             glass.style = style.clear ? .clear : .regular
             glass.tintColor = highlighted ? Theme.sel : nil
-            radius = shape ?? surface.radius
             glass.cornerRadius = radius
         } else {
             if glass.superview != nil { glass.removeFromSuperview() }
@@ -83,7 +115,6 @@ final class MaterialView: NSView {
             frost.material = NSVisualEffectView.Material(rawValue: style.material) ?? .underWindowBackground
             frost.blendingMode = style.behindWindow ? .behindWindow : .withinWindow
             frost.state = style.alwaysActive ? .active : .followsWindowActiveState
-            radius = shape ?? style.radius
             frost.maskImage = Self.mask(radius)
         }
         hold()

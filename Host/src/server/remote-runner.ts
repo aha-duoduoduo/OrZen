@@ -178,7 +178,7 @@ export class RemoteRunner {
       case 'moveSession': return driver.moveSession?.(params.nativeId, this.#folder(peer.name, params.from), this.#folder(peer.name, params.to));
       case 'commands': return driver.commands?.(this.#folder(peer.name, params.cwd));
       case 'generate': return driver.generate?.(params);
-      case 'limits': return driver.limits?.() ?? null;
+      case 'limits': return driver.limits?.({ fresh: params?.fresh === true }) ?? null;
       case 'resetLimits': {
         if (!driver.resetLimits) throw new Error(`${driver.name} 没有可用的额度重置`);
         return driver.resetLimits(params.reset);

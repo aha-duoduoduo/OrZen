@@ -2,7 +2,7 @@ import { execFile } from 'node:child_process';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { stat } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
-import type { UsageLimits, UsageWindow } from '../../contracts/agents.ts';
+import type { LimitsRead, UsageLimits, UsageWindow } from '../../contracts/agents.ts';
 import type { Log } from '../../contracts/extensions.ts';
 import { errorText } from '../../contracts/errors.ts';
 
@@ -58,9 +58,9 @@ export class AntigravityQuota {
   }
 
   /// The limits as last read; read again once they are ten minutes old, the kept ones answering
-  /// meanwhile. With none kept, the first read is waited for.
-  limits(): Promise<UsageLimits | null> {
-    if (!this.#reading && Date.now() - this.#tried >= FRESH_MS) {
+  /// meanwhile. With none kept, the first read is waited for; so is one asked `fresh`.
+  limits(options?: LimitsRead): Promise<UsageLimits | null> {
+    if (!this.#reading && (options?.fresh || Date.now() - this.#tried >= FRESH_MS)) {
       this.#tried = Date.now();
       this.#reading = this.#reader().then(read => {
         if (read) {
@@ -70,6 +70,7 @@ export class AntigravityQuota {
         return this.#kept;
       }).finally(() => { this.#reading = null; });
     }
+    if (options?.fresh && this.#reading) return this.#reading;
     return this.#kept ? Promise.resolve(this.#kept) : this.#reading ?? Promise.resolve(null);
   }
 

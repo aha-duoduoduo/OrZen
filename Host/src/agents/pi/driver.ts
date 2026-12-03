@@ -10,7 +10,7 @@ import type {
 import type { Log } from '../../contracts/extensions.ts';
 import { defaultPermissionOption } from '../permissions.ts';
 import { ProbeCache } from '../status.ts';
-import { piBalances } from './balances.ts';
+import { piBalances } from '../balances.ts';
 import { RELOAD_DESCRIPTION } from './extension/protocol.ts';
 import { piNativeConfig } from './config.ts';
 import { findPi, piProgram } from './program.ts';

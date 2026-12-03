@@ -3,7 +3,9 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import type { SessionConfigOption } from '@agentclientprotocol/sdk';
 import type {
-  AgentCapabilities, AgentDriver, AgentEvent, AgentModel, AgentProgram, AgentSession, AgentStatus, AgentTrace, NativeConfig, NativeHistory, NativeSessionSummary, OpenSessionOptions, PermissionMode, HistoryReadOptions, SessionListing, UsageLimits
+  AgentCapabilities, AgentDriver, AgentEvent, AgentModel, AgentProgram, AgentSession, AgentStatus,
+  AgentTrace, HistoryReadOptions, LimitsRead, NativeConfig, NativeHistory, NativeSessionSummary,
+  OpenSessionOptions, PermissionMode, SessionListing, UsageLimits
 } from '../../contracts/agents.ts';
 import type { SettingSpec } from '../../contracts/extensions.ts';
 import { defaultPermissionOption } from '../permissions.ts';
@@ -47,9 +49,10 @@ export class AcpDriver implements AgentDriver {
 
   readonly capabilities: AgentCapabilities = {};
   readonly program?: AgentProgram;
-  readonly limits?: () => Promise<UsageLimits | null>;
+  readonly limits?: (options?: LimitsRead) => Promise<UsageLimits | null>;
   readonly signedIn?: () => Promise<boolean | null>;
   readonly nativeConfig?: NativeConfig;
+  readonly rulesFile?: () => Promise<string>;
 
   constructor(config: AcpAgentConfig, options: AcpDriverOptions) {
     this.id = config.id;
@@ -58,9 +61,19 @@ export class AcpDriver implements AgentDriver {
     this.#options = options;
     this.#history = config.history ?? new AcpHistory(config, options);
     if (config.program) this.program = config.program;
-    if (config.limits) this.limits = config.limits;
+    if (config.limits) {
+      const read = config.limits;
+      // Whether the account has usage windows shows only in what it reads: OpenCode's key may or
+      // may not have a Go subscription.
+      this.limits = async options => {
+        const limits = await read(options);
+        this.capabilities.usageWindows = Boolean(limits?.windows.length);
+        return limits;
+      };
+    }
     if (config.signedIn) this.signedIn = config.signedIn;
     if (config.nativeConfig) this.nativeConfig = config.nativeConfig;
+    if (config.rulesFile) this.rulesFile = config.rulesFile;
     this.#load();
   }
 
@@ -125,6 +138,7 @@ export class AcpDriver implements AgentDriver {
       hostVersion: this.#options.hostVersion,
       log: this.#options.log,
       ...(this.#options.trace ? { trace: this.#options.trace } : {}),
+      ...(this.#options.dataDirectory ? { instructionsFolder: join(this.#options.dataDirectory, 'acp', 'instructions') } : {}),
       onInfo: info => this.#remember(info)
     });
   }

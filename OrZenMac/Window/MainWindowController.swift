@@ -28,6 +28,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
     var titlebarWatch: [NSObjectProtocol] = []
     /// Where the window was before full screen, to animate back to.
     var windowedFrame: NSRect?
+    /// Keeps the regular corner for the transition, when the system stops rounding the window.
+    var windowedCorner = Theme.sidebarInset + Theme.sidebarCorner
     /// Going into or out of full screen: the frame moving then is not where the window was left.
     var changingFullScreen = false
 
@@ -309,6 +311,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
     }
 
     private func followColumns() {
+        rememberWindowedCorner()
         for overlay in [palette, folderPicker] as [OverlayView?] { overlay?.column = conversationColumn }
         // Where the conversation's column starts now, as the sidebar slides: whether it is
         // folded turns at the start of the slide.

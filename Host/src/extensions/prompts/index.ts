@@ -86,8 +86,12 @@ export function prompts(): Extension {
       });
 
       // The user's own text and Claude Code's and Codex's model templates, after what OrZen adds.
+      // The rules file first, for an agent installed since the layers were last put in place; a file
+      // there already is left as it is, edited elsewhere maybe, and the settings show it differs.
       host.hooks.sessionOpen(async ({ conversation, agent }) => {
-        const text = additions(await current, agent, conversation.model ?? defaultModel(await host.agents(), agent));
+        const layers = await current;
+        await writeRules(host, layers, agent, false).catch(error => host.log('apply.failed', { agent, error: errorText(error) }));
+        const text = additions(layers, agent, conversation.model ?? defaultModel(await host.agents(), agent));
         return text ? { instructions: text } : null;
       }, { last: true });
 
@@ -254,17 +258,8 @@ async function fromThisMachine(host: HostApi): Promise<PromptLayers> {
 /// Puts the layers into this machine's agents: the rules files they keep, Pi's templates.
 async function apply(host: HostApi, layers: PromptLayers): Promise<void> {
   const statuses = await host.agents();
-  for (const status of statuses) {
-    if (!status.available) continue;
-    const content = layers.rules[status.id];
-    const file = content === undefined ? null : await host.rulesFile(status.id);
-    if (file && await readFile(file, 'utf8').catch(() => null) !== content) {
-      await mkdir(dirname(file), { recursive: true });
-      await replaceFile(file, content!);
-      host.log('rules.written', { agent: status.id, file });
-    }
-  }
-  if (!statuses.some(status => status.id === 'pi' && status.available)) return;
+  for (const status of statuses) if (status.installed) await writeRules(host, layers, status.id);
+  if (!statuses.some(status => status.id === 'pi' && status.installed)) return;
   const folder = await host.agentDirectory('pi');
   if (!folder) return;
   const templates = new PiTemplates(folder);
@@ -278,6 +273,19 @@ async function apply(host: HostApi, layers: PromptLayers): Promise<void> {
   }
 }
 
+/// The agent's rules file as kept, when they are kept and the file is not so; a file there already
+/// only when `replace`.
+async function writeRules(host: HostApi, layers: PromptLayers, agent: string, replace = true): Promise<void> {
+  const content = layers.rules[agent];
+  const file = content === undefined ? null : await host.rulesFile(agent);
+  if (!file) return;
+  const had = await readFile(file, 'utf8').catch(() => null);
+  if (had === content || (had !== null && !replace)) return;
+  await mkdir(dirname(file), { recursive: true });
+  await replaceFile(file, content!);
+  host.log('rules.written', { agent, file });
+}
+
 /// This machine's rules files: each local agent's, what it holds, and whether it is as kept.
 async function files(host: HostApi, layers: PromptLayers): Promise<{ agent: string; available: boolean; lines: number | null; kept: boolean }[]> {
   const statuses = await host.agents();
@@ -285,7 +293,7 @@ async function files(host: HostApi, layers: PromptLayers): Promise<{ agent: stri
     const file = await host.rulesFile(status.id);
     const content = file ? await readFile(file, 'utf8').catch(() => null) : null;
     return {
-      agent: status.id, available: !!file && status.available,
+      agent: status.id, available: !!file && !!status.installed,
       lines: content === null ? null : ruleItems(content).length,
       kept: layers.rules[status.id] === undefined || layers.rules[status.id] === content
     };

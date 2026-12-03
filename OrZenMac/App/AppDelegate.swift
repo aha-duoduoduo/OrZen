@@ -93,6 +93,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             }
             #if ORZEN_TEST_HOOKS
             startMotionProbe()
+            // `-OrZenOpen settings`, `cards` or `sidebar` (closes the sidebar): opens it after launch, for pictures taken where
+            // no keyboard or pointer can reach the app (a virtual Mac on another system).
+            switch UserDefaults.standard.string(forKey: "OrZenOpen") {
+            case "settings": DispatchQueue.main.asyncAfter(deadline: .now() + 1) { self.showSettings(nil) }
+            case "cards": DispatchQueue.main.asyncAfter(deadline: .now() + 1) { self.window.toggleCards(nil) }
+            case "sidebar": DispatchQueue.main.asyncAfter(deadline: .now() + 2) { self.window.toggleSidebarColumn(nil) }
+            default: break
+            }
             #endif
             app.start()
             // A Mac without a Host gets the one the app carries (the first launch waits for it), and

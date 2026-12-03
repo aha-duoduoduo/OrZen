@@ -4,6 +4,8 @@ import { AcpDriver } from './agents/acp/driver.ts';
 import { antigravityAgent } from './agents/acp/antigravity.ts';
 import { openCodeAgent } from './agents/acp/opencode.ts';
 import { deepSeekAgent } from './agents/acp/deepseek.ts';
+import type { AcpAgentConfig } from './agents/acp/session.ts';
+import { lateAgent } from './agents/late.ts';
 import { ClaudeDriver } from './agents/claude/driver.ts';
 import { CodexDriver } from './agents/codex/driver.ts';
 import { RemoteDriver } from './agents/remote/driver.ts';
@@ -28,15 +30,22 @@ const local = new ClaudeDriver({ executablePath: config.claudePath, dataDirector
 // Until one is chosen: this machine's own when it is signed in, else the one its install named.
 const automatic = config.claudeMachine && !(await local.signedIn().catch(() => false)) ? config.claudeMachine : THIS_MACHINE;
 const claude = new ClaudeChoice(local, new RemoteDriver({ runner: automatic, environment, log }), automatic);
-// Antigravity, OpenCode and DeepSeek Harness are listed on a machine where their CLI is installed.
-const antigravity = await antigravityAgent(environment, { dataDirectory: config.dataDirectory, log });
-const openCode = await openCodeAgent(environment);
-const deepSeek = await deepSeekAgent(environment);
+const acp = (agent: AcpAgentConfig) => new AcpDriver(agent, { environment, hostVersion: packageVersion(), dataDirectory: config.dataDirectory, log, ...trace(agent.id) });
+// Antigravity, OpenCode and DeepSeek Harness are run once their CLI is found on this machine,
+// which is looked for again while it is not, so one installed later shows up without a restart.
+const late = (id: string, name: string, find: () => Promise<AcpAgentConfig | null>) =>
+  lateAgent(id, name, async () => { const found = await find(); return found && acp(found); });
 const agents = [
   claude,
   new CodexDriver({ executablePath: config.codexPath, environment, hostVersion: packageVersion(), log, ...trace('codex') }),
   new PiDriver({ executablePath: config.piPath, environment, log, ...trace('pi') }),
-  ...[...(antigravity ? [antigravity] : []), ...(openCode ? [openCode] : []), ...(deepSeek ? [deepSeek] : []), ...config.acpAgents].map(agent => new AcpDriver(agent, { environment, hostVersion: packageVersion(), dataDirectory: config.dataDirectory, log, ...trace(agent.id) }))
+  // One configured by the same id (a stand-in, in tests) takes a built-in one's place.
+  ...[
+    late('antigravity', 'Antigravity', () => antigravityAgent(environment, { dataDirectory: config.dataDirectory, log })),
+    late('opencode', 'OpenCode', () => openCodeAgent(environment)),
+    late('deepseek', 'DeepSeek', () => deepSeekAgent(environment))
+  ].filter(agent => !config.acpAgents.some(configured => configured.id === agent.id)),
+  ...config.acpAgents.map(acp)
 ].filter(agent => config.onlyAgents.length === 0 || config.onlyAgents.includes(agent.id));
 const launcher = LauncherLink.fromProcess();
 // A runtime installed before the launcher had its package.json gets it, or the launcher may not

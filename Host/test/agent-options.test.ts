@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { lateAgent } from '../src/agents/late.ts';
 import { defaultPermissionOption } from '../src/agents/permissions.ts';
 import type { SettingSpec } from '../src/contracts/extensions.ts';
 import { connect, FakeDriver, temporaryDirectory, testHost, waitFor } from './helpers.ts';
@@ -61,6 +62,34 @@ test('a conversation starts in its agent\'s default permission, set for each age
     await waitFor(() => host.store.conversation(changed.id)?.status === 'idle');
     await host.service.update(changed.id, { agent: 'second' });
     assert.equal(host.store.conversation(changed.id)!.permissionMode, 'open', '换 Agent 时用新 Agent 的默认');
+  } finally {
+    await host.close();
+    directory.remove();
+  }
+});
+
+test('agents are listed as installed when they start or their program is here, and one installed while the Host runs shows up', async () => {
+  const directory = temporaryDirectory();
+  /// Signed out: it does not start, but its program answers its version.
+  class SignedOut extends FakeDriver {
+    readonly program = { installable: false, version: async () => '2.0.0', newest: async () => ({ version: null }), install: async () => undefined };
+    override async status() { return { ...await super.status(), available: false, version: null }; }
+  }
+  let installed: FakeDriver | null = null;
+  let clock = 0;
+  const later = lateAgent('later', '后装的', async () => installed, () => clock);
+  const host = await testHost(directory.path, [new FakeDriver('ready'), new SignedOut('signed-out'), later]);
+  try {
+    const client = await connect(host.port);
+    const list = async () => Object.fromEntries((await client.call('agents.list')).agents.map((agent: any) => [agent.id, [agent.installed, agent.available]]));
+    assert.deepEqual(await list(), { ready: [true, true], 'signed-out': [true, false], later: [false, false] });
+    installed = new FakeDriver('later');
+    assert.deepEqual((await list()).later, [false, false], '30 秒内不再找');
+    clock += 30_000;
+    assert.deepEqual((await list()).later, [true, true], '装上后不用重启就列出');
+    const sent = await host.service.send({ requestId: 'r', from: { kind: 'user' }, create: { agent: 'later', kind: 'chat' }, text: 'x' });
+    await waitFor(() => installed!.sessions.length === 1);
+    assert.ok(sent.conversationId);
   } finally {
     await host.close();
     directory.remove();

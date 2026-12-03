@@ -1,10 +1,10 @@
 import { readdir, readFile, realpath } from 'node:fs/promises';
-import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { zstdDecompressSync } from 'node:zlib';
 import type { SessionUpdate } from '@agentclientprotocol/sdk';
 import type { HistoryReadOptions, NativeHistory, NativeSessionSummary, SessionListing } from '../../contracts/agents.ts';
 import { HostError } from '../../contracts/errors.ts';
+import { dshHome } from './deepseek-home.ts';
 import { acpTurns } from './history.ts';
 import type { AcpHistorySource } from './session.ts';
 
@@ -21,7 +21,7 @@ interface Found { id: string; file: string }
 /// DeepSeek Harness's own session files, listed and read back as the protocol's updates would
 /// have shown them, so an imported session reads as it ran. Subagents' sessions are left out.
 export function deepSeekHistory(environment: () => Promise<NodeJS.ProcessEnv>, transform?: (update: SessionUpdate) => SessionUpdate | null): AcpHistorySource {
-  const home = async () => (await environment()).DSH_HOME || join(homedir(), '.dsh');
+  const home = async () => dshHome(await environment());
   return {
     list: async ({ limit, cwd, query, archived }: SessionListing): Promise<NativeSessionSummary[]> => {
       if (archived) return [];

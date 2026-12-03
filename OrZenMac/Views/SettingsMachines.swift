@@ -142,6 +142,7 @@ struct UpdateLine: View {
             String(localized: "新版本没能启动，已回到 \(outcome.from)：\(outcome.reason ?? "")")
         case .done(let outcome): String(localized: "没有更新：\(outcome.reason ?? "")")
         case .failed(let error): String(localized: "更新失败：\(error)")
+        case .unconfirmed: String(localized: "没有收到更新结果")
         }
     }
 
@@ -149,7 +150,7 @@ struct UpdateLine: View {
         switch update.phase {
         case .done(let outcome) where outcome.result == "committed": Theme.t2
         case .done, .failed: Theme.fail
-        case .staging, .switching: Theme.t3
+        case .staging, .switching, .unconfirmed: Theme.t3
         }
     }
 }

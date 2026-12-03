@@ -21,7 +21,7 @@ final class MaterialTuning {
             switch self {
             case .ground, .settings: 0
             case .sidebar: Theme.sidebarCorner
-            case .cards: Theme.windowCorner
+            case .cards: Theme.cardRadius
             case .composer: ComposerView.radius
             }
         }

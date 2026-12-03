@@ -14,9 +14,10 @@ extension MainWindowController {
     /// The buttons fade first; the toolbar goes once they are gone, before it can be moved to
     /// the full-screen title bar.
     func windowWillEnterFullScreen(_ notification: Notification) {
+        rememberWindowedCorner()
         changingFullScreen = true
         ground.holdStandIn()
-        ground.roundCorners(to: Theme.windowCorner)
+        ground.roundCorners(to: windowedCorner)
         NSAnimationContext.runAnimationGroup { context in
             context.duration = Theme.quickDuration
             titlebar?.animator().alphaValue = 0
@@ -29,7 +30,7 @@ extension MainWindowController {
         windowedFrame = window.frame
         // The window is already on its full-screen space here and may not report a screen.
         guard let screen = window.screen ?? NSScreen.main else { return }
-        ground.roundCorners(to: 0, from: Theme.windowCorner, duration: duration)
+        ground.roundCorners(to: 0, from: windowedCorner, duration: duration)
         NSAnimationContext.runAnimationGroup { context in
             context.duration = duration
             context.timingFunction = Theme.transitionTiming
@@ -66,7 +67,7 @@ extension MainWindowController {
 
     func window(_ window: NSWindow, startCustomAnimationToExitFullScreenWithDuration duration: TimeInterval) {
         guard let frame = windowedFrame else { return }
-        ground.roundCorners(to: Theme.windowCorner, from: 0, duration: duration)
+        ground.roundCorners(to: windowedCorner, from: 0, duration: duration)
         NSAnimationContext.runAnimationGroup { context in
             context.duration = duration
             context.timingFunction = Theme.transitionTiming
@@ -89,6 +90,8 @@ extension MainWindowController {
         changingFullScreen = false
         AfterFrame.run { [weak self] in self?.ground.prepare() }
         window?.toolbar?.isVisible = true
+        rememberWindowedCorner()
+        sidebarController?.refreshCorners()
         NSAnimationContext.runAnimationGroup { context in
             context.duration = Theme.quickDuration
             titlebar?.animator().alphaValue = 1
@@ -179,6 +182,12 @@ extension MainWindowController {
         }
     }
 
+    func rememberWindowedCorner() {
+        guard !changingFullScreen, let window, !window.styleMask.contains(.fullScreen),
+              let radius = window.windowFrameCornerRadius else { return }
+        windowedCorner = radius
+    }
+
     var sidebarController: SidebarController? { sidebar.viewController as? SidebarController }
 
     /// The title bar's view, holding the window's buttons and the toolbar.
@@ -189,5 +198,21 @@ extension MainWindowController {
     private var fullScreenTitlebar: NSWindow? {
         guard let holder = titlebar?.window, holder !== window else { return nil }
         return holder
+    }
+}
+
+
+extension NSWindow {
+    /// The system gives the content root the window's shape. On macOS 26 the bottom edge of the
+    /// safe area can be inset for the same corner, clear of the titlebar controls.
+    var windowFrameCornerRadius: CGFloat? {
+        guard let contentView else { return nil }
+        if #available(macOS 27.0, *), let radius = contentView.effectiveCornerRadii?.bottomLeft, radius > 0 {
+            return radius
+        }
+        let adapted = contentView.edgeInsets(for: .safeArea(cornerAdaptation: .vertical))
+        let ordinary = contentView.edgeInsets(for: .safeArea(cornerAdaptation: nil))
+        let radius = adapted.bottom - ordinary.bottom
+        return radius > 0 ? radius : nil
     }
 }

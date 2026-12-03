@@ -71,17 +71,29 @@ final class FirstLaunch {
         self.settled = settled
     }
 
-    /// Whether this Mac has not been set up: it never finished the first start, and holds no copy of
-    /// its Host's conversations, as a Mac that had OrZen before this step came does.
+    /// Whether this Mac never finished the first start. The copy of the Host's conversations is no
+    /// sign of it: a new Mac writes one within seconds of connecting, while the first start still asks.
     static var isDue: Bool {
         #if ORZEN_TEST_HOOKS
         if UserDefaults.standard.bool(forKey: "OrZenFirstLaunch") { return true }
         #endif
+        markEarlierSetup()
+        return !UserDefaults.standard.bool(forKey: doneKey)
+    }
+
+    /// Once, on the first launch of a version that goes by the mark alone: a Mac that had OrZen
+    /// before the first start wrote it down (a copy of the conversations and the owner's key) gets it.
+    /// One left in the middle of the first start by an earlier version has no key yet, and asks again.
+    private static func markEarlierSetup() {
+        let defaults = UserDefaults.standard
+        guard !defaults.bool(forKey: checkedKey) else { return }
+        defaults.set(true, forKey: checkedKey)
         let copy = SnapshotStore.folder(LocalHost.key).appendingPathComponent("conversations.bin")
-        return !UserDefaults.standard.bool(forKey: doneKey) && !FileManager.default.fileExists(atPath: copy.path)
+        if FileManager.default.fileExists(atPath: copy.path), Owner.key != nil { defaults.set(true, forKey: doneKey) }
     }
 
     private static let doneKey = "orzen.firstLaunchDone"
+    private static let checkedKey = "orzen.firstLaunchChecked"
 
     /// Installs the Host, or waits for it, and reads what this Mac has. Called as the opening starts,
     /// and again by 重试.
@@ -214,8 +226,10 @@ final class FirstLaunch {
             do {
                 let _: ImportReply = try await host.request("import.all", ["agents": .array(ids)])
             } catch {
+                // The step is over all the same: 开始 still asks about notifications and opens UCU.
                 importFailure = error.localizedDescription
                 importing = false
+                importOver()
                 return
             }
             defer { importOver() }

@@ -5,6 +5,11 @@ import OrZenKit
 /// waiting, the edited message in place of its turn, a message into the conversation or the start
 /// of a new one; the queue's messages steered in or taken back; and editing one of your messages.
 extension ComposerView {
+    /// A kept draft's files and pastes, as tiles in the tray.
+    func tiles(_ saved: DraftStore.Draft?) -> [PendingAttachment] {
+        (host.map { tiles(saved?.attachments ?? [], host: $0) } ?? []) + (saved?.pasted ?? []).map(PendingAttachment.pasted)
+    }
+
     /// Files already on the Host, as tiles in the tray, ready to send again.
     func tiles(_ refs: [AttachmentRef], host: HostModel) -> [PendingAttachment] {
         let store = ImageStore.shared
@@ -91,6 +96,7 @@ extension ComposerView {
                 sending = false
                 updateSend()
                 guard went else { return }
+                takenBack = []
                 if app.editing == target { app.editing = nil }
                 onSend?()
             }
@@ -170,6 +176,7 @@ extension ComposerView {
                                   pasted: (draftAttachments[key] ?? []).compactMap(\.pasted), on: host)
             return
         }
+        if editBanner.target != nil { takenBack.append((text, files)) }
         field.text = joined(field.text)
         attachments = files + attachments
         tray.show(attachments)
@@ -185,6 +192,13 @@ extension ComposerView {
     /// composer, and a line saying that sending goes back to that turn.
     func followEditing(_ conversationId: String?) {
         let target = app.editing.flatMap { $0.conversationId == conversationId ? $0 : nil }
+        if let shown = editBanner.target, target != shown {
+            for message in takenBack {
+                DraftStore.shared.putAhead(shown.conversationId, text: message.text, attachments: message.files.compactMap(\.ref),
+                                           pasted: message.files.compactMap(\.pasted), on: app.host(shown.host))
+            }
+            takenBack = []
+        }
         if let target, editBanner.target != target {
             editBanner.target = target
             field.text = target.text
@@ -196,11 +210,13 @@ extension ComposerView {
         } else if target == nil, let shown = editBanner.target {
             editBanner.target = nil
             editBanner.isHidden = true
-            // Cancelled here: the edited text goes. Another conversation keeps its own draft.
-            if shown.conversationId == conversationId {
-                field.text = ""
-                attachments = []
-                tray.show([])
+            // Cancelled or sent here: the edited text goes, the draft from before the edit is back.
+            // Another conversation keeps its own draft.
+            if shown.conversationId == conversationId, let draftKey {
+                let saved = DraftStore.shared.reopen(draftKey, on: host)
+                field.text = saved?.text ?? ""
+                attachments = tiles(saved)
+                tray.show(attachments)
             }
             textChanged()
         }

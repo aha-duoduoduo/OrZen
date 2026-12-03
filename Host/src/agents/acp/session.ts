@@ -1,6 +1,7 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { readFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import { Readable, Writable } from 'node:stream';
 import { pathToFileURL } from 'node:url';
 import {
@@ -12,7 +13,7 @@ import {
 import {
   CONVERSATION_VARIABLE, type AgentEvent, type AgentSession, type AgentSettings, type AgentTrace, type AgentTurnInput, type McpServer, type OpenSessionOptions
 } from '../../contracts/agents.ts';
-import type { AgentProgram, HistoryReadOptions, NativeConfig, NativeHistory, NativeSessionSummary, SessionListing, UsageLimits } from '../../contracts/agents.ts';
+import type { AgentProgram, HistoryReadOptions, LimitsRead, NativeConfig, NativeHistory, NativeSessionSummary, SessionListing, UsageLimits } from '../../contracts/agents.ts';
 import type { Log } from '../../contracts/extensions.ts';
 import type { ModelUsage, RequestAnswer } from '../../contracts/records.ts';
 import { permissionAction } from '../tools.ts';
@@ -39,7 +40,7 @@ export interface AcpAgentConfig {
   /// How its program is brought up to date, for one built in.
   program?: AgentProgram;
   /// Its account's limits, for one built in that can read them.
-  limits?: () => Promise<UsageLimits | null>;
+  limits?: (options?: LimitsRead) => Promise<UsageLimits | null>;
   /// Whether it is signed in on this machine, for one built in that keeps its sign-in where it can be seen.
   signedIn?: () => Promise<boolean | null>;
   /// Its own servers and skills, for one built in whose configuration is known.
@@ -54,6 +55,8 @@ export interface AcpAgentConfig {
   /// Its history read another way than the protocol's `session/list` and `session/load`, for one
   /// built in that offers no load, such as DeepSeek Harness, whose own session files are read.
   history?: AcpHistorySource;
+  /// The global rules file it reads on this machine, written or not, for one built in.
+  rulesFile?: () => Promise<string>;
 }
 
 /// What a session learned about the agent, kept by the driver for its status.
@@ -69,6 +72,9 @@ interface AcpSessionDependencies {
   log: Log;
   trace?: AgentTrace;
   onInfo: (info: Partial<AcpSessionInfo>) => void;
+  /// Where the instructions of an agent that takes them as it starts are written, one file a
+  /// conversation (`AcpFlavor.launchInstructions`).
+  instructionsFolder?: string;
 }
 
 const INITIALIZE_TIMEOUT_MS = 120_000;
@@ -117,6 +123,18 @@ export async function connectAgent(
     child.kill();
     throw error;
   }
+}
+
+/// The agent as it starts for a conversation whose instructions it takes only then: they are
+/// written to the conversation's file, which the start points it at. Null for the others.
+async function launchInstructions(config: AcpAgentConfig, options: OpenSessionOptions, folder: string | undefined): Promise<AcpAgentConfig | null> {
+  const way = config.flavor?.launchInstructions;
+  if (!way || !options.instructions || !folder) return null;
+  const file = join(folder, `${config.id}-${options.conversationId}${way.extension}`);
+  await mkdir(folder, { recursive: true });
+  await writeFile(file, way.content(options.instructions));
+  const { args = [], env = {} } = way.launch(file);
+  return { ...config, args: [...config.args, ...args], env: { ...config.env, ...env } };
 }
 
 interface ClientHandlers {
@@ -180,7 +198,8 @@ export class AcpSession implements AgentSession {
     let session: AcpSession | null = null;
     const early: SessionNotification[] = [];
     const trace = dependencies.trace;
-    const withConversation = { ...config, env: { ...config.env, [CONVERSATION_VARIABLE]: options.conversationId } };
+    const launched = await launchInstructions(config, options, dependencies.instructionsFolder);
+    const withConversation = { ...launched ?? config, env: { ...(launched ?? config).env, [CONVERSATION_VARIABLE]: options.conversationId } };
     const { child, connection, initialized } = await connectAgent(withConversation, options.cwd, dependencies, () => ({
       requestPermission: params => {
         trace?.('in', { requestPermission: params });
@@ -195,14 +214,15 @@ export class AcpSession implements AgentSession {
     const flavor = config.flavor;
     const capabilities = initialized.agentCapabilities ?? {};
     const sessionCapabilities = capabilities.sessionCapabilities ?? {};
-    const instructionsMeta = options.instructions && !sessionCapabilities.systemPrompt
-      ? flavor?.instructionsMeta?.(initialized, options.instructions) ?? null : null;
+    const instructions = launched ? undefined : options.instructions;
+    const instructionsMeta = instructions && !sessionCapabilities.systemPrompt
+      ? flavor?.instructionsMeta?.(initialized, instructions) ?? null : null;
     const common = {
       cwd: options.cwd,
       mcpServers: acpServers(options.mcpServers, Boolean(capabilities.mcpCapabilities?.http || flavor?.httpMcp)),
       ...(sessionCapabilities.additionalDirectories ? { additionalDirectories: [options.attachmentDirectory] } : {}),
-      ...(options.instructions && sessionCapabilities.systemPrompt
-        ? { systemPrompt: { mode: 'append', content: [{ type: 'text' as const, text: options.instructions }] } }
+      ...(instructions && sessionCapabilities.systemPrompt
+        ? { systemPrompt: { mode: 'append', content: [{ type: 'text' as const, text: instructions }] } }
         : {}),
       ...(instructionsMeta ? { _meta: instructionsMeta } : {})
     };

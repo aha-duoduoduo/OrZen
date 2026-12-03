@@ -90,6 +90,7 @@ final class HostVoiceSession: VoiceRecognition, @unchecked Sendable {
         onEvent = handler
         for event in early { handler(event) }
         early = []
+        guard !over else { return }
         timer = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.send() }
         }

@@ -7,7 +7,7 @@ import {
   REMOTE_TOOLS_SERVER,
   type AgentCapabilities, type AgentCommand, type AgentDriver, type AgentEvent, type AgentSession, type AgentSettings, type AgentStatus,
   type AgentTurnInput, type BranchInput, type BranchResult, type ContextLimit, type GenerateInput, type McpServer, type NativeHistory,
-  type NativeSessionSummary, type OpenSessionOptions, type SessionListing, type UsageLimits, type ResetOutcome
+  type LimitsRead, type NativeSessionSummary, type OpenSessionOptions, type SessionListing, type UsageLimits, type ResetOutcome
 } from '../../contracts/agents.ts';
 import type { Log } from '../../contracts/extensions.ts';
 import type { NativeSessionMetadata } from '../../contracts/records.ts';
@@ -139,7 +139,7 @@ export class RemoteDriver implements AgentDriver {
       const status = await reached.runner.call<AgentStatus>('status');
       // The machine's own: its options and its sign-in, which only that machine makes again.
       const { options: _options, login: _login, ...rest } = status;
-      return { ...rest, capabilities: this.capabilities };
+      return { ...rest, capabilities: { ...this.capabilities, usageWindows: status.capabilities.usageWindows } };
     } catch (error) {
       return { ...base, reason: errorText(error) };
     }
@@ -239,8 +239,8 @@ export class RemoteDriver implements AgentDriver {
     return this.#call('generate', input);
   }
 
-  limits(): Promise<UsageLimits | null> {
-    return this.#call('limits');
+  limits(options?: LimitsRead): Promise<UsageLimits | null> {
+    return this.#call('limits', options?.fresh ? { fresh: true } : undefined);
   }
 
   resetLimits(reset: string): Promise<ResetOutcome> {

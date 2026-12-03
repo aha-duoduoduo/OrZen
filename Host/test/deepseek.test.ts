@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { zstdCompressSync } from 'node:zlib';
 import { afterEach, beforeEach, test } from 'node:test';
 import { deepSeekFlavor } from '../src/agents/acp/deepseek.ts';
+import { deepSeekLimits } from '../src/agents/acp/deepseek-balance.ts';
 import { deepSeekHistory } from '../src/agents/acp/deepseek-history.ts';
 import { AcpDriver } from '../src/agents/acp/driver.ts';
 import type { Host } from '../src/app.ts';
@@ -95,4 +96,27 @@ test('完全放开 on an agent with no modes allows what it asks without choosin
   assert.match(String(host.store.recentItems(sent.conversationId, 20).filter(item => item.kind === 'assistant').at(-1)?.data.text), /审批：allow/);
   const { readFileSync } = await import('node:fs');
   assert.equal(readFileSync(log, 'utf8').includes('"mode"'), false, 'no mode chosen');
+});
+
+// Its key must reach only the endpoint it itself uses: it was sent to DeepSeek's own when the
+// endpoint came from `DEEPSEEK_BASE_URL` (audit 2026-12-04, 合 2).
+test('its balance is asked only of the endpoint it uses, and not at all when that is not known', async () => {
+  const home = join(directory.path, 'dsh');
+  mkdirSync(join(home, 'profiles', 'acp'), { recursive: true });
+  const asked: string[] = [];
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = (async (url: string | URL) => { asked.push(new URL(url).host); return new Response('{}', { status: 404 }); }) as typeof fetch;
+  try {
+    const read = (environment: NodeJS.ProcessEnv) => deepSeekLimits({ DSH_HOME: home, DEEPSEEK_API_KEY: 'test', ...environment });
+    await read({ DEEPSEEK_BASE_URL: 'https://from-env.example/v1' });
+    writeFileSync(join(home, 'profiles', 'acp', 'cordis.patch.yml'), '- id: other\n  config:\n    baseURL: https://other.example/v1\n- id: "llm-deepseek"\n  config:\n    baseURL: https://profile.example/v1\n');
+    await read({ DEEPSEEK_BASE_URL: 'https://from-env.example/v1' });
+    writeFileSync(join(home, 'cordis.patch.yml'), '- id: llm-deepseek\n  config:\n    baseURL: https://home.example/v1\n');
+    await read({});
+    writeFileSync(join(home, 'cordis.patch.yml'), '- { id: llm-deepseek, config: { baseURL: https://unread.example/v1 } }\n');
+    await read({});
+    assert.deepEqual(asked, ['from-env.example', 'profile.example', 'home.example']);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
 });

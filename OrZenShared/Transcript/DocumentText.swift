@@ -94,7 +94,11 @@ struct DocumentText: @unchecked Sendable {
         table.hidesEmptyCells = false
         // Just inside the page: at its full width the right edge is cut off.
         table.setContentWidth(99.5, type: .percentageValueType)
+        #if os(macOS)
         let lineHeight = Theme.tableLine
+        #else
+        let lineHeight: CGFloat = 20
+        #endif
         for (rowIndex, row) in (header.isEmpty ? rows : [header] + rows).enumerated() {
             let isHeader = !header.isEmpty && rowIndex == 0
             for column in 0..<columns {

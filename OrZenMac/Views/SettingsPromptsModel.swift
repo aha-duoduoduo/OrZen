@@ -78,10 +78,13 @@ struct AlignedRule: Decodable, Sendable, Equatable, Identifiable {
 /// The prompts page's data for one machine and the agent and model chosen on it.
 @MainActor @Observable
 final class PromptsModel {
-    /// The agents whose prompts are layered here, as the page offers them.
-    static let agents = ["claude-code", "codex", "pi"]
+    /// The agents whose prompts can be layered here, in the order the page offers them, and their
+    /// names for one no machine has.
+    static let order = ["claude-code", "codex", "pi", "antigravity", "opencode", "deepseek"]
+    private static let names = ["claude-code": "Claude Code", "codex": "Codex", "pi": "Pi", "antigravity": "Antigravity", "opencode": "OpenCode", "deepseek": "DeepSeek"]
 
     let host: HostModel
+    private let app: AppModel
     var agent = "claude-code"
     var model: String?
     private(set) var layers: PromptLayers?
@@ -91,14 +94,21 @@ final class PromptsModel {
     private(set) var composed = false
     var error: String?
 
-    init(host: HostModel) {
+    init(host: HostModel, app: AppModel) {
         self.host = host
-        agent = Self.agents.first { host.agent($0) != nil } ?? "claude-code"
+        self.app = app
+        agent = agents.first { host.agent($0)?.isInstalled == true } ?? agents.first ?? "claude-code"
+    }
+
+    /// The agents installed on any of the machines: the prompts are the same on every one.
+    var agents: [String] {
+        let installed = Set(app.hosts.flatMap { $0.installedAgents.map(\.id) })
+        return Self.order.filter(installed.contains)
     }
 
     /// An agent's name: as this machine's Host says it, else its own, for one not here.
     func agentName(_ id: String) -> String {
-        host.agent(id)?.name ?? ["claude-code": "Claude Code", "codex": "Codex", "pi": "Pi"][id] ?? id
+        host.agent(id)?.name ?? Self.names[id] ?? id
     }
 
     /// The agent's models on this machine, the default first chosen.

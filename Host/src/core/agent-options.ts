@@ -77,6 +77,21 @@ export function agentStatuses(agents: Map<string, AgentDriver>): Promise<AgentSt
       id: agent.id, name: agent.name, available: false, reason: String(error?.message ?? error), version: null,
       models: [], permissionModes: [], capabilities: agent.capabilities, commands: []
     }));
-    return { ...status, capabilities: { ...status.capabilities, import: status.capabilities.import ?? Boolean(agent.listSessions && agent.readSession) } };
+    return {
+      ...status,
+      installed: status.available || status.version !== null || await programHere(agent),
+      capabilities: { ...status.capabilities, import: status.capabilities.import ?? Boolean(agent.listSessions && agent.readSession) }
+    };
   }));
+}
+
+/// Whether an agent that does not start has its program here all the same (not signed in, or
+/// failing), asked at most every 30 seconds, as the apps ask for the agents.
+const programs = new WeakMap<AgentDriver, { at: number; here: Promise<boolean> }>();
+function programHere(agent: AgentDriver): Promise<boolean> {
+  const known = programs.get(agent);
+  if (known && Date.now() - known.at < 30_000) return known.here;
+  const here = agent.program ? agent.program.version().then(Boolean, () => false) : Promise.resolve(false);
+  programs.set(agent, { at: Date.now(), here });
+  return here;
 }

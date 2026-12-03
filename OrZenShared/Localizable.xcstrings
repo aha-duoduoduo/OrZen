@@ -6575,6 +6575,16 @@
         }
       }
     },
+    "没有收到更新结果": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No word on the update"
+          }
+        }
+      }
+    },
     "没有改动": {
       "localizations": {
         "en": {

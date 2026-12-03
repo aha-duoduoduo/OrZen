@@ -11,10 +11,11 @@ struct UpdatesCard: View {
     private var updates: Updates { Updates.shared }
     private var hosts: [HostModel] { model.app.hosts }
 
-    /// Behind, or being brought up to date: one that ends up to date leaves the list.
+    /// Behind, or being brought up to date, or gone without word of its update: one that ends up
+    /// to date leaves the list.
     private var hostRows: [HostModel] {
         let latest = model.app.latestHost
-        return hosts.filter { $0.isBehind(latest) || ($0.update.map { !$0.isOver } ?? false) }
+        return hosts.filter { $0.isBehind(latest) || ($0.update.map { !$0.isOver || $0.phase == .unconfirmed } ?? false) }
     }
 
     private func agentTargets(_ agent: String) -> [HostModel] {
@@ -120,7 +121,7 @@ struct UpdatesCard: View {
     private func hostRow(_ host: HostModel, first: Bool) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             SettingsRow(title: host.name, detail: String(localized: "Host 有新版本"), first: first) {
-                if host.update.map(\.isOver) ?? true {
+                if host.canUpdate, host.update.map(\.isOver) ?? true {
                     CardButton(title: String(localized: "更新"), style: .soft, small: true) { host.updateHost() }
                 }
             }

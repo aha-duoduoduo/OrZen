@@ -98,6 +98,9 @@ final class ComposerView: NSView {
     /// Files changing open or close the box over a moment.
     var attachments: [PendingAttachment] = [] { didSet { morphNext = true } }
     var draftAttachments: [String: [PendingAttachment]] = [:]
+    /// Messages come back into the edit of an earlier one (taken off the queue, or not steered in):
+    /// their conversation's draft once the edit ends without them.
+    var takenBack: [(text: String, files: [PendingAttachment])] = []
     /// Quotes changing open or close the box over a moment.
     var quotes: [QuoteDraft] = [] { didSet { morphNext = true } }
     var draftQuotes: [String: [QuoteDraft]] = [:]
@@ -255,8 +258,7 @@ final class ComposerView: NSView {
             // What this conversation had in the field, this session or, after a restart, on disk.
             let saved = DraftStore.shared.reopen(key, on: host)
             field.text = drafts[key] ?? saved?.text ?? ""
-            attachments = draftAttachments[key]
-                ?? (host.map { tiles(saved?.attachments ?? [], host: $0) } ?? []) + (saved?.pasted ?? []).map(PendingAttachment.pasted)
+            attachments = draftAttachments[key] ?? tiles(saved)
             tray.show(attachments)
             quotes = draftQuotes[key] ?? []
             quoteTray.show(quotes, width: bounds.width - 16)

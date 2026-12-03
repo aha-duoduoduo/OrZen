@@ -57,6 +57,9 @@ final class VoiceDictation {
             onFailure?(unavailable.reason)
             return false
         }
+        // Ended as it opened, and said so: what the press started was over before the hold (the
+        // Host has no plugin). No microphone for it.
+        guard hold == current else { return false }
         // The level comes many times a second; the main thread takes the latest.
         let level = LevelRelay { [weak self] value in
             guard let self, self.hold == current, self.phase == .listening else { return }
@@ -80,9 +83,7 @@ final class VoiceDictation {
     /// dropped.
     func cancel() {
         guard phase != .idle else { return }
-        hold += 1
-        capture.stop(cancelled: true)
-        set(.idle)
+        close()
     }
 
     private func take(_ event: VoiceEvent, hold: Int) {
@@ -91,7 +92,7 @@ final class VoiceDictation {
         case .partial(let words):
             onWords?(words, false)
         case .final(let words):
-            set(.idle)
+            close()
             onWords?(words, true)
         case .failure(let reason):
             fail(String(localized: "没有识别出来：\(reason)"), hold: hold)
@@ -99,10 +100,18 @@ final class VoiceDictation {
     }
 
     private func fail(_ reason: String, hold: Int) {
-        guard hold == self.hold, phase != .idle else { return }
+        guard hold == self.hold else { return }
+        close()
+        onFailure?(reason)
+    }
+
+    /// The hold is over, however it ended (its final words, a failure, called off): the microphone
+    /// closes, also when the recognition finished before the hold did, and nothing more of the
+    /// hold is taken.
+    private func close() {
+        hold += 1
         capture.stop(cancelled: true)
         set(.idle)
-        onFailure?(reason)
     }
 
     private func set(_ next: Phase) {

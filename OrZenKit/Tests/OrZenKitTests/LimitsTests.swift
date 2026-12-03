@@ -69,5 +69,8 @@ import Testing
         #expect(LimitWindow.glance([week, fable]).map(\.id) == ["model:fable", "seven_day"])
         #expect(LimitWindow.glance([fable, week, hours]).map(\.id) == ["five_hour", "seven_day"])
         #expect(LimitWindow.glance([week]).map(\.id) == ["seven_day"])
+        // OpenCode Go: 5 hours and the week, as the others; its month only in the details.
+        let month = LimitWindow(id: "monthly", label: "每月", usedPercent: 50, windowMinutes: 43200)
+        #expect(LimitWindow.glance([month, week, hours]).map(\.id) == ["five_hour", "seven_day"])
     }
 }

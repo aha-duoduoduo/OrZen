@@ -272,7 +272,10 @@ export class FakeDriver implements AgentDriver {
     return session;
   }
 
+  /// How many times `limits()` was asked.
+  limitsRead = 0;
   async limits(): Promise<UsageLimits | null> {
+    this.limitsRead += 1;
     if (this.limitsFailure) throw this.limitsFailure;
     return this.usageLimits ?? null;
   }

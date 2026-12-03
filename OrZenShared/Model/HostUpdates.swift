@@ -11,6 +11,9 @@ struct HostUpdate: Equatable {
         case switching
         case done(UpdateOutcome)
         case failed(String)
+        /// Nothing heard of it for `HostModel.updateSilence`: away, or back without it. The Host
+        /// that answers later with its outcome still says how it ended.
+        case unconfirmed
     }
 
     var id: String
@@ -18,13 +21,18 @@ struct HostUpdate: Equatable {
 
     var isOver: Bool {
         switch phase {
-        case .done, .failed: true
+        case .done, .failed, .unconfirmed: true
         case .staging, .switching: false
         }
     }
 }
 
 extension HostModel {
+    /// How long an update goes without word of it before it is no longer waited for, so 全部更新
+    /// goes on to this Mac's Host. A Host that switches is away for seconds; a minute or more
+    /// means it lost its network, was shut down, or came back with no word of this update.
+    static let updateSilence: Duration = .seconds(180)
+
     /// The Host runs under its launcher with a source to update from.
     var canUpdate: Bool { isConnected && connection.hello?.updates == true }
 
@@ -64,19 +72,26 @@ extension HostModel {
 
     /// The Host that answers after a restart says how the update ended.
     func noteUpdate(_ hello: HelloResult) {
-        guard let update, !update.isOver, let outcome = hello.update, outcome.id == update.id else { return }
+        guard let update, !update.isOver || update.phase == .unconfirmed, let outcome = hello.update, outcome.id == update.id else { return }
         self.update?.phase = .done(outcome)
     }
 
     /// Asks the Host where the update stands until it ends; while the Host is away it is switching.
     private func follow(_ id: String) async {
+        let clock = ContinuousClock()
+        var heard = clock.now
         while let update, update.id == id, !update.isOver {
             try? await Task.sleep(for: .seconds(1))
+            if clock.now - heard > Self.updateSilence {
+                self.update?.phase = .unconfirmed
+                return
+            }
             guard isConnected else {
                 self.update?.phase = .switching
                 continue
             }
             guard let status: UpdateStatus = try? await connection.request("host.updateStatus"), status.id == id else { continue }
+            heard = clock.now
             switch status.status {
             case "staging": self.update?.phase = .staging(step: status.step)
             case "switching": self.update?.phase = .switching

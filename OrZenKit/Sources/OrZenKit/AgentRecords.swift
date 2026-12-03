@@ -53,9 +53,12 @@ public struct PermissionMode: Codable, Sendable, Equatable, Hashable, Identifiab
 public struct AgentCapabilities: Codable, Sendable, Equatable, Hashable {
     /// The agent's own sessions on that machine can be imported.
     public var importable: Bool?
+    /// The account supplies usage windows, even before their figures are read.
+    public var usageWindows: Bool?
 
     enum CodingKeys: String, CodingKey {
         case importable = "import"
+        case usageWindows
     }
 }
 
@@ -70,6 +73,9 @@ public struct AgentInfo: Codable, Sendable, Equatable, Hashable, Identifiable {
     public var id: String
     public var name: String
     public var available: Bool
+    /// Its program is on the machine, or it runs from another one, whether it starts or not (not
+    /// signed in), as the Host says (2026-12-04).
+    public var installed: Bool?
     public var reason: String?
     public var version: String?
     public var models: [AgentModel]
@@ -84,6 +90,10 @@ public struct AgentInfo: Codable, Sendable, Equatable, Hashable, Identifiable {
     public var defaultPermission: String? {
         options?.first { $0.key == "defaultPermissionMode" }?.value?.string ?? permissionModes.first?.id
     }
+
+    /// Whether the settings and the composer offer it on the machine. An older Host does not say:
+    /// it lists Claude Code, Codex and Pi installed or not, so one that starts or has a version is.
+    public var isInstalled: Bool { installed ?? (available || version != nil) }
 
     /// The model a conversation runs when none is chosen: the one the agent names, else its first.
     public var defaultModel: AgentModel? { models.first { $0.default == true } ?? models.first }

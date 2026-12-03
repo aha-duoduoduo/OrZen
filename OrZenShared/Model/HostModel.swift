@@ -18,7 +18,13 @@ final class HostModel: Identifiable {
     private(set) var isOffline = false
     private(set) var conversations: [String: Conversation] = [:]
     private(set) var agents: [AgentInfo] = []
-    private(set) var limits: [LimitsEntry] = []
+    var limits: [LimitsEntry] = []
+    #if os(macOS)
+    /// Remember which sources can show rings across launches. Nil means the Host has not listed
+    /// its agents yet; an empty list means it has no sources.
+    private(set) var usageWindowAgents: [String]?
+    static let knownUsageWindowAgents = ["codex", "claude-code"]
+    #endif
     /// The machine's own requests, which no conversation asked (a system dialog on the Mac no
     /// conversation can be told for): shown in whatever conversation is open, kept nowhere; none
     /// while it is out of reach, as they could not be answered.
@@ -35,7 +41,9 @@ final class HostModel: Identifiable {
     var limitsDisplay: LimitsDisplay? { preferences.limitsDisplay }
     var composerHarnesses: [String]? { preferences.composerHarnesses }
     /// The harnesses shown in the composer's picker for this machine, at most four.
-    var composerAgents: [AgentInfo] { ComposerHarnesses.shown(in: agents, chosen: composerHarnesses) }
+    var composerAgents: [AgentInfo] { ComposerHarnesses.shown(in: installedAgents, chosen: composerHarnesses) }
+    /// The agents installed on this machine, the ones its settings and composer offer.
+    var installedAgents: [AgentInfo] { agents.filter(\.isInstalled) }
     /// An update of this machine's Host this app asked for (`HostUpdates.swift`).
     var update: HostUpdate?
     /// The version its Host runs, as it names it, and the commit its own update source is at
@@ -79,7 +87,7 @@ final class HostModel: Identifiable {
     /// More conversations on screen at once: the iPad's other pages, in any of its windows.
     @ObservationIgnored var watchingPages: Set<String> = []
     @ObservationIgnored var fetching: Set<String> = []
-    @ObservationIgnored private var limitsTask: Task<Void, Never>?
+    @ObservationIgnored var limitsTask: Task<Void, Never>?
     @ObservationIgnored private var agentsTask: Task<Void, Never>?
     @ObservationIgnored private var loading: Pending<LoadedList?>?
     /// Commands by agent and folder, kept 5 minutes as the Host keeps them.
@@ -95,6 +103,9 @@ final class HostModel: Identifiable {
         self.name = name
         self.readToken = readToken
         self.renew = renew
+        #if os(macOS)
+        usageWindowAgents = UserDefaults.standard.stringArray(forKey: "orzen.usageWindowAgents." + id)
+        #endif
         platform = UserDefaults.standard.string(forKey: "platform|\(id)")
         machine = UserDefaults.standard.data(forKey: "machine|\(id)").flatMap { try? JSONDecoder().decode(MachineInfo.self, from: $0) }
         store = SnapshotStore(hostKey: id)
@@ -173,6 +184,10 @@ final class HostModel: Identifiable {
             // A voice input hold's words, from the plugin recognizing it.
             if name == "voice" {
                 HostVoice.pushed(event, data)
+                return
+            }
+            if name == "limits", event == "changed" {
+                self.keepPushedLimits(data)
                 return
             }
             if name == "relay", event == "teamChanged", let cwd = data?["cwd"]?.string {
@@ -478,7 +493,16 @@ final class HostModel: Identifiable {
                         // The badge too: a Host that starts over empty brings nothing to change it.
                         counts = sidebar.counts
                     }
-                    if listed != hello.host.id { UserDefaults.standard.set(hello.host.id, forKey: listedHostKey) }
+                    if listed != hello.host.id {
+                        UserDefaults.standard.set(hello.host.id, forKey: listedHostKey)
+                        #if os(macOS)
+                        usageWindowAgents = nil
+                        UserDefaults.standard.removeObject(forKey: "orzen.usageWindowAgents." + id)
+                        #endif
+                    }
+                    #if os(macOS)
+                    if !offers("limits.get") { rememberUsageWindowAgents([]) }
+                    #endif
                     noteUpdate(hello)
                     hostVersion = hello.host.version
                     latestSource = hello.latest
@@ -513,7 +537,8 @@ final class HostModel: Identifiable {
     }
 
     /// Agents again every 5 minutes, or every 30 seconds while one is unavailable: the Host
-    /// probes an unavailable agent again after 30 seconds and does not announce the result.
+    /// probes an unavailable agent again after 30 seconds and does not announce the result, and
+    /// looks again for a program not installed, which the user may install meanwhile.
     func refreshAgents() {
         agentsTask?.cancel()
         agentsTask = Task { [weak self] in
@@ -522,6 +547,9 @@ final class HostModel: Identifiable {
                 let started = ContinuousClock.now
                 if let list: AgentsList = try? await self.connection.request("agents.list") {
                     if list.agents != self.agents { self.agents = list.agents }
+                    #if os(macOS)
+                    self.rememberUsageWindowAgents(list.agents)
+                    #endif
                     Perf.log.info("agents \(list.agents.count) ms=\(Perf.milliseconds(since: started), format: .fixed(precision: 0))")
                 }
                 let waiting = self.agents.isEmpty || self.agents.contains { !$0.available }
@@ -530,37 +558,24 @@ final class HostModel: Identifiable {
         }
     }
 
+    #if os(macOS)
+    private func rememberUsageWindowAgents(_ agents: [AgentInfo]) {
+        let sources = offers("limits.get") ? agents.filter { agent in
+            // Older Hosts omit the capability. Pi reports balances but has no windows of its own.
+            agent.available && (agent.capabilities?.usageWindows ?? Self.knownUsageWindowAgents.contains(agent.id))
+        }.map(\.id).sorted() : []
+        guard sources != usageWindowAgents else { return }
+        usageWindowAgents = sources
+        UserDefaults.standard.set(sources, forKey: "orzen.usageWindowAgents." + id)
+    }
+    #endif
+
     /// Once a connection, as a machine's model and system change only with the machine.
     private func readMachine() {
         Task { [weak self] in
             guard let self, let info: MachineInfo = try? await self.connection.request("machine.info"), info != self.machine else { return }
             self.machine = info
             UserDefaults.standard.set(try? JSONEncoder().encode(info), forKey: "machine|\(self.id)")
-        }
-    }
-
-    /// Uses one of an agent's account resets: what it did, the limits shown read again after it.
-    func resetLimits(agent: String, reset: String) async throws -> String {
-        let result: LimitsResetResult = try await connection.request("limits.reset", ["agent": .string(agent), "reset": .string(reset)])
-        if let limits = result.limits, let index = self.limits.firstIndex(where: { $0.agent == agent }) { self.limits[index].limits = limits }
-        return result.outcome
-    }
-
-    /// Asks for an agent's resets now (Claude's are asked for only then); the limits shown are the
-    /// ones read after it.
-    func queryResets(agent: String) async throws {
-        let result: LimitsQueryResult = try await connection.request("limits.queryResets", ["agent": .string(agent)])
-        if let limits = result.limits, let index = self.limits.firstIndex(where: { $0.agent == agent }) { self.limits[index].limits = limits }
-    }
-
-    private func refreshLimits() {
-        limitsTask?.cancel()
-        limitsTask = Task { [weak self] in
-            while !Task.isCancelled {
-                guard let self else { return }
-                if let result: LimitsResult = try? await self.connection.request("limits.get") { self.limits = result.agents }
-                try? await Task.sleep(for: .seconds(300))
-            }
         }
     }
 

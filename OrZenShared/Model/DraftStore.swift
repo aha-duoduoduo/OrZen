@@ -66,6 +66,15 @@ final class DraftStore {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.5, execute: item)
     }
 
+    /// A message come back ahead of the draft kept: its words first, a blank line before the
+    /// draft's, its files and pastes before the draft's.
+    func putAhead(_ key: String, text: String, attachments: [AttachmentRef], pasted: [String], on host: HostModel?) {
+        let kept = drafts[key]
+        let later = kept?.text ?? ""
+        let joined = text.isEmpty ? later : later.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? text : text + "\n\n" + later
+        set(key, text: joined, attachments: attachments + (kept?.attachments ?? []), pasted: pasted + (kept?.pasted ?? []), on: host)
+    }
+
     /// The drafts kept, or none. A file this app cannot read is kept beside, not written over.
     private static func read(_ url: URL) -> [String: Draft] {
         guard let data = try? Data(contentsOf: url) else { return [:] }

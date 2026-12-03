@@ -1244,6 +1244,16 @@
         }
       }
     },
+    "每月": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Monthly"
+          }
+        }
+      }
+    },
     "每天": {
       "localizations": {
         "en": {

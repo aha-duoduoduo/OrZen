@@ -33,6 +33,8 @@ export interface AgentCapabilities {
   /// The native sessions on this machine can be listed and imported. The Host sets it from the
   /// driver's `listSessions` and `readSession`.
   import?: boolean;
+  /// This account can expose usage windows, independently of when the numbers arrive.
+  usageWindows?: boolean;
   /// A permission or plan declined with words (`{decision: 'deny', message}`) takes the words with
   /// the denial, as what to do instead. Without it, the Host sends them as the next message.
   declineReason?: boolean;
@@ -67,8 +69,9 @@ export interface UsageLimits {
   account?: { id: string; label: string | null } | null;
   plan: string | null;
   windows: UsageWindow[];
-  /// Prepaid balances, such as a key on an API gateway; `remaining` is null when the key has no limit.
-  balances?: { id: string; label: string; used: number; remaining: number | null; unit: 'USD'; expiresAt: string | null }[];
+  /// Prepaid balances, such as a key on an API gateway; `remaining` is null when the key has no limit,
+  /// `used` when the account does not say. `unit` is the currency, as `USD` or `CNY`.
+  balances?: UsageBalance[];
   /// What the plan lets be spent past its windows this month (Claude's extra usage), when it is on;
   /// `limit` null has no cap.
   extraUsage?: { used: number; limit: number | null; currency: string } | null;
@@ -81,6 +84,19 @@ export interface UsageLimits {
   /// when they last were, null when never.
   resetsQuery?: { checkedAt: string | null };
   checkedAt: string;
+}
+
+export interface UsageBalance {
+  id: string;
+  label: string;
+  used: number | null;
+  remaining: number | null;
+  unit: string;
+  expiresAt: string | null;
+}
+
+export interface LimitsRead {
+  fresh?: boolean;
 }
 
 export interface UsageWindow {
@@ -206,6 +222,9 @@ export interface AgentStatus {
   id: string;
   name: string;
   available: boolean;
+  /// Its program is on this machine, or it runs from another one, whether it starts or not (not
+  /// signed in). Set by the Host as it lists the agents; the apps show only these.
+  installed?: boolean;
   reason: string | null;
   version: string | null;
   models: AgentModel[];
@@ -505,8 +524,9 @@ export interface AgentDriver {
   configure?(values: Record<string, unknown>): void;
   status(): Promise<AgentStatus>;
   open(options: OpenSessionOptions, listener: (event: AgentEvent) => void): Promise<AgentSession>;
-  /// The account's usage limits, for agents that can read them.
-  limits?(): Promise<UsageLimits | null>;
+  /// The account's usage limits, for agents that can read them. `fresh` reads them now, where the
+  /// agent would otherwise answer with a recent read it keeps.
+  limits?(options?: LimitsRead): Promise<UsageLimits | null>;
   /// The global rules file the agent reads on this machine, written or not; null for an agent run
   /// from another machine, which has none here.
   rulesFile?(): Promise<string | null>;

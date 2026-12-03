@@ -1,4 +1,4 @@
-import type { AgentLogin, AgentProgram, AgentStatus, ContextLimit, GenerateInput, HistoryEntry, InlineMedia, LoginFlow, McpServer, NativeConfig, NativeSessionSummary, ResetOutcome, SessionListing, UsageLimits } from './agents.ts';
+import type { AgentLogin, AgentProgram, AgentStatus, ContextLimit, GenerateInput, HistoryEntry, InlineMedia, LimitsRead, LoginFlow, McpServer, NativeConfig, NativeSessionSummary, ResetOutcome, SessionListing, UsageLimits } from './agents.ts';
 import type {
   AttachmentRef, Conversation, ConversationKind, Delivery, Item, ItemStatus, MediaRef, NativeSessionMetadata, Question, RequestAnswer, RequestChoice, Sender, Task, Thread, Turn, MachineRequest } from './records.ts';
 import type { MachineEvent, MachineHandlers, MachineInfo } from './machines.ts';
@@ -282,7 +282,7 @@ export interface HostApi {
   readonly read: HostReader;
   agents(): Promise<AgentStatus[]>;
   /// The agent's account limits, when its adapter can read them.
-  limits(agent: string): Promise<UsageLimits | null>;
+  limits(agent: string, options?: LimitsRead): Promise<UsageLimits | null>;
   /// Uses one of the agent's account resets.
   resetLimits(agent: string, reset: string): Promise<ResetOutcome>;
   /// Asks for the agent's account resets now.

@@ -89,6 +89,7 @@
 		4FBD1D655A6383ACEF50E1B5 /* TeamSheets.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7F82DE79945998FBED5AFF46 /* TeamSheets.swift */; };
 		5011E10D68D1FF2B2DC3F8E4 /* ScrollThumb.swift in Sources */ = {isa = PBXBuildFile; fileRef = DFBE8D8587A1352D81DD3036 /* ScrollThumb.swift */; };
 		51F238950F274D00CB69C3C4 /* SettingsLimits.swift in Sources */ = {isa = PBXBuildFile; fileRef = 94FA84662601FD5B39EE11BD /* SettingsLimits.swift */; };
+		5204C22CEA2C3F7F2BC79E46 /* HostLimits.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1E1F6D8E17D3A58B7A3514B0 /* HostLimits.swift */; };
 		520ABADE17BB59DCFF366D8B /* FileLink.swift in Sources */ = {isa = PBXBuildFile; fileRef = 40D1014D65E969D5C2B1A81A /* FileLink.swift */; };
 		522010123AF008853A8297A2 /* ConversationModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = DB09450185055E09DA9BD2B9 /* ConversationModel.swift */; };
 		5264920F17F52CCBA0470959 /* PreviewResource.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9ADA698407819C0349CC82BE /* PreviewResource.swift */; };
@@ -293,6 +294,7 @@
 		179BB164EEE1AC3FFCEB43EF /* TranscriptTextView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TranscriptTextView.swift; sourceTree = "<group>"; };
 		19DFC6723ADCCED94FFB5484 /* NotificationButtons.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotificationButtons.swift; sourceTree = "<group>"; };
 		1DEE520A3983E0ABAB1CF3AC /* SidebarParts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SidebarParts.swift; sourceTree = "<group>"; };
+		1E1F6D8E17D3A58B7A3514B0 /* HostLimits.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HostLimits.swift; sourceTree = "<group>"; };
 		1E626769BD3A6A744E801530 /* ImageStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ImageStore.swift; sourceTree = "<group>"; };
 		208034559A5D42B1C6C52D82 /* SettingsPromptCompare.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsPromptCompare.swift; sourceTree = "<group>"; };
 		210C655747AB5160DB3A8BEE /* SettingsUsage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsUsage.swift; sourceTree = "<group>"; };
@@ -679,6 +681,7 @@
 				3FCEAE56DBB6E1FCD3E88E7B /* DraftStore.swift */,
 				7214E77D80ED036C37C75DA0 /* FileEditing.swift */,
 				D69938203A3E1637CF7EB760 /* GroupConnections.swift */,
+				1E1F6D8E17D3A58B7A3514B0 /* HostLimits.swift */,
 				5548FCA011D6B4754BAB1C76 /* HostModel.swift */,
 				E6DF6BF26D6EFEF5F38CB97C /* HostPreferences.swift */,
 				079948FA11D060EA75CC95F0 /* HostRequests.swift */,
@@ -1210,6 +1213,7 @@
 				F997744C87C010A770EE69F6 /* HarnessIcon.swift in Sources */,
 				DA122B8E26A3D06957E803CC /* HarnessMatrix.swift in Sources */,
 				EA6DB262810900B6DF391AAA /* HostInstall.swift in Sources */,
+				5204C22CEA2C3F7F2BC79E46 /* HostLimits.swift in Sources */,
 				015F35EDBD88212DCF497893 /* HostModel.swift in Sources */,
 				13D7F4C27B52C4B53D9DA447 /* HostPreferences.swift in Sources */,
 				4CEA64E73C058064DDD5DE10 /* HostRequests.swift in Sources */,
@@ -1488,7 +1492,7 @@
 					"@executable_path/../Frameworks",
 				);
 				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
-				MARKETING_VERSION = 0.1.5;
+				MARKETING_VERSION = 0.1.6;
 				ORZEN_TEST_HOOKS = YES;
 				ORZEN_TEST_HOOKS_CONDITION_YES = ORZEN_TEST_HOOKS;
 				ORZEN_TEST_HOOKS_EXCLUDED_NO = MotionProbe.swift;
@@ -1526,7 +1530,7 @@
 					"@executable_path/../Frameworks",
 				);
 				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
-				MARKETING_VERSION = 0.1.5;
+				MARKETING_VERSION = 0.1.6;
 				ORZEN_TEST_HOOKS = YES;
 				ORZEN_TEST_HOOKS_CONDITION_YES = ORZEN_TEST_HOOKS;
 				ORZEN_TEST_HOOKS_EXCLUDED_NO = MotionProbe.swift;

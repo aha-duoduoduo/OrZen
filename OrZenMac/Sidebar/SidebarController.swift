@@ -85,6 +85,7 @@ final class SidebarController: NSViewController, NSTableViewDataSource, NSTableV
         content.addSubview(scroll)
         content.addSubview(top)
         content.addSubview(footer)
+        footer.onHeightChange = { [weak root] in root?.needsLayout = true }
         // A click on the mark changes the order as a pull does, the mark turning with it.
         top.mark.action = { [weak self] in
             self?.toggleOrder()
@@ -207,14 +208,18 @@ final class SidebarController: NSViewController, NSTableViewDataSource, NSTableV
 
     private func place() {
         let bounds = view.bounds
-        panel.frame = CGRect(x: 8, y: 8, width: max(0, bounds.width - 8), height: max(0, bounds.height - 16))
+        let inset = Theme.sidebarInset
+        panel.frame = CGRect(x: inset, y: inset, width: max(0, bounds.width - inset), height: max(0, bounds.height - 2 * inset))
+        refreshCorners()
         let inner = panel.frame.size
-        footer.frame = CGRect(x: 0, y: 0, width: inner.width, height: SidebarFooter.height)
+        // The foot rises from under the panel's edge as the list makes room for it.
+        let foot = footer.shownHeight
+        footer.frame = CGRect(x: 0, y: foot - SidebarFooter.height, width: inner.width, height: SidebarFooter.height)
         // The mark and the buttons (the panel starts 8 down), then the list, which scrolls up to
         // them and fades out there while its first row stays at `listTop`.
         let scrollTop = Self.listTop - scrollInset
-        top.frame = CGRect(x: 0, y: max(SidebarFooter.height, inner.height - SidebarTop.frameHeight), width: inner.width, height: SidebarTop.frameHeight)
-        scroll.frame = CGRect(x: 0, y: SidebarFooter.height, width: inner.width, height: max(0, inner.height - scrollTop - SidebarFooter.height))
+        top.frame = CGRect(x: 0, y: max(foot, inner.height - SidebarTop.frameHeight), width: inner.width, height: SidebarTop.frameHeight)
+        scroll.frame = CGRect(x: 0, y: foot, width: inner.width, height: max(0, inner.height - scrollTop - foot))
         pull.stage.frame = CGRect(x: 0, y: scroll.frame.maxY - PullStage.height, width: inner.width, height: PullStage.height)
         // A pull lowers the list's top for a moment (`SidebarPull`); otherwise it is the list's own.
         if scroll.contentInsets.top < scrollInset {
@@ -231,6 +236,8 @@ final class SidebarController: NSViewController, NSTableViewDataSource, NSTableV
         }
         updateFade(top: scroll.contentInsets.top)
     }
+
+    func refreshCorners() { panel.fitSidebarCorners(inWindow: windowButtons) }
 
     /// The spacer's height for `rows` in the list as tall as it is now, its top inset kept for the
     /// list's own (a pull lowers it for a moment).
@@ -497,6 +504,15 @@ private final class SidebarRootView: NSView {
     override func layout() {
         super.layout()
         onLayout?()
+    }
+
+    /// The split view holds the column in a view that clips it. On macOS 26 the panel's glass
+    /// casts a shadow, which was cut off at the column's edge, a hard line by the panel's right
+    /// corners; unclipped, it falls on the reading area as the composer's does. (On 27 the glass
+    /// casts none.)
+    override func viewDidMoveToSuperview() {
+        super.viewDidMoveToSuperview()
+        superview?.clipsToBounds = false
     }
 
     override func updateTrackingAreas() {

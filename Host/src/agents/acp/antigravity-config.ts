@@ -19,7 +19,9 @@ const folder = (environment: NodeJS.ProcessEnv) => join(environment.HOME || home
 export function antigravityNativeConfig(command: string, environment: () => Promise<NodeJS.ProcessEnv>): NativeConfig {
   const entries = async (): Promise<Record<string, Record<string, any>>> => {
     const path = join(folder(await environment()), 'mcp_config.json');
-    return existsSync(path) ? JSON.parse(readFileSync(path, 'utf8')).mcpServers ?? {} : {};
+    // Just installed (1.5.19), it leaves the file empty.
+    const text = existsSync(path) ? readFileSync(path, 'utf8') : '';
+    return text.trim() ? JSON.parse(text).mcpServers ?? {} : {};
   };
   const agy = async (...args: string[]) => {
     try {

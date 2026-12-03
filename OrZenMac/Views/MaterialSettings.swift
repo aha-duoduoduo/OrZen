@@ -62,9 +62,11 @@ struct MaterialSection: View {
                     Toggle("", isOn: Binding(get: { style.alwaysActive }, set: { value in edit { $0.alwaysActive = value } }))
                         .toggleStyle(.switch).labelsHidden()
                 }
-                SettingsRow(title: String(localized: "圆角")) {
-                    slider(Binding(get: { style.radius }, set: { value in edit { $0.radius = value.rounded() } }), in: 0...32) {
-                        String(localized: "\(Int($0.rounded())) 点")
+                if surface != .sidebar {
+                    SettingsRow(title: String(localized: "圆角")) {
+                        slider(Binding(get: { style.radius }, set: { value in edit { $0.radius = value.rounded() } }), in: 0...32) {
+                            String(localized: "\(Int($0.rounded())) 点")
+                        }
                     }
                 }
             }

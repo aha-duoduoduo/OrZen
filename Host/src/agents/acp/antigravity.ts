@@ -6,11 +6,12 @@ import type { AcpFlavor, FlavorQuestion } from './flavor.ts';
 import type { Question } from '../../contracts/records.ts';
 import type { AcpAgentConfig } from './session.ts';
 import { arch, platform } from 'node:os';
-import type { AgentProgram } from '../../contracts/agents.ts';
+import type { AgentProgram, LimitsRead } from '../../contracts/agents.ts';
 import { findProgram, programTools } from '../program.ts';
 import type { Log } from '../../contracts/extensions.ts';
 import { AntigravityQuota, isAntigravityQuotaFolder } from './antigravity-quota.ts';
 import { antigravityNativeConfig } from './antigravity-config.ts';
+import { rulesFile } from '../rules-file.ts';
 
 /// Where agy keeps the Google sign-in it makes (1.5.19), under the user's folder.
 const SIGN_IN = join('.gemini', 'jetski-standalone-oauth-token');
@@ -71,9 +72,12 @@ export async function antigravityAgent(
     env: { AGY_CLI_DISABLE_AUTO_UPDATE: 'true' },
     flavor: antigravityFlavor,
     program: antigravityProgram(command, environment),
-    limits: (quota => () => quota.limits())(new AntigravityQuota({ command, environment, ...options })),
+    limits: (quota => (options?: LimitsRead) => quota.limits(options))(new AntigravityQuota({ command, environment, ...options })),
     signedIn: async () => access(join((await environment()).HOME || homedir(), SIGN_IN)).then(() => true, () => false),
     nativeConfig: antigravityNativeConfig(command, environment),
+    // Its user-wide rules (antigravity.google/docs/rules): it reads all four, the one already
+    // there is the one kept; else its own config folder's, which the Gemini CLI does not read.
+    rulesFile: async () => rulesFile(join((await environment()).HOME || homedir(), '.gemini'), ['config/AGENTS.md', 'AGENTS.md', 'config/GEMINI.md', 'GEMINI.md']),
     ignoreHistoryFolders: [join(options.dataDirectory, 'acp', 'antigravity-quota')],
     isInternalHistoryFolder: isAntigravityQuotaFolder
   };

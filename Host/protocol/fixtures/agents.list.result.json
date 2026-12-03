@@ -26,7 +26,8 @@
       "capabilities": {
         "import": false
       },
-      "commands": []
+      "commands": [],
+      "installed": true
     }
   ]
 }

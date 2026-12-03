@@ -23,7 +23,8 @@ struct AgentsSection: View {
                     .settingsMenu()
                 }
             }
-            if host.agents.count > 1 {
+            // Only when there is a choice: one installed Harness is always the one shown.
+            if host.installedAgents.count > 1 {
                 ComposerHarnessesCard(host: host)
             }
             ForEach(agents.filter { !$0.models.isEmpty || $0.login != nil || !($0.options ?? []).isEmpty }) { agent in
@@ -113,7 +114,7 @@ private struct ComposerHarnessesCard: View {
                 .foregroundStyle(Color(Theme.t3))
         }
         SettingsCard {
-            ForEach(Array(host.agents.enumerated()), id: \.element.id) { index, agent in
+            ForEach(Array(host.installedAgents.enumerated()), id: \.element.id) { index, agent in
                 let on = shown.contains(agent.id)
                 let locked = on ? sole : full
                 let muted = !on && full
@@ -128,7 +129,7 @@ private struct ComposerHarnessesCard: View {
                         .opacity(muted ? 0.5 : 1)
                     Spacer(minLength: 12)
                     Toggle("", isOn: Binding(get: { on }, set: { next in
-                        if let updated = ComposerHarnesses.toggled(agent.id, on: next, in: host.agents, chosen: host.composerHarnesses) {
+                        if let updated = ComposerHarnesses.toggled(agent.id, on: next, in: host.installedAgents, chosen: host.composerHarnesses) {
                             host.setComposerHarnesses(updated)
                         }
                     }))

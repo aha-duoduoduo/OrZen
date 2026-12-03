@@ -27,12 +27,12 @@ struct NewConversationView: View {
             overview
                 .layoutValue(key: PageStack.Part.self, value: 1)
             // The machines as tabs over their places, the way the overview's are over its list, each
-            // with the sidebar's mark for it.
+            // with the sidebar's mark for it; more than a line holds go on in the next.
             VStack(alignment: .leading, spacing: 8) {
                 if app.hosts.count > 1 {
                     CapsuleChoice(options: app.hosts.map { host in
                         .machine(host, help: host.isConnected ? host.routeLabel : String(localized: "连不上这台主机"))
-                    }, chosen: app.draft.host, compact: true) { host in
+                    }, chosen: app.draft.host, compact: true, wraps: true) { host in
                         // Machines list unlike numbers of places: the page grows or shrinks into
                         // its new height, rows fading in and out, rather than jumping there.
                         withAnimation(.easeOut(duration: 0.25)) { app.newConversation(host: host, cwd: .some(nil)) }
@@ -107,7 +107,8 @@ struct NewConversationView: View {
     }
 
     /// The connected machines' usage, added together as each answers; machines that keep none
-    /// are passed over.
+    /// are passed over. A machine connecting asks again, and the asking it ends leaves what is
+    /// shown to the new one rather than taking it away.
     private func loadUsage() async {
         let zone: [String: JSONValue] = ["timeZone": .string(TimeZone.current.identifier)]
         var found: [UsageSummary] = []
@@ -119,7 +120,7 @@ struct NewConversationView: View {
                 usageLoaded = true
             }
         }
-        if found.isEmpty {
+        if found.isEmpty, !Task.isCancelled {
             withAnimation(.easeOut(duration: 0.2)) {
                 usage = nil
                 usageLoaded = true

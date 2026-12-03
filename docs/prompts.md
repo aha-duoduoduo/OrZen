@@ -1,24 +1,26 @@
 # 提示词的分层
 
-设置里分层管理三家（Claude Code、Codex、Pi）的提示词，能按 Harness、按模型区分，各台主机同步。Host 在 `Host/src/extensions/prompts/`；Mac 的设置页“提示词”把各层和最终内容并排显示，并能对照两家的规则文件（`OrZenMac/Views/SettingsPrompts*.swift`）。
+设置里分层管理各家（Claude Code、Codex、Pi、Antigravity、OpenCode、DeepSeek）的提示词，能按 Harness、按模型区分，各台主机同步。Host 在 `Host/src/extensions/prompts/`；Mac 的设置页“提示词”把各层和最终内容并排显示，并能对照两家的规则文件（`OrZenMac/Views/SettingsPrompts*.swift`）。
 
 ## 各层
 
 一个对话收到的系统提示，按顺序是：
 
 1. 各家内置的系统提示。随版本变，只读，OrZen 读不到全文。
-2. 全局规则文件，各家自己在会话开始时读：Claude Code 是它目录里的 `CLAUDE.md`，Codex 是 `AGENTS.md`（有 `AGENTS.override.md` 时读它），Pi 是它目录里的 `AGENTS.md`（依次找 `AGENTS.override.md`、`AGENTS.md`、`CLAUDE.md`）。
+2. 全局规则文件，各家自己在会话开始时读：Claude Code 是它目录里的 `CLAUDE.md`，Codex 是 `AGENTS.md`（有 `AGENTS.override.md` 时读它），Pi 是它目录里的 `AGENTS.md`（依次找 `AGENTS.override.md`、`AGENTS.md`、`CLAUDE.md`），Antigravity 是 `~/.gemini/config/AGENTS.md`（已有 `~/.gemini/AGENTS.md` 或 `GEMINI.md` 时写那个），OpenCode 是 `~/.config/opencode/AGENTS.md`，DeepSeek 是 `~/.dsh/AGENTS.md`。
 3. OrZen 加的：对话协作（relay）、共用记忆（memory，项目对话）、显示图片和文件（media）、子代理说明（delegate，子代理对话）、聊天文件夹（chats，没有项目的聊天）。只显示，不能改。
 4. 用户给这个 Harness 追加的。
 5. 按模型追加的模板。Pi 的模板还可以“替换”第 2 层。
 
 ## 怎样送到每家
 
-| 层 | Claude Code | Codex | Pi |
-|---|---|---|---|
-| 全局规则文件 | Host 写进文件，装了 Claude Code 的主机 | Host 写进文件，装了 Codex 的主机 | Host 写进文件，装了 Pi 的主机 |
-| OrZen 加的、用户追加的 | 开会话时追加在系统提示末尾（SDK 的 `systemPrompt.append`） | 开对话或恢复时作为开发者指令 | 启动 Pi 时 `--append-system-prompt` |
-| 按模型的模板 | 开会话时按当时的模型挑出，接在用户追加的之后 | 同 Claude Code | 写进 Pi 目录的 `model-prompts/`，OrZen 装进 Pi 的扩展每轮按当时的模型读 |
+| 层 | Claude Code | Codex | Pi | Antigravity | OpenCode | DeepSeek |
+|---|---|---|---|---|---|---|
+| 全局规则文件 | Host 写进装了它的主机上的文件 | 同 | 同 | 同 | 同 | 同 |
+| OrZen 加的、用户追加的 | 开会话时追加在系统提示末尾（SDK 的 `systemPrompt.append`） | 开对话或恢复时作为开发者指令 | 启动 Pi 时 `--append-system-prompt` | 开会话时 `_meta.antigravity.systemPrompt.append` | 写成文件，启动时经 `OPENCODE_CONFIG_CONTENT` 的 `instructions` 指给它 | 写成配置补丁，启动时 `--patch`，设系统提示的 `personaSuffix` |
+| 按模型的模板 | 开会话时按当时的模型挑出，接在用户追加的之后 | 同 Claude Code | 写进 Pi 目录的 `model-prompts/`，OrZen 装进 Pi 的扩展每轮按当时的模型读 | 同 Claude Code | 同 Claude Code | 同 Claude Code |
+
+2026-12-04 用真实的 Antigravity、OpenCode、DeepSeek 各开一个测试对话验证过：规则文件里的一条和用户追加的一条，回答都照做了。
 
 用户追加的和 Claude Code、Codex 的模板由 prompts 扩展在开会话时给出，它的钩子排在所有扩展之后（`sessionOpen(…, {last: true})`），所以总在 OrZen 加的之后。
 
@@ -28,6 +30,10 @@
 - 正在进行的对话：Host 把空闲 30 分钟的会话关掉，下一条消息重开会话时生效。规则文件也是会话开始时读的。
 - Pi 的按模型模板每轮都读，下一条消息就生效，对话中途换模型也跟着换。Claude Code、Codex 中途换模型，模型模板要等会话重开。
 - “替换全局规则”只有 Pi 能做：另两家的规则文件是它们自己读的。
+
+## 设置里列哪几家
+
+设置页只列装了的 Harness（`agents.list` 的 `installed`）。全局提示词在各台主机同步，所以列出任何一台装了的；选中的那台主机没装的那家显示为灰色。Harness 配置只管一台主机，按那台装了的列，装了不止一家时才有“输入框的 Harness”。这一家的规则文件还不存在时，Host 在开会话前把保存的规则写进去，所以后装上的那家第一次开会话前就有了；文件已经在的不动，用户在别处改过的不会被改回，设置页显示它和保存的不一致。
 
 ## 同步
 

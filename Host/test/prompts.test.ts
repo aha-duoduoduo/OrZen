@@ -64,8 +64,10 @@ test('rules are written to the agent\'s file, and a view of what a model gets ma
   assert.equal(view.blocks[2].title, 'media');
   assert.deepEqual(view.repeats.map((pair: { a: { part: string }; b: { part: string } }) => [pair.a.part, pair.b.part]), [['rules', 'harness']]);
 
-  // Changed on this machine by hand, the file says so; released, it is left alone.
+  // Changed on this machine by hand, a session opening leaves it and the file says so (合 1); released, it is left alone.
   writeFileSync(file, '自己改的\n');
+  await host.service.send({ requestId: 'b', from: user, create: { agent: 'claude-code', kind: 'chat' }, text: '你好' });
+  assert.equal(readFileSync(file, 'utf8'), '自己改的\n');
   assert.equal((await call(host, 'get')).files.find((entry: { agent: string }) => entry.agent === 'claude-code').kept, false);
   await call(host, 'releaseRules', { agent: 'claude-code' });
   assert.equal(readFileSync(file, 'utf8'), '自己改的\n');

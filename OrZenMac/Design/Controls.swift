@@ -275,8 +275,6 @@ final class MenuButton: HoverView {
     var warning = false { didSet { if warning != oldValue { changed() } } }
     var isEnabled = true { didSet { if isEnabled != oldValue { alphaValue = isEnabled ? 1 : 0.5 } } }
     var opensMenu = true { didSet { if opensMenu != oldValue { changed() } } }
-    /// The most its words grow to at a large text size, where its row stays as tall.
-    var largest = CGFloat.infinity { didSet { if largest != oldValue { changed() } } }
     var makeMenu: (() -> NSMenu)?
     /// Run on a click in place of a menu: a plain button that looks like the others.
     var action: (() -> Void)?
@@ -295,7 +293,7 @@ final class MenuButton: HoverView {
     private var lit: Bool { hovering && opensMenu && isEnabled }
     /// In its words' gray when they are the stronger one.
     private var iconColor: NSColor { warning ? Theme.warm : lit || filled || strong ? Theme.t2 : Theme.t3 }
-    private var iconImage: NSImage? { icon.flatMap { Symbol.image($0, size: min(Theme.symbolBeside, largest - 1), color: iconColor) } }
+    private var iconImage: NSImage? { icon.flatMap { Symbol.image($0, size: Theme.symbolBeside, color: iconColor) } }
     /// The mark's width, or the icon's.
     private var iconWidth: CGFloat? { mark.map { ceil($0.size.width) } ?? iconImage.map { ceil($0.size.width) } }
 
@@ -328,12 +326,11 @@ final class MenuButton: HoverView {
     private var detailWidth: CGFloat = 0
 
     @objc private func changed() {
-        let size = min(Theme.metaSize, largest)
-        let font = NSFont.systemFont(ofSize: size, weight: strong ? .medium : .regular)
+        let font = Theme.meta(strong ? .medium : .regular)
         title = LineText.string(text, font: font, color: warning ? Theme.warm : filled ? Theme.t1 : strong ? Theme.t2 : Theme.t3)
         brightTitle = LineText.string(text, font: font, color: warning ? Theme.warm : Theme.t1)
         titleWidth = LineText.width(title)
-        detailTitle = LineText.string(detail, font: .systemFont(ofSize: size), color: Theme.t3)
+        detailTitle = LineText.string(detail, font: Theme.meta(), color: Theme.t3)
         detailWidth = detail.isEmpty ? 0 : LineText.width(detailTitle)
         var width = Self.padding * 2 + titleWidth
         if let iconWidth { width += iconWidth + (symbolOnly ? 0 : 5) }

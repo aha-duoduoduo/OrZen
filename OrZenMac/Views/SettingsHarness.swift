@@ -23,7 +23,8 @@ struct HarnessSection: View {
 
     var body: some View {
         // Something to hang the loading on: an empty group never appears, so it would never load.
-        Color.clear.frame(height: 0).task(id: hosts.filter(\.isConnected).map(\.id)) { await matrix.load(hosts) }
+        // Again when a machine has a Harness installed or taken away.
+        Color.clear.frame(height: 0).task(id: hosts.filter(\.isConnected).map { "\($0.id) \($0.installedAgents.map(\.id))" }) { await matrix.load(hosts) }
         HStack(spacing: 8) {
             TextField("", text: $filter).textFieldStyle(.plain).inputBox(String(localized: "筛选"), empty: filter.isEmpty).frame(width: 200)
             Spacer()

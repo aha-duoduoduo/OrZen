@@ -226,16 +226,9 @@ enum Theme {
     /// A settings row's least height, one line, and a card's inner edge, its corner's radius.
     static let settingsRow: CGFloat = 40
     static let rowPad: CGFloat = 16
-    /// The corner the system gives a window with a toolbar on macOS 27: a continuous curve of
-    /// this radius, measured from the window's own outline and from the rim the system draws on
-    /// screen (2026-11-30, at 2x), as Apple gives no number and AppKit no way to read it. The
-    /// ground rounds to it going into and out of full screen, so the corners do not jump at
-    /// either end.
-    static let windowCorner: CGFloat = 16
-    /// The sidebar, 8 points in from the window's edges (`SidebarController`): concentric with the
-    /// window's corner, as the user chose (2026-11-30) once one corner with the window's read a
-    /// size smaller across the gap. The cards and the settings' list keep the window's own.
-    static let sidebarCorner: CGFloat = windowCorner - 8
+    /// The sidebar floats this far inside the window. In full screen it keeps its own corners.
+    static let sidebarInset: CGFloat = 8
+    static let sidebarCorner: CGFloat = 8
     /// One corner for every container of content: your messages, the composer, request cards,
     /// the folder card, the settings' cards.
     static let cardRadius: CGFloat = 16

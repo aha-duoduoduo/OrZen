@@ -29,6 +29,14 @@ export interface AcpFlavor {
   /// The session's `_meta` carrying the conversation's instructions, for an agent that takes them
   /// there instead of in `systemPrompt`; null when it does not.
   instructionsMeta?(initialized: InitializeResponse, instructions: string): Record<string, unknown> | null;
+  /// For an agent that takes the conversation's instructions only as its process starts, through
+  /// a file of its own kind: the file's extension, what it holds, and what the start adds to point
+  /// the agent at it.
+  launchInstructions?: {
+    extension: string;
+    content(instructions: string): string;
+    launch(file: string): { args?: string[]; env?: Record<string, string> };
+  };
   /// A permission request that is a question.
   question?(request: RequestPermissionRequest): FlavorQuestion | null;
   /// Questions an update asks without waiting, as a tool call that ends the turn: the answer goes

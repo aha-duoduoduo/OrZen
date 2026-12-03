@@ -13,7 +13,7 @@ struct PromptCompareSheet: View {
     @State private var error: String?
 
     private var left: String { prompts.agent }
-    private var others: [String] { PromptsModel.agents.filter { $0 != left } }
+    private var others: [String] { prompts.agents.filter { $0 != left } }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -50,7 +50,7 @@ struct PromptCompareSheet: View {
         .sheetSurface()
         .frame(width: 820, height: 640)
         .task {
-            right = others.first { prompts.host.agent($0) != nil } ?? others[0]
+            right = others.first { prompts.host.agent($0)?.isInstalled == true } ?? others.first ?? ""
             await load()
         }
     }

@@ -59,7 +59,7 @@ export function hostApi(name: string, extensions: ExtensionHost, options: Extens
     log: (event, details) => log(`${name}.${event}`, details),
     read,
     agents: () => agentStatuses(agents),
-    limits: async agent => (await agents.get(agent)?.limits?.()) ?? null,
+    limits: async (agent, options) => (await agents.get(agent)?.limits?.(options)) ?? null,
     resetLimits: (agent, reset) => {
       const driver = agents.get(agent);
       if (!driver?.resetLimits) throw new HostError('unsupported', `${driver?.name ?? agent} 没有可用的额度重置`);
@@ -79,10 +79,10 @@ export function hostApi(name: string, extensions: ExtensionHost, options: Extens
       return driver.startLogin();
     },
     nativeConfigs: async () => {
-      const managed = [...agents.values()].filter(driver => driver.nativeConfig);
       // Installed is enough: one without a model yet can already be given what it will use.
-      const installed = await Promise.all(managed.map(driver => driver.status().then(status => status.available || status.version !== null, () => false)));
-      return managed.filter((_, index) => installed[index]).map(driver => ({ agent: driver.id, name: driver.name, config: driver.nativeConfig! }));
+      const installed = new Set((await agentStatuses(agents)).filter(status => status.installed).map(status => status.id));
+      return [...agents.values()].filter(driver => driver.nativeConfig && installed.has(driver.id))
+        .map(driver => ({ agent: driver.id, name: driver.name, config: driver.nativeConfig! }));
     },
     agentPrograms: () => [...agents.values()].flatMap(driver => (driver.program ? [{ id: driver.id, name: driver.name, program: driver.program }] : [])),
     agentDirectory: async agent => (await agents.get(agent)?.directory?.()) ?? null,

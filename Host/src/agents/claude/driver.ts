@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import type { SDKControlInitializeResponse, SDKRateLimitInfo, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
 import type {
   AgentCapabilities, AgentCommand, AgentDriver, AgentLogin, AgentProgram, AgentEvent, AgentSession, AgentStatus, AgentTrace, BranchInput, BranchResult,
-  ContextLimit, GenerateInput, LoginFlow, NativeConfig, NativeHistory, NativeSessionSummary, OpenSessionOptions, ResetOutcome, SessionListing, UsageLimits
+  ContextLimit, GenerateInput, LimitsRead, LoginFlow, NativeConfig, NativeHistory, NativeSessionSummary, OpenSessionOptions, ResetOutcome, SessionListing, UsageLimits
 } from '../../contracts/agents.ts';
 import { ClaudeAccount, planLimits, updateWindow, type PlanUsage } from './limits.ts';
 import type { Log, SettingSpec } from '../../contracts/extensions.ts';
@@ -41,8 +41,10 @@ const OPTIONS: SettingSpec[] = [
   { key: 'progressSummaries', label: '子代理进度摘要', description: '子代理面板约每 30 秒用英文写一句它在做什么，由子代理自己的模型写，会多用一些额度', type: 'boolean', default: false }
 ];
 const PROBE_TIMEOUT_MS = 30_000;
-/// How long the plan's windows read with `/usage` are kept.
+/// How long the plan's windows read with `/usage` are kept; a read asked fresh still takes one
+/// this recent, as the usage endpoint limits how often an account asks it.
 const PLAN_FRESH_MS = 10 * 60_000;
+const PLAN_FRESH_ASKED_MS = 60_000;
 /// The sign-in is read again at most this often; asking takes a process start.
 const LOGIN_FRESH_MS = 60_000;
 const GENERATE_TIMEOUT_MS = 90_000;
@@ -146,8 +148,8 @@ export class ClaudeDriver implements AgentDriver {
   /// `/usage` asks claude.ai's usage endpoint, which limits how often an account asks it, and
   /// the reset query asks the same one: a read is kept for this Mac's Host and the others that
   /// run Claude Code here, and the sessions' own reports keep it current between reads.
-  async limits(): Promise<UsageLimits | null> {
-    if (!this.#plan || Date.now() - this.#plan.at >= PLAN_FRESH_MS) {
+  async limits(options?: LimitsRead): Promise<UsageLimits | null> {
+    if (!this.#plan || Date.now() - this.#plan.at >= (options?.fresh ? PLAN_FRESH_ASKED_MS : PLAN_FRESH_MS)) {
       const read = this.#readPlan();
       this.#plan = { at: Date.now(), value: read };
       read.catch(() => { if (this.#plan?.value === read) this.#plan = null; });
@@ -320,7 +322,13 @@ export class ClaudeDriver implements AgentDriver {
     }
     try {
       const { init, efforts } = await this.#idle(query => withTimeout(defaultEfforts(query), PROBE_TIMEOUT_MS));
-      return { ...base, available: true, ...describe(init, efforts) };
+      return {
+        ...base, available: true, ...describe(init, efforts),
+        capabilities: {
+          ...base.capabilities,
+          ...(init.account ? { usageWindows: Boolean(init.account.subscriptionType) } : {})
+        }
+      };
     } catch (error) {
       this.#options.log('claude.probe.failed', { error: errorText(error) });
       return { ...base, reason: 'Claude Code 无法启动，请在这台主机上运行 claude 确认已登录' };
