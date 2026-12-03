@@ -57,8 +57,8 @@ struct CapsuleChoice<ID: Hashable>: View {
 
 /// A choice's height: a line of tabs over a list, or a choice on its track.
 enum CapsuleHeight {
-    static let compact: CGFloat = 22
-    static let regular: CGFloat = 26
+    static var compact: CGFloat { max(22, Theme.metaLine + 4) }
+    static var regular: CGFloat { max(26, Theme.metaLine + 8) }
 }
 
 extension CapsuleChoice.Option where ID == String {

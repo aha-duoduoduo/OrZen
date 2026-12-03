@@ -164,6 +164,13 @@ final class SidebarController: NSViewController, NSTableViewDataSource, NSTableV
         }
         // ⌘-Tab leaves with ⌘ still down: the key coming up is told to the next app.
         NotificationCenter.default.addObserver(self, selector: #selector(hideJumpHints), name: NSApplication.didResignActiveNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(fontScaleChanged), name: FontScale.didChangeNotification, object: nil)
+    }
+
+    @objc private func fontScaleChanged() {
+        fill = fill(for: rows)
+        table.reloadData()
+        place()
     }
 
     /// The day the list was last laid out for: past midnight, today's rows are yesterday's.

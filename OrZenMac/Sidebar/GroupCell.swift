@@ -39,6 +39,7 @@ final class GroupCell: SidebarCell {
         var open: Bool
         var dimmed: Bool
         var renaming: Bool
+        var fontScale: CGFloat
     }
 
     override var contentHeight: CGFloat { Theme.label }
@@ -69,20 +70,20 @@ final class GroupCell: SidebarCell {
             logo = ProjectIcons.shared.mark(host: model, cwd: key)
             next = Shown(key: host + "|" + key, symbol: "folder", logo: logo.map { ObjectIdentifier($0.mask) }, name: model.placeName(key),
                          tally: group.tally, open: open, dimmed: dimmed,
-                         renaming: ui.renamingProject == ProjectRef(host: host, cwd: key))
+                         renaming: ui.renamingProject == ProjectRef(host: host, cwd: key), fontScale: Theme.fontScale)
         case .chats(let open, let dimmed):
             logo = nil
             let tally = app.listedHosts.compactMap { $0.sidebar.groups[""]?.tally }.reduce(DotTally(), +)
             next = Shown(key: "chats", symbol: "bubble.left", logo: nil, name: HostModel.placeName(nil), tally: tally,
-                         open: open, dimmed: dimmed, renaming: false)
+                         open: open, dimmed: dimmed, renaming: false, fontScale: Theme.fontScale)
         case .archive(let count, let open, _):
             logo = nil
             next = Shown(key: "archive", symbol: "archivebox", logo: nil, name: String(localized: "group.archive", defaultValue: "归档"), tally: DotTally(count: count),
-                         open: open, dimmed: false, renaming: false)
+                         open: open, dimmed: false, renaming: false, fontScale: Theme.fontScale)
         case .day(let day, let open, _, let tally):
             logo = nil
             next = Shown(key: "day." + day.rawValue, symbol: day.symbol, logo: nil, name: day.name, tally: tally,
-                         open: open, dimmed: false, renaming: false)
+                         open: open, dimmed: false, renaming: false, fontScale: Theme.fontScale)
         default:
             return
         }
@@ -177,7 +178,7 @@ final class GroupCell: SidebarCell {
         LineText.draw(name, width: nameWidth, in: nameRect)
     }
 
-    private var markRect: CGRect { CGRect(x: box.minX + 8, y: box.minY, width: 14, height: box.height) }
+    private var markRect: CGRect { CGRect(x: box.minX + 8, y: box.minY, width: Self.markBox, height: box.height) }
 
     /// Where the name ends: before what the row's end shows, the dots and how many wait for you,
     /// or under the pointer the plus and the chevron.

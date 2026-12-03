@@ -12,6 +12,8 @@ final class TopBar: NSView {
     var onTiles: (() -> Void)? { get { tiles.action } set { tiles.action = newValue } }
     /// Where the detail column starts; the title stays over it.
     var detailLeft: CGFloat = 0 { didSet { if detailLeft != oldValue { needsLayout = true } } }
+    /// Where the conversation's column ends: at the window's edge, or where the cards cover it.
+    var detailRight: CGFloat = .infinity { didSet { if detailRight != oldValue { needsLayout = true } } }
     /// Where the row's first button may start: past the window's buttons, or at the edge when they
     /// are gone. Set through `animator()`, the switch slides aside as they come and back as they go.
     @objc dynamic var leading = TopBar.leading(windowButtons: true) { didSet { if leading != oldValue { needsLayout = true } } }
@@ -38,10 +40,15 @@ final class TopBar: NSView {
     /// The sidebar's size for the same title, heavier. The row's one gray, the symbols' and the
     /// project's at its other end: the title stands out by its size and weight, not by being
     /// brighter than everything beside it (2026-11-11).
-    private let titleLine = TitleLine(font: Theme.ui(.medium), color: Theme.t2)
+    /// Both follow the text's size, as the controls at the row's other end do.
+    private static var titleFont: NSFont { Theme.ui(.medium) }
+    private static var subtitleFont: NSFont { .systemFont(ofSize: Theme.capSize) }
+    private let titleLine = TitleLine(font: TopBar.titleFont, color: Theme.t2)
     /// The conversation whose title shows: another one's shows at once.
     private var titled: String?
     private let subtitleLabel = NSTextField(labelWithString: "")
+    /// The text's size as it changes, over the column's middle; the title gives it room.
+    private let zoom = ZoomHUD()
 
     /// Past the window's buttons, where the toolbar put its first item.
     private static let afterWindowButtons: CGFloat = 96
@@ -52,16 +59,33 @@ final class TopBar: NSView {
 
     override init(frame: NSRect) {
         super.init(frame: frame)
-        subtitleLabel.font = .systemFont(ofSize: Theme.capSize)
+        subtitleLabel.font = Self.subtitleFont
         subtitleLabel.textColor = Theme.t3
         subtitleLabel.lineBreakMode = .byTruncatingTail
         subtitleLabel.cell?.truncatesLastVisibleLine = true
         tiles.isHidden = true
-        for view in [sidebar, agents, tiles, titleLine, subtitleLabel] as [NSView] { addSubview(view) }
+        for view in [sidebar, agents, tiles, titleLine, subtitleLabel, zoom] as [NSView] { addSubview(view) }
+        zoom.onShown = { [weak self] in self?.needsLayout = true }
+        zoom.onReset = { [weak self] in
+            FontScale.shared.reset()
+            self?.showZoom()
+        }
+        NotificationCenter.default.addObserver(self, selector: #selector(fontScaleChanged), name: FontScale.didChangeNotification, object: nil)
     }
     required init?(coder: NSCoder) { fatalError() }
 
+    @objc private func fontScaleChanged() {
+        titleLine.setFont(Self.titleFont)
+        subtitleLabel.font = Self.subtitleFont
+        needsLayout = true
+    }
+
     override var isFlipped: Bool { true }
+
+    /// The size chosen, for a moment.
+    func showZoom() {
+        zoom.show(percent: FontScale.shared.percentText, canReset: !FontScale.shared.isDefault)
+    }
 
     static func leading(windowButtons: Bool) -> CGFloat { windowButtons ? afterWindowButtons : edge }
     /// The window's buttons start 19 points in, the sidebar's mark 24.5; the cards' symbol is 6.7 inside its box.
@@ -120,6 +144,14 @@ final class TopBar: NSView {
             trailing.frame = CGRect(x: end - width, y: 0, width: width, height: Theme.topBar)
             end = trailing.frame.minX
         }
+        if zoom.isShown {
+            // Over the column's middle, between the title's start and the controls.
+            let width = zoom.fittingWidth
+            let middleX = (max(detailLeft, 0) + min(detailRight, bounds.width)) / 2
+            let x = min(max(middleX - width / 2, left + 120), end - 12 - width)
+            zoom.frame = CGRect(x: round(x), y: round(middle - ZoomHUD.height / 2), width: width, height: ZoomHUD.height)
+            end = zoom.frame.minX
+        }
         let width = max(0, end - 12 - left)
         let hasSubtitle = !subtitleLabel.stringValue.isEmpty
         subtitleLabel.isHidden = !hasSubtitle
@@ -137,6 +169,7 @@ final class TopBar: NSView {
     override func hitTest(_ point: NSPoint) -> NSView? {
         let hit = super.hitTest(point)
         if let trailing, let hit, hit !== trailing, hit.isDescendant(of: trailing) { return hit }
+        if let hit, hit !== zoom, hit.isDescendant(of: zoom) { return hit }
         return hit is BarButton ? hit : nil
     }
 }

@@ -58,6 +58,8 @@ final class MaterialView: NSView {
         apply()
     }
 
+    func refreshRadius() { apply() }
+
     private func apply() {
         let look = MaterialTuning.look(of: effectiveAppearance)
         let style = MaterialTuning.shared.style(surface, look)
@@ -71,6 +73,7 @@ final class MaterialView: NSView {
             glass.style = style.clear ? .clear : .regular
             glass.tintColor = highlighted ? Theme.sel : nil
             radius = shape ?? surface.radius
+            glass.cornerRadius = radius
         } else {
             if glass.superview != nil { glass.removeFromSuperview() }
             if frost.superview == nil {

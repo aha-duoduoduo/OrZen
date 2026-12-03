@@ -9,7 +9,7 @@ import SwiftUI
 /// answered in what is written.
 @MainActor
 final class CardComposer: NSView {
-    static let minimum: CGFloat = 40
+    static var minimum: CGFloat { Theme.composerControl + 12 }
 
     /// Words to send; `done(taken)` once the Host has them, those not taken back in the field.
     var onSend: ((String, _ done: @escaping @MainActor (Bool) -> Void) -> Void)?
@@ -43,8 +43,14 @@ final class CardComposer: NSView {
         send.action = { [weak self] in self?.sendOrStop() }
         addSubview(field)
         addSubview(send)
+        NotificationCenter.default.addObserver(self, selector: #selector(fontScaleChanged), name: FontScale.didChangeNotification, object: nil)
     }
     required init?(coder: NSCoder) { fatalError() }
+
+    @objc private func fontScaleChanged() {
+        needsLayout = true
+        onChange?()
+    }
 
     override var isFlipped: Bool { true }
 
@@ -206,9 +212,13 @@ final class CardComposer: NSView {
         super.layout()
         let lead = requestHeight(width: bounds.width)
         let fieldHeight = min(field.height, 160)
+        let control = Theme.composerControl
         requestHost?.view.frame = CGRect(x: 0, y: 0, width: bounds.width, height: lead)
-        send.frame = CGRect(x: bounds.width - 6 - Theme.control, y: bounds.height - 6 - Theme.control, width: Theme.control, height: Theme.control)
-        field.frame = CGRect(x: 14, y: lead + (bounds.height - lead - fieldHeight) / 2, width: max(0, send.frame.minX - 6 - 14), height: fieldHeight)
+        let sendY = fieldHeight <= ComposerField.line
+            ? lead + floor((bounds.height - lead - control) / 2)
+            : bounds.height - 6 - control
+        send.frame = CGRect(x: bounds.width - 6 - control, y: sendY, width: control, height: control)
+        field.frame = CGRect(x: 14, y: lead + floor((bounds.height - lead - fieldHeight) / 2), width: max(0, send.frame.minX - 6 - 14), height: fieldHeight)
         needsDisplay = true
     }
 

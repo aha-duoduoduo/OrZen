@@ -9,7 +9,7 @@ final class FindBar: NSView, NSTextFieldDelegate {
     var onMove: ((Int) -> Void)?
     var onClose: (() -> Void)?
 
-    static let size = CGSize(width: 380, height: 36)
+    static var size: CGSize { CGSize(width: 380, height: max(36, ceil(Theme.uiSize * 1.5) + 14)) }
 
     private let glass = NSGlassEffectView()
     private let box = FlippedView()
@@ -48,8 +48,16 @@ final class FindBar: NSView, NSTextFieldDelegate {
         glass.tintColor = Theme.groundTint
         glass.contentView = box
         addSubview(glass)
+        NotificationCenter.default.addObserver(self, selector: #selector(fontScaleChanged), name: FontScale.didChangeNotification, object: nil)
     }
     required init?(coder: NSCoder) { fatalError() }
+
+    @objc private func fontScaleChanged() {
+        field.font = Theme.ui()
+        count.font = .monospacedDigitSystemFont(ofSize: Theme.metaSize, weight: .regular)
+        glass.cornerRadius = Self.size.height / 2
+        needsLayout = true
+    }
 
     override var isFlipped: Bool { true }
 
@@ -79,7 +87,8 @@ final class FindBar: NSView, NSTextFieldDelegate {
         next.frame = close.frame.offsetBy(dx: -26, dy: 0)
         previous.frame = next.frame.offsetBy(dx: -24, dy: 0)
         let countRight = previous.frame.minX - 6
-        count.frame = CGRect(x: countRight - 64, y: (height - 16) / 2, width: 64, height: 16)
+        let countHeight = max(16, ceil(count.intrinsicContentSize.height))
+        count.frame = CGRect(x: countRight - 64, y: floor((height - countHeight) / 2), width: 64, height: countHeight)
         let fieldHeight = field.intrinsicContentSize.height
         let fieldX = icon.frame.maxX + 8 - 2
         field.frame = CGRect(x: fieldX, y: (height - fieldHeight) / 2, width: max(0, count.frame.minX - 6 - fieldX), height: fieldHeight)

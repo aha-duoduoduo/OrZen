@@ -63,6 +63,7 @@ final class ConversationCell: SidebarCell {
         /// A pin before its state, pinned; by time the pinned are under 置顶, which says it.
         var pin: Bool
         var coordinator: Bool
+        var fontScale: CGFloat
     }
 
     required init(frame: NSRect) {
@@ -87,7 +88,8 @@ final class ConversationCell: SidebarCell {
         let next = Shown(conversation: conversation, selected: selected, picked: picked, dimmed: dimmed, renaming: renaming,
                          symbol: marked ? (project == nil ? "bubble.left" : "folder") : nil, mark: mark.map { ObjectIdentifier($0.mask) },
                          pin: !marked && conversation.pinnedAt != nil,
-                         coordinator: conversation.isCoordinator && (!marked || conversation.archivedAt != nil))
+                         coordinator: conversation.isCoordinator && (!marked || conversation.archivedAt != nil),
+                         fontScale: Theme.fontScale)
         guard next != shown else { return }
         let startsRenaming = renaming && shown?.renaming != true
         let changing = shown?.conversation.id == conversation.id
@@ -137,10 +139,7 @@ final class ConversationCell: SidebarCell {
     /// By time, its project's mark ends where its day's name starts, and its title follows it as a
     /// group's name follows the group's mark (2026-11-17, the user chose this over the mark in the
     /// groups' column, then asked for these lines, `markedX`).
-    private var markRect: CGRect { CGRect(x: markedX + inkInset, y: box.minY, width: Self.markWidth, height: box.height) }
-    private static let markWidth: CGFloat = 14
-    /// Between a mark and its title, as between a group's mark and its name.
-    static let markGap: CGFloat = 6
+    private var markRect: CGRect { CGRect(x: markedX + inkInset, y: box.minY, width: Self.markBox, height: box.height) }
     /// A symbol's drawing in from its box's right edge: the folder and the bubble end a point in
     /// (measured, 2026-11-17).
     static let symbolInset: CGFloat = 1
@@ -148,7 +147,7 @@ final class ConversationCell: SidebarCell {
     /// width, 11 to 13.5 points, centered.
     private var inkInset: CGFloat {
         guard let mark else { return Self.symbolInset }
-        return max(0, (Self.markWidth - mark.size.width) / 2)
+        return max(0, (Self.markBox - mark.size.width) / 2)
     }
     /// Where its title starts: after its mark when it has one, all in one column.
     private var titleX: CGFloat { shown?.symbol == nil ? childTitleX : markedTitleX }

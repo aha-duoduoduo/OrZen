@@ -6,10 +6,10 @@ import AppKit
 /// blur. Its frame reaches `margin` past the words on every side, room for the blur.
 final class TitleLine: NSView {
     static let margin: CGFloat = 8
-    let font: NSFont
+    private(set) var font: NSFont
     let color: NSColor
     /// The height of the words' line, without the margins.
-    let lineHeight: CGFloat
+    private(set) var lineHeight: CGFloat
     private var line = NSAttributedString()
     private var reveal: TitleReveal?
     /// The title it replaces, while it goes.
@@ -26,6 +26,17 @@ final class TitleLine: NSView {
 
     override var isFlipped: Bool { true }
     var text: String { line.string }
+
+    func setFont(_ newFont: NSFont) {
+        font = newFont
+        lineHeight = ceil(NSLayoutManager().defaultLineHeight(for: newFont))
+        let current = line.string
+        if !current.isEmpty {
+            line = LineText.string(current, font: font, color: color)
+        }
+        updateToolTip()
+        needsDisplay = true
+    }
 
     /// `revealing`: a title a model wrote, replacing the one shown in the same place; any other
     /// change shows at once.

@@ -220,7 +220,37 @@ struct ShareBar: View {
 extension View {
     /// A choice among more than three, as the settings draw it: the chosen one's name and the
     /// menu's arrows, no frame, as the rows' other values have none.
+    /// At another text size than the design's, its words follow the rows' (the system's own size
+    /// is left as it is at 100%).
     func settingsMenu() -> some View {
-        labelsHidden().fixedSize().buttonStyle(.borderless)
+        labelsHidden().fixedSize().buttonStyle(.borderless).modifier(MenuTextSize())
+    }
+}
+
+/// A menu follows the text size whole: the system draws its text at a size of its own, which
+/// neither a font nor a control size changes, so away from 100% it is drawn larger or smaller and
+/// takes the room it then needs.
+private struct MenuTextSize: ViewModifier {
+    func body(content: Content) -> some View {
+        let scale = Theme.fontScale
+        if scale == 1 {
+            content
+        } else {
+            ScaledRoom(scale: scale) { content.scaleEffect(scale) }
+        }
+    }
+}
+
+/// Its content's own size times `scale`, the content centered in it.
+private struct ScaledRoom: Layout {
+    let scale: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard let size = subviews.first?.sizeThatFits(.unspecified) else { return .zero }
+        return CGSize(width: size.width * scale, height: size.height * scale)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews.first?.place(at: CGPoint(x: bounds.midX, y: bounds.midY), anchor: .center, proposal: .unspecified)
     }
 }

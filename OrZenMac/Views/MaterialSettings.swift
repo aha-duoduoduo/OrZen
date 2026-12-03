@@ -75,7 +75,9 @@ struct MaterialSection: View {
         HStack(spacing: 10) {
             Slider(value: value, in: range).frame(width: 180)
             Text(verbatim: label(value.wrappedValue))
-                .font(.orzenMeta).monospacedDigit().foregroundStyle(Color(Theme.t2)).frame(width: 40, alignment: .trailing)
+                .font(.orzenMeta).monospacedDigit().foregroundStyle(Color(Theme.t2))
+                .fixedSize()
+                .frame(minWidth: (40 * Theme.fontScale).rounded(), alignment: .trailing)
         }
     }
 

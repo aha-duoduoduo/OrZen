@@ -121,6 +121,7 @@ final class TranscriptController: TranscriptRows, NSTableViewDataSource, NSTable
         NotificationCenter.default.addObserver(self, selector: #selector(userScrolled), name: NSScrollView.didEndLiveScrollNotification, object: scrollView)
         NotificationCenter.default.addObserver(self, selector: #selector(sightChanged), name: NSWindow.didMiniaturizeNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(sightChanged), name: NSApplication.didHideNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(fontScaleChanged), name: FontScale.didChangeNotification, object: nil)
         NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(sightChanged), name: NSWorkspace.activeSpaceDidChangeNotification, object: nil)
 
         scrollView.addSubview(rail)
@@ -262,7 +263,7 @@ final class TranscriptController: TranscriptRows, NSTableViewDataSource, NSTable
     override func apply(_ prepared: PreparedLayout, initial: Bool) {
         // The first rows, here or from the background, open at the place kept with the model.
         let initial = initial || rows.isEmpty
-        let rewrapped = prepared.width != columnWidth
+        let rewrapped = prepared.width != columnWidth || prepared.fontScale != fontScale
         // What a catch-up brought, or what came out of sight, is there at once: nothing moves in.
         let quiet = initial || prepared.quiet
         // A row the person just opened or closed stays where it is; otherwise what is on screen does.
@@ -280,6 +281,7 @@ final class TranscriptController: TranscriptRows, NSTableViewDataSource, NSTable
         rewriting = []
         let before = initial || rewritten.isEmpty ? [:] : snapshot(rewritten)
         columnWidth = prepared.width
+        fontScale = prepared.fontScale
         keep(prepared)
         wordFade.note(rows, texts: texts, live: pacer.live, initial: quiet, in: table)
         // The Host's record took the place of the message shown while it went: the flight goes on to it.
@@ -330,6 +332,7 @@ final class TranscriptController: TranscriptRows, NSTableViewDataSource, NSTable
         }
         // The rows' height may have changed where the place did not.
         syncScroller()
+        if rewrapped { placeRail() }
         updateRail()
         if previous.isEmpty, !rows.isEmpty, let onFirstRows {
             self.onFirstRows = nil
@@ -374,6 +377,17 @@ final class TranscriptController: TranscriptRows, NSTableViewDataSource, NSTable
     @objc private func sightChanged(_ note: Notification) {
         if note.name == NSWindow.didMiniaturizeNotification, (note.object as? NSWindow) !== scrollView.window { return }
         if !isSeen { leftSight() }
+    }
+
+    @objc private func fontScaleChanged() {
+        guard !showingLead else { return }
+        early = nil
+        scheduleBuild()
+    }
+
+    override func lead(_ scale: CGFloat) -> Bool {
+        early = nil
+        return super.lead(scale)
     }
 
     /// The running turn's clock.

@@ -1210,6 +1210,16 @@
         }
       }
     },
+    "⌘+ 放大，⌘- 缩小，⌘0 恢复默认": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "⌘+ to zoom in, ⌘- to zoom out, ⌘0 to reset"
+          }
+        }
+      }
+    },
     "、": {
       "localizations": {
         "en": {
@@ -3628,6 +3638,26 @@
         }
       }
     },
+    "字号": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Text Size"
+          }
+        }
+      }
+    },
+    "字号 %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Text Size %@"
+          }
+        }
+      }
+    },
     "它会退出你的设备，所有客户端上都不再显示。那台主机上的对话不受影响。": {
       "localizations": {
         "en": {
@@ -3694,6 +3724,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Done Editing"
+          }
+        }
+      }
+    },
+    "实际大小": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Actual Size"
           }
         }
       }
@@ -4515,6 +4555,16 @@
         }
       }
     },
+    "恢复默认": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reset"
+          }
+        }
+      }
+    },
     "手机、iPad 或另一台 Mac 扫码加入": {
       "localizations": {
         "en": {
@@ -5144,6 +5194,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Open in a Card"
+          }
+        }
+      }
+    },
+    "放大": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zoom In"
           }
         }
       }
@@ -7581,6 +7641,16 @@
         }
       }
     },
+    "缩小": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zoom Out"
+          }
+        }
+      }
+    },
     "缩放": {
       "localizations": {
         "en": {
@@ -8015,6 +8085,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Host for Recognition"
+          }
+        }
+      }
+    },
+    "语言": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Language"
           }
         }
       }
@@ -9081,6 +9161,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Rename Project"
+          }
+        }
+      }
+    },
+    "重新打开": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Relaunch"
           }
         }
       }

@@ -150,21 +150,26 @@ enum Theme {
     /// A failed step, its icon and its count: the removed lines' red, the steps' lines keeping one red.
     static let stepFail = removedText
 
-    // MARK: Type (Mac: 11 · 12 · 13 · 14; touch: 13 · 13 · 15 · 17)
+    // MARK: Type (Mac: 11 · 12 · 13 · 14 scaled by FontScale; touch: 13 · 13 · 15 · 17)
+
+    nonisolated static var fontScale: CGFloat { FontScale.current }
+    /// A size at the text's scale, to the half point.
+    nonisolated static func scaled(_ value: CGFloat) -> CGFloat { (value * fontScale * 2).rounded() / 2 }
+    private nonisolated static func scaledLine(_ value: CGFloat) -> CGFloat { (value * fontScale).rounded() }
 
     #if os(macOS)
-    static let capSize: CGFloat = 11
-    static let metaSize: CGFloat = 12
-    static let uiSize: CGFloat = 13
-    static let readSize: CGFloat = 14
+    nonisolated static var capSize: CGFloat { scaled(11) }
+    nonisolated static var metaSize: CGFloat { scaled(12) }
+    nonisolated static var uiSize: CGFloat { scaled(13) }
+    nonisolated static var readSize: CGFloat { scaled(14) }
     /// Reading line height (1.71 of the reading size: Chinese text needs more room between lines
     /// than Latin); the transcript's spacing is built from it, as Claude's is from its body line.
-    static let readLine: CGFloat = 24
-    static let metaLine: CGFloat = 18
-    static let codeLine: CGFloat = 18
-    static let tableLine: CGFloat = 20
+    nonisolated static var readLine: CGFloat { scaledLine(24) }
+    nonisolated static var metaLine: CGFloat { scaledLine(18) }
+    nonisolated static var codeLine: CGFloat { scaledLine(18) }
+    nonisolated static var tableLine: CGFloat { scaledLine(20) }
     /// The time, speed and size on media.
-    static let mediaSize: CGFloat = 11
+    nonisolated static var mediaSize: CGFloat { scaled(11) }
     #else
     /// The iPad: its points are larger than the phone's and it is held as far, so its words are a
     /// size smaller, between the phone's and the Mac's (the user, 2026-12-03). Set at launch.
@@ -197,11 +202,12 @@ enum Theme {
     static let sidebarWidth: CGFloat = 248
     /// The window's top row (window buttons, search, title); the columns start their content under it.
     static let topBar: CGFloat = 52
-    /// The reading column; it stays 720 and centered at any window width.
-    static let column: CGFloat = 720
+    /// The reading column; 720 at 100%, growing or shrinking gently with text scale so larger text
+    /// keeps a comfortable line length (and clamped to the window's room).
+    nonisolated static var column: CGFloat { (720 * (1 + (fontScale - 1) * 0.65)).rounded() }
     static let columnMargin: CGFloat = 32
-    static let row: CGFloat = 30
-    static let label: CGFloat = 28
+    nonisolated static var row: CGFloat { max(26, scaledLine(30)) }
+    nonisolated static var label: CGFloat { max(24, scaledLine(28)) }
     /// The chevron's line under a folded group.
     static let fold: CGFloat = 20
     static let control: CGFloat = 28
@@ -210,11 +216,13 @@ enum Theme {
     /// A system symbol's point size by where it stands in the main window: beside a row's or a
     /// label's words; a control of its own in a row, such as the sidebar's foot; the top row's are
     /// set by what they draw (`SidebarTop.size(of:)`, about 14 across). Other pages keep their own
-    /// until they are looked at.
-    static let symbolBeside: CGFloat = 11
-    static let symbolRow: CGFloat = 13
+    /// until they are looked at. They grow and shrink with the text, as the words beside them do.
+    nonisolated static var symbolBeside: CGFloat { scaled(11) }
+    nonisolated static var symbolRow: CGFloat { scaled(13) }
+    /// The composer's round buttons, its harness, effort and send, with the text they stand by.
+    nonisolated static var composerControl: CGFloat { scaledLine(control) }
     /// The row of an answer's actions: copy, branch, translate, its time.
-    static let actionsHeight: CGFloat = 24
+    nonisolated static var actionsHeight: CGFloat { max(24, scaledLine(24)) }
     /// A settings row's least height, one line, and a card's inner edge, its corner's radius.
     static let settingsRow: CGFloat = 40
     static let rowPad: CGFloat = 16
@@ -306,14 +314,14 @@ extension AnyTransition {
 }
 
 extension Font {
-    static let orzenCap = Font.system(size: Theme.capSize)
-    static let orzenMeta = Font.system(size: Theme.metaSize)
-    static let orzenUI = Font.system(size: Theme.uiSize)
-    static let orzenMono = Font.system(size: Theme.metaSize, design: .monospaced)
+    static var orzenCap: Font { Font.system(size: Theme.capSize) }
+    static var orzenMeta: Font { Font.system(size: Theme.metaSize) }
+    static var orzenUI: Font { Font.system(size: Theme.uiSize) }
+    static var orzenMono: Font { Font.system(size: Theme.metaSize, design: .monospaced) }
     /// A sheet's title: above its rows' words, as a page's title is.
     #if os(macOS)
-    static let orzenSheetTitle = Font.system(size: 15, weight: .semibold)
+    static var orzenSheetTitle: Font { Font.system(size: (15 * Theme.fontScale * 2).rounded() / 2, weight: .semibold) }
     #else
-    static let orzenSheetTitle = Font.system(size: 17, weight: .semibold)
+    static var orzenSheetTitle: Font { Font.system(size: 17, weight: .semibold) }
     #endif
 }

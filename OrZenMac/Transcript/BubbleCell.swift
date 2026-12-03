@@ -241,10 +241,12 @@ final class AttachmentTile: PressView, AttachmentTileView {
             Symbol.draw(icon, centeredIn: CGRect(x: 12, y: 0, width: 20, height: bounds.height))
         }
         let x: CGFloat = 12 + 20 + 10
+        let nameHeight = Theme.metaLine
+        let sizeHeight = max(16, ceil(Theme.capSize * 1.45))
         let name = LineText.string(attachment.name, font: Theme.meta(.medium), color: Theme.t1)
-        LineText.draw(name, in: CGRect(x: x, y: 5, width: bounds.width - x - 12, height: 18))
+        LineText.draw(name, in: CGRect(x: x, y: 5, width: bounds.width - x - 12, height: nameHeight))
         let size = LineText.string(ByteCountFormatter.string(fromByteCount: Int64(attachment.size), countStyle: .file), font: .systemFont(ofSize: Theme.capSize), color: Theme.t3)
-        LineText.draw(size, in: CGRect(x: x, y: bounds.height - 5 - 16, width: bounds.width - x - 12, height: 16))
+        LineText.draw(size, in: CGRect(x: x, y: bounds.height - 5 - sizeHeight, width: bounds.width - x - 12, height: sizeHeight))
     }
 
     override func press() { onOpen?() }

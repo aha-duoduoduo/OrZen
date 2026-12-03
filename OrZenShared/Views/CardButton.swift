@@ -36,7 +36,7 @@ struct CardButton: View {
             .foregroundStyle(Color(!isEnabled ? Theme.t3 : filled ? Theme.solidInk : style == .danger ? Theme.fail : Theme.t1))
             .padding(.horizontal, small ? 10 : filled ? Self.padding + 2 : Self.padding)
             .frame(maxWidth: wide ? .infinity : nil)
-            .frame(height: small ? 24 : Self.height)
+            .frame(height: small ? max(24, Theme.metaLine + 6) : Self.height)
             // Not yet usable, any button is drawn as the quiet one with third-gray words, as the
             // app's other unavailable controls are: plainly waiting, still read.
             .background(Color(!isEnabled || !filled ? Theme.sel : fill), in: shape)
@@ -59,8 +59,8 @@ struct CardButton: View {
 
     // A touch button is a capsule a finger's height, its words the size of the controls'.
     #if os(macOS)
-    private static let fontSize = Theme.metaSize
-    private static let height = Theme.control
+    private static var fontSize: CGFloat { Theme.metaSize }
+    private static var height: CGFloat { max(Theme.control, Theme.metaLine + 10) }
     private static let padding: CGFloat = 12
     /// The Mac's fill corner by height (`Theme.fillRadius`): 6 under the controls' 28, 8 from it.
     private var shape: some Shape { RoundedRectangle(cornerRadius: small ? 6 : 8, style: .continuous) }

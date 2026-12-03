@@ -27,8 +27,10 @@ final class SettingsController: NSViewController {
 /// machine it shows at the row's end for what is set per machine; its groups under it.
 struct SettingsView: View {
     @State var model: SettingsModel
+    private let fontScale = FontScale.shared
 
     var body: some View {
+        let _ = fontScale.shown
         HStack(spacing: 0) {
             navigation
             VStack(alignment: .leading, spacing: 0) {
@@ -103,14 +105,14 @@ struct SettingsView: View {
             Spacer()
         }
         // The first group's name sits under the window's buttons, as the sidebar's rows do.
-        .padding(EdgeInsets(top: Theme.topBar - Theme.label, leading: 8, bottom: 8, trailing: 8))
+        .padding(EdgeInsets(top: max(24, Theme.topBar - Theme.label), leading: 8, bottom: 8, trailing: 8))
         .frame(width: Self.navigationWidth)
         .background(Color(Theme.raise), in: RoundedRectangle(cornerRadius: Theme.windowCorner, style: .continuous))
         .padding(EdgeInsets(top: 8, leading: 8, bottom: 8, trailing: 0))
     }
 
     /// Narrower than the main window's sidebar, as the pages want the width.
-    static let navigationWidth: CGFloat = 220
+    static var navigationWidth: CGFloat { max(220, (220 * (1 + (Theme.fontScale - 1) * 0.45)).rounded()) }
 
     @ViewBuilder private var content: some View {
         switch model.section {
@@ -136,10 +138,10 @@ private struct SettingsNavRow: View {
 
     var body: some View {
         Button(action: choose) {
-            HStack(spacing: 6) {
+            HStack(spacing: Theme.scaled(6)) {
                 Image(systemName: section.symbol).font(.system(size: Theme.symbolRow)).symbolVariant(.none)
                     .foregroundStyle(Color(selected ? Theme.t1 : Theme.t3))
-                    .frame(width: 18)
+                    .frame(width: Theme.scaled(18))
                 Text(section.title).font(.orzenUI).foregroundStyle(Color(selected ? Theme.t1 : Theme.rowTitle))
                 Spacer(minLength: 0)
             }
@@ -165,9 +167,11 @@ private struct SettingsNavRow: View {
 /// and files open, how this Mac reaches the others, and last the appearance and its materials.
 private struct GeneralSection: View {
     var model: SettingsModel
+    private let fontScale = FontScale.shared
     @State private var apps = OpenWith.installed
     @State private var opener = OpenWith.preferred?.id ?? ""
     @State private var relayOnly = Tunnel.relayOnly
+    @State private var language = AppLanguage.saved
     @AppStorage(Notifier.waitingKey) private var waiting = true
     @AppStorage(Notifier.doneKey) private var done = true
 
@@ -219,6 +223,34 @@ private struct GeneralSection: View {
             SettingsRow(title: String(localized: "外观"), first: true) {
                 CapsuleChoice(options: AppearanceMode.allCases.map { .init(id: $0, title: $0.title) }, chosen: model.appearance) {
                     model.appearance = $0
+                }
+            }
+            SettingsRow(title: String(localized: "字号"), detail: String(localized: "⌘+ 放大，⌘- 缩小，⌘0 恢复默认")) {
+                HStack(spacing: 8) {
+                    if !fontScale.isDefault {
+                        CardButton(title: String(localized: "恢复默认"), style: .soft, small: true) { fontScale.reset() }
+                            .fixedSize()
+                    }
+                    Slider(value: Binding(get: { fontScale.scale }, set: { fontScale.scale = $0 }),
+                           in: FontScale.range, step: FontScale.sliderStep)
+                        .frame(width: 150)
+                    Text(verbatim: fontScale.percentText)
+                        .font(.orzenMeta).monospacedDigit().foregroundStyle(Color(Theme.t2))
+                        .fixedSize()
+                        .frame(minWidth: 48, alignment: .trailing)
+                }
+            }
+            SettingsRow(title: String(localized: "语言")) {
+                HStack(spacing: 8) {
+                    // Shown in it once the app opens again.
+                    if language.resolved != AppLanguage.running {
+                        CardButton(title: String(localized: "重新打开"), style: .soft, small: true) { AppLanguage.relaunch() }
+                            .fixedSize()
+                    }
+                    CapsuleChoice(options: AppLanguage.allCases.map { .init(id: $0, title: $0.title) }, chosen: language) {
+                        language = $0
+                        $0.save()
+                    }
                 }
             }
             Button { model.section = .materials } label: {

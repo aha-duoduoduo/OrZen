@@ -214,6 +214,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
     func find(_ step: Int?) { detail.find(step) }
     func addFiles() { detail.addFiles() }
 
+    /// The text's size for a moment over the conversation's column, as ⌘+, ⌘- and ⌘0 change it.
+    func showZoomHUD() { topBar.showZoom() }
+
     // MARK: Columns
 
     @objc func toggleSidebarColumn(_ sender: Any?) {
@@ -247,6 +250,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
     private func followCards(animated: Bool) {
         let left = cards.coveredFrom.map { detail.view.convert(NSPoint(x: $0, y: 0), from: nil).x }
         detail.cover(from: left, animated: animated)
+        topBar.detailRight = min(detail.view.convert(detail.view.bounds, to: nil).maxX, cards.coveredFrom ?? .infinity)
     }
 
     /// A link in the open conversation, as a card would show it.
