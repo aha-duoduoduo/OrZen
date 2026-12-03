@@ -92,7 +92,7 @@ export class ConversationBranches {
       });
       signal?.throwIfAborted();
       return store.write(tx => {
-        if (previous) return transitions.repairImportedInputs(tx, previous.id, inputs);
+        if (previous) return transitions.repairImportedInputs(tx, previous.id, inputs, { source: history.source, named: history.named });
         if (tx.read.holdsNativeSession(agent, nativeId)) throw new HostError('invalid', '这个会话已经导入');
         return transitions.importConversation(tx, agent, history, kind, project, archived, inputs, driver.historyAttachments);
       });

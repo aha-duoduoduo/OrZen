@@ -67,7 +67,7 @@ export class ConversationPlaces {
   /// Moves a conversation, with its subagents working in the same folder, to another folder: it
   /// works there from now on, and each agent's native session goes along, so the agent lists it
   /// there and goes on with it. Extensions hear of it, to tidy the folder it left.
-  async move(conversationId: string, cwd: string): Promise<MoveResult> {
+  async move(conversationId: string, cwd: string, expectedCwd?: string): Promise<MoveResult> {
     const { store, events, log } = this.#deps;
     if (!isAbsolute(cwd)) throw new HostError('invalid', '需要文件夹的完整路径');
     const target = resolve(cwd);
@@ -76,6 +76,9 @@ export class ConversationPlaces {
       const conversation = store.conversation(conversationId);
       if (!conversation) throw new HostError('not_found', '对话不存在');
       if (conversation.parentId) throw new HostError('invalid', '子代理随上层对话移动');
+      if (expectedCwd !== undefined && (conversation.deletedAt || conversation.cwd !== expectedCwd)) {
+        throw new HostError('conflict', '对话的位置已变化，请重新查看');
+      }
       if (conversation.cwd === target) return { conversation, failed: [] };
       const ids = this.#family(conversationId).filter(id => store.conversation(id)?.cwd === conversation.cwd);
       await this.#deps.release(ids);

@@ -14,7 +14,7 @@ import { ProbeCache } from '../status.ts';
 import { CodexAppServer } from './client.ts';
 import { BUILT_IN_COMMANDS, codexSkills, generateOnce, summarizeThread } from './commands.ts';
 import { codexNativeConfig } from './config.ts';
-import { codexHistory, codexSessions } from './history.ts';
+import { codexHistory, codexSessionMetadata, codexSessions } from './history.ts';
 import { CodexLimits } from './limits.ts';
 import { codexContextLimit, codexItems } from './replay.ts';
 import { writeHistory } from '../replay.ts';
@@ -219,6 +219,10 @@ export class CodexDriver implements AgentDriver {
 
   async readSession(nativeId: string): Promise<NativeHistory> {
     return codexHistory(await this.#ensureServer(), nativeId);
+  }
+
+  async sessionMetadata(nativeId: string) {
+    return codexSessionMetadata(await this.#ensureServer(), nativeId);
   }
 
   async commands(cwd: string): Promise<AgentCommand[]> {

@@ -1,7 +1,7 @@
 import AppKit
 
-/// The text's size for a moment, as ⌘+, ⌘- and ⌘0 or the 显示 menu change it: a glass capsule
-/// with a magnifying glass, the percentage and, away from 100%, a button back to it. It stands in
+/// The text's size for a moment, as ⌘+, ⌘- and ⌘0 or the 显示 menu change it: a capsule in the
+/// composer's material (`MaterialView(.composer)`) with a magnifying glass, the percentage and, away from 100%, a button back to it. It stands in
 /// the top row over the middle of the conversation's column (`TopBar`), where neither the row's
 /// words nor the conversation's are; it stays while the pointer is on it.
 @MainActor
@@ -11,11 +11,9 @@ final class ZoomHUD: NSView {
     var onShown: (() -> Void)?
 
     static let height: CGFloat = 36
-    private static let radius: CGFloat = 14
 
-    private let glass = NSGlassEffectView()
+    private let surface = MaterialView(.composer, corners: height / 2)
     private let content = FlippedView()
-    private let border = PassingView()
     private let icon = SymbolView(symbol: "magnifyingglass", size: 13, color: Theme.t2)
     private let percentLabel = NSTextField(labelWithString: "100%")
     private let resetButton = ZoomResetButton(title: String(localized: "恢复默认"))
@@ -35,17 +33,8 @@ final class ZoomHUD: NSView {
         isHidden = true
         alphaValue = 0
 
-        glass.cornerRadius = Self.radius
-        glass.tintColor = Theme.groundTint
-        glass.contentView = content
-        addSubview(glass)
-
-        border.wantsLayer = true
-        border.layer?.cornerRadius = Self.radius
-        border.layer?.cornerCurve = .continuous
-        border.layer?.borderWidth = 1
-        border.layer?.borderColor = Theme.overlayEdge.cgColor
-        addSubview(border)
+        surface.contentView = content
+        addSubview(surface)
 
         percentLabel.font = .monospacedDigitSystemFont(ofSize: 13.5, weight: .medium)
         percentLabel.textColor = Theme.t1
@@ -61,11 +50,6 @@ final class ZoomHUD: NSView {
     }
 
     override var isFlipped: Bool { true }
-
-    override func viewDidChangeEffectiveAppearance() {
-        super.viewDidChangeEffectiveAppearance()
-        border.layer?.borderColor = Theme.overlayEdge.cgColor
-    }
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
@@ -143,8 +127,7 @@ final class ZoomHUD: NSView {
 
     override func layout() {
         super.layout()
-        glass.frame = bounds
-        border.frame = bounds
+        surface.frame = bounds
         let h = bounds.height
         icon.frame = CGRect(x: 12, y: floor((h - 16) / 2), width: 16, height: 16)
         let labelHeight = ceil(percentLabel.intrinsicContentSize.height)
@@ -174,7 +157,8 @@ private final class ZoomResetButton: PressView {
 
     override func draw(_ dirtyRect: NSRect) {
         (hovering ? Theme.sel.blended(withFraction: 0.35, of: Theme.t2) ?? Theme.sel : Theme.sel).setFill()
-        NSBezierPath(roundedRect: bounds, xRadius: 9, yRadius: 9).fill()
+        // A capsule inside the capsule, 5 in from its edge all round.
+        NSBezierPath(roundedRect: bounds, xRadius: bounds.height / 2, yRadius: bounds.height / 2).fill()
         // Drawn now, for the appearance it is drawn in.
         let text = LineText.string(title, font: Self.font, color: Theme.t1)
         let width = LineText.width(text)
@@ -185,9 +169,4 @@ private final class ZoomResetButton: PressView {
     override func press() { onPress?() }
     override func isAccessibilityElement() -> Bool { true }
     override func accessibilityRole() -> NSAccessibility.Role? { .button }
-}
-
-/// The capsule's edge, which lets clicks through to what it rims.
-private final class PassingView: NSView {
-    override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }

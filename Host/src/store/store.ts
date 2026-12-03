@@ -5,9 +5,17 @@ import type {
 } from '../contracts/records.ts';
 import { openDatabase } from './database.ts';
 import { Writer } from './writer.ts';
+import type { ConversationEvidence, ConversationOutline } from '../contracts/extensions.ts';
 
 type Row = Record<string, unknown>;
 const now = (): string => new Date().toISOString();
+/// Read the first visible user message with the existing position index.
+const firstMessageSql = (source: '?' | 'conversations.id') => `SELECT json_extract(items.data, '$.data.text') FROM items
+  LEFT JOIN turns ON turns.id = items.turn_id
+  WHERE items.conversation_id = ${source} AND items.kind = 'user' AND items.deleted = 0
+  AND items.parent_id IS NULL AND json_extract(turns.data, '$.reverted') IS NULL
+  ORDER BY items.position LIMIT 1`;
+
 /// A conversation not deleted; deleted ones stay as markers for clients to sync.
 const LIVE = `json_extract(data, '$.deletedAt') IS NULL`;
 
@@ -99,6 +107,57 @@ export class Store {
   conversations({ since = 0, includeArchived = false }: { since?: number; includeArchived?: boolean } = {}): Conversation[] {
     const filter = since > 0 ? '' : includeArchived ? `AND ${LIVE}` : `AND archived_at IS NULL AND ${LIVE}`;
     return this.#all(`SELECT data, seq FROM conversations WHERE seq > ? ${filter} ORDER BY activity_at DESC`, [since]);
+  }
+
+  *conversationCatalog(): Iterable<ConversationOutline> {
+    const rows = this.#statement(`SELECT json_object(
+      'id', id, 'title', json_extract(data, '$.title'), 'kind', json_extract(data, '$.kind'),
+      'cwd', json_extract(data, '$.cwd'), 'project', json_extract(data, '$.project'),
+      'agent', json_extract(data, '$.agent'), 'titleSource', json_extract(data, '$.titleSource'),
+      'origin', json_extract(data, '$.origin'), 'imported', json_extract(data, '$.imported'),
+      'parentId', parent_id, 'archivedAt', archived_at, 'activityAt', activity_at
+      ) AS outline, (${firstMessageSql('conversations.id')}) AS firstMessage
+      FROM conversations WHERE ${LIVE} ORDER BY id DESC`).iterate() as Iterable<Row>;
+    for (const row of rows) yield { ...JSON.parse(String(row.outline)), firstMessage: typeof row.firstMessage === 'string' ? row.firstMessage : null };
+  }
+
+  conversationIds(): string[] {
+    return this.#statement(`SELECT id FROM conversations WHERE ${LIVE}`).all().map(row => String(row.id));
+  }
+
+  firstMessage(conversationId: string): string | null {
+    const row = this.#statement(`SELECT (${firstMessageSql('?')}) AS text`).get(conversationId);
+    return typeof row?.text === 'string' ? row.text : null;
+  }
+
+  conversationEvidence(id: string): ConversationEvidence {
+    const excerpt = (kind: 'assistant' | 'user', order: 'ASC' | 'DESC') => {
+      const row = this.#statement(`SELECT substr(json_extract(items.data, '$.data.text'), 1, 360) AS text
+        FROM items LEFT JOIN turns ON turns.id = items.turn_id
+        WHERE items.conversation_id = ? AND items.kind = ? AND items.parent_id IS NULL AND items.deleted = 0
+        AND json_extract(turns.data, '$.reverted') IS NULL
+        AND COALESCE(json_extract(items.data, '$.data.phase'), '') != 'commentary'
+        AND length(trim(json_extract(items.data, '$.data.text'))) > 0
+        ORDER BY items.position ${order} LIMIT 1`).get(id, kind);
+      return typeof row?.text === 'string' ? row.text : '';
+    };
+    const files = this.#statement(`SELECT DISTINCT path, cwd, changed FROM (
+        SELECT
+          CASE items.kind WHEN 'file_change' THEN json_extract(file.value, '$.path')
+            WHEN 'x.checkpoints.turn' THEN json_extract(file.value, '$.path')
+            WHEN 'command' THEN file.value ELSE json_extract(items.data, '$.data.path') END AS path,
+          json_extract(items.data, '$.data.cwd') AS cwd, items.kind IN ('file_change', 'x.checkpoints.turn') AS changed
+        FROM items LEFT JOIN turns ON turns.id = items.turn_id
+        JOIN json_each(CASE items.kind WHEN 'file_change' THEN json_extract(items.data, '$.data.changes')
+          WHEN 'x.checkpoints.turn' THEN json_extract(items.data, '$.data.files')
+          WHEN 'command' THEN json_extract(items.data, '$.data.readPaths') ELSE '[null]' END) AS file
+        WHERE items.conversation_id = ? AND items.status = 'completed' AND items.deleted = 0
+        AND (items.kind IN ('file_change', 'command', 'x.checkpoints.turn') OR (items.kind = 'search' AND
+          json_extract(items.data, '$.data.pattern') IS NULL AND json_extract(items.data, '$.data.path') IS NOT NULL))
+        AND json_extract(turns.data, '$.reverted') IS NULL
+      ) WHERE path IS NOT NULL AND path != '' LIMIT 120`).all(id);
+    return { firstAnswer: excerpt('assistant', 'ASC'), lastMessage: excerpt('user', 'DESC'),
+      files: files.map(row => ({ path: String(row.path), cwd: typeof row.cwd === 'string' ? row.cwd : null, changed: Boolean(row.changed) })) };
   }
 
   /// Archived conversations, latest activity first, a page at a time before `before`.

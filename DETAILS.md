@@ -89,7 +89,7 @@ OrZen/
 - `Design/StateDotView.swift`：对话状态的圆点（`StateDot`，AppKit 与 SwiftUI），侧边栏、⌘K、新对话页与子代理列表用它。
 - `Design/BarButton.swift`：顶部一行与查看器的符号按钮（悬停时浅色方块）。`Design/MediaInk.swift`：媒体查看器与视频上的颜色（图片上的白字与暗底，与 App 外观无关）和压暗的玻璃。
 - `Media/`：查看器 `MediaViewer.swift`（从点开的图片放大打开、前后翻、控件静止时隐去），按钮在 `MediaViewerActions.swift`，左右箭头与底部缩略图条在 `MediaStrip.swift`，图片与 PDF 页在 `MediaPages.swift`，视频与它的控件在 `VideoStage.swift`，正文里的媒体行在 `MediaCells.swift`；`MediaOutward.swift` 是拷贝到剪贴板、在外部打开。
-- `Window/ZoomHUD.swift`：调字号时出现的百分比小条（不是 100% 时带“恢复默认”），放在顶部一行、对话一栏的正中（`TopBar` 摆放），指针停在上面时不消失。
+- `Window/ZoomHUD.swift`：调字号时出现的百分比小条（和输入框同一种材质的胶囊，不是 100% 时带“恢复默认”），放在顶部一行、对话一栏的正中（`TopBar` 摆放），指针停在上面时不消失。
 - `Model/AppLanguage.swift`：App 的语言（跟随系统、简体中文、English），存在 App 自己的偏好里；改了要重新打开，设置里的“重新打开”带着原来的启动参数打开新的一份。
 - `Window/TopBar.swift`：窗口顶部一行，由 App 自己画：标题前的边栏开关（在对话一栏的左边缘，随侧边栏滑动；侧边栏收起时，窗口模式在红绿灯之后，全屏时靠左边缘、与卡片开关对称，进出全屏时随转场移动）、标题与来源（子代理、分支；标题由 `Design/TitleLine.swift` 画，模型起的标题换上时与侧边栏同样逐字从模糊变清晰）、对话的位置（项目有标志时显示标志）、扩展状态（`ConversationControls`）、卡片的开关（画成一叠向右上错开的卡片）；系统工具栏是空的，只让标题栏有这一行的高度。
 - `Window/OpenWith.swift`：本机对话的文件夹可以用哪些 App 打开（装了的编辑器、终端与访达），用哪个在设置的“通用”里选，⌘O 用它打开；回答里的网页在浏览器打开；文件链接由预览卡片打开，卡片读不到的才按行号交给编辑器。

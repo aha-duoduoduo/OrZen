@@ -1,6 +1,6 @@
 import type { AgentLogin, AgentProgram, AgentStatus, ContextLimit, GenerateInput, HistoryEntry, InlineMedia, LoginFlow, McpServer, NativeConfig, NativeSessionSummary, ResetOutcome, SessionListing, UsageLimits } from './agents.ts';
 import type {
-  AttachmentRef, Conversation, ConversationKind, Delivery, Item, ItemStatus, MediaRef, Question, RequestAnswer, RequestChoice, Sender, Task, Thread, Turn, MachineRequest } from './records.ts';
+  AttachmentRef, Conversation, ConversationKind, Delivery, Item, ItemStatus, MediaRef, NativeSessionMetadata, Question, RequestAnswer, RequestChoice, Sender, Task, Thread, Turn, MachineRequest } from './records.ts';
 import type { MachineEvent, MachineHandlers, MachineInfo } from './machines.ts';
 import type { Readable } from 'node:stream';
 
@@ -18,11 +18,25 @@ export interface HostInfo {
   platform: string;
 }
 
+export type ConversationOutline = Pick<Conversation, 'id' | 'title' | 'kind' | 'cwd' | 'project' | 'agent' |
+  'titleSource' | 'parentId' | 'archivedAt' | 'activityAt' | 'origin' | 'imported'> & { firstMessage: string | null };
+
+export interface ConversationEvidence {
+  firstAnswer: string;
+  lastMessage: string;
+  files: { path: string; cwd: string | null; changed: boolean }[];
+}
+
 export interface HostReader {
   conversation(id: string): Conversation | null;
   /// The conversation, or a `not_found` error for the app; takes a method's parameter as it came.
   requireConversation(id: unknown): Conversation;
   conversations(options?: { includeArchived?: boolean }): Conversation[];
+  /// Local conversation metadata and the first user message only, including archived conversations.
+  conversationCatalog(): Iterable<ConversationOutline>;
+  conversationIds(): string[];
+  firstMessage(conversationId: string): string | null;
+  conversationEvidence(conversationId: string): ConversationEvidence;
   turn(id: string): Turn | null;
   thread(id: string): Thread | null;
   /// The conversation's last turn by position, whatever its status.
@@ -317,6 +331,10 @@ export interface HostApi {
   /// Titles the conversation, unless someone named it and `replacing` was not asked for, as when
   /// the user asks for a new title; returns whether it did.
   setTitle(conversationId: string, title: string, options?: { replacing?: boolean }): boolean;
+  /// Renames as a user would, if its title has not changed since it was inspected.
+  renameConversation(conversationId: string, title: string, expected: Pick<Conversation, 'title' | 'titleSource'>): Promise<Conversation>;
+  /// Reads import metadata saved with the conversation, or retrieves it for an old import.
+  importedMetadata(imported: NonNullable<Conversation['imported']>): Promise<NativeSessionMetadata | null>;
   /// Has the conversation's running turn tell the user when it ends, for `reason`, though another
   /// conversation started it (`Turn.alert`); returns the turn, or null when none runs.
   alertTurn(conversationId: string, reason: string): Turn | null;
@@ -341,7 +359,7 @@ export interface HostApi {
   /// it fails, the conversation stays as it was.
   rewind(conversationId: string, turnId: string, by: Sender, options?: { message?: { text: string; attachmentIds?: string[] }; first?: () => Promise<void> }): Promise<{ reverted: string[]; sent: unknown }>;
   /// Moves a top conversation, not running, to a folder that exists; see `conversation.move`.
-  move(conversationId: string, cwd: string): Promise<{ conversation: Conversation; failed: string[] }>;
+  move(conversationId: string, cwd: string, expectedCwd?: string): Promise<{ conversation: Conversation; failed: string[] }>;
   /// Deletes a top conversation with everything under it; see `conversation.delete`.
   delete(conversationId: string): Promise<void>;
   /// Archives a top conversation, or brings it back; see `conversation.update`.

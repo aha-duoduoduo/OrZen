@@ -247,10 +247,14 @@ private struct GeneralSection: View {
                         CardButton(title: String(localized: "重新打开"), style: .soft, small: true) { AppLanguage.relaunch() }
                             .fixedSize()
                     }
-                    CapsuleChoice(options: AppLanguage.allCases.map { .init(id: $0, title: $0.title) }, chosen: language) {
-                        language = $0
-                        $0.save()
+                    // A menu, as the languages may grow many.
+                    Picker("", selection: Binding(get: { language }, set: { choice in
+                        language = choice
+                        choice.save()
+                    })) {
+                        ForEach(AppLanguage.allCases) { Text(verbatim: $0.title).tag($0) }
                     }
+                    .settingsMenu()
                 }
             }
             Button { model.section = .materials } label: {

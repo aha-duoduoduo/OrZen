@@ -1,3 +1,4 @@
+import { integer } from '../shared/limits.ts';
 import type { HostApi } from '../../contracts/extensions.ts';
 import type { Conversation, Item } from '../../contracts/records.ts';
 import { searchExcerpt } from './excerpt.ts';
@@ -58,10 +59,4 @@ export async function searchPage(host: HostApi, params: Record<string, unknown>)
       snippet: searchExcerpt(String(item.data.text ?? ''), query), at: item.createdAt });
   }
   return { hits, cursor: page.cursor };
-}
-
-/// A count a client or an agent asked for, from 1 to `maximum`; `fallback` when it gave none.
-export function integer(value: unknown, fallback: number, maximum: number) {
-  const parsed = Number(value);
-  return Number.isSafeInteger(parsed) && parsed >= 1 ? Math.min(parsed, maximum) : fallback;
 }

@@ -1,5 +1,6 @@
 import { open } from 'node:fs/promises';
 import type { SDKMessage } from '@anthropic-ai/claude-agent-sdk';
+import type { NativeSessionSource } from '../../contracts/records.ts';
 import type { AgentItemEvent } from '../../contracts/agents.ts';
 import { fileLines, parseObject } from '../jsonl.ts';
 import { textParts } from '../tools.ts';
@@ -40,6 +41,7 @@ interface SessionRecord {
   /// The folder it ran in, from its first entry that says.
   cwd: string;
   entries: AsyncIterable<RecordedEntry>;
+  source: NativeSessionSource | null;
 }
 
 interface Link {
@@ -52,8 +54,8 @@ interface Link {
 export async function sessionRecord(home: string, nativeId: string): Promise<SessionRecord | null> {
   const file = await sessionFile(home, nativeId);
   if (!file) return null;
-  const { lines, cwd } = await mainLines(file);
-  return { cwd, entries: entries(file, lines) };
+  const { lines, cwd, source } = await mainLines(file);
+  return { cwd, entries: entries(file, lines), source };
 }
 
 /// The folder a session ran in, from the start of its record. The SDK's summary leaves it out when
@@ -67,6 +69,25 @@ export async function recordedCwd(home: string, nativeId: string): Promise<strin
     if ((read += 1) >= 200) break;
   }
   return '';
+}
+
+/// Read old imports' launch metadata without opening the model or replaying the session.
+export async function recordedSource(home: string, nativeId: string): Promise<NativeSessionSource | null> {
+  if (!/^[\w-]+$/.test(nativeId)) return null;
+  const file = await sessionFile(home, nativeId);
+  if (!file) return null;
+  let seen = 0;
+  for await (const record of records(file)) {
+    const source = launchSource(record);
+    if (source) return source;
+    if (++seen >= 200) break;
+  }
+  return null;
+}
+
+function launchSource(record: Record<string, unknown>): NativeSessionSource | null {
+  const kind = typeof record.entrypoint === 'string' ? record.entrypoint.trim().slice(0, 120) : '';
+  return kind && !record.isSidechain ? { kind } : null;
 }
 
 const COST_STATE = Buffer.from('"type":"cost-state"');
@@ -97,15 +118,17 @@ export async function recordedUsage(home: string, nativeId: string): Promise<Rec
 /// The lines of the conversation as it stands: back from its last message along each entry's
 /// parent; at a compaction, on from the last entry before it, which is where the conversation
 /// was. Branches left by going back to an earlier turn, and subagents' own entries, stay out.
-async function mainLines(file: string): Promise<{ lines: Set<number>; cwd: string }> {
+async function mainLines(file: string): Promise<{ lines: Set<number>; cwd: string; source: NativeSessionSource | null }> {
   const links = new Map<string, Link>();
   const main: { line: number; uuid: string }[] = [];
   let leaf: string | null = null;
   let cwd = '';
+  let source: NativeSessionSource | null = null;
   let line = -1;
   for await (const record of records(file)) {
     line += 1;
     if (!cwd && typeof record.cwd === 'string') cwd = record.cwd;
+    source ??= launchSource(record);
     const uuid = typeof record.uuid === 'string' ? record.uuid : null;
     if (!uuid) continue;
     links.set(uuid, {
@@ -135,7 +158,7 @@ async function mainLines(file: string): Promise<{ lines: Set<number>; cwd: strin
     const named = link.logical ? links.get(link.logical) : undefined;
     at = named && named.line < link.line ? link.logical : lastBefore(main, link.line);
   }
-  return { lines, cwd };
+  return { lines, cwd, source };
 }
 
 function lastBefore(main: { line: number; uuid: string }[], line: number): string | null {

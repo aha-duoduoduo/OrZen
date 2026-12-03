@@ -173,6 +173,7 @@ export class RemoteRunner {
         const history = await driver.readSession!(params.nativeId);
         return { ...history, cwd: this.#origin(peer, history.cwd) };
       }
+      case 'sessionMetadata': return driver.sessionMetadata?.(params.nativeId) ?? null;
       case 'deleteSession': return driver.deleteSession?.(params.nativeId, this.#folder(peer.name, params.cwd));
       case 'moveSession': return driver.moveSession?.(params.nativeId, this.#folder(peer.name, params.from), this.#folder(peer.name, params.to));
       case 'commands': return driver.commands?.(this.#folder(peer.name, params.cwd));
