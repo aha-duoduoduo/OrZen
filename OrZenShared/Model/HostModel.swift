@@ -78,8 +78,6 @@ final class HostModel: Identifiable {
     @ObservationIgnored var watchingBeside: String?
     /// More conversations on screen at once: the iPad's other pages, in any of its windows.
     @ObservationIgnored var watchingPages: Set<String> = []
-    /// The first sync brings the answers' starts too: the iPad's list shows them when pushed aside.
-    nonisolated(unsafe) static var previewsAtFirst = false
     @ObservationIgnored var fetching: Set<String> = []
     @ObservationIgnored private var limitsTask: Task<Void, Never>?
     @ObservationIgnored private var agentsTask: Task<Void, Never>?
@@ -488,7 +486,7 @@ final class HostModel: Identifiable {
                 // The first time without the answers' starts, which the list does not show; a
                 // catch-up keeps them, for what finished meanwhile to be told by its answer.
                 var params: [String: JSONValue] = ["since": .number(Double(seq))]
-                if seq == 0, !Self.previewsAtFirst { params["previews"] = false }
+                if seq == 0 { params["previews"] = false }
                 let sync: SyncResult = try await connection.request("sync", params)
                 keep(all: sync.conversations)
                 for conversation in sync.conversations { onConversationChanged?(conversation.id) }

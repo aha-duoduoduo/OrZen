@@ -88,7 +88,8 @@ UNIT
 systemctl stop "$NAME.service" 2>/dev/null || true
 mkdir -p "$ROOT/launcher"
 cp "$ROOT/versions/$VERSION/launcher/launcher.ts" "$ROOT/launcher/launcher.ts"
-"${NODE[@]}" "$ROOT/launcher/launcher.ts" --root "$ROOT" --install "$VERSION"
+# The version's own copy installs it: the one in $ROOT/launcher may not load yet (see launcher.ts).
+"${NODE[@]}" "$ROOT/versions/$VERSION/launcher/launcher.ts" --root "$ROOT" --install "$VERSION"
 
 systemctl daemon-reload
 systemctl enable "$NAME.service" >/dev/null

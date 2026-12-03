@@ -166,15 +166,20 @@ enum Theme {
     /// The time, speed and size on media.
     static let mediaSize: CGFloat = 11
     #else
-    static let capSize: CGFloat = 13
-    static let metaSize: CGFloat = 13
-    static let uiSize: CGFloat = 15
-    static let readSize: CGFloat = 17
-    static let readLine: CGFloat = 26
-    static let metaLine: CGFloat = 18
+    /// The iPad: its points are larger than the phone's and it is held as far, so its words are a
+    /// size smaller, between the phone's and the Mac's (the user, 2026-12-03). Set at launch.
+    nonisolated(unsafe) static var pad = false
+    static var capSize: CGFloat { pad ? 12 : 13 }
+    static var metaSize: CGFloat { pad ? 12 : 13 }
+    static var uiSize: CGFloat { pad ? 14 : 15 }
+    static var readSize: CGFloat { pad ? 15 : 17 }
+    static var readLine: CGFloat { pad ? 24 : 26 }
+    static var metaLine: CGFloat { pad ? 17 : 18 }
     static let codeLine: CGFloat = 18
-    static let tableLine: CGFloat = 22
+    static var tableLine: CGFloat { pad ? 20 : 22 }
     static let mediaSize: CGFloat = 12
+    /// A conversation's title in its top bar.
+    static var titleSize: CGFloat { pad ? 15 : 17 }
     #endif
 
     /// A row stepped back: in a list, a conversation of a machine not shown; a message waiting in

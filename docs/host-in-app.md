@@ -25,9 +25,13 @@ Mac App 里带着一份打包好的 Host 和 Node，第一次打开时在后台�
    - 用 SMAppService 注册 App 里的登录项，launchd 马上启动它。系统要求用户在“登录项”里允许时，打开那一页，并在失败原因里说明。
 4. 等 Host 应答，最多 60 秒；失败时抛出 `HostInstall.Failure`，说明是给用户看的一行原因。
 
+   暂存或安装的子进程失败时，它完整的错误输出追加到 Host 日志目录（`~/Library/Logs/<ORZEN_HOST_FOLDER>/`）的 `install-<日期>.log`，界面上只显示说明原因的那一句：暂存脚本报的“暂存失败：…”，或者 Node 因未捕获的错误退出时错误本身那一行，而不是它最后打印的版本号。暂存脚本对预检等子进程也这样取，并把子进程的完整输出转到自己的错误输出里。
+
 登录项的 plist 不能写用户目录和 App 所在的位置，所以参数和环境变量里写 `~/`、`@app/`，由小程序在启动 Node 之前展开；`ORZEN_LOG_DIR` 让小程序把 Host 的输出写进 `~/Library/Logs/<Host 文件夹>/`。环境变量与安装脚本的一致：监听所有地址、数据目录、默认工作目录，`ORZEN_UPDATE_SOURCE` 指向 App 里的运行时，所以设置里的“更新 Host”从 App 自带的版本暂存（`stage-runtime.ts` 认出暂存好的运行时，直接复制依赖）。
 
 测试用的构建可以用启动参数 `-OrZenUninstallHost YES` 打开 App：注销登录项，删掉 Host 的文件夹、日志和令牌，然后退出。
+
+要看安装失败时界面显示什么，用 `-OrZenFirstLaunch YES -OrZenStageScript <脚本>` 打开测试副本：App 先用自带的 Node 跑这个脚本，它失败就照真实失败报告，在写令牌和暂存之前停下，什么都不装。
 
 ## 更新
 

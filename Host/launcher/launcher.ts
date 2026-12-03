@@ -4,14 +4,14 @@
 // with every version of the Host, so it uses Node's own modules only and none of the Host's code.
 //
 //   node --disable-warning=ExperimentalWarning <root>/launcher/launcher.ts --root <root> [--prepared-timeout <seconds>]
-//   node --disable-warning=ExperimentalWarning <root>/launcher/launcher.ts --root <root> --install <version>
+//   node --disable-warning=ExperimentalWarning <root>/versions/<version>/launcher/launcher.ts --root <root> --install <version>
 //
 // Layout of <root>: `versions/<version>/` (complete runtimes, never changed once staged),
 // `launcher/launcher.ts`, `state.json`, and `backups/<update>/` while an update that changes the
 // database's schema is on trial. See docs/host-updates.md.
 import { execFile, spawn, type ChildProcess } from 'node:child_process';
 import { existsSync, readFileSync, realpathSync } from 'node:fs';
-import { copyFile, mkdir, open, readdir, readFile, rename, rm, stat, statfs } from 'node:fs/promises';
+import { copyFile, mkdir, open, readdir, readFile, rename, rm, stat, statfs, writeFile } from 'node:fs/promises';
 import { platform } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -510,6 +510,17 @@ async function pruneVersions(root: string, state: LauncherState, running?: strin
   }
 }
 
+/// `<root>/launcher/package.json`, saying the launcher is an ES module. Node takes the nearest
+/// package.json above a file: without this one, that is whatever a folder above the runtime has,
+/// as a home folder's from `npm init`, which now writes "type": "commonjs", and the launcher then
+/// cannot load. The install writes it, and the Host on start for runtimes installed before.
+export async function markLauncherModule(root: string): Promise<void> {
+  const path = join(root, 'launcher', 'package.json');
+  if (existsSync(path)) return;
+  await mkdir(dirname(path), { recursive: true });
+  await writeFile(path, '{ "type": "module" }\n');
+}
+
 /// Makes a staged version the current one, for the install scripts while the service is stopped.
 /// An update the stopped launcher left half done stays in the state, so the next start rolls it
 /// back (restoring its database backup) before starting this version.
@@ -526,6 +537,7 @@ export async function install(root: string, version: string): Promise<void> {
   const state: LauncherState = { current: version, previous: kept.slice(0, KEEP_PREVIOUS), update: existing?.update ?? null, last: existing?.last ?? null };
   await writeState(path, state);
   await pruneVersions(root, state);
+  await markLauncherModule(root);
 }
 
 function option(args: string[], name: string): string | undefined {
