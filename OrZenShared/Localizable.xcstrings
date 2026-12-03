@@ -198,6 +198,16 @@
         }
       }
     },
+    "%@ 已下载": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ downloaded"
+          }
+        }
+      }
+    },
     "%@ 恢复": {
       "localizations": {
         "en": {
@@ -853,6 +863,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Harness Settings"
+          }
+        }
+      }
+    },
+    "Host 有新版本": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "New Host version"
           }
         }
       }
@@ -4062,6 +4082,16 @@
         }
       }
     },
+    "已是最新": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Up to date"
+          }
+        }
+      }
+    },
     "已暂停": {
       "localizations": {
         "en": {
@@ -5735,6 +5765,16 @@
         }
       }
     },
+    "有更新": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Update available"
+          }
+        }
+      }
+    },
     "服务": {
       "localizations": {
         "en": {
@@ -5995,6 +6035,26 @@
         }
       }
     },
+    "检查失败：%@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn't check: %@"
+          }
+        }
+      }
+    },
+    "检查更新": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Check for Updates"
+          }
+        }
+      }
+    },
     "检查更新…": {
       "localizations": {
         "en": {
@@ -6061,6 +6121,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Uploading"
+          }
+        }
+      }
+    },
+    "正在下载 %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Downloading %@"
           }
         }
       }
@@ -6161,6 +6231,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Searching messages…"
+          }
+        }
+      }
+    },
+    "正在检查…": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Checking…"
           }
         }
       }
@@ -7251,6 +7331,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Within Window"
+          }
+        }
+      }
+    },
+    "立即更新": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Update Now"
           }
         }
       }

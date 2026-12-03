@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { errorText, HostError } from '../contracts/errors.ts';
 import type { Log } from '../contracts/extensions.ts';
 import { IDENTITY_FILE, identityFile } from '../identity.ts';
-import { sourceCommit } from './version.ts';
+import { type Commit, sourceCommit } from './version.ts';
 
 /// This copy of the Host: `<root>/versions/<version>` when the launcher runs it.
 const RUNTIME = fileURLToPath(new URL('../..', import.meta.url));
@@ -26,6 +26,10 @@ export interface Upstream {
 const STALL_MS = 60_000;
 /// How many times a download is tried before the update fails.
 const DOWNLOAD_ATTEMPTS = 3;
+/// How long a version that needs a restart waits for the conversations running on this Host to
+/// finish before it switches anyway; and how often it looks.
+const QUIET_WAIT_MS = 10 * 60_000;
+const QUIET_POLL_MS = 2_000;
 
 /// Where a Host fetches a version from another Host's source.
 export const BUNDLE_PATH = '/v2/update-bundle';
@@ -226,15 +230,22 @@ export class Updates {
   #log: Log;
   #stallMs: number;
   #retryMs: number;
+  #running: () => number;
+  #quietWaitMs: number;
+  #quietPollMs: number;
   #status: UpdateStatus = { status: 'idle', id: null };
 
-  constructor({ launcher, source, upstream = null, swap = null, adopted = () => undefined, log, stallMs = STALL_MS, retryMs = 2_000 }: {
+  constructor({ launcher, source, upstream = null, swap = null, adopted = () => undefined, running = () => 0, log, stallMs = STALL_MS, retryMs = 2_000, quietWaitMs = QUIET_WAIT_MS, quietPollMs = QUIET_POLL_MS }: {
     launcher: LauncherLink | null; source: string | null; upstream?: Upstream | null;
     swap?: ExtensionSwap | null; adopted?: (directory: string) => void; log: Log;
-    /// How long a download may go without data, and the pause before it is tried again; shorter
-    /// in tests.
+    /// How many conversations have a turn running: a restart waits for them.
+    running?: () => number;
+    /// How long a download may go without data, and the pause before it is tried again; how long
+    /// a restart waits for running conversations, and how often it looks; shorter in tests.
     stallMs?: number;
     retryMs?: number;
+    quietWaitMs?: number;
+    quietPollMs?: number;
   }) {
     this.#launcher = launcher;
     this.#source = source;
@@ -244,11 +255,20 @@ export class Updates {
     this.#log = log;
     this.#stallMs = stallMs;
     this.#retryMs = retryMs;
+    this.#running = running;
+    this.#quietWaitMs = quietWaitMs;
+    this.#quietPollMs = quietPollMs;
   }
 
   /// Run by the launcher with a source to update from: its own, or another machine's.
   get available(): boolean {
     return Boolean(this.#launcher && (this.#source || this.#upstream?.known()));
+  }
+
+  /// The commit this Host's own source is at, the version an update would bring: clients compare
+  /// it with the version each Host runs. Null for a Host that fetches its versions from another.
+  latest(): Commit | null {
+    return this.#source ? sourceCommit(this.#source) : null;
   }
 
   last(): UpdateOutcome | null {
@@ -276,6 +296,7 @@ export class Updates {
       const fetched = source ? null : await this.#fetchedTrying(id, root);
       const version = await this.#stage(id, source ?? fetched!, root).finally(() => (fetched ? rm(fetched, { recursive: true, force: true }) : undefined));
       if (await this.#takeOn(id, launcher, version, join(root, 'versions', version))) return;
+      await this.#quiet(id);
       this.#status = { status: 'switching', id };
       this.#log('host.update.switching', { id, version });
       await launcher.switchTo(id, version);
@@ -309,6 +330,20 @@ export class Updates {
     this.#status = { status: 'done', id, outcome: launcher.last() };
     this.#log('host.update.adopted', { id, version, replaced: swapped.replaced, removed: swapped.removed });
     return true;
+  }
+
+  /// A restart ends the turns running on this Host (they go on after it, `automation`), so it waits
+  /// for them to finish, at most `quietWaitMs`; the version is staged meanwhile and the Host serves.
+  async #quiet(id: string): Promise<void> {
+    const until = Date.now() + this.#quietWaitMs;
+    for (let running = this.#running(); running > 0 && Date.now() < until; running = this.#running()) {
+      const step = `等 ${running} 个对话结束`;
+      if (this.#status.step !== step) {
+        this.#status = { status: 'staging', id, step };
+        this.#log('host.update.waiting', { id, running });
+      }
+      await new Promise(resolve => setTimeout(resolve, this.#quietPollMs));
+    }
   }
 
   /// The download, tried again when it breaks off: over a busy tunnel it was cut now and then, and

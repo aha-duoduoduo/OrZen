@@ -3,11 +3,11 @@ import CoreImage.CIFilterBuiltins
 import OrZenKit
 import SwiftUI
 
-/// The owner's devices (设备与连接): adding a host and adding a client side by side; then the hosts, each a card with its state and the route
-/// in use, all closed at first; opened, its versions (the Host's and the agents' installed there,
-/// each brought up to date here), how it is reached, and renaming and removing it. What has a new
-/// version is said once, over them, with one button for all of it. Then the clients, each once
-/// whichever host told of it, this Mac not among them.
+/// The owner's devices (设备与连接): what has a new version first (`UpdatesCard`); adding a host and
+/// adding a client side by side; then the hosts, each a card with its state and the route in use,
+/// all closed at first; opened, its versions (the Host's and the agents' installed there, each
+/// brought up to date here), how it is reached, and renaming and removing it. Then the clients,
+/// each once whichever host told of it, this Mac not among them.
 struct MachinesSection: View {
     var model: SettingsModel
     @State private var versions = VersionsModel()
@@ -19,39 +19,8 @@ struct MachinesSection: View {
 
     private var hosts: [HostModel] { model.app.hosts }
 
-    /// Every host's Host, the others first, as they fetch the new version from this Mac's Host
-    /// and updating this one interrupts what runs here; and every agent with a newer version.
-    private func updateAll() {
-        let outdated = hosts.filter(\.canUpdate)
-        Task {
-            let others = outdated.filter { $0.id != LocalHost.key }.compactMap { $0.updateHost() }
-            for update in others { await update.value }
-            outdated.first { $0.id == LocalHost.key }?.updateHost()
-        }
-        for agent in VersionsModel.agents.map(\.id) {
-            let targets = hosts.filter { versions.versions[$0.id]?[agent].map { $0.canAct && $0.version != nil } ?? false }
-            if !targets.isEmpty { versions.install(agent, on: targets, hosts) }
-        }
-    }
-
-    /// What has a new version, in a line: “Host 2 台 · Codex 3 台”.
-    private var outdated: String {
-        var parts: [String] = []
-        let hostCount = hosts.filter(\.canUpdate).count
-        if hostCount > 0 { parts.append(String(localized: "updates.host", defaultValue: "Host \(hostCount) 台")) }
-        for (agent, name) in VersionsModel.agents {
-            let count = hosts.filter { versions.versions[$0.id]?[agent].map { $0.canAct && $0.version != nil } ?? false }.count
-            if count > 0 { parts.append(String(localized: "updates.agent", defaultValue: "\(name) \(count) 台")) }
-        }
-        return parts.joined(separator: " · ")
-    }
-
-    private var updating: Bool {
-        hosts.contains { $0.update.map { !$0.isOver } ?? false }
-    }
-
     var body: some View {
-        let news = outdated
+        UpdatesCard(model: model, versions: versions)
         // The owner's clients come in by invitations alone (docs/connection.md).
         SettingsCard {
             SettingsRow(title: String(localized: "添加主机"), detail: String(localized: "新服务器的安装命令，或已装好的主机"), first: true) {
@@ -67,13 +36,6 @@ struct MachinesSection: View {
             if invitingInline { InviteInline(app: model.app).transition(.opacity) }
         }
         SectionLabelText(text: String(localized: "主机"))
-        if !news.isEmpty {
-            SettingsCard {
-                SettingsRow(title: String(localized: "有新版本"), detail: news, first: true) {
-                    CardButton(title: String(localized: "全部更新"), style: .soft, small: true, action: updateAll).disabled(updating)
-                }
-            }
-        }
         ForEach(hosts) { host in
             SettingsCard {
                 MachineRow(model: model, host: host, versions: versions, opened: opened.contains(host.id)) {
@@ -85,7 +47,10 @@ struct MachinesSection: View {
         }
         SectionLabelText(text: String(localized: "客户端"))
         ClientsCard(model: model)
-            .task(id: hosts.filter(\.isConnected).map(\.id)) { await versions.load(hosts) }
+            .task(id: hosts.filter(\.isConnected).map(\.id)) {
+                for host in hosts { await host.refreshLatest() }
+                await versions.load(hosts)
+            }
             .sheet(isPresented: $adding) { AddMachineSheet(model: model) }
             .sheet(item: $renaming) { host in RenameMachineSheet(model: model, host: host) }
             .confirmationDialog(removing.map { String(localized: "移除“\($0.name)”？") } ?? "", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } })) {
@@ -156,7 +121,7 @@ private struct ClientsCard: View {
 }
 
 /// Where an update of the machine's Host stands, or how it ended.
-private struct UpdateLine: View {
+struct UpdateLine: View {
     var update: HostUpdate
 
     var body: some View {
@@ -254,7 +219,7 @@ private struct MachineRow: View {
         VStack(alignment: .leading, spacing: 0) {
             SettingsRow(title: "Host", first: true) {
                 if let version = host.connection.hello?.host.version { versionText(version) }
-                if host.canUpdate, host.update.map(\.isOver) ?? true {
+                if host.isBehind(model.app.latestHost), host.update.map(\.isOver) ?? true {
                     CardButton(title: String(localized: "更新"), style: .soft, small: true) { host.updateHost() }
                 }
             }

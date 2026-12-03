@@ -28,6 +28,26 @@ extension HostModel {
     /// The Host runs under its launcher with a source to update from.
     var canUpdate: Bool { isConnected && connection.hello?.updates == true }
 
+    /// The commit the running Host was built from, as its version names it:
+    /// “2.0.0 (ece6d214, 2026-12-03)” runs ece6d214.
+    var runningCommit: String? {
+        guard let version = hostVersion, let open = version.firstIndex(of: "(") else { return nil }
+        let inside = version[version.index(after: open)...]
+        return inside.prefix { $0 != "," && $0 != ")" }.trimmingCharacters(in: .whitespaces)
+    }
+
+    /// The Host can update and runs another version than `latest`, the one an update brings.
+    func isBehind(_ latest: SourceCommit?) -> Bool {
+        guard canUpdate, let latest, let running = runningCommit else { return false }
+        return running != latest.commit
+    }
+
+    /// Asks the Host again where its source is, as someone checks for updates.
+    func refreshLatest() async {
+        guard isConnected, offers("host.latest"), let result: LatestResult = try? await connection.request("host.latest") else { return }
+        if latestSource != result.latest { latestSource = result.latest }
+    }
+
     /// Starts the update; the task ends with it.
     @discardableResult func updateHost() -> Task<Void, Never>? {
         guard canUpdate, update.map(\.isOver) ?? true else { return nil }

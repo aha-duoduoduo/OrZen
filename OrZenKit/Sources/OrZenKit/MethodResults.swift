@@ -19,8 +19,23 @@ public struct HelloResult: Codable, Sendable {
     public var updates: Bool?
     /// How its last update ended.
     public var update: UpdateOutcome?
+    /// The commit its own update source is at: the version an update brings, to compare with
+    /// the version each Host runs. Absent where the Host fetches its versions from another.
+    public var latest: SourceCommit?
     /// The device the token is for, when this one connects as one of the owner's devices.
     public var device: String?
+}
+
+/// A commit a Host's source is at, as its version names it: “ece6d214”, “+” after it when the
+/// folder had changes.
+public struct SourceCommit: Codable, Sendable, Equatable {
+    public var commit: String
+    public var date: String
+}
+
+/// `host.latest`: the commit the Host's source is at now.
+public struct LatestResult: Codable, Sendable {
+    public var latest: SourceCommit?
 }
 
 /// How an update of a Host ended, as its launcher recorded it.

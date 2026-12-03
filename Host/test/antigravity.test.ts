@@ -3,7 +3,7 @@ import { chmodSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, test } from 'node:test';
 import { antigravityFlavor } from '../src/agents/acp/antigravity.ts';
-import { AntigravityQuota, parseQuota, promptReady, quotaChosen } from '../src/agents/acp/antigravity-quota.ts';
+import { AntigravityQuota, parseUsage } from '../src/agents/acp/antigravity-quota.ts';
 import { AcpDriver } from '../src/agents/acp/driver.ts';
 import type { Host } from '../src/app.ts';
 import type { Extension } from '../src/contracts/extensions.ts';
@@ -266,48 +266,45 @@ test('signed out, sending says to sign in on this machine', async () => {
   await assert.rejects(send('你好'), /没有登录：在这台主机的终端运行 agy/);
 });
 
-test('its /quota screen gives Gemini\'s windows as the account\'s and the other group\'s by its name', () => {
-  const screen = [
-    '└ Models & Quota', '  Account: someone@example.com', 'GEMINI MODELS', '  Models within this group: Gemini 4 Neon',
-    '  Weekly Limit Remaining', '    [████████] 80.50%', '    Refreshes in 6d 23h 24m',
-    '  Five Hour Limit Remaining', '    [████████] 99.67%', '    Refreshes in 4h 24m',
-    'CLAUDE AND GPT MODELS', '  Weekly Limit Remaining', '    [████████] 100.00%', '    Quota available',
-    '  Five Hour Limit Remaining', '    [████████] 100.00%', '    Quota available'
-  ].join('\n');
-  const now = new Date('2026-11-25T12:00:00Z');
-  const limits = parseQuota(screen, now)!;
-  assert.equal(limits.account?.id, 'someone@example.com');
+/// Its `agy -p /usage --output-format json`, as agy 1.5.19 and 1.5.23 print it.
+function usage(groups: { name: string; buckets: { window: string; remaining_fraction: number; reset_time: string }[] }[]) {
+  return {
+    conversation_id: '', status: 'SUCCESS', num_turns: 0,
+    usage: { input_tokens: 0, output_tokens: 0, thinking_tokens: 0, cache_read_tokens: 0, total_tokens: 0 },
+    command: { name: 'usage', data: { description: 'lorem', groups: groups.map(group => ({ ...group, description: 'ipsum' })) } }
+  };
+}
+
+test('its /usage gives Gemini\'s windows as the account\'s and the other group\'s by its name', () => {
+  const limits = parseUsage(usage([
+    { name: 'Gemini Models', buckets: [
+      { window: 'weekly', remaining_fraction: 0.805, reset_time: '2026-12-02T11:24:00Z' },
+      { window: '5h', remaining_fraction: 0.9967, reset_time: '2026-11-25T16:24:00Z' }
+    ] },
+    { name: 'Claude and GPT models', buckets: [
+      { window: 'weekly', remaining_fraction: 1, reset_time: '1970-01-01T00:00:00Z' },
+      { window: '5h', remaining_fraction: 1, reset_time: '1970-01-01T00:00:00Z' }
+    ] }
+  ]), new Date('2026-11-25T12:00:00Z'))!;
   assert.deepEqual(limits.windows.map(window => [window.id, window.usedPercent, window.windowMinutes, window.model ?? null]), [
     ['gemini-5h', 0.33, 300, null], ['gemini-week', 19.5, 10080, null], ['others-5h', 0, 300, 'Claude 与 GPT 5 小时'], ['others-week', 0, 10080, 'Claude 与 GPT 每周']
   ]);
   assert.equal(limits.windows[0]!.resetsAt, '2026-11-25T16:24:00.000Z');
+  // An unused window refreshes at no time it says.
   assert.equal(limits.windows[2]!.resetsAt, null);
 });
 
-test('a Starter account\'s /quota, with a weekly window alone for Gemini, is read; one still loading is not', () => {
-  const screen = [
-    '└ Models & Quota', '  Account: someone@example.com', 'GEMINI MODELS', '  Models within this group: Gemini 4 Hydrogen, Gemini 3.8 Flash',
-    '  Weekly Limit Remaining', '    [████████] 86.59%', '    Refreshes in 6d 23h 56m',
-    'CLAUDE AND GPT MODELS', '  Weekly Limit Remaining', '    [████████] 100.00%', '    Quota available',
-    '  Five Hour Limit Remaining', '    [████████] 100.00%', '    Quota available'
-  ].join('\n');
-  const limits = parseQuota(screen, new Date('2026-11-27T00:00:00Z'))!;
+test('a Starter account\'s /usage, with a weekly window alone for Gemini, is read; an answer that is no usage is not', () => {
+  const limits = parseUsage(usage([
+    { name: 'Gemini Models', buckets: [{ window: 'weekly', remaining_fraction: 0.8659, reset_time: '2026-12-03T23:56:00Z' }] },
+    { name: 'Claude and GPT models', buckets: [
+      { window: 'weekly', remaining_fraction: 1, reset_time: '1970-01-01T00:00:00Z' },
+      { window: '5h', remaining_fraction: 1, reset_time: '1970-01-01T00:00:00Z' }
+    ] }
+  ]), new Date('2026-11-27T00:00:00Z'))!;
   assert.deepEqual(limits.windows.map(window => window.id), ['gemini-week', 'others-5h', 'others-week']);
-  assert.equal(parseQuota('└ Models & Quota\n  ⣟ Loading quota summary...', new Date()), null);
-});
-
-test('its prompt is ready by the hint under it, whichever mode it is in, and Enter waits for the quota command to be chosen', () => {
-  const rule = '─'.repeat(40);
-  // Its default mode names no mode before the model (agy 1.5.19 and 1.5.23).
-  assert.ok(promptReady(`>\n${rule}\n? for shortcuts            Gemini 4 Neon · high`));
-  assert.ok(promptReady(`>\n${rule}\n? for shortcuts`));
-  assert.ok(promptReady(`>\n${rule}\nauto · Gemini 4 Neon · high`));
-  assert.ok(!promptReady('Do you trust the contents of this project?'));
-  const menu = (prompt: string, chosen: string) => `> ${prompt}\n${rule}\n> ${chosen}  View model quota usage\n  ↑/↓ Navigate · enter Select · tab Complete`;
-  assert.ok(quotaChosen(menu('/quota', '/usage (quota)')));
-  assert.ok(quotaChosen(menu('/quota', '/quota')));
-  assert.ok(!quotaChosen(menu('/', '/add-dir')));
-  assert.ok(!quotaChosen(`> /quota\n${rule}\n   No matches`));
+  assert.equal(parseUsage({ conversation_id: 'x', status: 'SUCCESS', response: 'lorem' }, new Date()), null);
+  assert.equal(parseUsage(usage([]), new Date()), null);
 });
 
 test('limits read are kept: a failed read leaves them, a restart has them, and a failure waits before the next read', async () => {

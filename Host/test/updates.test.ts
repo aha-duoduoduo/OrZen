@@ -90,6 +90,7 @@ test('a Host not run by the launcher cannot update itself, and has no update to 
     const hello = await client.call('hello');
     assert.equal(hello.update, null);
     assert.equal(hello.updates, false);
+    assert.equal(hello.latest, null, '没有来源，也就说不出新版本');
     await assert.rejects(client.call('host.update'), (error: Error & { code?: string }) => error.code === 'unsupported');
     assert.deepEqual(await client.call('host.updateStatus'), { status: 'idle', id: null });
     client.socket.close();
@@ -132,6 +133,14 @@ test('a Host gives its source only to the machines that update from it, with the
     assert.equal(existsSync(join(unpacked, 'tunnel', 'orzen-tunnel-linux-arm64')), false, '只带这台主机的隧道程序');
     assert.equal(existsSync(join(unpacked, 'secret.env')), false, '只带 Host 的文件');
     assert.equal(readFileSync(join(unpacked, 'bin', 'identity.xcconfig'), 'utf8'), 'ORZEN_HOST_PORT = 1\n', '带着身份设置，放在 bin/');
+
+    // The version an update brings is the source's: told on hello, and asked again later.
+    writeFileSync(join(source, 'build.json'), JSON.stringify({ commit: 'aaaa1111', date: '2026-12-03' }));
+    const client = await connect(host.port, 'owner');
+    assert.deepEqual((await client.call('hello')).latest, { commit: 'aaaa1111', date: '2026-12-03' });
+    writeFileSync(join(source, 'build.json'), JSON.stringify({ commit: 'bbbb2222', date: '2026-12-04' }));
+    assert.deepEqual(await client.call('host.latest'), { latest: { commit: 'bbbb2222', date: '2026-12-04' } });
+    client.socket.close();
   } finally {
     await other.close();
     await host.close();

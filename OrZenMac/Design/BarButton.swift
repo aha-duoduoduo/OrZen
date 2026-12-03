@@ -13,6 +13,11 @@ final class BarButton: PressView {
     }
     /// How far up the mark is drawn from the box's middle: for a symbol whose ink sits low in its picture.
     var lift: CGFloat = 0
+    /// A dot on the symbol's corner, as the sidebar's machine button has (`DeviceButton`): something
+    /// waits behind it.
+    var badged = false {
+        didSet { if badged != oldValue { needsDisplay = true } }
+    }
     /// The mark in a color: a symbol's, or one the app draws.
     private var mark: (NSColor) -> NSImage?
 
@@ -52,6 +57,15 @@ final class BarButton: PressView {
         if let image = mark(hovering || isOn ? Theme.t1 : Theme.t2) {
             Symbol.draw(image, centeredIn: bounds.offsetBy(dx: 0, dy: -lift))
         }
+        if badged {
+            Theme.warm.setFill()
+            NSBezierPath(ovalIn: Self.badge(in: bounds, flipped: isFlipped)).fill()
+        }
+    }
+
+    /// The dot, 5 points, 4 in from the top and the right as `DeviceButton`'s.
+    static func badge(in bounds: CGRect, flipped: Bool) -> CGRect {
+        CGRect(x: bounds.maxX - 9, y: flipped ? bounds.minY + 4 : bounds.maxY - 9, width: 5, height: 5)
     }
 
 }

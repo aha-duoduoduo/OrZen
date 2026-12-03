@@ -98,7 +98,7 @@ function kernelMethods(
         host: info, seq: store.seq, methods: names(),
         // The last update's ID and outcome: a client that asked for an update reconnects and
         // checks it, since being back alone does not tell a new version from a rolled-back one.
-        update: updates.last(), updates: updates.available,
+        update: updates.last(), updates: updates.available, latest: updates.latest(),
         // The device this connection's token is for: one paired here before certificates trades it.
         ...(connection.access.kind === 'device' ? { device: connection.access.device.id } : {})
       };
@@ -108,6 +108,9 @@ function kernelMethods(
     'host.update': () => updates.start(),
 
     'host.updateStatus': () => updates.status(),
+
+    /// The version an update would bring, asked again when someone checks for updates.
+    'host.latest': () => ({ latest: updates.latest() }),
 
     'devices.list': (_params, connection) => {
       owner(connection);

@@ -43,6 +43,7 @@
 		1F75BB03ACDD3F8808A6B028 /* DocumentAttachments.swift in Sources */ = {isa = PBXBuildFile; fileRef = 32C8EE242A930E1BC52057DC /* DocumentAttachments.swift */; };
 		1FF426D6BB4C36D159220650 /* CardCutouts.swift in Sources */ = {isa = PBXBuildFile; fileRef = FE4740906836C67A08FCB161 /* CardCutouts.swift */; };
 		204206C1AAD7606A554BA76A /* TranscriptBuild.swift in Sources */ = {isa = PBXBuildFile; fileRef = D6920C3B787BE5CD46859F6A /* TranscriptBuild.swift */; };
+		21EDAED3FB4B24DDD0CCAE77 /* SettingsUpdates.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9BE498F256CFD2E401633948 /* SettingsUpdates.swift */; };
 		232C267C64E0D9775C89BD73 /* MediaStrip.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4CC330DB3614796CDFC7438C /* MediaStrip.swift */; };
 		240F55090CB7141E680D2F74 /* InviteViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7052181EB260B2068AB3EB7A /* InviteViews.swift */; };
 		2736B51C44FDB0B56B2BC4A2 /* HostWatching.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0EB52C3A5F281F54A36D5445 /* HostWatching.swift */; };
@@ -433,6 +434,7 @@
 		99CA0C0F521C4870CE3DC40F /* PaletteView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaletteView.swift; sourceTree = "<group>"; };
 		9A2A1D8C145A0DF60AB24DFD /* MediaPlayback.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MediaPlayback.swift; sourceTree = "<group>"; };
 		9ADA698407819C0349CC82BE /* PreviewResource.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PreviewResource.swift; sourceTree = "<group>"; };
+		9BE498F256CFD2E401633948 /* SettingsUpdates.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsUpdates.swift; sourceTree = "<group>"; };
 		9EB6846A93FBCEC761DF8401 /* HostInstall.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HostInstall.swift; sourceTree = "<group>"; };
 		9F681F7F2BD19283AEE89F40 /* SidebarListRows.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SidebarListRows.swift; sourceTree = "<group>"; };
 		A03FB16486A4223AFD04A1F9 /* BubbleCell.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BubbleCell.swift; sourceTree = "<group>"; };
@@ -916,6 +918,7 @@
 				A992398F53B4553979B7ECE4 /* SettingsPromptSheets.swift */,
 				711A2E228DAEC3BF7205901C /* SettingsPromptsModel.swift */,
 				D7E8C7446FA03357353BAFF2 /* SettingsSections.swift */,
+				9BE498F256CFD2E401633948 /* SettingsUpdates.swift */,
 				210C655747AB5160DB3A8BEE /* SettingsUsage.swift */,
 				73EC4EB659E04B526B2CAAAB /* SettingsVersions.swift */,
 				72A8C6BA0A97B36A5A4001E5 /* SettingsView.swift */,
@@ -1296,6 +1299,7 @@
 				2AF6E730AC97FFC325BC258A /* SettingsPrompts.swift in Sources */,
 				D6F7514DAB3AC2CA1CDC446F /* SettingsPromptsModel.swift in Sources */,
 				73CF6684011BA9F1ECB1EE91 /* SettingsSections.swift in Sources */,
+				21EDAED3FB4B24DDD0CCAE77 /* SettingsUpdates.swift in Sources */,
 				41ACCC4AF983300284ABE02A /* SettingsUsage.swift in Sources */,
 				B61CF5D84544796FAEDE5933 /* SettingsVersions.swift in Sources */,
 				47237315207DE590DAE6F405 /* SettingsView.swift in Sources */,
@@ -1468,7 +1472,7 @@
 					"@executable_path/../Frameworks",
 				);
 				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
-				MARKETING_VERSION = 0.1.2;
+				MARKETING_VERSION = 0.1.3;
 				ORZEN_TEST_HOOKS = YES;
 				ORZEN_TEST_HOOKS_CONDITION_YES = ORZEN_TEST_HOOKS;
 				ORZEN_TEST_HOOKS_EXCLUDED_NO = MotionProbe.swift;
@@ -1506,7 +1510,7 @@
 					"@executable_path/../Frameworks",
 				);
 				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
-				MARKETING_VERSION = 0.1.2;
+				MARKETING_VERSION = 0.1.3;
 				ORZEN_TEST_HOOKS = YES;
 				ORZEN_TEST_HOOKS_CONDITION_YES = ORZEN_TEST_HOOKS;
 				ORZEN_TEST_HOOKS_EXCLUDED_NO = MotionProbe.swift;

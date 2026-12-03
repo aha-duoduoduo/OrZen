@@ -5,11 +5,9 @@ import AppKit
 /// (window tiling, dictation, emoji, help search) to the menus registered with `NSApp`.
 @MainActor
 enum MainMenu {
-    /// 检查更新…, for a build that updates itself (`Updates`).
+    /// 检查更新…, for a build that updates itself (`Updates`): answered at 设置 › 设备与连接.
     private static func updatesItem() -> NSMenuItem {
-        let updates = item(String(localized: "检查更新…"), #selector(Updates.checkForUpdates(_:)))
-        updates.target = Updates.shared
-        return updates
+        item(String(localized: "检查更新…"), #selector(AppDelegate.checkForUpdates(_:)))
     }
 
     static func make() -> NSMenu {

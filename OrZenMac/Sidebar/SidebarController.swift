@@ -30,6 +30,7 @@ final class SidebarController: NSViewController, NSTableViewDataSource, NSTableV
     static let opening: CFTimeInterval = 0.3
     static let openingCurve = CAMediaTimingFunction(controlPoints: 0.25, 0.8, 0.25, 1)
     private var observing: Observing?
+    private var updatesBadge: Observing?
     private var clock: Timer?
     /// The pointer over the sidebar, and the machines' menu open: the top's buttons show.
     private var pointerInside = false
@@ -95,7 +96,11 @@ final class SidebarController: NSViewController, NSTableViewDataSource, NSTableV
         pull.onChange = { [weak self] in self?.toggleOrder() }
         top.device.onPick = { [weak self] scope in self?.app.listScope = scope }
         top.device.action = { [weak self] in self?.showMachines() }
-        top.settings.action = { NSApp.sendAction(#selector(AppDelegate.showSettings(_:)), to: nil, from: nil) }
+        // With an update waiting, straight to where it is put in place.
+        top.settings.action = { [weak self] in
+            let selector = self?.top.settings.badged == true ? #selector(AppDelegate.showUpdates(_:)) : #selector(AppDelegate.showSettings(_:))
+            NSApp.sendAction(selector, to: nil, from: nil)
+        }
         top.search.action = { [weak self] in self?.ui.paletteOpen = true }
         top.compose.action = { [weak self] in
             guard let self else { return }
@@ -128,6 +133,14 @@ final class SidebarController: NSViewController, NSTableViewDataSource, NSTableV
             self.top.compose.isOn = self.app.selection == .new
             self.top.mark.order = self.app.listOrder
             self.top.device.update(hosts: self.app.hosts, scope: self.app.listScope)
+        }
+        updatesBadge = Observing { [weak self] in
+            guard let self else { return }
+            let waiting = self.app.updateWaiting
+            guard waiting != self.top.settings.badged else { return }
+            self.top.settings.badged = waiting
+            self.top.settings.setAccessibilityValue(waiting ? String(localized: "有更新") : nil)
+            self.updateButtons()
         }
         // Times move on at the turn of each minute, the minute every list measures from.
         let clock = Timer(fire: TimeText.minute().addingTimeInterval(60.05), interval: 60, repeats: true) { [weak self] _ in

@@ -133,7 +133,7 @@ export async function startHost({ config, agents, extensions = [], log, version 
   const methods = new Methods({
     info, store, service, agents: drivers, agentOptions, extensions: extensionHost, tasks, devices, machines, installs,
     updates: new Updates({
-      launcher, source: config.updateSource, log,
+      launcher, source: config.updateSource, log, running: () => store.runningTurns().length,
       ...(config.updateSource ? {} : { upstream }),
       // A version that changes only extensions: its extensions run on this kernel.
       swap: source => {

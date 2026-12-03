@@ -31,4 +31,4 @@ Mac App 里带着一份打包好的 Host 和 Node，第一次打开时在后台�
 
 ## 更新
 
-App 用 Sparkle 从 GitHub 的发布版本更新（`OrZenMac/App/Updates.swift`）。新版本第一次打开时，`HostInstall.follow` 比较正在运行的 Host 的版本和 App 带的那份的提交（`build.json`），不同就让 Host 从 App 里的那份更新（它的更新来源就是 App 里的运行时），走启动器的试运行、确认与回滚。从源码目录装的 Host 不跟着 App 更新。
+App 用 Sparkle 从 GitHub 的发布版本更新（`OrZenMac/App/Updates.swift`）：自己在后台检查（每天一次）、下载，退出时装上，Sparkle 自己的窗口一律不出现。下好之后侧栏的齿轮右上角出现一个小圆点（和主机按钮上“别的主机在等你”的圆点一样），点齿轮直接打开“设置 › 设备与连接”；那里最上面一行是 App 的版本，可以随时“检查更新”，下好了就是“立即更新”：装上并重新打开 App，不用等退出（Sparkle 的 `immediateInstallationBlock`）。菜单“检查更新…”也打开这一页并检查。测试构建可以用 `-OrZenUpdateFeed <地址>` 换成本机的更新源（2026-12-03 用它验证了手动检查、下载、立即更新与重新打开）。新版本第一次打开时，`HostInstall.follow` 比较正在运行的 Host 的版本和 App 带的那份的提交（`build.json`），不同就让 Host 从 App 里的那份更新（它的更新来源就是 App 里的运行时），走启动器的试运行、确认与回滚。从源码目录装的 Host 不跟着 App 更新。

@@ -32,10 +32,10 @@ final class SidebarTop: NSView {
     static let pitch: CGFloat = 30
     /// The mark's middle, measured from the top of the sidebar panel in full screen.
     static let markMiddle: CGFloat = 36
-    /// In a window, move the row down from its full-screen position. Measured from the visible
-    /// edges, this leaves 14 points between the window buttons and the mark, and 14 between the
-    /// mark and the first row's text, without moving the list (2026-12-03).
-    static let windowedDrop: CGFloat = 12.5
+    /// In a window, center the host name between the window buttons and the first list title
+    /// without moving the list. Measured at the visible edges with “Mac” and “协调”, the gaps
+    /// are both about 19 points (2026-12-03).
+    static let windowedDrop: CGFloat = 8.5
     static func rowDrop(windowButtons: Bool) -> CGFloat { windowButtons ? windowedDrop : 0 }
     /// The buttons' middle in full screen: their symbols end where the mark does (the user's,
     /// 2026-11-30: under it they took a row of their own). The symbols' ink, 14.5 tall, sits half
@@ -96,10 +96,10 @@ final class SidebarTop: NSView {
 
     /// Whether the buttons show: while the pointer is over the sidebar, or the machines' menu is
     /// open or the wheel goes through them. The machine's stays while another machine waits for you,
-    /// its dot saying so.
+    /// and settings while an update does, their dots saying so.
     func showButtons(_ show: Bool, animated: Bool) {
         for view in [device, settings, search, compose] as [NSView] {
-            let alpha: CGFloat = show || (view === device && device.isFlagged) ? 1 : 0
+            let alpha: CGFloat = show || (view === device && device.isFlagged) || (view === settings && settings.badged) ? 1 : 0
             guard view.alphaValue != alpha else { continue }
             if animated {
                 NSAnimationContext.runAnimationGroup { context in

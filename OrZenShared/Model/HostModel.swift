@@ -38,6 +38,10 @@ final class HostModel: Identifiable {
     var composerAgents: [AgentInfo] { ComposerHarnesses.shown(in: agents, chosen: composerHarnesses) }
     /// An update of this machine's Host this app asked for (`HostUpdates.swift`).
     var update: HostUpdate?
+    /// The version its Host runs, as it names it, and the commit its own update source is at
+    /// (`HostUpdates.swift`).
+    private(set) var hostVersion: String?
+    var latestSource: SourceCommit?
     /// How many times each project's board or release changed since launch, as the Host pushed
     /// it: a team panel open on one reads it again.
     private(set) var teamChanges: [String: Int] = [:]
@@ -150,7 +154,10 @@ final class HostModel: Identifiable {
         connection.onRequests = { [weak self] requests in
             if self?.machineRequests != requests { self?.machineRequests = requests }
         }
-        connection.onHost = { [weak self] host in self?.named(host.name) }
+        connection.onHost = { [weak self] host in
+            self?.named(host.name)
+            self?.hostVersion = host.version
+        }
         connection.onExtension = { [weak self] name, event, data in
             guard let self else { return }
             // A conversation of this machine moved to another: by its Host's id.
@@ -475,6 +482,8 @@ final class HostModel: Identifiable {
                     }
                     if listed != hello.host.id { UserDefaults.standard.set(hello.host.id, forKey: listedHostKey) }
                     noteUpdate(hello)
+                    hostVersion = hello.host.version
+                    latestSource = hello.latest
                 }
                 // The first time without the answers' starts, which the list does not show; a
                 // catch-up keeps them, for what finished meanwhile to be told by its answer.

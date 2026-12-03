@@ -14,6 +14,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private var watch: ConnectionWatch?
     private var firstLaunchModel: FirstLaunch?
     private var settings: SettingsWindowController?
+    /// What the open settings window shows.
+    private weak var settingsModel: SettingsModel?
     private var firstLaunch: FirstLaunchWindowController?
 
     static func main() {
@@ -210,11 +212,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
     /// The settings window over the main window, read from the Host afresh each time it opens.
     @objc func showSettings(_ sender: Any?) {
+        showSettings(at: nil)
+    }
+
+    /// Settings at 设备与连接, where updates are put in place (`Updates`).
+    @objc func showUpdates(_ sender: Any?) {
+        showSettings(at: .machine)
+    }
+
+    /// 检查更新…: the answer shows at 设备与连接.
+    @objc func checkForUpdates(_ sender: Any?) {
+        showSettings(at: .machine)
+        Updates.shared.check()
+    }
+
+    private func showSettings(at section: SettingsModel.Section?) {
         window.showWindow(nil)
         guard let parent = window.window else { return }
         let settings = self.settings ?? SettingsWindowController()
         self.settings = settings
-        settings.show(over: parent) { SettingsController(rootView: SettingsView(model: SettingsModel(app: app))) }
+        if let section, settings.window?.isVisible == true { settingsModel?.section = section }
+        settings.show(over: parent) {
+            let model = SettingsModel(app: app)
+            if let section { model.section = section }
+            settingsModel = model
+            return SettingsController(rootView: SettingsView(model: model))
+        }
     }
 
     // MARK: Measuring

@@ -530,7 +530,6 @@ export const ENGLISH_PATTERNS: [string, string, true?][] = [
   ['隧道退出了（{}）', 'The tunnel quit ({})'],
   ['对方返回 {}', 'The other side returned {}'],
   ['{} 已退出', '{} quit'],
-  ['tmux 退出码 {}', 'tmux exit code {}'],
   ['agy 退出了：{}', 'agy quit: {}'],
   ['没有读到额度：{}', 'Couldn’t read the limits: {}'],
   ['{} 的上下文要是正整数', '{}’s context must be a positive whole number'],

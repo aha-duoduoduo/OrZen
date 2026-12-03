@@ -15,7 +15,7 @@ public enum HostMethods {
         "agent-updates.install", "agent-updates.status", "message.send", "pi-config.list", "pi-config.read", "pi-config.remove", "pi-config.write", "preferences.change", "preferences.get", "preferences.set", "prompts.compare", "prompts.compose", "prompts.copyRules", "prompts.get", "prompts.machines", "prompts.releaseRules", "prompts.removeTemplate", "prompts.rules", "prompts.saveTemplate", "prompts.setHarness", "prompts.setRules", "project.delete",
         "queue.remove", "queue.resume", "relay.setRole", "relay.team", "relay.updateTask", "request.respond", "requests.list", "task.cancel", "titles.regenerate",
         "translate.batch", "translate.text", "tunnel.status", "turn.interrupt",
-        "conversation.rewindPreview", "files.icon", "files.iconChecked", "files.keep", "files.write", "host.rename", "host.update", "host.updateStatus", "library.searchPage",
+        "conversation.rewindPreview", "files.icon", "files.iconChecked", "files.keep", "files.write", "host.latest", "host.rename", "host.update", "host.updateStatus", "library.searchPage",
         "usage.conversations", "usage.day", "usage.summary", "voice.audio", "voice.cancel", "voice.end", "voice.plugins", "voice.start", "webhooks.follow",
     ]
 
