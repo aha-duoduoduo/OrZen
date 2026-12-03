@@ -203,8 +203,15 @@ final class DeviceButton: PressView {
         dot.isHidden = true
         layer?.addSublayer(dot)
         setAccessibilityLabel(String(localized: "主机"))
+        NotificationCenter.default.addObserver(self, selector: #selector(fontScaleChanged), name: FontScale.didChangeNotification, object: nil)
     }
     required init?(coder: NSCoder) { fatalError() }
+
+    /// The name is made again, at the size now.
+    @objc private func fontScaleChanged() {
+        guard places.indices.contains(index) else { return }
+        setName(axis: nil, direction: 0)
+    }
 
     override var isFlipped: Bool { true }
 

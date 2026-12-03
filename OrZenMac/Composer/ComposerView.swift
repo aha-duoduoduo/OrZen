@@ -199,6 +199,9 @@ final class ComposerView: NSView {
     @objc private func fontScaleChanged() {
         surface.refreshRadius()
         harness.refreshFont()
+        effortWord.needsDisplay = true
+        queue.refreshFont()
+        quoteTray.refreshFont(width: bounds.width - 16)
         needsLayout = true
         reportHeight()
     }

@@ -67,6 +67,7 @@ final class TopBar: NSView {
     @objc private func fontScaleChanged() {
         titleLine.setFont(Self.titleFont)
         subtitleLabel.font = Self.subtitleFont
+        trailing?.changed()
         needsLayout = true
     }
 

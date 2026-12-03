@@ -445,7 +445,7 @@ final class CodeCell: TranscriptCell {
     override func layout() {
         super.layout()
         box.frame = column
-        let langHeight = max(16, ceil(language.intrinsicContentSize.height))
+        let langHeight = max((16 * Theme.fontScale).rounded(), ceil(language.intrinsicContentSize.height))
         language.frame = CGRect(x: 16, y: floor((header - langHeight) / 2), width: column.width - 64, height: langHeight)
         let target = CodeMetrics.copyTarget
         copy.frame = CGRect(x: column.width - target, y: bare ? 0 : floor((header - target) / 2), width: target, height: target)

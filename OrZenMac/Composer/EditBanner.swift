@@ -6,18 +6,25 @@ final class EditBanner: NSView {
     static let height: CGFloat = 30
     var target: MessageTarget?
     var onCancel: (() -> Void)?
-    private let label = LineText.string(String(localized: "编辑后重来"), font: Theme.meta(), color: Theme.t2)
+    private var label: NSAttributedString { LineText.string(String(localized: "编辑后重来"), font: Theme.meta(), color: Theme.t2) }
     private let cancel = NSButton()
 
     override init(frame: NSRect) {
         super.init(frame: frame)
         cancel.isBordered = false
-        cancel.attributedTitle = LineText.string(String(localized: "取消"), font: Theme.meta(.medium), color: Theme.t1)
         cancel.target = self
         cancel.action = #selector(cancelEditing)
         addSubview(cancel)
+        setFont()
+        NotificationCenter.default.addObserver(self, selector: #selector(setFont), name: FontScale.didChangeNotification, object: nil)
     }
     required init?(coder: NSCoder) { fatalError() }
+
+    @objc private func setFont() {
+        cancel.attributedTitle = LineText.string(String(localized: "取消"), font: Theme.meta(.medium), color: Theme.t1)
+        needsLayout = true
+        needsDisplay = true
+    }
 
     override var isFlipped: Bool { true }
 

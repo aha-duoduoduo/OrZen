@@ -183,23 +183,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard let self else { return event }
             let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting([.numericPad, .function, .capsLock])
-            if flags == .command || (event.keyCode == 24 && flags == [.command, .shift]) {
-                switch event.keyCode {
-                case 24, 69: // = / + and numpad +
-                    FontScale.shared.zoomIn()
-                    self.window.showZoomHUD()
-                    return nil
-                case 27, 78 where flags == .command: // - and numpad -
-                    FontScale.shared.zoomOut()
-                    self.window.showZoomHUD()
-                    return nil
-                case 29, 82 where flags == .command: // 0 and numpad 0
-                    FontScale.shared.reset()
-                    self.window.showZoomHUD()
-                    return nil
-                default:
-                    break
+            if flags.contains(.command), flags.isSubset(of: [.command, .shift]), let step = Self.zoomStep(event.charactersIgnoringModifiers, shift: flags.contains(.shift)) {
+                switch step {
+                case .in: self.zoomIn(nil)
+                case .out: self.zoomOut(nil)
+                case .reset: self.resetZoom(nil)
                 }
+                return nil
             }
             guard event.window === self.window.window else { return event }
             if event.keyCode == 48, flags == .control || flags == [.control, .shift] {
@@ -211,6 +201,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
                 return nil
             }
             return event
+        }
+    }
+
+    private enum ZoomStep { case `in`, out, reset }
+
+    /// What the key typed with ⌘ asks for, by its character: where + or 0 is differs by keyboard.
+    /// ⌘= is ⌘+ without Shift where + needs it; with Shift, = is another key's on some layouts.
+    private static func zoomStep(_ key: String?, shift: Bool) -> ZoomStep? {
+        switch key {
+        case "+": .in
+        case "=" where !shift: .in
+        case "-" where !shift: .out
+        case "0": .reset
+        default: nil
         }
     }
 

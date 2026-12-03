@@ -49,10 +49,9 @@ struct MaterialSection: View {
                 }
             } else {
                 SettingsRow(title: String(localized: "磨砂种类")) {
-                    Picker("", selection: Binding(get: { style.material }, set: { value in edit { $0.material = value } })) {
-                        ForEach(Self.materials, id: \.0.rawValue) { material, name in Text(name).tag(material.rawValue) }
+                    SettingsMenu(options: Self.materials.map { .init(id: $0.0.rawValue, title: $0.1) }, chosen: style.material) { value in
+                        edit { $0.material = value }
                     }
-                    .settingsMenu()
                 }
                 SettingsRow(title: String(localized: "混合方式"), detail: String(localized: "透出桌面，或透出窗口里它下面的内容")) {
                     CapsuleChoice(options: [.init(id: true, title: String(localized: "窗口后面")), .init(id: false, title: String(localized: "窗口里面"))],

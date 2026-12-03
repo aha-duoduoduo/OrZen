@@ -227,6 +227,11 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
             FontScale.shared.reset()
             self?.zoomHUD?.show(percent: FontScale.shared.percentText, canReset: false)
         }
+        hud.avoiding = { [weak self] in
+            guard let self else { return .null }
+            return self.split.view.convert(self.detail.composer.bounds, from: self.detail.composer)
+        }
+        detail.onPlace = { [weak self] in self?.zoomHUD?.reposition() }
         split.view.addSubview(hud)
         zoomHUD = hud
         return hud
@@ -431,10 +436,14 @@ private final class UndividedSplitView: NSSplitView {
 @MainActor
 private final class ZoomHUD: NSView {
     var onReset: (() -> Void)?
+    /// What it stays clear of, in its superview: the composer, which reaches into the corner in a
+    /// narrow window or at a large text size.
+    var avoiding: (() -> CGRect)?
 
     private static let hudHeight: CGFloat = 36
     private static let outerRadius: CGFloat = 14
     private static let margin: CGFloat = 20
+    private static let gap: CGFloat = 12
 
     private let glass = NSGlassEffectView()
     private let content = FlippedView()
@@ -587,7 +596,11 @@ private final class ZoomHUD: NSView {
         let width = fittingWidth
         let height = Self.hudHeight
         let x = superview.bounds.width - width - Self.margin
-        let y = superview.isFlipped ? superview.bounds.height - height - Self.margin : Self.margin
+        var y = superview.isFlipped ? superview.bounds.height - height - Self.margin : Self.margin
+        let taken = avoiding?() ?? .null
+        if taken.insetBy(dx: -Self.gap, dy: -Self.gap).intersects(CGRect(x: x, y: y, width: width, height: height)) {
+            y = superview.isFlipped ? taken.minY - Self.gap - height : taken.maxY + Self.gap
+        }
         frame = CGRect(x: floor(x), y: floor(y), width: width, height: height)
         needsLayout = true
     }

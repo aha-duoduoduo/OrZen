@@ -375,7 +375,11 @@ final class DetailController: NSViewController {
 
     private var transcriptFrame: CGRect { CGRect(x: 0, y: 0, width: room, height: view.bounds.height) }
 
+    /// The composer was placed anew.
+    var onPlace: (() -> Void)?
+
     private func place() {
+        defer { onPlace?() }
         let bounds = view.bounds
         let top = Theme.topBar
         let composerHeight = composer.fittingHeight

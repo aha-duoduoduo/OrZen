@@ -63,7 +63,8 @@ final class EffortWord: PressView {
     var onOpen: (() -> Void)?
 
     private static let padding: CGFloat = 8
-    static let pitch: CGFloat = 1.5
+    /// In half points, so the dots stay sharp.
+    static var pitch: CGFloat { max(1, (1.5 * Theme.fontScale * 2).rounded() / 2) }
 
     var fittingWidth: CGFloat { ceil(Self.padding * 2 + DotMatrix.width(word, pitch: Self.pitch)) }
 

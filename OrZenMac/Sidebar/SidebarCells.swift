@@ -20,14 +20,14 @@ class SidebarCell: HoverView {
 
     /// Where a group's name starts, after its mark; a conversation's title starts there too, so
     /// the conversations read as the group's.
-    var nameX: CGFloat { box.minX + 8 + 14 + 6 }
+    var nameX: CGFloat { box.minX + 8 + Theme.markBox + 6 }
     /// By time, where a conversation's project mark's box starts: what the mark draws ends on the
     /// line its day's name starts on (the user, 2026-11-17), each moved in by what its drawing leaves
     /// of the 14-point box (`ConversationCell.inkInset`).
-    var markedX: CGFloat { nameX - 14 }
+    var markedX: CGFloat { nameX - Theme.markBox }
     /// Where a title starts under its group, by project: where a row's mark starts by time, so the
     /// rows start at one line in either order (the user, 2026-11-25); the marks draw about 12.5 wide.
-    var childTitleX: CGFloat { nameX - 12.5 }
+    var childTitleX: CGFloat { nameX - Theme.markBox + 1.5 }
     /// By time, where every conversation's title starts: as far after the line its mark ends on as a
     /// group's name is after what the group's mark draws (about 1.5 in from its box, measured).
     var markedTitleX: CGFloat { nameX + ConversationCell.markGap + 1.5 }

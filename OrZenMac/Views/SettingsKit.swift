@@ -217,10 +217,49 @@ struct ShareBar: View {
     }
 }
 
-extension View {
-    /// A choice among more than three, as the settings draw it: the chosen one's name and the
-    /// menu's arrows, no frame, as the rows' other values have none.
-    func settingsMenu() -> some View {
-        labelsHidden().fixedSize().buttonStyle(.borderless)
+/// A choice among more than three, as the settings draw it: the chosen one's name and the menu's
+/// arrows, no frame, as the rows' other values have none. The name is drawn here: the system's own
+/// pop-up button keeps its size whatever the text size.
+struct SettingsMenu<ID: Hashable>: View {
+    struct Option: Identifiable {
+        var id: ID
+        var title: String
+        var icon: NSImage?
+        /// The title its neighbors stand under in the menu, such as a model's agent.
+        var group: String?
+    }
+
+    var options: [Option]
+    var chosen: ID
+    var pick: (ID) -> Void
+
+    var body: some View {
+        let current = options.first { $0.id == chosen }
+        Menu {
+            ForEach(Array(options.enumerated()), id: \.element.id) { index, option in
+                if let group = option.group, index == 0 || options[index - 1].group != group {
+                    if index > 0 { Divider() }
+                    Text(verbatim: group)
+                }
+                Toggle(isOn: Binding(get: { option.id == chosen }, set: { if $0 { pick(option.id) } })) {
+                    if let icon = option.icon {
+                        Label { Text(verbatim: option.title) } icon: { Image(nsImage: icon).renderingMode(.original) }
+                    } else {
+                        Text(verbatim: option.title)
+                    }
+                }
+            }
+        } label: {
+            HStack(spacing: 4) {
+                if let icon = current?.icon { Image(nsImage: icon).renderingMode(.original).accessibilityHidden(true) }
+                Text(verbatim: current?.title ?? "").font(.orzenUI)
+                Image(systemName: "chevron.up.chevron.down").font(.system(size: 10 * Theme.fontScale, weight: .medium)).accessibilityHidden(true)
+            }
+            .foregroundStyle(Color(Theme.t2))
+            .padding(.trailing, 5)
+            .contentShape(Rectangle())
+        }
+        .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
+        .accessibilityValue(Text(verbatim: current?.title ?? ""))
     }
 }

@@ -14,6 +14,9 @@ final class ConversationControls: NSView {
         super.init(frame: frame)
         status.opensMenu = false
         status.icon = "puzzlepiece.extension"
+        // Beside the title, which stops growing at 17 (`TopBar.titleFont`): a size under it, as at 100%.
+        location.largest = 15.5
+        status.largest = 15.5
         for view in [location, status] { addSubview(view) }
     }
     required init?(coder: NSCoder) { fatalError() }

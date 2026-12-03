@@ -240,6 +240,23 @@ final class RoundButton: PressView {
     override func hoverChanged() {}
 }
 
+/// A label whose font follows the text size.
+final class ScaledLabel: NSTextField {
+    var scaledFont: (() -> NSFont)? {
+        didSet {
+            if oldValue == nil {
+                NotificationCenter.default.addObserver(self, selector: #selector(setFont), name: FontScale.didChangeNotification, object: nil)
+            }
+            setFont()
+        }
+    }
+
+    @objc private func setFont() {
+        font = scaledFont?()
+        superview?.needsLayout = true
+    }
+}
+
 /// A label that opens a menu: where a conversation runs, its permission, its agent and model.
 /// No chevron: under the pointer it brightens on a soft fill, as Claude's composer does. The menu
 /// is built only when it opens. With `opensMenu` off it is a plain label.
@@ -258,6 +275,8 @@ final class MenuButton: HoverView {
     var warning = false { didSet { if warning != oldValue { changed() } } }
     var isEnabled = true { didSet { if isEnabled != oldValue { alphaValue = isEnabled ? 1 : 0.5 } } }
     var opensMenu = true { didSet { if opensMenu != oldValue { changed() } } }
+    /// The most its words grow to at a large text size, where its row stays as tall.
+    var largest = CGFloat.infinity { didSet { if largest != oldValue { changed() } } }
     var makeMenu: (() -> NSMenu)?
     /// Run on a click in place of a menu: a plain button that looks like the others.
     var action: (() -> Void)?
@@ -267,10 +286,16 @@ final class MenuButton: HoverView {
     private var title = NSAttributedString()
     private var titleWidth: CGFloat = 0
 
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        NotificationCenter.default.addObserver(self, selector: #selector(changed), name: FontScale.didChangeNotification, object: nil)
+    }
+    required init?(coder: NSCoder) { fatalError() }
+
     private var lit: Bool { hovering && opensMenu && isEnabled }
     /// In its words' gray when they are the stronger one.
     private var iconColor: NSColor { warning ? Theme.warm : lit || filled || strong ? Theme.t2 : Theme.t3 }
-    private var iconImage: NSImage? { icon.flatMap { Symbol.image($0, size: Theme.symbolBeside, color: iconColor) } }
+    private var iconImage: NSImage? { icon.flatMap { Symbol.image($0, size: min(Theme.symbolBeside, largest - 1), color: iconColor) } }
     /// The mark's width, or the icon's.
     private var iconWidth: CGFloat? { mark.map { ceil($0.size.width) } ?? iconImage.map { ceil($0.size.width) } }
 
@@ -302,12 +327,13 @@ final class MenuButton: HoverView {
     private var detailTitle = NSAttributedString()
     private var detailWidth: CGFloat = 0
 
-    private func changed() {
-        let font = Theme.meta(strong ? .medium : .regular)
+    @objc private func changed() {
+        let size = min(Theme.metaSize, largest)
+        let font = NSFont.systemFont(ofSize: size, weight: strong ? .medium : .regular)
         title = LineText.string(text, font: font, color: warning ? Theme.warm : filled ? Theme.t1 : strong ? Theme.t2 : Theme.t3)
         brightTitle = LineText.string(text, font: font, color: warning ? Theme.warm : Theme.t1)
         titleWidth = LineText.width(title)
-        detailTitle = LineText.string(detail, font: Theme.meta(), color: Theme.t3)
+        detailTitle = LineText.string(detail, font: .systemFont(ofSize: size), color: Theme.t3)
         detailWidth = detail.isEmpty ? 0 : LineText.width(detailTitle)
         var width = Self.padding * 2 + titleWidth
         if let iconWidth { width += iconWidth + (symbolOnly ? 0 : 5) }
@@ -466,7 +492,8 @@ final class FillView: NSView {
 
 /// A small chevron that points right when closed and down when open, turning between the two.
 final class ChevronView: NSView {
-    static let size: CGFloat = 12
+    static var size: CGFloat { max(12, (12 * Theme.fontScale).rounded()) }
+    private var drawnSize: CGFloat = 0
     private let shape = CALayer()
     private var open = false
 
@@ -481,7 +508,7 @@ final class ChevronView: NSView {
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
     func setOpen(_ value: Bool, animated: Bool) {
-        guard value != open || shape.contents == nil else { return }
+        guard value != open || shape.contents == nil || drawnSize != Self.size else { return }
         open = value
         CATransaction.begin()
         CATransaction.setDisableActions(!animated)
@@ -498,6 +525,7 @@ final class ChevronView: NSView {
         shape.bounds = bounds
         shape.position = CGPoint(x: bounds.midX, y: bounds.midY)
         CATransaction.commit()
+        if drawnSize != Self.size, shape.contents != nil { refresh() }
     }
 
     override func viewDidChangeEffectiveAppearance() {
@@ -506,8 +534,9 @@ final class ChevronView: NSView {
     }
 
     private func refresh() {
+        drawnSize = Self.size
         effectiveAppearance.performAsCurrentDrawingAppearance {
-            let image = Symbol.image("chevron.right", size: 8.5, weight: .semibold, color: Theme.t3)
+            let image = Symbol.image("chevron.right", size: 8.5 * Self.size / 12, weight: .semibold, color: Theme.t3)
             shape.contents = image
             shape.contentsGravity = .center
             shape.contentsScale = window?.backingScaleFactor ?? 2

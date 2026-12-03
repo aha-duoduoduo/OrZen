@@ -34,7 +34,7 @@ final class FolderPicker: OverlayView {
     private let hosting: NSHostingView<FolderBrowser>
     private var keys: Any?
     /// The path row, the list, the row of buttons, and the lines between them.
-    private static let height: CGFloat = FolderBrowser.barHeight * 2 + FolderBrowser.listHeight + 2
+    private static var height: CGFloat { FolderBrowser.barHeight * 2 + FolderBrowser.listHeight + 2 }
 
     init(ui: WindowState, host: HostModel, request: FolderRequest) {
         self.ui = ui
@@ -128,7 +128,7 @@ final class FolderBrowsing {
 struct FolderBrowser: View {
     static let barHeight: CGFloat = 52
     /// Eight folders.
-    static let listHeight: CGFloat = 8 * (Theme.row + 2) + 7 * 2 + 16
+    static var listHeight: CGFloat { 8 * (Theme.row + 2) + 7 * 2 + 16 }
     @Bindable var browser: FolderBrowsing
     var close: () -> Void
     @State private var hovered: String?

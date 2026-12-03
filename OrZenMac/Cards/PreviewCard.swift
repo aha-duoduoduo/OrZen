@@ -17,7 +17,7 @@ final class PreviewController: NSViewController, CardContent, WKNavigationDelega
     private let edit = BarButton(symbol: "pencil", label: String(localized: "编辑"), help: String(localized: "编辑"), symbolSize: 12)
     private let done = BarButton(symbol: "checkmark", label: String(localized: "完成编辑"), help: String(localized: "完成编辑"), symbolSize: 12)
     private let stage = FlippedView()
-    private let note = NSTextField(wrappingLabelWithString: "")
+    private let note = ScaledLabel(wrappingLabelWithString: "")
     private var loaded: LoadedPreview?
     private var loading: Task<Void, Never>?
     private var shown: NSView?
@@ -55,7 +55,7 @@ final class PreviewController: NSViewController, CardContent, WKNavigationDelega
         outside.action = { [weak self] in self?.openOutside() }
         edit.action = { [weak self] in self?.startEditing() }
         done.action = { [weak self] in self?.finishEditing() }
-        note.font = Theme.meta()
+        note.scaledFont = { Theme.meta() }
         note.textColor = Theme.t3
         note.alignment = .center
         for view in [stage, note] as [NSView] { root.addSubview(view) }

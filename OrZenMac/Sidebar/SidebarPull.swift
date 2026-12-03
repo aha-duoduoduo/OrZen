@@ -166,7 +166,7 @@ final class PullStage: NSView {
     private var listed = 0
     private var amount: CGFloat = 0
     /// The chosen order is brighter, not bolder, so nothing changes width as the choice moves.
-    private static let font = Theme.ui(.medium)
+    private static var font: NSFont { Theme.ui(.medium) }
     /// Between the two orders' middles, widened when the words are longer (English).
     private static let spacing: CGFloat = 72
     private static let gap: CGFloat = 24

@@ -17,10 +17,7 @@ struct NewConversationView: View {
     /// than the other tab showing for a moment.
     @State private var usageLoaded = false
 
-    private let fontScale = FontScale.shared
-
     var body: some View {
-        let _ = fontScale.scale
         PageStack(spacing: 28, clear: Theme.topBar) {
             BrandMark()
                 .fill(Color(Theme.t3))
@@ -229,12 +226,12 @@ private struct NowList: View {
     var open: (NewConversationView.Active) -> Void
     /// Where a conversation is gives way to what it is about past this, about a third of the row:
     /// in full, a machine's name and a project's left a title a few words.
-    private static let placeWidth: CGFloat = 110
+    private static var placeWidth: CGFloat { (110 * Theme.fontScale).rounded() }
 
     private static func width(_ text: String, font: NSFont = Theme.meta()) -> CGFloat {
         ceil((text as NSString).size(withAttributes: [.font: font]).width) + 1
     }
-    private static let timeFont = NSFont.monospacedDigitSystemFont(ofSize: Theme.metaSize, weight: .regular)
+    private static var timeFont: NSFont { .monospacedDigitSystemFont(ofSize: Theme.metaSize, weight: .regular) }
 
     /// Another machine and the project there; the machine alone when both do not fit, as that is
     /// what the place chosen below does not say.
@@ -256,7 +253,7 @@ private struct NowList: View {
                 ForEach(entries) { entry in
                     Button { open(entry) } label: {
                         HStack(spacing: 10) {
-                            StateDotIcon(glyph: entry.glyph, size: Theme.iconSize).frame(width: 16)
+                            StateDotIcon(glyph: entry.glyph, size: Theme.iconSize).frame(width: PlaceCard.markWidth)
                             // As the sidebar has a conversation's title, not bold: the place chosen
                             // below is what the page is for, and the mark says what each needs. All
                             // the room the place and the time leave.
@@ -295,6 +292,8 @@ private struct NowList: View {
 
 /// The recent projects and the chats, the chosen one checked; a folder can be picked too.
 private struct PlaceCard: View {
+    /// The marks' column, the list's above it too.
+    static var markWidth: CGFloat { (16 * Theme.fontScale).rounded() }
     var places: [String?]
     var chosen: String?
     var name: (String?) -> String
@@ -331,17 +330,17 @@ private struct PlaceCard: View {
     private func row(icon: String, mark: LogoMark? = nil, title: String, checked: Bool) -> some View {
         HStack(spacing: 10) {
             Group {
-                if let mark { Image(nsImage: mark.template).renderingMode(.template) } else { Image(systemName: icon).font(.system(size: 12)) }
+                if let mark { Image(nsImage: mark.template).renderingMode(.template) } else { Image(systemName: icon).font(.system(size: Theme.metaSize)) }
             }
             .foregroundStyle(Color(Theme.t3))
-            .frame(width: 16)
+            .frame(width: Self.markWidth)
             Text(title)
                 .font(.system(size: Theme.uiSize, weight: checked ? .medium : .regular))
                 .foregroundStyle(Color(checked ? Theme.t1 : Theme.t2))
                 .lineLimit(1)
             Spacer(minLength: 8)
             if checked {
-                Image(systemName: "checkmark").font(.system(size: 11, weight: .semibold)).foregroundStyle(Color(Theme.t2))
+                Image(systemName: "checkmark").font(.system(size: Theme.capSize, weight: .semibold)).foregroundStyle(Color(Theme.t2))
             }
         }
         .padding(.horizontal, 10)

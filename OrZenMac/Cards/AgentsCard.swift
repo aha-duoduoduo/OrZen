@@ -21,7 +21,7 @@ final class AgentsController: NSViewController, CardContent {
     private let list = FlippedView()
     private let scroll = NSScrollView()
     private let footer = PanelFooter()
-    private let empty = NSTextField(labelWithString: String(localized: "没有子代理"))
+    private let empty = ScaledLabel(labelWithString: String(localized: "没有子代理"))
     private var rows: [AgentRow] = []
     private var entries: [AgentEntry] = []
     /// The open conversation's, which the stop, merge and cleanup go to.
@@ -41,13 +41,20 @@ final class AgentsController: NSViewController, CardContent {
         scroll.autohidesScrollers = true
         scroll.scrollerStyle = .overlay
         scroll.automaticallyAdjustsContentInsets = false
-        empty.font = Theme.meta()
+        empty.scaledFont = { Theme.meta() }
         empty.textColor = Theme.t3
         empty.alignment = .center
         footer.onStopAll = { [weak self] in self?.subagents?.stopAll() }
         for view in [scroll, empty, footer] as [NSView] { root.addSubview(view) }
         root.onLayout = { [weak self] in self?.place() }
+        NotificationCenter.default.addObserver(self, selector: #selector(fontScaleChanged), name: FontScale.didChangeNotification, object: nil)
         view = root
+    }
+
+    @objc private func fontScaleChanged() {
+        for (row, entry) in zip(rows, entries) { row.show(entry) }
+        footer.setFont()
+        view.needsLayout = true
     }
 
     // MARK: Showing the list
@@ -129,7 +136,7 @@ final class AgentsController: NSViewController, CardContent {
         footer.frame = CGRect(x: 0, y: bounds.height - footerHeight, width: bounds.width, height: footerHeight)
         scroll.frame = CGRect(x: 0, y: 0, width: bounds.width, height: max(0, footer.frame.minY))
         // Nothing to list: said once, in the middle of the room the list would have.
-        empty.frame = CGRect(x: 16, y: scroll.frame.midY - 9, width: max(0, bounds.width - 32), height: 18)
+        empty.frame = CGRect(x: 16, y: scroll.frame.midY - Theme.metaLine / 2, width: max(0, bounds.width - 32), height: Theme.metaLine)
         var y: CGFloat = 0
         let width = bounds.width - 16
         for row in rows where !row.isHidden {
@@ -161,18 +168,25 @@ private final class PanelFooter: NSView {
     override init(frame: NSRect) {
         super.init(frame: frame)
         stop.isBordered = false
-        stop.attributedTitle = LineText.string(String(localized: "全部停止"), font: Theme.meta(.medium), color: Theme.t2)
         stop.target = self
         stop.action = #selector(stopAll)
         addSubview(stop)
+        setFont()
     }
     required init?(coder: NSCoder) { fatalError() }
+
+    func setFont() {
+        stop.attributedTitle = LineText.string(String(localized: "全部停止"), font: Theme.meta(.medium), color: Theme.t2)
+        needsLayout = true
+        needsDisplay = true
+    }
 
     override var isFlipped: Bool { true }
 
     override func layout() {
         super.layout()
-        stop.frame = CGRect(x: bounds.width - 16 - 64, y: 0, width: 64, height: bounds.height)
+        let width = max(64, ceil(stop.attributedTitle.size().width) + 8)
+        stop.frame = CGRect(x: bounds.width - 16 - width, y: 0, width: width, height: bounds.height)
         stop.alignment = .right
     }
 
@@ -201,8 +215,10 @@ private final class AgentRow: PressView {
     private static let textLeft: CGFloat = avatarLeft + avatar + 10
     private static let mark: CGFloat = 12
     /// The title's line and the one under it, the face beside the two.
-    private static let head: CGFloat = 18 + 16
-    private static let line: CGFloat = 17
+    private static var titleLine: CGFloat { max(18, (18 * Theme.fontScale).rounded()) }
+    private static var detailLine: CGFloat { max(16, (16 * Theme.fontScale).rounded()) }
+    private static var head: CGFloat { titleLine + detailLine }
+    private static var line: CGFloat { max(17, (17 * Theme.fontScale).rounded()) }
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -255,7 +271,7 @@ private final class AgentRow: PressView {
         super.layout()
         fill.frame = bounds
         face.frame = CGRect(x: Self.avatarLeft, y: Self.padding + (Self.head - Self.avatar) / 2, width: Self.avatar, height: Self.avatar)
-        dot.frame = CGRect(x: bounds.width - Self.padding - Theme.iconSize, y: Self.padding + (18 - Theme.iconSize) / 2,
+        dot.frame = CGRect(x: bounds.width - Self.padding - Theme.iconSize, y: Self.padding + (Self.titleLine - Theme.iconSize) / 2,
                              width: Theme.iconSize, height: Theme.iconSize)
     }
 
@@ -263,13 +279,13 @@ private final class AgentRow: PressView {
         guard let entry else { return }
         let left = Self.textLeft, width = max(0, bounds.width - left - Self.padding)
         let title = LineText.string(entry.title, font: Theme.ui(.medium), color: Theme.t1)
-        LineText.draw(title, in: CGRect(x: left, y: Self.padding, width: max(0, dot.frame.minX - 8 - left), height: 18))
+        LineText.draw(title, in: CGRect(x: left, y: Self.padding, width: max(0, dot.frame.minX - 8 - left), height: Self.titleLine))
         // The harness's mark, then the model, the effort and the time, as quiet as the time.
-        let markY = Self.padding + 18 + (16 - Self.mark) / 2
+        let markY = Self.padding + Self.titleLine + (Self.detailLine - Self.mark) / 2
         HarnessIcon.image(agent: entry.agent, size: Self.mark, color: Theme.t3).draw(in: CGRect(x: left, y: markY, width: Self.mark, height: Self.mark))
         let detailLeft = left + Self.mark + 5
         LineText.draw(LineText.string(details(of: entry), font: Theme.meta(), color: Theme.t3),
-                      in: CGRect(x: detailLeft, y: Self.padding + 18, width: max(0, bounds.width - detailLeft - Self.padding), height: 16))
+                      in: CGRect(x: detailLeft, y: Self.padding + Self.titleLine, width: max(0, bounds.width - detailLeft - Self.padding), height: Self.detailLine))
         let height = saidHeight(width: bounds.width)
         guard height > 0 else { return }
         said.draw(with: CGRect(x: left, y: Self.padding + Self.head + 4, width: width, height: height), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])

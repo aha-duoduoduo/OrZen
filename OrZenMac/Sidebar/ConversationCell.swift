@@ -140,7 +140,7 @@ final class ConversationCell: SidebarCell {
     /// group's name follows the group's mark (2026-11-17, the user chose this over the mark in the
     /// groups' column, then asked for these lines, `markedX`).
     private var markRect: CGRect { CGRect(x: markedX + inkInset, y: box.minY, width: Self.markWidth, height: box.height) }
-    private static let markWidth: CGFloat = 14
+    private static var markWidth: CGFloat { Theme.markBox }
     /// Between a mark and its title, as between a group's mark and its name.
     static let markGap: CGFloat = 6
     /// A symbol's drawing in from its box's right edge: the folder and the bubble end a point in

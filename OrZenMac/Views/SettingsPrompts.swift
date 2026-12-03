@@ -58,13 +58,10 @@ struct PromptsSection: View {
                 Task { await prompts.compose() }
             }
             if !prompts.models.isEmpty {
-                Picker("", selection: Binding(get: { prompts.modelId ?? "" }, set: { id in
+                SettingsMenu(options: prompts.models.map { .init(id: $0.id, title: $0.displayName) }, chosen: prompts.modelId ?? "") { id in
                     prompts.model = id
                     Task { await prompts.compose() }
-                })) {
-                    ForEach(prompts.models, id: \.id) { Text(verbatim: $0.displayName).tag($0.id) }
                 }
-                .settingsMenu()
             }
             Spacer()
         }

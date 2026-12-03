@@ -20,7 +20,7 @@ final class QuoteTray: NSView, NSTextFieldDelegate {
     /// Return in a note: on to the message.
     var onReturn: (() -> Void)?
     private static let gap: CGFloat = 6
-    private static let noteHeight: CGFloat = 22
+    private static var noteHeight: CGFloat { max(22, (22 * Theme.fontScale).rounded()) }
 
     override var isFlipped: Bool { true }
 
@@ -40,8 +40,6 @@ final class QuoteTray: NSView, NSTextFieldDelegate {
         for card in cards { card.box.removeFromSuperview() }
         cards = quotes.map { quote in
             let card = Card()
-            card.passage.attributedStringValue = TextStyles.plain(quote.text.replacingOccurrences(of: "\n", with: " "), font: Theme.meta(),
-                                                                  color: Theme.t2, line: Theme.metaLine)
             card.passage.maximumNumberOfLines = 2
             card.passage.lineBreakMode = .byTruncatingTail
             card.passage.cell?.truncatesLastVisibleLine = true
@@ -50,7 +48,6 @@ final class QuoteTray: NSView, NSTextFieldDelegate {
             card.note.isBordered = false
             card.note.drawsBackground = false
             card.note.focusRingType = .none
-            card.note.font = Theme.ui()
             card.note.textColor = Theme.t1
             card.note.delegate = self
             card.remove.isBordered = false
@@ -62,6 +59,16 @@ final class QuoteTray: NSView, NSTextFieldDelegate {
             for view in [card.bar, card.passage, card.note, card.remove] { card.box.addSubview(view) }
             addSubview(card.box)
             return card
+        }
+        refreshFont(width: width)
+    }
+
+    /// The cards' words at the text size now; what is being written in a note stays.
+    func refreshFont(width: CGFloat) {
+        for (card, quote) in zip(cards, quotes) {
+            card.passage.attributedStringValue = TextStyles.plain(quote.text.replacingOccurrences(of: "\n", with: " "), font: Theme.meta(),
+                                                                  color: Theme.t2, line: Theme.metaLine)
+            card.note.font = Theme.ui()
         }
         measure(width: width)
         needsLayout = true

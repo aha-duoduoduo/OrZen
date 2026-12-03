@@ -5,57 +5,54 @@ import QuartzCore
 import SwiftUI
 
 /// User-chosen text scale on the Mac: saved in defaults, changed from Settings › 通用 › 显示 or
-/// ⌘+ / ⌘- / ⌘0. Readable from any thread (`FontScale.current`) so background transcript builds
-/// stay consistent, and observable on the main actor so SwiftUI and AppKit views update live.
-@MainActor @Observable
-final class FontScale {
+/// ⌘+ / ⌘- / ⌘0. Readable from any thread (`FontScale.current`), as transcripts are laid out in
+/// the background. Reading it counts as observing it: a SwiftUI body that takes any scaled size of
+/// `Theme` is drawn again when the scale changes, also one whose own inputs stay the same. AppKit
+/// views that keep what they made of a size follow `didChangeNotification`.
+nonisolated final class FontScale: Observable, Sendable {
     static let shared = FontScale()
-    nonisolated static let didChangeNotification = Notification.Name("OrZenFontScaleDidChange")
-    nonisolated static let range: ClosedRange<Double> = 0.8...1.6
-    nonisolated static let keyStep: Double = 0.1
-    nonisolated static let sliderStep: Double = 0.05
-    nonisolated private static let key = "orzen.fontScale"
+    static let didChangeNotification = Notification.Name("OrZenFontScaleDidChange")
+    static let range: ClosedRange<Double> = 0.8...1.6
+    static let keyStep: Double = 0.1
+    static let sliderStep: Double = 0.05
+    private static let key = "orzen.fontScale"
 
-    nonisolated private static let locked = OSAllocatedUnfairLock<CGFloat>(initialState: CGFloat(savedValue()))
+    private let registrar = ObservationRegistrar()
+    private let value = OSAllocatedUnfairLock<Double>(initialState: savedValue())
 
-    /// Thread-safe scale read by `Theme` and background transcript builds.
-    nonisolated static var current: CGFloat {
+    /// The scale `Theme` sizes take; always 1 on the phone.
+    static var current: CGFloat {
         #if os(macOS)
-        locked.withLock { $0 }
+        CGFloat(shared.scale)
         #else
         1
         #endif
     }
 
-    nonisolated private static func savedValue() -> Double {
+    var scale: Double {
+        registrar.access(self, keyPath: \.scale)
+        return value.withLock { $0 }
+    }
+
+    private init() {}
+
+    private static func savedValue() -> Double {
         let raw = UserDefaults.standard.double(forKey: key)
         guard raw > 0 else { return 1 }
         return clamp(raw)
     }
 
-    nonisolated private static func clamp(_ value: Double) -> Double {
+    private static func clamp(_ value: Double) -> Double {
         let clamped = min(max(value, range.lowerBound), range.upperBound)
         return (clamped / sliderStep).rounded() * sliderStep
     }
 
-    var scale: Double {
-        didSet {
-            let normalized = Self.clamp(scale)
-            if normalized != scale {
-                scale = normalized
-                return
-            }
-            guard abs(normalized - oldValue) > 0.0001 else { return }
-            Self.locked.withLock { $0 = CGFloat(normalized) }
-            UserDefaults.standard.set(normalized, forKey: Self.key)
-            NotificationCenter.default.post(name: Self.didChangeNotification, object: self)
-        }
-    }
-
-    private init() {
-        let saved = Self.savedValue()
-        scale = saved
-        Self.locked.withLock { $0 = CGFloat(saved) }
+    @MainActor func set(_ wanted: Double) {
+        let next = Self.clamp(wanted)
+        guard abs(next - value.withLock { $0 }) > 0.0001 else { return }
+        registrar.withMutation(of: self, keyPath: \.scale) { value.withLock { $0 = next } }
+        UserDefaults.standard.set(next, forKey: Self.key)
+        NotificationCenter.default.post(name: Self.didChangeNotification, object: self)
     }
 
     var canZoomIn: Bool { scale < Self.range.upperBound - 0.001 }
@@ -63,17 +60,9 @@ final class FontScale {
     var isDefault: Bool { abs(scale - 1) < 0.001 }
     var percentText: String { "\(Int((scale * 100).rounded()))%" }
 
-    func zoomIn() {
-        let next = (floor(scale / Self.keyStep + 0.001) + 1) * Self.keyStep
-        scale = Self.clamp(next)
-    }
-
-    func zoomOut() {
-        let next = (ceil(scale / Self.keyStep - 0.001) - 1) * Self.keyStep
-        scale = Self.clamp(next)
-    }
-
-    func reset() { scale = 1 }
+    @MainActor func zoomIn() { set((floor(scale / Self.keyStep + 0.001) + 1) * Self.keyStep) }
+    @MainActor func zoomOut() { set((ceil(scale / Self.keyStep - 0.001) - 1) * Self.keyStep) }
+    @MainActor func reset() { set(1) }
 }
 
 /// The design spec in one place (canvas `tokens()`): the colors are the same everywhere; the sizes
@@ -280,12 +269,14 @@ enum Theme {
     static let fold: CGFloat = 20
     static let control: CGFloat = 28
     static let iconSize: CGFloat = 14
-    static let stepIcon: CGFloat = 14
+    nonisolated static var stepIcon: CGFloat { max(14, scaledLine(14)) }
+    /// The box a list row's mark (a folder, a chat's bubble) stands in, before its words.
+    nonisolated static var markBox: CGFloat { max(14, scaledLine(14)) }
     /// A system symbol's point size by where it stands in the main window: beside a row's or a
     /// label's words; a control of its own in a row, such as the sidebar's foot; the top row's are
     /// set by what they draw (`SidebarTop.size(of:)`, about 14 across). Other pages keep their own
     /// until they are looked at.
-    static let symbolBeside: CGFloat = 11
+    nonisolated static var symbolBeside: CGFloat { scaled(11) }
     static let symbolRow: CGFloat = 13
     /// The row of an answer's actions: copy, branch, translate, its time.
     nonisolated static var actionsHeight: CGFloat { max(24, scaledLine(24)) }

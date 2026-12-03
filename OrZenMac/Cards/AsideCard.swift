@@ -18,7 +18,7 @@ final class AsideController: NSViewController, CardContent {
     private let expand = BarButton(symbol: StepSymbols.openInMain, label: String(localized: "在主区域打开"), help: String(localized: "在主区域打开"), symbolSize: 12)
     /// What was asked and answered, laid out as the main transcript is.
     private let transcript = TranscriptController()
-    private let note = NSTextField(wrappingLabelWithString: "")
+    private let note = ScaledLabel(wrappingLabelWithString: "")
     private let composer: CardComposer
     private let withContext = ContextToggle()
     private var observing: Observing?
@@ -44,7 +44,7 @@ final class AsideController: NSViewController, CardContent {
         expand.action = { [weak self] in self?.openInMain() }
         transcript.ownTurnsOnly = true
         transcript.scrollView.isHidden = true
-        note.font = Theme.meta()
+        note.scaledFont = { Theme.meta() }
         note.textColor = Theme.t3
         note.alignment = .center
         composer.placeholder = String(localized: "在旁边问一句")
@@ -185,7 +185,7 @@ private final class ContextToggle: PressView {
     static let height: CGFloat = 24
     var on = true { didSet { if on != oldValue { needsDisplay = true } } }
     var isEnabled = true { didSet { if isEnabled != oldValue { alphaValue = isEnabled ? 1 : 0.5 } } }
-    private let words = LineText.string(String(localized: "带上下文"), font: Theme.meta(), color: Theme.t2)
+    private var words: NSAttributedString { LineText.string(String(localized: "带上下文"), font: Theme.meta(), color: Theme.t2) }
 
     override init(frame: NSRect) {
         super.init(frame: frame)

@@ -17,6 +17,8 @@ final class ActionsCell: TranscriptCell {
     private let time = NSTextField(labelWithString: "")
     private var actions: AnswerActions?
     private var copiedReset: DispatchWorkItem?
+    /// The text scale the pictures were drawn at.
+    private var drawnScale: CGFloat = 0
     var onCopy: (() -> String?)?
     var onBranch: (() -> Void)?
     var onTranslate: (() -> Void)?
@@ -39,10 +41,6 @@ final class ActionsCell: TranscriptCell {
             button.action = action
             addSubview(button)
         }
-        // The same pictures, size and gray as the steps' icons above them.
-        copy.image = StepSymbols.image(StepSymbols.copy, color: Theme.t3)
-        branch.image = StepSymbols.image(StepSymbols.branch, color: Theme.t3)
-        translate.image = StepSymbols.translate(color: Theme.t3)
         time.alignment = .right
         addSubview(time)
         for view in [filesGlyph, filesLabel, filesChevron] as [NSView] { addSubview(view) }
@@ -62,7 +60,12 @@ final class ActionsCell: TranscriptCell {
 
     func configure(_ actions: AnswerActions) {
         let same = actions.turnId == self.actions?.turnId
-        if actions.itemId != self.actions?.itemId { showCopied(false) }
+        // The same pictures, size and gray as the steps' icons above them.
+        if actions.itemId != self.actions?.itemId || drawnScale != Theme.fontScale {
+            drawnScale = Theme.fontScale
+            showCopied(false)
+            branch.image = StepSymbols.image(StepSymbols.branch, color: Theme.t3)
+        }
         let files = actions.files
         for view in [filesGlyph, filesLabel, filesChevron] as [NSView] { view.isHidden = files == nil }
         if let files {
@@ -110,7 +113,7 @@ final class ActionsCell: TranscriptCell {
         let timeWidth = ceil(time.attributedStringValue.size().width) + 4
         // Its last digit on the column's edge: a label keeps 2 points beside its text.
         time.frame = CGRect(x: column.maxX + 2 - timeWidth, y: top, width: timeWidth, height: line)
-        let size: CGFloat = 24
+        let size = max(24, Theme.metaLine + 6)
         var x = time.frame.minX - 10
         let y = column.minY + (column.height - size) / 2
         for button in [translate, branch, copy] where !button.isHidden {

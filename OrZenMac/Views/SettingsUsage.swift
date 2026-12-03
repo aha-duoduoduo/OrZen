@@ -51,13 +51,10 @@ struct UsageSection: View {
 
     /// All the machines added up, or one of them.
     private var machines: some View {
-        Picker("", selection: Binding(get: { model.usageAllMachines ? "" : model.machineId }, set: { id in
+        SettingsMenu(options: [.init(id: "", title: String(localized: "全部"))] + model.app.hosts.map { .init(id: $0.id, title: $0.name) },
+                     chosen: model.usageAllMachines ? "" : model.machineId) { id in
             if id.isEmpty { model.usageAllMachines = true } else { model.machineId = id; model.usageAllMachines = false }
-        })) {
-            Text("全部").tag("")
-            ForEach(model.app.hosts) { Text($0.name).tag($0.id) }
         }
-        .settingsMenu()
     }
 
     private func agentName(_ id: String) -> String {

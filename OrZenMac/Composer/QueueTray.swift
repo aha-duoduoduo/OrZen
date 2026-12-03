@@ -78,6 +78,14 @@ final class QueueTray: NSView {
         needsLayout = true
     }
 
+    /// The rows' words at the text size now.
+    func refreshFont() {
+        for row in rows { if let entry = row.entry { row.show(entry, steers: !held) } }
+        heldRow.needsDisplay = true
+        more.refreshFont()
+        needsLayout = true
+    }
+
     override func layout() {
         super.layout()
         var y: CGFloat = 4
@@ -117,7 +125,7 @@ private final class HeldRow: NSView {
     var glyphCenter: CGFloat = 22 { didSet { needsLayout = true } }
     var textLeft: CGFloat = 42 { didSet { needsDisplay = true } }
     private let glyph = GlyphView()
-    private let label = LineText.string(String(localized: "已暂停"), font: Theme.meta(), color: Theme.t3)
+    private var label: NSAttributedString { LineText.string(String(localized: "已暂停"), font: Theme.meta(), color: Theme.t3) }
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -228,10 +236,14 @@ private final class MoreRow: NSView {
     var count = 0 {
         didSet {
             guard count != oldValue else { return }
-            label = LineText.string(String(localized: "还有 \(count) 条"), font: Theme.meta(), color: Theme.t3)
+            refreshFont()
             setAccessibilityLabel(label.string)
-            needsDisplay = true
         }
+    }
+
+    func refreshFont() {
+        label = LineText.string(String(localized: "还有 \(count) 条"), font: Theme.meta(), color: Theme.t3)
+        needsDisplay = true
     }
     private var label = NSAttributedString()
 
