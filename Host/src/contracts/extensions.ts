@@ -325,9 +325,9 @@ export interface HostApi {
   quietTurn(conversationId: string, meta: unknown): Turn | null;
   /// The agent's native sessions on this machine, each saying whether a conversation already holds it.
   nativeSessions(agent: string, options: SessionListing): Promise<(NativeSessionSummary & { imported: boolean })[]>;
-  /// Makes a native session a conversation that continues it. Sessions in a `chatRoots` folder
-  /// become chats; one archived where it ran comes in archived.
-  importSession(agent: string, nativeId: string, options: { chatRoots: string[]; cwd?: string; archived?: boolean }): Promise<Conversation>;
+  /// Makes a native session a conversation that continues it. Sessions in a `chatRoots` folder,
+  /// or right in a `chatFolders` one, become chats; one archived where it ran comes in archived.
+  importSession(agent: string, nativeId: string, options: { chatRoots: string[]; chatFolders?: string[]; cwd?: string; archived?: boolean }): Promise<Conversation>;
   /// Sends a message as this extension.
   send(input: SendInput): Promise<SendResult>;
   /// A conversation with no message yet, named `title`: a place for what the extension asks.

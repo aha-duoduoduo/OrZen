@@ -172,9 +172,9 @@ struct NewConversationView: View {
                 guard let conversation = host.conversations[entry.id], SidebarIndex.isListed(conversation) else { continue }
                 let glyph = SidebarModel.glyph(conversation)
                 guard glyph == .needs || glyph == .running || glyph == .awaiting || glyph == .unread || glyph == .failedUnread else { continue }
-                let place = host.placeName(conversation.isProject ? conversation.cwd : nil)
+                let place = host.placeName(conversation.isProject ? conversation.projectPath : nil)
                 found.append(Active(host: host.id, id: conversation.id, title: conversation.title.isEmpty ? String(localized: "新对话") : conversation.title,
-                                    place: place, cwd: conversation.isProject ? conversation.cwd : nil, glyph: glyph, activityAt: conversation.activityAt))
+                                    place: place, cwd: conversation.isProject ? conversation.projectPath : nil, glyph: glyph, activityAt: conversation.activityAt))
             }
         }
         let rank: [Glyph: Int] = [.needs: 0, .failedUnread: 1, .running: 2, .awaiting: 2, .unread: 3]
@@ -207,8 +207,8 @@ struct NewConversationView: View {
         var seen = Set<String>()
         var folders: [String] = []
         for entry in host.sidebar.recent.prefix(Self.lookBack) where folders.count < 4 {
-            guard let conversation = host.conversations[entry.id], conversation.isProject, seen.insert(conversation.cwd).inserted else { continue }
-            folders.append(conversation.cwd)
+            guard let conversation = host.conversations[entry.id], conversation.isProject, seen.insert(conversation.projectPath).inserted else { continue }
+            folders.append(conversation.projectPath)
         }
         if let chosen = app.draft.cwd, !folders.contains(chosen) { folders.insert(chosen, at: 0) }
         return folders.map { Optional($0) } + [nil]

@@ -4,7 +4,7 @@ import Testing
 
 struct ConversationListTests {
     private let full = Conversation(
-        id: "c1", parentId: "p1", title: "播放器：Bug 修复", titleSource: "generated", kind: "project", cwd: "/Users/me/Documents/播放器", agent: "codex",
+        id: "c1", parentId: "p1", title: "播放器：Bug 修复", titleSource: "generated", kind: "project", cwd: "/Users/me/Documents/播放器/.claude/worktrees/修复", project: "/Users/me/Documents/播放器", agent: "codex",
         model: "gpt-6", effort: "high", fast: true, permissionMode: "ask", compactAt: 250_000, status: .waiting, lastTurnStatus: "failed", continues: "background", lastTurnQuiet: true, lastTurnAlert: "等你选", notifications: "needs_you", preview: "改好了：**两处**", queueHeld: true, pinnedAt: "2026-10-01T00:00:00Z",
         archivedAt: "2026-10-02T00:00:00Z", readAt: "2026-10-03T00:00:00Z", deletedAt: "2026-10-04T00:00:00Z",
         forkedFrom: ForkOrigin(conversationId: "c0", turnId: "t9"), origin: Origin(kind: "agent", name: "aside", role: "巡检"),
@@ -43,6 +43,12 @@ struct ConversationListTests {
             }
         }
         empty(full, at: "conversation")
+    }
+
+    /// One in a worktree is listed under its repository's project; one without is under its own folder.
+    @Test func projectPath() {
+        #expect(full.projectPath == "/Users/me/Documents/播放器")
+        #expect(bare.projectPath == bare.cwd)
     }
 
     @Test func cutShortReadsAsNothing() {

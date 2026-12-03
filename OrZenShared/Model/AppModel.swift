@@ -450,7 +450,7 @@ final class AppModel {
     /// Where a conversation is, as a notification says, the push service's too: its project (or
     /// the chats), then its machine.
     func place(of conversation: Conversation, on host: HostModel) -> String {
-        "\(host.placeName(conversation.isProject ? conversation.cwd : nil)) · \(host.name)"
+        "\(host.placeName(conversation.isProject ? conversation.projectPath : nil)) · \(host.name)"
     }
 
     /// Kept for the next launch, which on the Mac opens it again.

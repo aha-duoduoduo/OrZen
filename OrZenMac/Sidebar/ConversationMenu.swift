@@ -100,7 +100,7 @@ enum ConversationMenu {
         let others = otherMachines(app: app, from: host)
         if !others.isEmpty { menu.addItem(.sectionHeader(title: host.name)) }
         let move = { (cwd: String) in app.move(host: host, id: conversation.id, to: cwd) }
-        for cwd in host.projectsToMoveTo(from: conversation.cwd) { menu.addItem(ActionItem(host.placeName(cwd)) { move(cwd) }) }
+        for cwd in host.projectsToMoveTo(from: conversation.projectPath) { menu.addItem(ActionItem(host.placeName(cwd)) { move(cwd) }) }
         menu.addItem(ActionItem(String(localized: "其他文件夹…")) {
             FolderChoice.ask(ui, host: host.id, start: conversation.isProject ? conversation.cwd : nil) { move($0) }
         })

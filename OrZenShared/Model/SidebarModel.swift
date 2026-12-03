@@ -337,7 +337,7 @@ enum SidebarModel {
         return (marks, tally.count > 5)
     }
 
-    static func groupKey(_ conversation: Conversation) -> String { conversation.isProject ? conversation.cwd : "" }
+    static func groupKey(_ conversation: Conversation) -> String { conversation.isProject ? conversation.projectPath : "" }
     static func groupId(host: String, _ conversation: Conversation) -> String { groupId(host: host, key: groupKey(conversation)) }
     /// The chats are one group, whichever machine they are on.
     static func groupId(host: String, key: String) -> String { key.isEmpty ? "|" : "\(host)|\(key)" }
@@ -420,6 +420,6 @@ extension HostModel {
     var recentProjects: [String] {
         let projects = conversations.values.filter { $0.isProject && $0.parentId == nil }.sorted { $0.activityAt > $1.activityAt }
         var seen = Set<String>()
-        return projects.compactMap { seen.insert($0.cwd).inserted ? $0.cwd : nil }.prefix(8).map { $0 }
+        return projects.compactMap { seen.insert($0.projectPath).inserted ? $0.projectPath : nil }.prefix(8).map { $0 }
     }
 }

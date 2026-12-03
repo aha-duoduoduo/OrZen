@@ -199,7 +199,7 @@ extension HostModel {
         var seen: Set<String> = [cwd]
         return conversations.values.filter { $0.isProject && $0.parentId == nil && $0.archivedAt == nil }
             .sorted { $0.activityAt > $1.activityAt }
-            .compactMap { seen.insert($0.cwd).inserted ? $0.cwd : nil }
+            .compactMap { seen.insert($0.projectPath).inserted ? $0.projectPath : nil }
             .prefix(12)
             .sorted { placeName($0).localizedStandardCompare(placeName($1)) == .orderedAscending }
     }

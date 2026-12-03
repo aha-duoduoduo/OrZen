@@ -44,23 +44,30 @@ enum Invite {
         return Invitation(routes: routes, secret: InviteSeal.base64url(secret))
     }
 
+    /// Error code when leaving cannot reach any current host; the UI offers leaving anyway.
+    static let leaveOfflineCode = "leaveOffline"
+
     /// Takes what the invitation left, from the first host that answers; the host's name.
     /// `tries`: a host that does not answer is tried again every two seconds, as none does on the
     /// phone until the system let it reach the local network; one that answers and refuses is not.
     /// `leaving`: this device leaves the owner's devices it is among for the invitation's (the
     /// phone's 离开设备组): they take it out, its hosts go from here, and it comes in as a new device,
     /// the new key kept on it alone. It leaves only once the invitation is taken; until then nothing
-    /// changes.
-    static func join(_ invitation: Invitation, into app: AppModel, tries: Int = 1, leaving: Bool = false) async throws -> String {
+    /// changes. Without `forceLeave`, at least one current host must be connected so it hears the
+    /// revocation; when none can be reached (gone, reset, or this device was removed), this stops
+    /// before taking the invitation so the caller can ask and call again with `forceLeave: true`.
+    static func join(_ invitation: Invitation, into app: AppModel, tries: Int = 1, leaving: Bool = false, forceLeave: Bool = false) async throws -> String {
         guard let secret = InviteSeal.data(base64url: invitation.secret), let id = invitation.id else {
             throw HostErrorBody(code: "invalid", message: String(localized: "邀请链接不完整。"))
         }
         // The hosts left must hear it, or they would go on taking this device and notifying it: one
         // reconnecting (as just after joining, under the new certificate) is waited for a moment.
-        if leaving, Owner.key != nil {
-            for _ in 0..<20 where !app.hosts.contains(where: \.isConnected) { try await Task.sleep(for: .milliseconds(500)) }
+        if leaving, !forceLeave, Owner.key != nil {
+            for _ in 0..<20 where !app.hosts.contains(where: \.isConnected) && app.hosts.contains(where: { $0.state == .idle || $0.state == .connecting }) {
+                try await Task.sleep(for: .milliseconds(500))
+            }
             if !app.hosts.contains(where: \.isConnected) {
-                throw HostErrorBody(code: "offline", message: String(localized: "连不上现在的主机，暂时不能离开"))
+                throw HostErrorBody(code: leaveOfflineCode, message: String(localized: "连不上原来的主机"))
             }
         }
         var failure: Error = HostErrorBody(code: "offline", message: String(localized: "无法连接邀请中的主机。"))
@@ -73,9 +80,19 @@ enum Invite {
                     let contents = try JSONDecoder().decode(Contents.self, from: try InviteSeal.open(taken.blob, secret: secret))
                     guard let raw = Data(base64Encoded: contents.owner) else { throw HostErrorBody(code: "invalid", message: String(localized: "邀请内容无效。")) }
                     let joining = try Curve25519.Signing.PrivateKey(rawRepresentation: raw)
-                    if leaving, let current = Owner.current, current.id != Owner.id(of: joining) {
-                        await leave(current, from: app)
-                        try Owner.adopt(raw, machines: contents.machines, local: true)
+                    if leaving, let current = Owner.current {
+                        if current.id != Owner.id(of: joining) {
+                            await leave(current, from: app)
+                            try Owner.adopt(raw, machines: contents.machines, local: true)
+                        } else if !app.hosts.contains(where: \.isConnected) {
+                            // Re-invited to the same owner after this device was removed or lost its
+                            // hosts: drop stale tokens and start over with a new device identity.
+                            for record in app.machines { app.removeMachine(record.id, forgetting: false) }
+                            Owner.newIdentity()
+                            try Owner.adopt(raw, machines: contents.machines, local: current.local)
+                        } else {
+                            try Owner.adopt(raw, machines: contents.machines)
+                        }
                     } else {
                         try Owner.adopt(raw, machines: contents.machines)
                     }

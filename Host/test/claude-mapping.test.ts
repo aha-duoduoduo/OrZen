@@ -4,7 +4,7 @@ import type { ModelUsage, SDKMessage, SDKResultMessage } from '@anthropic-ai/cla
 import { ClaudeMessageMapper, subagentReport } from '../src/agents/claude/mapping.ts';
 import { turnEnd, turnUsage, type ResultContext } from '../src/agents/claude/turn-end.ts';
 import { describeRequest, permissionResult, refusedWhenBypassed } from '../src/agents/claude/permissions.ts';
-import { describe } from '../src/agents/claude/driver.ts';
+import { defaultEfforts, describe } from '../src/agents/claude/driver.ts';
 import { classifyTool } from '../src/agents/tools.ts';
 
 const message = (value: unknown) => value as SDKMessage;
@@ -326,4 +326,24 @@ test('Claude Code’s commands it does not mark as its own are Skills', () => {
     { name: 'compact', description: 'Clear conversation history but keep a summary' },
     { name: 'code-review', description: 'Review the current diff', skill: true }
   ]);
+});
+
+test('a model the account cannot switch to leaves Claude Code and its other models usable', async () => {
+  const models = [
+    { value: 'opus', displayName: 'Opus', description: '', supportsEffort: true, supportedEffortLevels: ['low', 'high'] },
+    { value: 'lorem', displayName: 'Lorem', description: '', supportsEffort: true, supportedEffortLevels: ['low', 'high'] },
+    { value: 'haiku', displayName: 'Haiku', description: '', supportsEffort: false }
+  ];
+  let current = '';
+  const query = {
+    initializationResult: async () => ({ models, commands: [] }) as never,
+    setModel: async (model?: string) => {
+      if (model === 'lorem') throw new Error('API error: 429 Usage credits are required for this model · model not changed');
+      current = model ?? '';
+    },
+    getSettings: async () => ({ applied: { effort: current === 'opus' ? 'low' : null } })
+  };
+  const { init, efforts } = await defaultEfforts(query);
+  assert.deepEqual([...efforts], [['opus', 'low']]);
+  assert.deepEqual(describe(init, efforts).models.map(model => [model.id, model.defaultEffort ?? null]), [['opus', 'low'], ['lorem', 'high'], ['haiku', null]]);
 });

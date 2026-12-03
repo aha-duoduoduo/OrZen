@@ -266,7 +266,7 @@ final class HostModel: Identifiable {
             if let machine = from?["machine"]?.string {
                 guard let there = others.first(where: { $0.connection.hostId == machine }), let sender = there.conversations[id], sender.deletedAt == nil else { continue }
                 let title = sender.title.isEmpty ? String(localized: "另一个对话") : sender.title
-                found[id] = "\(there.name) · " + (sender.isProject ? "\(there.placeName(sender.cwd)) · \(title)" : title)
+                found[id] = "\(there.name) · " + (sender.isProject ? "\(there.placeName(sender.projectPath)) · \(title)" : title)
                 continue
             }
             guard let sender = conversations[id], sender.deletedAt == nil else { continue }
@@ -276,7 +276,7 @@ final class HostModel: Identifiable {
             } else if own?.parentId == id {
                 found[id] = String(localized: "上层对话 · \(title)")
             } else {
-                found[id] = sender.isProject ? "\(placeName(sender.cwd)) · \(title)" : title
+                found[id] = sender.isProject ? "\(placeName(sender.projectPath)) · \(title)" : title
             }
         }
         return found
@@ -292,7 +292,7 @@ final class HostModel: Identifiable {
             let host = machine.map { hostId in others.first { $0.connection.hostId == hostId } } ?? self
             guard let host, let linked = host.conversations[id], linked.deletedAt == nil else { continue }
             let title = linked.title.isEmpty ? String(localized: "新对话") : linked.title
-            let name = linked.isProject ? "\(host.placeName(linked.cwd)) · \(title)" : title
+            let name = linked.isProject ? "\(host.placeName(linked.projectPath)) · \(title)" : title
             found[id] = machine == nil ? name : "\(host.name) · \(name)"
         }
         return found

@@ -201,7 +201,7 @@ function dispatch(
         notifications: conversation.notifications ?? null
       },
       /// Null for a chat.
-      project: conversation.kind === 'project' ? { path: conversation.cwd, name: host.read.projectName(conversation.cwd) } : null
+      project: conversation.kind === 'project' ? { path: conversation.project ?? conversation.cwd, name: host.read.projectName(conversation.project ?? conversation.cwd) } : null
     } : {},
     ...extra,
     ...englishOf(extra),

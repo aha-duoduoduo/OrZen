@@ -14,6 +14,7 @@ import { KeyedMutex } from '../contracts/keyed-mutex.ts';
 import { ConversationRunner, type TextDelta } from './runner.ts';
 import { ConversationBranches } from './branching.ts';
 import { ConversationRequests } from './requests.ts';
+import { worktreeRepository } from './repository.ts';
 import { ConversationPlaces, type MoveResult } from './sessions.ts';
 import * as transitions from './transitions/index.ts';
 import { errorText, HostError } from '../contracts/errors.ts';
@@ -319,8 +320,8 @@ export class ConversationService {
   }
 
   /// A native session becomes a conversation that continues it, unless one already holds it.
-  importSession(agent: string, nativeId: string, chatRoots: string[], cwd?: string, archived = false): Promise<Conversation> {
-    return this.#branches.importSession(agent, nativeId, chatRoots, cwd, archived);
+  importSession(agent: string, nativeId: string, chatRoots: string[], cwd?: string, archived = false, chatFolders: string[] = []): Promise<Conversation> {
+    return this.#branches.importSession(agent, nativeId, chatRoots, cwd, archived, chatFolders);
   }
 
   /// An extension's question to the user, shown and answered like an agent's request; with no
@@ -551,8 +552,9 @@ export class ConversationService {
     }
     if (create.parentId && !this.#store.conversation(create.parentId)) throw new HostError('not_found', '上层对话不存在');
     if (create.parentId && this.#store.ancestors(create.parentId).length + 1 >= MAX_NESTING) throw new HostError('invalid', `子代理最多 ${MAX_NESTING - 1} 层`);
+    const project = create.kind === 'project' ? await worktreeRepository(cwd) : null;
     return this.#write(tx => transitions.createConversation(tx, {
-      title: titleFrom(text), kind: create.kind, cwd, agent: driver.id,
+      title: titleFrom(text), kind: create.kind, cwd, ...(project ? { project } : {}), agent: driver.id,
       model: create.model ?? null, effort: create.effort ?? null, permissionMode: create.permissionMode ?? this.#options.defaultPermission?.(driver.id) ?? null,
       ...(create.fast ? { fast: true } : {}),
       parentId: create.parentId ?? null, origin: params.origin ?? { kind: 'user' }

@@ -12,6 +12,8 @@ export interface ConversationInput {
   title: string;
   kind: ConversationKind;
   cwd: string;
+  /// The repository whose worktree `cwd` is in (`Conversation.project`).
+  project?: string;
   agent: string;
   model: string | null;
   effort: string | null;
@@ -50,8 +52,9 @@ export function deleteConversations(tx: Writer, ids: string[]): Conversation[] {
 }
 
 /// Works in another folder from now on, a project's or a chat's.
-export function moveConversation(tx: Writer, id: string, cwd: string, kind: Conversation['kind']): Conversation {
-  return tx.putConversation({ ...conversation(tx, id), cwd, kind });
+export function moveConversation(tx: Writer, id: string, cwd: string, kind: Conversation['kind'], project: string | null): Conversation {
+  const { project: _before, ...current } = conversation(tx, id);
+  return tx.putConversation({ ...current, cwd, kind, ...(project ? { project } : {}) });
 }
 
 export function setConversationExt(tx: Writer, id: string, name: string, value: unknown): Conversation {

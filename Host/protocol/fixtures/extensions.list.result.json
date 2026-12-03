@@ -127,10 +127,34 @@
           "description": "在这些文件夹里开过的旧会话，导入后放在“聊天”下；其余按文件夹分为项目",
           "type": "list",
           "default": [
-            "/Users/me/Documents/Codex"
+            "/Users/me/Documents/Codex",
+            "/Users/me/.t3/scratch",
+            "/Users/me/Library/Application Support",
+            "/Users/me/Library/Caches"
           ],
           "value": [
-            "/Users/me/Documents/Codex"
+            "/Users/me/Documents/Codex",
+            "/Users/me/.t3/scratch",
+            "/Users/me/Library/Application Support",
+            "/Users/me/Library/Caches"
+          ]
+        },
+        {
+          "key": "chatFolders",
+          "label": "不算项目的文件夹",
+          "description": "直接在这些文件夹里开过的旧会话，导入后放在“聊天”下；它们里面的文件夹照样按文件夹分为项目",
+          "type": "list",
+          "default": [
+            "/Users/me",
+            "/Users/me/Desktop",
+            "/Users/me/Documents",
+            "/Users/me/Downloads"
+          ],
+          "value": [
+            "/Users/me",
+            "/Users/me/Desktop",
+            "/Users/me/Documents",
+            "/Users/me/Downloads"
           ]
         }
       ]

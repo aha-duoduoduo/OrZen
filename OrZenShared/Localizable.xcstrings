@@ -1594,6 +1594,16 @@
         }
       }
     },
+    "仍然离开": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Leave Anyway"
+          }
+        }
+      }
+    },
     "从 %@ 移除“%@”？": {
       "localizations": {
         "en": {
@@ -4322,6 +4332,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Sheet"
+          }
+        }
+      }
+    },
+    "强行离开不会通知原来的主机；如果它们还在运行，之后在那边移除这台客户端即可。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Leaving now won’t notify them. If they’re still running, remove this client there later."
           }
         }
       }
@@ -8586,12 +8606,12 @@
         }
       }
     },
-    "连不上现在的主机，暂时不能离开": {
+    "连不上原来的主机": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Can’t reach your hosts right now, so you can’t leave yet"
+            "value": "Can’t reach your previous hosts"
           }
         }
       }

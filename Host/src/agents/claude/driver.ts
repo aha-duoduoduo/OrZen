@@ -353,14 +353,21 @@ export class ClaudeDriver implements AgentDriver {
 /// The effort Claude Code runs each model at when none is chosen, as it works it out itself: the
 /// user's `modelSettings` for the model, their `effortLevel`, the model's own default, the
 /// environment and the organization's limits. Switching an idle session's model costs no request.
-async function defaultEfforts(query: ReturnType<Sdk['query']>): Promise<{ init: SDKControlInitializeResponse; efforts: Map<string, string | null> }> {
+export async function defaultEfforts(query: Pick<ReturnType<Sdk['query']>, 'initializationResult' | 'setModel'>): Promise<{ init: SDKControlInitializeResponse; efforts: Map<string, string | null> }> {
   const init = await query.initializationResult();
   // Not in the SDK's types: the reply to get_settings, whose `applied` is what the next message runs.
   const settings = (query as unknown as { getSettings(): Promise<{ applied?: { effort?: string | null } }> }).getSettings.bind(query);
   const efforts = new Map<string, string | null>();
   for (const model of init.models) {
     if (!model.supportsEffort) continue;
-    await query.setModel(model.value);
+    // A model the account cannot switch to (one that needs usage credits: "429 Usage credits are
+    // required for this model · model not changed") keeps no default of its own; Claude Code and
+    // its other models are still there.
+    try {
+      await query.setModel(model.value);
+    } catch {
+      continue;
+    }
     efforts.set(model.value, (await settings()).applied?.effort ?? null);
   }
   return { init, efforts };

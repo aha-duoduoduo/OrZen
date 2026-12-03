@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
-import { mkdirSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, realpathSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import type { NativeHistory } from '../src/contracts/agents.ts';
@@ -94,5 +96,73 @@ test('importing everything runs in the Host past the 50 a request takes, through
     assert.equal(last.data.running, false);
     await assert.rejects(watching.call('import.all', { agents: [] }), { code: 'invalid' });
     watching.socket.close();
+  } finally { await host.close(); directory.remove(); }
+});
+
+test('a session in a git worktree goes under its repository, and one started without a project, in an app\'s own data or right in the home folder, into the chats', async () => {
+  const directory = temporaryDirectory();
+  const repository = join(realpathSync(directory.path), 'app');
+  mkdirSync(repository);
+  const git = (...args: string[]) => execFileSync('git', ['-C', repository, ...args], { stdio: 'ignore' });
+  git('init', '-q');
+  git('-c', 'user.name=lorem', '-c', 'user.email=lorem@example.com', 'commit', '-q', '--allow-empty', '-m', 'ipsum');
+  const inside = join(repository, '.claude', 'worktrees', 'brave-hopper-1a2b3c');
+  git('worktree', 'add', '-q', '-b', 'brave', inside);
+  mkdirSync(join(inside, 'src'));
+  const beside = join(realpathSync(directory.path), 'app-feature');
+  git('worktree', 'add', '-q', '-b', 'feature', beside);
+  const places: Record<string, string> = {
+    main: repository,
+    folder: join(repository, 'docs'),
+    inside: join(inside, 'src'),
+    beside,
+    removed: join(repository, '.claude', 'worktrees', 'gone-4d5e6f'),
+    elsewhere: join(realpathSync(directory.path), 'plain'),
+    scratch: join(homedir(), 'Library', 'Application Support', 'Claude', 'scratch-workspaces', 'lorem', 'scratch-2026-12-02-abcdef'),
+    t3: join(homedir(), '.t3', 'scratch', '2026-11-19-ipsum-4c1b7f11'),
+    cache: join(homedir(), 'Library', 'Caches', 'lorem', 'Profiles', 'ipsum.default'),
+    icloud: join(homedir(), 'Library', 'Mobile Documents', 'com~apple~CloudDocs', 'lorem'),
+    home: homedir(),
+    desktop: join(homedir(), 'Desktop') + '/',
+    onDesktop: join(homedir(), 'Desktop', 'lorem')
+  };
+  class PlacedDriver extends FakeDriver {
+    async readSession(nativeId: string): Promise<NativeHistory> {
+      return { nativeId, title: nativeId, cwd: places[nativeId]!, createdAt: null, updatedAt: null, model: null,
+        turns: [{ text: 'dolor', status: 'completed', items: [], model: null, nativeTurnId: null, startedAt: null, completedAt: null }] };
+    }
+    async listSessions() {
+      return Promise.all(Object.keys(places).map(id => this.readSession(id)));
+    }
+  }
+  const host = await testHost(directory.path, [new PlacedDriver()], [importer()]);
+  try {
+    const client = await connect(host.port);
+    const result = await client.call('import.run', { agent: 'fake', nativeIds: Object.keys(places) });
+    assert.equal(result.imported.length, Object.keys(places).length);
+    const placed = Object.fromEntries(result.imported.map(({ nativeId, conversationId }: { nativeId: string; conversationId: string }) => {
+      const conversation = host.store.conversation(conversationId)!;
+      return [nativeId, { kind: conversation.kind, cwd: conversation.cwd, project: conversation.project ?? null }];
+    }));
+    // Each keeps the folder it ran in, to go on there.
+    for (const [nativeId, cwd] of Object.entries(places)) assert.equal(placed[nativeId].cwd, cwd);
+    assert.deepEqual(Object.fromEntries(Object.entries(placed).map(([nativeId, { kind, project }]) => [nativeId, { kind, project }])), {
+      main: { kind: 'project', project: null },
+      folder: { kind: 'project', project: null },
+      inside: { kind: 'project', project: repository },
+      beside: { kind: 'project', project: repository },
+      removed: { kind: 'project', project: repository },
+      elsewhere: { kind: 'project', project: null },
+      scratch: { kind: 'chat', project: null },
+      t3: { kind: 'chat', project: null },
+      cache: { kind: 'chat', project: null },
+      icloud: { kind: 'project', project: null },
+      home: { kind: 'chat', project: null },
+      desktop: { kind: 'chat', project: null },
+      onDesktop: { kind: 'project', project: null }
+    });
+    // Deleting the project takes the conversations listed under it too.
+    assert.deepEqual(host.store.conversationsIn(repository).map(conversation => conversation.title).sort(), ['beside', 'inside', 'main', 'removed']);
+    client.socket.close();
   } finally { await host.close(); directory.remove(); }
 });

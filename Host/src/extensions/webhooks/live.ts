@@ -57,7 +57,7 @@ export const MACHINE_ITEM = 'machine';
 interface Followed {
   id: string;
   title: string;
-  /// The folder of a project's conversation; null for a chat.
+  /// The folder of the project it is listed under (the repository, for one in a worktree); null for a chat.
   cwd: string | null;
   /// Its place in its project's team (`ext.relay`), if it has one.
   role: 'member' | 'coordinator' | null;
@@ -165,7 +165,7 @@ export class Live {
     // 2026-11-27); a request it makes, or a message the user joined it with, is theirs to follow.
     if (turn && unattended(turn) && conversation.status !== 'waiting' && !this.#joined(turn)) return null;
     const base = {
-      id: conversation.id, title: conversation.title, cwd: conversation.kind === 'project' ? conversation.cwd : null,
+      id: conversation.id, title: conversation.title, cwd: conversation.kind === 'project' ? conversation.project ?? conversation.cwd : null,
       role: roleOf(conversation), agent: conversation.agent, startedAt: turn?.createdAt ?? conversation.activityAt, requests: [] as LiveRequest[]
     };
     if (conversation.status === 'waiting') {

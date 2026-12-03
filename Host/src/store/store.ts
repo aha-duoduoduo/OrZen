@@ -125,9 +125,10 @@ export class Store {
     return found;
   }
 
-  /// The conversations started in a folder, archived ones too; subagents' under them.
+  /// The conversations started in a folder or listed under its project (`project`), archived ones
+  /// too; subagents' under them.
   conversationsIn(cwd: string): Conversation[] {
-    return this.#all(`SELECT data, seq FROM conversations WHERE parent_id IS NULL AND json_extract(data, '$.cwd') = ? AND ${LIVE}`, [cwd]);
+    return this.#all(`SELECT data, seq FROM conversations WHERE parent_id IS NULL AND (json_extract(data, '$.cwd') = ? OR json_extract(data, '$.project') = ?) AND ${LIVE}`, [cwd, cwd]);
   }
 
 

@@ -6,7 +6,7 @@ import OrZenKit
 extension ComposerView {
     // MARK: Location
 
-    var folder: String? { isNew ? app.draft.cwd : (conversation?.isProject == true ? conversation?.cwd : nil) }
+    var folder: String? { isNew ? app.draft.cwd : (conversation?.isProject == true ? conversation?.projectPath : nil) }
 
     /// The project, or the chats; the machine is said under the pointer.
     var locationText: String { host?.placeName(folder) ?? HostModel.placeName(folder) }
