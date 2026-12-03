@@ -3648,6 +3648,16 @@
         }
       }
     },
+    "字体大小 %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Font Size %@"
+          }
+        }
+      }
+    },
     "它会退出你的设备，所有客户端上都不再显示。那台主机上的对话不受影响。": {
       "localizations": {
         "en": {

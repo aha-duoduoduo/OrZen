@@ -163,9 +163,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
     @objc func nextConversation(_ sender: Any?) { app.selectConversation(offset: 1) }
     @objc func previousConversation(_ sender: Any?) { app.selectConversation(offset: -1) }
-    @objc func zoomIn(_ sender: Any?) { FontScale.shared.zoomIn() }
-    @objc func zoomOut(_ sender: Any?) { FontScale.shared.zoomOut() }
-    @objc func resetZoom(_ sender: Any?) { FontScale.shared.reset() }
+    @objc func zoomIn(_ sender: Any?) {
+        FontScale.shared.zoomIn()
+        window.showZoomHUD()
+    }
+    @objc func zoomOut(_ sender: Any?) {
+        FontScale.shared.zoomOut()
+        window.showZoomHUD()
+    }
+    @objc func resetZoom(_ sender: Any?) {
+        FontScale.shared.reset()
+        window.showZoomHUD()
+    }
 
     /// ⌃⇥ and ⌃⇧⇥ move between conversations, ⌘1 to ⌘9 jump to the sidebar's first nine, and
     /// ⌘+ / ⌘= / ⌘- / ⌘0 scale the text: taken before the text views, which would use Tab or
@@ -178,12 +187,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
                 switch event.keyCode {
                 case 24, 69: // = / + and numpad +
                     FontScale.shared.zoomIn()
+                    self.window.showZoomHUD()
                     return nil
                 case 27, 78 where flags == .command: // - and numpad -
                     FontScale.shared.zoomOut()
+                    self.window.showZoomHUD()
                     return nil
                 case 29, 82 where flags == .command: // 0 and numpad 0
                     FontScale.shared.reset()
+                    self.window.showZoomHUD()
                     return nil
                 default:
                     break

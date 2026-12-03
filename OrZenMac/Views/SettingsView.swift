@@ -105,14 +105,14 @@ struct SettingsView: View {
             Spacer()
         }
         // The first group's name sits under the window's buttons, as the sidebar's rows do.
-        .padding(EdgeInsets(top: Theme.topBar - Theme.label, leading: 8, bottom: 8, trailing: 8))
+        .padding(EdgeInsets(top: max(24, Theme.topBar - Theme.label), leading: 8, bottom: 8, trailing: 8))
         .frame(width: Self.navigationWidth)
         .background(Color(Theme.raise), in: RoundedRectangle(cornerRadius: Theme.windowCorner, style: .continuous))
         .padding(EdgeInsets(top: 8, leading: 8, bottom: 8, trailing: 0))
     }
 
     /// Narrower than the main window's sidebar, as the pages want the width.
-    static let navigationWidth: CGFloat = 220
+    static var navigationWidth: CGFloat { max(220, (220 * (1 + (Theme.fontScale - 1) * 0.45)).rounded()) }
 
     @ViewBuilder private var content: some View {
         switch model.section {
@@ -234,7 +234,8 @@ private struct GeneralSection: View {
                         .frame(width: 150)
                     Text(verbatim: fontScale.percentText)
                         .font(.orzenMeta).monospacedDigit().foregroundStyle(Color(Theme.t2))
-                        .frame(width: 40, alignment: .trailing)
+                        .fixedSize()
+                        .frame(minWidth: 48, alignment: .trailing)
                 }
             }
             Button { model.section = .materials } label: {

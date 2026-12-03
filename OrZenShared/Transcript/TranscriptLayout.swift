@@ -283,7 +283,11 @@ enum TranscriptLayout {
 /// naming them, in rows that end at the column's right edge.
 enum AttachmentMetrics {
     static let tile: CGFloat = 88
+    #if os(macOS)
     static var chip: CGFloat { max(44, Theme.metaLine + ceil(Theme.capSize * 1.45) + 10) }
+    #else
+    static let chip: CGFloat = 44
+    #endif
     static let gap: CGFloat = 6
 
     static func chipWidth(_ attachment: AttachmentRef) -> CGFloat {
