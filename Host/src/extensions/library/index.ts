@@ -1,7 +1,8 @@
 import type { Extension, HostApi } from '../../contracts/extensions.ts';
 import type { Conversation } from '../../contracts/records.ts';
+import { integer } from '../shared/limits.ts';
 import { searchExcerpt } from './excerpt.ts';
-import { integer, scan, searchPage } from './search.ts';
+import { scan, searchPage } from './search.ts';
 
 interface SearchHit {
   conversationId: string;

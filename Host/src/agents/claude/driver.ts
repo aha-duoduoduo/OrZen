@@ -20,7 +20,7 @@ import { claudeTurns, sessionSummary } from './history.ts';
 import { appendToRecord, lastCompactionSummary } from './replay.ts';
 import { writeHistory } from '../replay.ts';
 import { claudeHome, deleteSessionRecord, moveSessionRecord, projectFolder } from './session-files.ts';
-import { recordedCwd, sessionRecord } from './transcript.ts';
+import { recordedCwd, recordedSource, sessionRecord } from './transcript.ts';
 import { CLAUDE_PERMISSION_MODES, defaultPermissionOption } from '../permissions.ts';
 import { CLAUDE_IDLE_COMPACTION, compactionOptions } from '../compaction.ts';
 import { ClaudeSession, namedModel } from './session.ts';
@@ -215,7 +215,15 @@ export class ClaudeDriver implements AgentDriver {
     const record = info ? await sessionRecord(await this.#home(), nativeId) : null;
     if (!info || !record) throw new Error('找不到这个 Claude Code 会话');
     const { turns, model } = await claudeTurns(record.entries);
-    return { ...sessionSummary(info), cwd: info.cwd || record.cwd, model, turns };
+    return { ...sessionSummary(info), cwd: info.cwd || record.cwd, model, turns, named: Boolean(info.customTitle?.trim()), ...(record.source ? { source: record.source } : {}) };
+  }
+
+  async sessionMetadata(nativeId: string) {
+    const { sdk } = await this.#resolve();
+    const info = await sdk.getSessionInfo(nativeId);
+    if (!info) return null;
+    const source = await recordedSource(await this.#home(), nativeId);
+    return { named: Boolean(info.customTitle?.trim()), ...(source ? { source } : {}) };
   }
 
   /// As Claude Code works it out for the model, with the user's settings: no message goes to it.

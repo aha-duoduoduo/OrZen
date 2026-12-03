@@ -3638,22 +3638,22 @@
         }
       }
     },
-    "字体大小": {
+    "字号": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Font Size"
+            "value": "Text Size"
           }
         }
       }
     },
-    "字体大小 %@": {
+    "字号 %@": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Font Size %@"
+            "value": "Text Size %@"
           }
         }
       }
@@ -8089,6 +8089,16 @@
         }
       }
     },
+    "语言": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Language"
+          }
+        }
+      }
+    },
     "语音输入": {
       "localizations": {
         "en": {
@@ -9151,6 +9161,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Rename Project"
+          }
+        }
+      }
+    },
+    "重新打开": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Relaunch"
           }
         }
       }

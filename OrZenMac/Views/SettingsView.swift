@@ -136,10 +136,10 @@ private struct SettingsNavRow: View {
 
     var body: some View {
         Button(action: choose) {
-            HStack(spacing: 6) {
-                Image(systemName: section.symbol).font(.system(size: Theme.uiSize)).symbolVariant(.none)
+            HStack(spacing: Theme.scaled(6)) {
+                Image(systemName: section.symbol).font(.system(size: Theme.symbolRow)).symbolVariant(.none)
                     .foregroundStyle(Color(selected ? Theme.t1 : Theme.t3))
-                    .frame(width: (18 * Theme.fontScale).rounded())
+                    .frame(width: Theme.scaled(18))
                 Text(section.title).font(.orzenUI).foregroundStyle(Color(selected ? Theme.t1 : Theme.rowTitle))
                 Spacer(minLength: 0)
             }
@@ -169,6 +169,7 @@ private struct GeneralSection: View {
     @State private var apps = OpenWith.installed
     @State private var opener = OpenWith.preferred?.id ?? ""
     @State private var relayOnly = Tunnel.relayOnly
+    @State private var language = AppLanguage.saved
     @AppStorage(Notifier.waitingKey) private var waiting = true
     @AppStorage(Notifier.doneKey) private var done = true
 
@@ -196,11 +197,16 @@ private struct GeneralSection: View {
         SectionLabelText(text: String(localized: "打开方式"))
         SettingsCard {
             SettingsRow(title: String(localized: "打开文件夹和文件"), first: true) {
-                SettingsMenu(options: apps.map { .init(id: $0.id, title: $0.name, icon: Self.small($0.icon)) }, chosen: opener) { id in
+                Picker("", selection: Binding(get: { opener }, set: { id in
                     guard let app = apps.first(where: { $0.id == id }) else { return }
                     OpenWith.choose(app)
                     opener = id
+                })) {
+                    ForEach(apps, id: \.id) { app in
+                        Label { Text(app.name) } icon: { Image(nsImage: Self.small(app.icon)).renderingMode(.original) }.tag(app.id)
+                    }
                 }
+                .settingsMenu()
             }
         }
         SectionLabelText(text: String(localized: "连接"))
@@ -217,19 +223,36 @@ private struct GeneralSection: View {
                     model.appearance = $0
                 }
             }
-            SettingsRow(title: String(localized: "字体大小"), detail: String(localized: "⌘+ 放大，⌘- 缩小，⌘0 恢复默认")) {
+            SettingsRow(title: String(localized: "字号"), detail: String(localized: "⌘+ 放大，⌘- 缩小，⌘0 恢复默认")) {
                 HStack(spacing: 8) {
                     if !fontScale.isDefault {
                         CardButton(title: String(localized: "恢复默认"), style: .soft, small: true) { fontScale.reset() }
                             .fixedSize()
                     }
-                    Slider(value: Binding(get: { fontScale.scale }, set: { fontScale.set($0) }),
+                    Slider(value: Binding(get: { fontScale.scale }, set: { fontScale.scale = $0 }),
                            in: FontScale.range, step: FontScale.sliderStep)
                         .frame(width: 150)
                     Text(verbatim: fontScale.percentText)
                         .font(.orzenMeta).monospacedDigit().foregroundStyle(Color(Theme.t2))
                         .fixedSize()
                         .frame(minWidth: 48, alignment: .trailing)
+                }
+            }
+            SettingsRow(title: String(localized: "语言")) {
+                HStack(spacing: 8) {
+                    // Shown in it once the app opens again.
+                    if language.resolved != AppLanguage.running {
+                        CardButton(title: String(localized: "重新打开"), style: .soft, small: true) { AppLanguage.relaunch() }
+                            .fixedSize()
+                    }
+                    // A menu, as the languages may grow many.
+                    Picker("", selection: Binding(get: { language }, set: { choice in
+                        language = choice
+                        choice.save()
+                    })) {
+                        ForEach(AppLanguage.allCases) { Text(verbatim: $0.title).tag($0) }
+                    }
+                    .settingsMenu()
                 }
             }
             Button { model.section = .materials } label: {

@@ -14,7 +14,7 @@ final class GroupCell: SidebarCell {
     var onMenu: (() -> NSMenu?)?
     /// The name as typed when renaming ends, `nil` when it was given up.
     var onRename: ((String?) -> Void)?
-    private let plus = IconButton(symbol: StepSymbols.newConversation, size: 11, weight: .medium, color: Theme.t2)
+    private let plus = IconButton(symbol: StepSymbols.newConversation, size: Theme.symbolBeside, weight: .medium, color: Theme.t2)
     private let chevron = ChevronView()
     private let dots = CountDots()
     private let field = RenameField(font: Theme.ui(.semibold), label: String(localized: "项目名称"))
@@ -178,7 +178,7 @@ final class GroupCell: SidebarCell {
         LineText.draw(name, width: nameWidth, in: nameRect)
     }
 
-    private var markRect: CGRect { CGRect(x: box.minX + 8, y: box.minY, width: Theme.markBox, height: box.height) }
+    private var markRect: CGRect { CGRect(x: box.minX + 8, y: box.minY, width: Self.markBox, height: box.height) }
 
     /// Where the name ends: before what the row's end shows, the dots and how many wait for you,
     /// or under the pointer the plus and the chevron.

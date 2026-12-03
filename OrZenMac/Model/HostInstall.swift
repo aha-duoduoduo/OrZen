@@ -46,6 +46,13 @@ enum HostInstall {
     private static func install(timeout: Duration) async throws {
         if await answers() { return }
         if let carried = carried, !installedFromCheckout, !pointedElsewhere {
+            #if ORZEN_TEST_HOOKS
+            // `-OrZenStageScript <path>`: the carried Node runs this in place of staging, before
+            // anything is installed, so a test sees how a failing install is reported.
+            if let script = UserDefaults.standard.string(forKey: "OrZenStageScript") {
+                try await run(carried.appendingPathComponent("node").path, [script], failure: String(localized: "无法安装 Host"))
+            }
+            #endif
             try await keepToken()
             if !FileManager.default.fileExists(atPath: runtime.appendingPathComponent("state.json").path) {
                 try await stage(carried)
@@ -135,8 +142,11 @@ enum HostInstall {
         try FileManager.default.createDirectory(at: launcher, withIntermediateDirectories: true)
         let script = launcher.appendingPathComponent("launcher.ts")
         try? FileManager.default.removeItem(at: script)
-        try FileManager.default.copyItem(at: runtime.appendingPathComponent("versions/\(version)/launcher/launcher.ts"), to: script)
-        try await run(node, ["--disable-warning=ExperimentalWarning", script.path, "--root", runtime.path, "--install", version], failure: failure)
+        let staged = runtime.appendingPathComponent("versions/\(version)/launcher/launcher.ts")
+        try FileManager.default.copyItem(at: staged, to: script)
+        // The version's own copy installs it: the one just put in the launcher folder loads only once
+        // the install has marked that folder's code as modules (launcher.ts).
+        try await run(node, ["--disable-warning=ExperimentalWarning", staged.path, "--root", runtime.path, "--install", version], failure: failure)
     }
 
     private static func register() throws {
@@ -167,24 +177,64 @@ enum HostInstall {
     }
     #endif
 
-    /// Runs a program to its end; its output, or `failure` with the last line it wrote to stderr.
+    /// Runs a program to its end; its output, or `failure` with the line of its error output that
+    /// says why. The whole error output then goes to the Host's install log.
     @discardableResult
     private nonisolated static func run(_ path: String, _ arguments: [String], failure: String) async throws -> String {
-        try await withCheckedThrowingContinuation { continuation in
-            let process = Process()
-            process.executableURL = URL(fileURLWithPath: path)
-            process.arguments = arguments
-            let output = Pipe(), errors = Pipe()
-            process.standardOutput = output
-            process.standardError = errors
-            process.terminationHandler = { process in
-                let said = String(decoding: output.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
-                let complaint = String(decoding: errors.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
-                    .split(separator: "\n").last.map(String.init) ?? ""
-                if process.terminationStatus == 0 { continuation.resume(returning: said) }
-                else { continuation.resume(throwing: Failure(reason: complaint.isEmpty ? failure : String(localized: "\(failure)：\(complaint)"))) }
-            }
-            do { try process.run() } catch { continuation.resume(throwing: Failure(reason: failure)) }
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: path)
+        process.arguments = arguments
+        let output = Pipe(), errors = Pipe()
+        process.standardOutput = output
+        process.standardError = errors
+        do { try process.run() } catch {
+            record(failure, program: path, status: nil, errors: error.localizedDescription)
+            throw Failure(reason: String(localized: "\(failure)：\(error.localizedDescription)"))
+        }
+        // Both are read while it runs: a program that fills a pipe waits until it is read.
+        async let said = drain(output)
+        async let complained = drain(errors)
+        let (text, complaint) = await (said, complained)
+        process.waitUntilExit()
+        if process.terminationStatus == 0 { return text }
+        record(failure, program: path, status: process.terminationStatus, errors: complaint + (text.isEmpty ? "" : "\n输出：\n" + text))
+        guard let cause = cause(complaint) else { throw Failure(reason: failure) }
+        throw Failure(reason: String(localized: "\(failure)：\(cause)"))
+    }
+
+    private nonisolated static func drain(_ pipe: Pipe) async -> String {
+        await withCheckedContinuation { done in
+            DispatchQueue.global().async { done.resume(returning: String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)) }
+        }
+    }
+
+    /// The line of a failed program's error output that says why: what the staging script reports,
+    /// or, when Node stopped on an uncaught error, that error's own line rather than the stack and
+    /// the “Node.js v22…” line it ends with.
+    nonisolated static func cause(_ complaint: String) -> String? {
+        let lines = complaint.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        let crashed = lines.last?.hasPrefix("Node.js v") == true
+        let said = lines.filter { !$0.hasPrefix("at ") && !$0.hasPrefix("Node.js v") && !$0.hasPrefix("(Use `node") }
+        let thrown = crashed ? said.last(where: { $0.range(of: #"^[A-Za-z]*Error( \[[A-Z0-9_]+\])?:"#, options: .regularExpression) != nil }) : nil
+        guard let line = thrown ?? said.last(where: { $0.hasPrefix("暂存失败：") }) ?? said.last else { return nil }
+        return line.hasPrefix("暂存失败：") ? String(line.dropFirst("暂存失败：".count)) : line
+    }
+
+    /// Adds a failed step to `install-<date>.log` in the Host's log folder, as the install scripts
+    /// write theirs. Its arguments are left out: the token's step has the token among them.
+    private nonisolated static func record(_ failure: String, program: String, status: Int32?, errors: String) {
+        let folder = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/\(Identity.hostFolder)", isDirectory: true)
+        let day = Date().formatted(.iso8601.year().month().day().dateSeparator(.omitted))
+        let file = folder.appendingPathComponent("install-\(day).log")
+        let ended = status.map { "退出码 \($0)" } ?? "没能启动"
+        let entry = "[\(Date().formatted(.iso8601))] \(failure)：\(program)，\(ended)\n\(errors)\n\n"
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        if let handle = try? FileHandle(forWritingTo: file) {
+            handle.seekToEndOfFile()
+            handle.write(Data(entry.utf8))
+            try? handle.close()
+        } else {
+            try? Data(entry.utf8).write(to: file)
         }
     }
 }

@@ -30,13 +30,16 @@ export function itemEvent(threadId: string, value: unknown, phase: 'started' | '
       return text('plan', { text: String(item.text ?? '') });
     case 'reasoning':
       return text('reasoning', { text: Array.isArray(item.summary) ? item.summary.map(String).join('\n\n') : '' });
-    case 'commandExecution':
+    case 'commandExecution': {
+      const readPaths = (Array.isArray(item.commandActions) ? item.commandActions : [])
+        .flatMap(action => action.type === 'read' && typeof action.path === 'string' ? [action.path] : []);
       return tool(nativeId, 'command', item.status, done, {
         tool: 'commandExecution', input: { command: item.command, cwd: item.cwd },
-        command: item.command, cwd: item.cwd,
+        command: item.command, cwd: item.cwd, ...(readPaths.length ? { readPaths } : {}),
         ...(item.aggregatedOutput != null ? { output: String(item.aggregatedOutput) } : {}),
         ...(item.exitCode != null ? { exitCode: item.exitCode } : {})
       });
+    }
     case 'fileChange': {
       const changes = (Array.isArray(item.changes) ? item.changes : []) as { path: string; kind?: { type?: string; move_path?: string }; diff?: string }[];
       return tool(nativeId, 'file_change', item.status, done, {

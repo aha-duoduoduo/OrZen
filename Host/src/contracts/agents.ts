@@ -1,6 +1,6 @@
 import type { SettingSpec } from './extensions.ts';
 import type {
-  ContextUsage, Failure, ItemKind, ItemStatus, ModelUsage, RequestAnswer, RequestData, Turn, TurnStatus
+  ContextUsage, Failure, ItemKind, ItemStatus, ModelUsage, NativeSessionMetadata, RequestAnswer, RequestData, Turn, TurnStatus
 } from './records.ts';
 
 // The contract every agent integration implements. The Host owns conversations; an agent session
@@ -167,7 +167,7 @@ export interface HistoryTurn {
 }
 
 /// A native session read back whole, to become a conversation that continues it.
-export interface NativeHistory extends NativeSessionSummary {
+export interface NativeHistory extends NativeSessionSummary, NativeSessionMetadata {
   model: string | null;
   turns: HistoryTurn[];
 }
@@ -549,6 +549,8 @@ export interface AgentDriver {
   listSessions?(options: SessionListing): Promise<NativeSessionSummary[]>;
   /// A native session's history, turn by turn.
   readSession?(nativeId: string, options?: HistoryReadOptions): Promise<NativeHistory>;
+  /// Reads only launch metadata for a previously imported session.
+  sessionMetadata?(nativeId: string): Promise<NativeSessionMetadata | null>;
   /// Whether earlier imports may have omitted prompt attachments.
   historyAttachments?: true;
   /// Deletes a native session for good, with what the agent keeps beside it. One already gone

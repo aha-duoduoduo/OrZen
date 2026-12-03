@@ -1,69 +1,6 @@
-import Observation
 import OrZenKit
-import os
 import QuartzCore
 import SwiftUI
-
-/// User-chosen text scale on the Mac: saved in defaults, changed from Settings › 通用 › 显示 or
-/// ⌘+ / ⌘- / ⌘0. Readable from any thread (`FontScale.current`), as transcripts are laid out in
-/// the background. Reading it counts as observing it: a SwiftUI body that takes any scaled size of
-/// `Theme` is drawn again when the scale changes, also one whose own inputs stay the same. AppKit
-/// views that keep what they made of a size follow `didChangeNotification`.
-nonisolated final class FontScale: Observable, Sendable {
-    static let shared = FontScale()
-    static let didChangeNotification = Notification.Name("OrZenFontScaleDidChange")
-    static let range: ClosedRange<Double> = 0.8...1.6
-    static let keyStep: Double = 0.1
-    static let sliderStep: Double = 0.05
-    private static let key = "orzen.fontScale"
-
-    private let registrar = ObservationRegistrar()
-    private let value = OSAllocatedUnfairLock<Double>(initialState: savedValue())
-
-    /// The scale `Theme` sizes take; always 1 on the phone.
-    static var current: CGFloat {
-        #if os(macOS)
-        CGFloat(shared.scale)
-        #else
-        1
-        #endif
-    }
-
-    var scale: Double {
-        registrar.access(self, keyPath: \.scale)
-        return value.withLock { $0 }
-    }
-
-    private init() {}
-
-    private static func savedValue() -> Double {
-        let raw = UserDefaults.standard.double(forKey: key)
-        guard raw > 0 else { return 1 }
-        return clamp(raw)
-    }
-
-    private static func clamp(_ value: Double) -> Double {
-        let clamped = min(max(value, range.lowerBound), range.upperBound)
-        return (clamped / sliderStep).rounded() * sliderStep
-    }
-
-    @MainActor func set(_ wanted: Double) {
-        let next = Self.clamp(wanted)
-        guard abs(next - value.withLock { $0 }) > 0.0001 else { return }
-        registrar.withMutation(of: self, keyPath: \.scale) { value.withLock { $0 = next } }
-        UserDefaults.standard.set(next, forKey: Self.key)
-        NotificationCenter.default.post(name: Self.didChangeNotification, object: self)
-    }
-
-    var canZoomIn: Bool { scale < Self.range.upperBound - 0.001 }
-    var canZoomOut: Bool { scale > Self.range.lowerBound + 0.001 }
-    var isDefault: Bool { abs(scale - 1) < 0.001 }
-    var percentText: String { "\(Int((scale * 100).rounded()))%" }
-
-    @MainActor func zoomIn() { set((floor(scale / Self.keyStep + 0.001) + 1) * Self.keyStep) }
-    @MainActor func zoomOut() { set((ceil(scale / Self.keyStep - 0.001) - 1) * Self.keyStep) }
-    @MainActor func reset() { set(1) }
-}
 
 /// The design spec in one place (canvas `tokens()`): the colors are the same everywhere; the sizes
 /// are the Mac's, or one size up for touch on the iPhone and iPad. Views use these names, never raw
@@ -216,7 +153,8 @@ enum Theme {
     // MARK: Type (Mac: 11 · 12 · 13 · 14 scaled by FontScale; touch: 13 · 13 · 15 · 17)
 
     nonisolated static var fontScale: CGFloat { FontScale.current }
-    private nonisolated static func scaled(_ value: CGFloat) -> CGFloat { (value * fontScale * 2).rounded() / 2 }
+    /// A size at the text's scale, to the half point.
+    nonisolated static func scaled(_ value: CGFloat) -> CGFloat { (value * fontScale * 2).rounded() / 2 }
     private nonisolated static func scaledLine(_ value: CGFloat) -> CGFloat { (value * fontScale).rounded() }
 
     #if os(macOS)
@@ -233,15 +171,20 @@ enum Theme {
     /// The time, speed and size on media.
     nonisolated static var mediaSize: CGFloat { scaled(11) }
     #else
-    static let capSize: CGFloat = 13
-    static let metaSize: CGFloat = 13
-    static let uiSize: CGFloat = 15
-    static let readSize: CGFloat = 17
-    static let readLine: CGFloat = 26
-    static let metaLine: CGFloat = 18
+    /// The iPad: its points are larger than the phone's and it is held as far, so its words are a
+    /// size smaller, between the phone's and the Mac's (the user, 2026-12-03). Set at launch.
+    nonisolated(unsafe) static var pad = false
+    static var capSize: CGFloat { pad ? 12 : 13 }
+    static var metaSize: CGFloat { pad ? 12 : 13 }
+    static var uiSize: CGFloat { pad ? 14 : 15 }
+    static var readSize: CGFloat { pad ? 15 : 17 }
+    static var readLine: CGFloat { pad ? 24 : 26 }
+    static var metaLine: CGFloat { pad ? 17 : 18 }
     static let codeLine: CGFloat = 18
-    static let tableLine: CGFloat = 22
+    static var tableLine: CGFloat { pad ? 20 : 22 }
     static let mediaSize: CGFloat = 12
+    /// A conversation's title in its top bar.
+    static var titleSize: CGFloat { pad ? 15 : 17 }
     #endif
 
     /// A row stepped back: in a list, a conversation of a machine not shown; a message waiting in
@@ -270,14 +213,14 @@ enum Theme {
     static let control: CGFloat = 28
     static let iconSize: CGFloat = 14
     nonisolated static var stepIcon: CGFloat { max(14, scaledLine(14)) }
-    /// The box a list row's mark (a folder, a chat's bubble) stands in, before its words.
-    nonisolated static var markBox: CGFloat { max(14, scaledLine(14)) }
     /// A system symbol's point size by where it stands in the main window: beside a row's or a
     /// label's words; a control of its own in a row, such as the sidebar's foot; the top row's are
     /// set by what they draw (`SidebarTop.size(of:)`, about 14 across). Other pages keep their own
-    /// until they are looked at.
+    /// until they are looked at. They grow and shrink with the text, as the words beside them do.
     nonisolated static var symbolBeside: CGFloat { scaled(11) }
-    static let symbolRow: CGFloat = 13
+    nonisolated static var symbolRow: CGFloat { scaled(13) }
+    /// The composer's round buttons, its harness, effort and send, with the text they stand by.
+    nonisolated static var composerControl: CGFloat { scaledLine(control) }
     /// The row of an answer's actions: copy, branch, translate, its time.
     nonisolated static var actionsHeight: CGFloat { max(24, scaledLine(24)) }
     /// A settings row's least height, one line, and a card's inner edge, its corner's radius.

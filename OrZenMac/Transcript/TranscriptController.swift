@@ -380,8 +380,14 @@ final class TranscriptController: TranscriptRows, NSTableViewDataSource, NSTable
     }
 
     @objc private func fontScaleChanged() {
+        guard !showingLead else { return }
         early = nil
         scheduleBuild()
+    }
+
+    override func lead(_ scale: CGFloat) -> Bool {
+        early = nil
+        return super.lead(scale)
     }
 
     /// The running turn's clock.

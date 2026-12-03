@@ -35,17 +35,19 @@ enum RowBackground {
 final class IconButton: PressView {
     private var image: NSImage?
     private var shown: (symbol: String, color: NSColor)
-    private let size: CGFloat
+    private let size: () -> CGFloat
     private let weight: NSFont.Weight
     /// Pressed by the first click into a window that is not the key one, as the row it sits in is.
     var takesFirstClick = false
 
-    init(symbol: String, size: CGFloat, weight: NSFont.Weight = .regular, color: NSColor) {
-        image = Symbol.image(symbol, size: size, weight: weight, color: color)
+    /// `size` is asked for again at another text size.
+    init(symbol: String, size: @escaping @autoclosure () -> CGFloat, weight: NSFont.Weight = .regular, color: NSColor) {
         shown = (symbol, color)
         self.size = size
         self.weight = weight
         super.init(frame: .zero)
+        remake()
+        NotificationCenter.default.addObserver(self, selector: #selector(remake), name: FontScale.didChangeNotification, object: nil)
     }
     required init?(coder: NSCoder) { fatalError() }
 
@@ -53,7 +55,11 @@ final class IconButton: PressView {
     func show(symbol: String, color: NSColor) {
         guard symbol != shown.symbol || color != shown.color else { return }
         shown = (symbol, color)
-        image = Symbol.image(symbol, size: size, weight: weight, color: color)
+        remake()
+    }
+
+    @objc private func remake() {
+        image = Symbol.image(shown.symbol, size: size(), weight: weight, color: shown.color)
         needsDisplay = true
     }
 

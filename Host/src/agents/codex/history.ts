@@ -1,4 +1,5 @@
 import type { HistoryTurn, NativeHistory, NativeSessionSummary } from '../../contracts/agents.ts';
+import type { NativeSessionMetadata } from '../../contracts/records.ts';
 import type { CodexAppServer } from './client.ts';
 import { textParts } from '../tools.ts';
 import { itemEvent } from './mapping.ts';
@@ -15,10 +16,12 @@ export async function codexSessions(server: CodexAppServer, limit: number, cwd: 
   do {
     const response: Record<string, any> = await server.request('thread/list', {
       limit: Math.min(100, limit), sortKey: 'updated_at', ...(cursor ? { cursor } : {}), ...(cwd ? { cwd } : {}), ...(query ? { searchTerm: query } : {}),
+      // The server defaults to interactive sessions when no kinds are given.
+      sourceKinds: ['cli', 'vscode', 'exec', 'appServer', 'unknown'],
       ...(archived ? { archived: true } : {})
     });
     for (const thread of (response.data ?? []) as Record<string, any>[]) {
-      if (thread.parentThreadId || thread.ephemeral || found.has(String(thread.id))) continue;
+      if (thread.parentThreadId || thread.source?.subAgent || thread.ephemeral || found.has(String(thread.id))) continue;
       found.set(String(thread.id), summary(thread));
       if (found.size >= limit) break;
     }
@@ -46,7 +49,23 @@ export async function codexHistory(server: CodexAppServer, threadId: string): Pr
       completedAt: time(turn.completedAt)
     };
   });
-  return { ...summary(thread), model: typeof thread.model === 'string' ? thread.model : null, turns };
+  return { ...summary(thread), ...metadata(thread), model: typeof thread.model === 'string' ? thread.model : null, turns };
+}
+
+export async function codexSessionMetadata(server: CodexAppServer, threadId: string): Promise<NativeSessionMetadata> {
+  const { thread } = await server.request('thread/read', { threadId, includeTurns: false });
+  return metadata(thread);
+}
+
+function metadata(thread: Record<string, any>): NativeSessionMetadata {
+  const source = thread.source;
+  const kind = typeof source === 'string' ? source : typeof source?.custom === 'string' ? 'custom' : source?.subAgent ? 'subAgent' : null;
+  const originator = typeof thread.originator === 'string' ? thread.originator : source?.custom;
+  const client = typeof originator === 'string' ? originator.trim().slice(0, 120) : '';
+  return {
+    named: typeof thread.name === 'string' && Boolean(thread.name.trim()),
+    ...(kind || client ? { source: { ...(kind ? { kind } : {}), ...(client ? { client } : {}) } } : {})
+  };
 }
 
 function summary(thread: Record<string, any>): NativeSessionSummary {

@@ -453,7 +453,7 @@ final class CodeCell: TranscriptCell {
         let visibleHeight = codeSize.height
         scroll.frame = CGRect(x: CodeMetrics.padding, y: header, width: textWidth, height: visibleHeight)
         text.frame = CGRect(x: 0, y: 0, width: max(codeSize.width + 2, textWidth), height: visibleHeight)
-        more.frame = CGRect(x: 16, y: header + visibleHeight + 4, width: column.width - 32, height: Theme.metaLine)
+        more.frame = CGRect(x: 16, y: header + visibleHeight + 4, width: column.width - 32, height: Theme.metaLine + 2)
         more.alignment = .left
         updateEdges()
     }

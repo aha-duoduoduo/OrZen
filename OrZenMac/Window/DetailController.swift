@@ -83,6 +83,8 @@ final class DetailController: NSViewController {
             if transcript === self.shown { self.findPending() }
         }
         NotificationCenter.default.addObserver(self, selector: #selector(fontScaleChanged), name: FontScale.didChangeNotification, object: nil)
+        // A new text size waits for the open conversation's layout, to show with it.
+        FontScale.shared.leader = { [weak self] scale in self?.shown?.lead(scale) ?? false }
     }
 
     @objc private func fontScaleChanged() {
@@ -375,11 +377,7 @@ final class DetailController: NSViewController {
 
     private var transcriptFrame: CGRect { CGRect(x: 0, y: 0, width: room, height: view.bounds.height) }
 
-    /// The composer was placed anew.
-    var onPlace: (() -> Void)?
-
     private func place() {
-        defer { onPlace?() }
         let bounds = view.bounds
         let top = Theme.topBar
         let composerHeight = composer.fittingHeight

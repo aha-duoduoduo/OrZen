@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
-import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { execFileSync, spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, test } from 'node:test';
 import { Launcher, LAUNCHER_PROTOCOL, parseState, writeState, type LauncherState } from '../launcher/launcher.ts';
 import { PROGRAMS_MS, temporaryDirectory, waitFor } from './helpers.ts';
@@ -235,3 +238,29 @@ test('a state file that cannot be trusted stops the launcher before it starts an
   launcher = null;
 });
 
+
+test('installed under a folder whose package.json says CommonJS, as a home folder\'s may, the launcher still installs and runs', async () => {
+  writeFileSync(join(directory.path, 'package.json'), JSON.stringify({ type: 'commonjs' }));
+  const name = version('v1');
+  const source = fileURLToPath(new URL('../launcher/launcher.ts', import.meta.url));
+  // As the installers do: the version's copy installs, the one in launcher/ is what launchd runs.
+  for (const folder of [join(root, 'versions', name, 'launcher'), join(root, 'launcher')]) {
+    mkdirSync(folder, { recursive: true });
+    copyFileSync(source, join(folder, 'launcher.ts'));
+  }
+  const node = [process.execPath, '--disable-warning=ExperimentalWarning'] as const;
+  execFileSync(node[0], [node[1], join(root, 'versions', name, 'launcher', 'launcher.ts'), '--root', root, '--install', name], { stdio: 'pipe' });
+  const running = spawn(node[0], [node[1], join(root, 'launcher', 'launcher.ts'), '--root', root], { env: { ...process.env, ORZEN_DATA_DIR: data }, stdio: ['ignore', 'ignore', 'pipe'] });
+  let complaint = '';
+  running.stderr.on('data', chunk => { complaint += chunk; });
+  const exited = once(running, 'exit');
+  try {
+    const ended = await Promise.race([until(() => seen('message', name, 'commit')).then(() => null), exited]);
+    assert.equal(ended, null, `启动器退出了：${complaint}`);
+  } finally {
+    if (running.exitCode === null && running.signalCode === null) {
+      running.kill('SIGTERM');
+      await exited;
+    }
+  }
+});

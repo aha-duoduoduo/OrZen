@@ -20,7 +20,6 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
     private var palette: PaletteView?
     private var folderPicker: FolderPicker?
     private var mediaViewer: MediaViewer?
-    private var zoomHUD: ZoomHUD?
     private var alerting = false
     /// In full screen, where the title bar stands in the window holding it, whether it is coming
     /// down, and the watch on it.
@@ -215,27 +214,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
     func find(_ step: Int?) { detail.find(step) }
     func addFiles() { detail.addFiles() }
 
-    /// Brief floating pill at the bottom-right showing the current zoom percent and a Reset button.
-    func showZoomHUD() {
-        let hud = zoomHUD ?? makeZoomHUD()
-        hud.show(percent: FontScale.shared.percentText, canReset: !FontScale.shared.isDefault)
-    }
-
-    private func makeZoomHUD() -> ZoomHUD {
-        let hud = ZoomHUD()
-        hud.onReset = { [weak self] in
-            FontScale.shared.reset()
-            self?.zoomHUD?.show(percent: FontScale.shared.percentText, canReset: false)
-        }
-        hud.avoiding = { [weak self] in
-            guard let self else { return .null }
-            return self.split.view.convert(self.detail.composer.bounds, from: self.detail.composer)
-        }
-        detail.onPlace = { [weak self] in self?.zoomHUD?.reposition() }
-        split.view.addSubview(hud)
-        zoomHUD = hud
-        return hud
-    }
+    /// The text's size for a moment over the conversation's column, as ⌘+, ⌘- and ⌘0 change it.
+    func showZoomHUD() { topBar.showZoom() }
 
     // MARK: Columns
 
@@ -270,6 +250,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
     private func followCards(animated: Bool) {
         let left = cards.coveredFrom.map { detail.view.convert(NSPoint(x: $0, y: 0), from: nil).x }
         detail.cover(from: left, animated: animated)
+        topBar.detailRight = min(detail.view.convert(detail.view.bounds, to: nil).maxX, cards.coveredFrom ?? .infinity)
     }
 
     /// A link in the open conversation, as a card would show it.
@@ -329,7 +310,6 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
 
     private func followColumns() {
         for overlay in [palette, folderPicker] as [OverlayView?] { overlay?.column = conversationColumn }
-        zoomHUD?.reposition()
         // Where the conversation's column starts now, as the sidebar slides: whether it is
         // folded turns at the start of the slide.
         topBar.detailLeft = detail.view.convert(detail.view.bounds, to: nil).minX
@@ -429,232 +409,4 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
 /// not drawn; they can still be dragged.
 private final class UndividedSplitView: NSSplitView {
     override var dividerColor: NSColor { .clear }
-}
-
-/// Floating bottom-right HUD shown when zooming via ⌘+ / ⌘- / ⌘0 or the View menu:
-/// a translucent capsule with a magnifying glass, monospaced percentage, and a Reset button.
-@MainActor
-private final class ZoomHUD: NSView {
-    var onReset: (() -> Void)?
-    /// What it stays clear of, in its superview: the composer, which reaches into the corner in a
-    /// narrow window or at a large text size.
-    var avoiding: (() -> CGRect)?
-
-    private static let hudHeight: CGFloat = 36
-    private static let outerRadius: CGFloat = 14
-    private static let margin: CGFloat = 20
-    private static let gap: CGFloat = 12
-
-    private let glass = NSGlassEffectView()
-    private let content = FlippedView()
-    private let border = ZoomHUDBorder()
-    private let icon = SymbolView(symbol: "magnifyingglass", size: 13, color: Theme.t2)
-    private let percentLabel = NSTextField(labelWithString: "100%")
-    private let resetButton = ZoomResetButton(title: String(localized: "重置"))
-
-    private var showsReset = false
-    private var hovering = false
-    private var hideTimer: Timer?
-    private var showId = 0
-    private var pointerArea: NSTrackingArea?
-    private var resizeObserver: NSObjectProtocol?
-
-    override init(frame: NSRect) {
-        super.init(frame: frame)
-        wantsLayer = true
-        isHidden = true
-        alphaValue = 0
-
-        layer?.shadowColor = NSColor.black.cgColor
-        layer?.shadowOpacity = 0.28
-        layer?.shadowRadius = 12
-        layer?.shadowOffset = CGSize(width: 0, height: -4)
-
-        glass.cornerRadius = Self.outerRadius
-        glass.tintColor = Theme.groundTint
-        glass.contentView = content
-        addSubview(glass)
-
-        border.wantsLayer = true
-        border.layer?.cornerRadius = Self.outerRadius
-        border.layer?.cornerCurve = .continuous
-        border.layer?.borderWidth = 1
-        border.layer?.borderColor = Theme.overlayEdge.cgColor
-        addSubview(border)
-
-        percentLabel.font = .monospacedDigitSystemFont(ofSize: 13.5, weight: .medium)
-        percentLabel.textColor = Theme.t1
-        percentLabel.alignment = .center
-        resetButton.onPress = { [weak self] in self?.onReset?() }
-
-        for subview in [icon, percentLabel, resetButton] as [NSView] { content.addSubview(subview) }
-    }
-    required init?(coder: NSCoder) { fatalError() }
-
-    deinit {
-        MainActor.assumeIsolated {
-            hideTimer?.invalidate()
-            if let resizeObserver { NotificationCenter.default.removeObserver(resizeObserver) }
-        }
-    }
-
-    override var isFlipped: Bool { true }
-
-    override func viewDidMoveToSuperview() {
-        super.viewDidMoveToSuperview()
-        if let resizeObserver { NotificationCenter.default.removeObserver(resizeObserver) }
-        resizeObserver = nil
-        guard let superview else { return }
-        superview.postsFrameChangedNotifications = true
-        resizeObserver = NotificationCenter.default.addObserver(forName: NSView.frameDidChangeNotification, object: superview, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.reposition() }
-        }
-    }
-
-    override func viewDidChangeEffectiveAppearance() {
-        super.viewDidChangeEffectiveAppearance()
-        border.layer?.borderColor = Theme.overlayEdge.cgColor
-    }
-
-    override func updateTrackingAreas() {
-        super.updateTrackingAreas()
-        if let pointerArea { removeTrackingArea(pointerArea) }
-        let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self)
-        addTrackingArea(area)
-        pointerArea = area
-    }
-
-    override func mouseEntered(with event: NSEvent) {
-        hovering = true
-        hideTimer?.invalidate()
-        hideTimer = nil
-    }
-
-    override func mouseExited(with event: NSEvent) {
-        hovering = false
-        scheduleHide(after: 0.9)
-    }
-
-    func show(percent: String, canReset: Bool) {
-        showId += 1
-        hideTimer?.invalidate()
-        hideTimer = nil
-
-        percentLabel.stringValue = percent
-        showsReset = canReset
-        resetButton.isHidden = !canReset
-        setAccessibilityLabel(String(localized: "字体大小 \(percent)"))
-
-        let wasHidden = isHidden || alphaValue < 0.05
-        reposition()
-        layoutSubtreeIfNeeded()
-
-        if wasHidden {
-            isHidden = false
-            alphaValue = 0
-            NSAnimationContext.runAnimationGroup { context in
-                context.duration = 0.14
-                context.timingFunction = CAMediaTimingFunction(name: .easeOut)
-                animator().alphaValue = 1
-            }
-        } else {
-            alphaValue = 1
-        }
-
-        if !hovering {
-            scheduleHide(after: canReset ? 1.8 : 1.1)
-        }
-    }
-
-    private func scheduleHide(after delay: TimeInterval) {
-        hideTimer?.invalidate()
-        let token = showId
-        hideTimer = Timer.scheduledTimer(withTimeInterval: delay, repeats: false) { [weak self] _ in
-            MainActor.assumeIsolated {
-                guard let self, self.showId == token, !self.hovering else { return }
-                NSAnimationContext.runAnimationGroup({ context in
-                    context.duration = 0.22
-                    context.timingFunction = CAMediaTimingFunction(name: .easeIn)
-                    self.animator().alphaValue = 0
-                }, completionHandler: { [weak self] in
-                    MainActor.assumeIsolated {
-                        guard let self, self.showId == token else { return }
-                        self.isHidden = true
-                    }
-                })
-            }
-        }
-    }
-
-    private var fittingWidth: CGFloat {
-        let base: CGFloat = 12 + 16 + 8 + 44
-        return showsReset ? base + 8 + resetButton.fittingWidth + 5 : base + 12
-    }
-
-    func reposition() {
-        guard let superview else { return }
-        let width = fittingWidth
-        let height = Self.hudHeight
-        let x = superview.bounds.width - width - Self.margin
-        var y = superview.isFlipped ? superview.bounds.height - height - Self.margin : Self.margin
-        let taken = avoiding?() ?? .null
-        if taken.insetBy(dx: -Self.gap, dy: -Self.gap).intersects(CGRect(x: x, y: y, width: width, height: height)) {
-            y = superview.isFlipped ? taken.minY - Self.gap - height : taken.maxY + Self.gap
-        }
-        frame = CGRect(x: floor(x), y: floor(y), width: width, height: height)
-        needsLayout = true
-    }
-
-    override func layout() {
-        super.layout()
-        glass.frame = bounds
-        border.frame = bounds
-        layer?.shadowPath = CGPath(roundedRect: bounds, cornerWidth: Self.outerRadius, cornerHeight: Self.outerRadius, transform: nil)
-        let h = bounds.height
-        icon.frame = CGRect(x: 12, y: floor((h - 16) / 2), width: 16, height: 16)
-        let labelHeight = ceil(percentLabel.intrinsicContentSize.height)
-        percentLabel.frame = CGRect(x: icon.frame.maxX + 8, y: floor((h - labelHeight) / 2), width: 44, height: labelHeight)
-        if showsReset {
-            let buttonW = resetButton.fittingWidth
-            let buttonH: CGFloat = h - 10
-            resetButton.frame = CGRect(x: bounds.width - 5 - buttonW, y: 5, width: buttonW, height: buttonH)
-        }
-    }
-}
-
-@MainActor
-private final class ZoomResetButton: PressView {
-    var onPress: (() -> Void)?
-    private let titleText: NSAttributedString
-    let fittingWidth: CGFloat
-
-    init(title: String) {
-        let font = NSFont.systemFont(ofSize: 13, weight: .medium)
-        titleText = LineText.string(title, font: font, color: Theme.t1)
-        fittingWidth = ceil(LineText.width(titleText)) + 20
-        super.init(frame: .zero)
-        setAccessibilityLabel(title)
-    }
-    required init?(coder: NSCoder) { fatalError() }
-
-    override func draw(_ dirtyRect: NSRect) {
-        let fill = hovering
-            ? (Theme.sel.blended(withFraction: 0.35, of: Theme.t2) ?? Theme.sel)
-            : Theme.sel
-        fill.setFill()
-        NSBezierPath(roundedRect: bounds, xRadius: 9, yRadius: 9).fill()
-        let text = LineText.string(titleText.string, font: .systemFont(ofSize: 13, weight: .medium), color: Theme.t1)
-        let width = LineText.width(text)
-        let x = floor((bounds.width - width) / 2)
-        LineText.draw(text, width: width, in: CGRect(x: x, y: 0, width: width + 2, height: bounds.height))
-    }
-
-    override func hoverChanged() { needsDisplay = true }
-    override func press() { onPress?() }
-    override func isAccessibilityElement() -> Bool { true }
-    override func accessibilityRole() -> NSAccessibility.Role? { .button }
-}
-
-private final class ZoomHUDBorder: NSView {
-    override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }

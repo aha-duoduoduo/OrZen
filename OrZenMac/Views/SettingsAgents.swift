@@ -15,10 +15,12 @@ struct AgentsSection: View {
             SectionLabelText(text: String(localized: "新对话"))
             SettingsCard {
                 SettingsRow(title: String(localized: "默认 Agent"), first: true) {
-                    SettingsMenu(options: [.init(id: "", title: String(localized: "上次用的"))] + agents.map { .init(id: $0.id, title: $0.name) },
-                                 chosen: defaults.agent.flatMap { id in agents.contains { $0.id == id } ? id : nil } ?? "") { id in
-                        host.changeNewConversationDefaults { $0.agent = id.isEmpty ? nil : id }
+                    Picker("", selection: Binding(get: { defaults.agent.flatMap { id in agents.contains { $0.id == id } ? id : nil } ?? "" },
+                                                  set: { id in host.changeNewConversationDefaults { $0.agent = id.isEmpty ? nil : id } })) {
+                        Text("上次用的").tag("")
+                        ForEach(agents) { Text($0.name).tag($0.id) }
                     }
+                    .settingsMenu()
                 }
             }
             if host.agents.count > 1 {
@@ -45,23 +47,28 @@ private struct AgentCard: View {
         let modelId = chosen.model.flatMap { id in agent.models.contains { $0.id == id } ? id : nil }
         let efforts = agent.models.first { $0.id == (modelId ?? agent.defaultModel?.id) }?.efforts ?? []
         let hasModels = !agent.models.isEmpty
-        // Unset, the agent's own default, by the name it goes by now.
-        let unset = agent.defaultModel.map { String(localized: "\($0.displayName)（默认）") } ?? String(localized: "默认")
         SectionLabelText(text: agent.name)
         SettingsCard {
             if hasModels {
                 SettingsRow(title: String(localized: "模型"), first: true) {
-                    SettingsMenu(options: [.init(id: "", title: unset)] + agent.models.map { .init(id: $0.id, title: $0.displayName) },
-                                 chosen: modelId ?? "") { id in
+                    Picker("", selection: Binding(get: { modelId ?? "" }, set: { id in
                         host.changeNewConversationDefaults { $0.agents[agent.id, default: .init()].model = id.isEmpty ? nil : id }
+                    })) {
+                        // Unset, the agent's own default, by the name it goes by now.
+                        Text(agent.defaultModel.map { String(localized: "\($0.displayName)（默认）") } ?? String(localized: "默认")).tag("")
+                        ForEach(agent.models) { Text($0.displayName).tag($0.id) }
                     }
+                    .settingsMenu()
                 }
                 if !efforts.isEmpty {
                     SettingsRow(title: String(localized: "思考强度")) {
-                        SettingsMenu(options: [.init(id: "", title: String(localized: "默认"))] + efforts.map { .init(id: $0, title: ComposerSettings.effortName($0)) },
-                                     chosen: chosen.effort.flatMap { efforts.contains($0) ? $0 : nil } ?? "") { effort in
+                        Picker("", selection: Binding(get: { chosen.effort.flatMap { efforts.contains($0) ? $0 : nil } ?? "" }, set: { effort in
                             host.changeNewConversationDefaults { $0.agents[agent.id, default: .init()].effort = effort.isEmpty ? nil : effort }
+                        })) {
+                            Text("默认").tag("")
+                            ForEach(efforts, id: \.self) { Text(ComposerSettings.effortName($0)).tag($0) }
                         }
+                        .settingsMenu()
                     }
                 }
             }

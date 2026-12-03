@@ -31,6 +31,10 @@ export function hostApi(name: string, extensions: ExtensionHost, options: Extens
       return found;
     },
     conversations: options => store.conversations(options),
+    conversationCatalog: () => store.conversationCatalog(),
+    conversationIds: () => store.conversationIds(),
+    firstMessage: id => store.firstMessage(id),
+    conversationEvidence: id => store.conversationEvidence(id),
     turn: id => store.turn(id),
     thread: id => store.thread(id),
     latestTurn: conversationId => store.latestTurn(conversationId),
@@ -98,6 +102,11 @@ export function hostApi(name: string, extensions: ExtensionHost, options: Extens
     contextLimit: async (agent, model, cwd) => (await agents.get(agent)?.contextLimit?.(model, cwd)) ?? null,
     compactionSummary: async (agent, nativeId, cwd) => (await agents.get(agent)?.compactionSummary?.(nativeId, cwd)) ?? null,
     setTitle: (conversationId, title, options) => service.setGeneratedTitle(conversationId, title, options?.replacing),
+    renameConversation: (conversationId, title, expected) => service.update(conversationId, { title }, expected),
+    importedMetadata: async imported => {
+      if (imported.metadata) return imported.metadata;
+      return await agents.get(imported.agent)?.sessionMetadata?.(imported.nativeId).catch(() => null) ?? null;
+    },
     alertTurn: (conversationId, reason) => service.alertTurn(conversationId, reason),
     quietTurn: (conversationId, meta) => service.quietTurn(conversationId, name, meta),
     nativeSessions: async (agent, options) => {
@@ -138,7 +147,7 @@ export function hostApi(name: string, extensions: ExtensionHost, options: Extens
       { origin: { kind: 'extension', name, ...(options.role ? { role: options.role } : {}) }, permissionMode: options.permissionMode ?? null }),
     interrupt: conversationId => service.interrupt(conversationId, { kind: 'extension', name }),
     rewind: (conversationId, turnId, by, options = {}) => service.rewind(conversationId, turnId, by, options.message, options.first),
-    move: (conversationId, cwd) => service.move(conversationId, cwd),
+    move: (conversationId, cwd, expectedCwd) => service.move(conversationId, cwd, expectedCwd),
     delete: conversationId => service.delete(conversationId),
     archive: (conversationId, archived) => service.update(conversationId, { archived }),
     setAgentSettings: (conversationId, settings) => service.update(conversationId, settings),

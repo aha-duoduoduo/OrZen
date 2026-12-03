@@ -91,7 +91,7 @@ final class FindBar: NSView, NSTextFieldDelegate {
         count.frame = CGRect(x: countRight - 64, y: floor((height - countHeight) / 2), width: 64, height: countHeight)
         let fieldHeight = field.intrinsicContentSize.height
         let fieldX = icon.frame.maxX + 8 - 2
-        field.frame = CGRect(x: fieldX, y: floor((height - fieldHeight) / 2), width: max(0, count.frame.minX - 6 - fieldX), height: fieldHeight)
+        field.frame = CGRect(x: fieldX, y: (height - fieldHeight) / 2, width: max(0, count.frame.minX - 6 - fieldX), height: fieldHeight)
     }
 
     func controlTextDidChange(_ notification: Notification) {

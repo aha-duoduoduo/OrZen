@@ -230,7 +230,7 @@ final class RoundButton: PressView {
             let words = NSAttributedString(string: title, attributes: [.font: Theme.ui(.semibold), .foregroundColor: solid ? Theme.solidInk : Theme.t3])
             let size = words.size()
             words.draw(at: CGPoint(x: (bounds.width - size.width) / 2, y: (bounds.height - size.height) / 2))
-        } else if let image = Symbol.image(symbol, size: symbolSize, weight: .bold, color: solid ? Theme.solidInk : Theme.t3) {
+        } else if let image = Symbol.image(symbol, size: Theme.scaled(symbolSize), weight: .bold, color: solid ? Theme.solidInk : Theme.t3) {
             Symbol.draw(image, centeredIn: bounds)
         }
     }

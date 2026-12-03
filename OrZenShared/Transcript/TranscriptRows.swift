@@ -259,6 +259,20 @@ class TranscriptRows: NSObject {
         return Array(sorted[start...])
     }
 
+    /// A text size being laid out ahead of the one drawn (`FontScale.leader`).
+    private(set) var leading: CGFloat?
+    /// While the size it laid out shows: the layout to go with it is the one in hand.
+    private(set) var showingLead = false
+
+    /// Lays the rows out at a new text size before the app shows it: false with nothing to wait
+    /// for, the rows not shown or none yet.
+    func lead(_ scale: CGFloat) -> Bool {
+        guard isSeen, !rows.isEmpty, !waitingForWidth, input() != nil else { leading = nil; return false }
+        leading = scale
+        scheduleBuild()
+        return true
+    }
+
     /// Later changes are built off the main thread, one at a time; changes that arrive meanwhile
     /// start one more build when it ends. A build for a conversation no longer shown is dropped.
     func scheduleBuild() {
@@ -266,7 +280,7 @@ class TranscriptRows: NSObject {
         guard !building else { buildAgain = true; return }
         guard var input = input() else { return }
         input.width = requestedColumnWidth
-        input.fontScale = Theme.fontScale
+        input.fontScale = leading ?? Theme.fontScale
         building = true
         let texts = input.width == columnWidth && input.fontScale == fontScale ? self.texts : [:]
         let markdown = self.markdown, model = self.model
@@ -279,8 +293,15 @@ class TranscriptRows: NSObject {
             guard let self else { return }
             self.building = false
             let built = Perf.milliseconds(since: started)
-            if self.model === model, prepared.width == self.requestedColumnWidth, prepared.fontScale == Theme.fontScale {
+            if self.model === model, prepared.width == self.requestedColumnWidth, prepared.fontScale == (self.leading ?? Theme.fontScale) {
                 let applied = ContinuousClock.now
+                // The new text size shows everywhere in the turn its layout does.
+                if let leading = self.leading {
+                    self.leading = nil
+                    self.showingLead = true
+                    FontScale.shared.show(leading)
+                    self.showingLead = false
+                }
                 self.apply(prepared, initial: false)
                 let main = Perf.milliseconds(since: applied)
                 if main > 4 || built > 50 {

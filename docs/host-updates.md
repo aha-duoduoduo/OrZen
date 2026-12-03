@@ -84,6 +84,7 @@ T3 的用户量很大，它选择的是“中断后准确续接”，而不是�
 <运行时根目录>/                Mac：~/Library/Application Support/<Host 文件夹>/runtime
                               Linux：~/.local/share/orzen-host/runtime
   launcher/launcher.ts        launchd 与 systemd 运行的启动器，只由安装脚本替换
+  launcher/package.json       写着 "type": "module"，安装时写入；之前装的由 Host 启动时补上
   state.json                  状态文件
   versions/<版本>/             完整的运行时：src、bin、scripts、launcher、skills、node_modules、package.json、
                               package-lock.json、build.json、schema.json、.install-complete
@@ -171,7 +172,9 @@ T3 的用户量很大，它选择的是“中断后准确续接”，而不是�
 
 ### 安装
 
-- `install-launch-agent.sh` 与 `install-systemd.sh`：用仓库里的 `scripts/stage-runtime.ts` 暂存一个版本（这时旧 Host 照常运行），停止服务，把暂存版本里的 `launcher/launcher.ts` 复制到 `<根目录>/launcher/`，用 `--install` 写状态文件，再启动服务。LaunchAgent 的 `ProgramArguments` 是 `OrZen Host.app` 的程序、node、启动器与 `--root`（App 先构建好，旧 Host 停止后才换进去；原因见 [host.md](host.md) 的“系统权限”），环境变量加 `ORZEN_UPDATE_SOURCE=<仓库的 Host 目录>`，其余不变。
+- `install-launch-agent.sh` 与 `install-systemd.sh`：用仓库里的 `scripts/stage-runtime.ts` 暂存一个版本（这时旧 Host 照常运行），停止服务，把暂存版本里的 `launcher/launcher.ts` 复制到 `<根目录>/launcher/`，用暂存版本里那份启动器的 `--install` 写状态文件和 `<根目录>/launcher/package.json`，再启动服务。Mac App 首次安装、`install-synology.sh` 和“添加主机”用的 `install-systemd.sh` 都一样。
+
+  `launcher/package.json` 不能省：Node 按离文件最近的 package.json 决定 `.ts` 是 ES 模块还是 CommonJS，没有它就一直往上找。运行时根目录在家目录下面，家目录里有 `npm init` 写的 package.json 时（新版 npm 默认写 `"type": "commonjs"`），启动器会被当成 CommonJS 载入，报“Cannot use import statement outside a module”，Host 装不上也起不来。版本文件夹里有自己的 package.json，不受影响；`--install` 也因此用版本里那份启动器运行。LaunchAgent 的 `ProgramArguments` 是 `OrZen Host.app` 的程序、node、启动器与 `--root`（App 先构建好，旧 Host 停止后才换进去；原因见 [host.md](host.md) 的“系统权限”），环境变量加 `ORZEN_UPDATE_SOURCE=<仓库的 Host 目录>`，其余不变。
 - 安装脚本仍会停止 Host。启动器自己的更新只能这样做。
 
 ### 已知的问题

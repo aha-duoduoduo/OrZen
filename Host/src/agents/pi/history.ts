@@ -67,8 +67,9 @@ export async function piHistory(directory: string, nativeId: string): Promise<Na
     }
   }
   for (const item of turns.flatMap(turn => turn.items)) if (item.status === 'running') item.status = 'interrupted';
+  const name = entries.findLast(entry => entry.type === 'session_info' && entry.name)?.name?.trim();
   return {
-    nativeId: String(header.id), title: turns[0]?.text.split('\n')[0]?.slice(0, 200) ?? '', cwd: String(header.cwd ?? ''),
+    nativeId: String(header.id), title: name || (turns[0]?.text.split('\n')[0]?.slice(0, 200) ?? ''), named: Boolean(name), cwd: String(header.cwd ?? ''),
     createdAt: header.timestamp ?? null, updatedAt: turns.at(-1)?.completedAt ?? header.timestamp ?? null, model, turns
   };
 }

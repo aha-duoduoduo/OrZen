@@ -94,7 +94,12 @@ struct PreparedLayout: @unchecked Sendable {
 
 /// Builds rows and measures them. Pure: the same input gives the same layout, on any thread.
 enum TranscriptLayout {
+    /// At the input's text size, which may be ahead of the one drawn (`FontScale`).
     static func prepare(_ input: LayoutInput, texts: [String: MeasuredText], markdown: [String: (text: String, blocks: [MarkdownBlock])]) -> PreparedLayout {
+        LayoutScale.$building.withValue(input.fontScale) { build(input, texts: texts, markdown: markdown) }
+    }
+
+    private static func build(_ input: LayoutInput, texts: [String: MeasuredText], markdown: [String: (text: String, blocks: [MarkdownBlock])]) -> PreparedLayout {
         var markdown = markdown
         var kept: [String: (text: String, blocks: [MarkdownBlock])] = [:]
         let agents = Dictionary(input.agents.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })

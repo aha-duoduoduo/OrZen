@@ -1,5 +1,6 @@
 import type { Extension } from '../../contracts/extensions.ts';
 import { HostError } from '../../contracts/errors.ts';
+import { registerOrganization } from './organize/index.ts';
 
 const MAX_BYTES = 64 * 1024;
 
@@ -31,6 +32,11 @@ export function preferences(): Extension {
         const name = names?.[cwd];
         return typeof name === 'string' ? name : null;
       });
+
+      registerOrganization(host, () => {
+        const names = current().projectNames;
+        return isObject(names) ? names : {};
+      }, projectNames => { keep({ ...current(), projectNames }); });
 
       host.method('get', () => current());
 

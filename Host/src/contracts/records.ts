@@ -31,6 +31,18 @@ export type Origin =
   | { kind: 'user' }
   | { kind: 'extension'; name: string; role?: string };
 
+/// The entry point and client the native program recorded when it started a session.
+export interface NativeSessionSource {
+  kind?: string;
+  client?: string;
+}
+
+export interface NativeSessionMetadata {
+  source?: NativeSessionSource;
+  /// True when the native program exposes an explicit user title. Absent when it cannot tell.
+  named?: boolean;
+}
+
 export interface ContextUsage {
   usedTokens: number;
   maxTokens: number;
@@ -89,7 +101,7 @@ export interface Conversation {
   /// coordinators says, any other conversation where the agent's own settings put it.
   compactAt?: number;
   /// The native session this conversation was imported from, and when. Absent for one started here.
-  imported?: { agent: string; nativeId: string; at: string; media?: true };
+  imported?: { agent: string; nativeId: string; at: string; media?: true; metadata?: NativeSessionMetadata; nativeTitle?: string };
   /// The machine it moved here from (its Host's id and name), the folder it was in there, and when.
   transferred?: { from: string; name: string; cwd: string; at: string };
   context: ContextUsage | null;

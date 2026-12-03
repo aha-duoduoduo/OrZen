@@ -207,12 +207,15 @@ export class ConversationService {
     return idleCompactAfter(conversation, this.#options.agents.get(conversation.agent));
   }
 
-  async update(conversationId: string, patch: ConversationPatch): Promise<Conversation> {
+  async update(conversationId: string, patch: ConversationPatch, expectedTitle?: Pick<Conversation, 'title' | 'titleSource'>): Promise<Conversation> {
     return this.#mutex.run(conversationId, async () => {
       const conversation = this.#require(conversationId);
       const runner = this.#runners.get(conversationId);
+      if (expectedTitle && (conversation.deletedAt || conversation.title !== expectedTitle.title || conversation.titleSource !== expectedTitle.titleSource)) {
+        throw new HostError('conflict', '对话已删除或标题已变化，请重新查看');
+      }
       const switching = patch.agent !== undefined && patch.agent !== conversation.agent;
-      if (patch.archived && runner?.busy) throw new HostError('busy', '对话正在运行，请先停止');
+      if (patch.archived && this.#busy(conversationId)) throw new HostError('busy', '对话正在运行，请先停止');
       if (switching) this.#driver(patch.agent!);
       const time = new Date().toISOString();
       const changes: Partial<Conversation> = {};
@@ -254,8 +257,8 @@ export class ConversationService {
   }
 
   /// Moves a conversation, with its subagents working in the same folder, to another folder.
-  move(conversationId: string, cwd: string): Promise<MoveResult> {
-    return this.#places.move(conversationId, cwd);
+  move(conversationId: string, cwd: string, expectedCwd?: string): Promise<MoveResult> {
+    return this.#places.move(conversationId, cwd, expectedCwd);
   }
 
   /// A top conversation with everything under it, to go to another machine; refusing messages until

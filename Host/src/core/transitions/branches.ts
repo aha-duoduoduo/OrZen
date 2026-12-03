@@ -143,12 +143,13 @@ export function importConversation(tx: Writer, agent: string, history: NativeHis
   // Read where it ran: it does not come in as news.
   return tx.putConversation({
     ...summary, createdAt: history.createdAt ?? summary.createdAt, readAt: summary.activityAt, archivedAt: archived ? summary.activityAt : null,
-    imported: { agent, nativeId: history.nativeId, at: now(), ...(media ? { media } : {}) }
+    titleSource: history.named ? 'user' : summary.titleSource,
+    imported: { agent, nativeId: history.nativeId, at: now(), metadata: { source: history.source, named: history.named }, ...(history.named ? { nativeTitle: created.title } : {}), ...(media ? { media } : {}) }
   });
 }
 
 /// Refresh only the user entries saved by the old import. Later turns, branches and settings stay intact.
-export function repairImportedInputs(tx: Writer, id: string, inputs: ImportedInput[]): Conversation {
+export function repairImportedInputs(tx: Writer, id: string, inputs: ImportedInput[], metadata: NonNullable<Conversation['imported']>['metadata']): Conversation {
   const current = conversation(tx, id);
   if (!current.imported || current.imported.media) throw new HostError('invalid', '这个会话不需要补查附件');
   const turns = tx.read.conversationTurns(id).filter(turn => turn.imported);
@@ -162,7 +163,7 @@ export function repairImportedInputs(tx: Writer, id: string, inputs: ImportedInp
     tx.putTurn({ ...turn, input: { text, attachments } });
     tx.putItem({ ...item, data: { ...item.data, text, attachments } });
   }
-  return tx.putConversation({ ...current, imported: { ...current.imported, media: true } });
+  return tx.putConversation({ ...current, imported: { ...current.imported, metadata: current.imported.metadata ?? metadata, media: true } });
 }
 
 /// A copied item says what it copies, and loses the buttons of its display: they act on the

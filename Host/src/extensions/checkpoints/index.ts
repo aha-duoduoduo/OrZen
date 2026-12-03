@@ -80,7 +80,7 @@ export function checkpoints(options: { now?: () => number } = {}): Extension {
         host.putItem({
           conversationId, turnId, key, kind: 'x.checkpoints.turn', status: 'completed',
           data: {
-            before: checkpoint.before, after: checkpoint.after, files: files.slice(0, MAX_FILES), total: files.length,
+            before: checkpoint.before, after: checkpoint.after, cwd: place.top, files: files.slice(0, MAX_FILES), total: files.length,
             display: {
               title: files.length ? `改动了 ${files.length} 个文件` : '没有改动文件', status: 'info',
               text: files.slice(0, 3).map(file => file.path).join('、') + (files.length > 3 ? ' 等' : ''),

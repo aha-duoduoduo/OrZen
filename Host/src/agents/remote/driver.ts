@@ -10,6 +10,7 @@ import {
   type NativeSessionSummary, type OpenSessionOptions, type SessionListing, type UsageLimits, type ResetOutcome
 } from '../../contracts/agents.ts';
 import type { Log } from '../../contracts/extensions.ts';
+import type { NativeSessionMetadata } from '../../contracts/records.ts';
 import type { MachineInfo, MachineNetwork } from '../../contracts/machines.ts';
 import type { RequestAnswer } from '../../contracts/records.ts';
 import { isImage } from '../attachments.ts';
@@ -216,6 +217,10 @@ export class RemoteDriver implements AgentDriver {
 
   readSession(nativeId: string): Promise<NativeHistory> {
     return this.#call('readSession', { nativeId });
+  }
+
+  sessionMetadata(nativeId: string): Promise<NativeSessionMetadata | null> {
+    return this.#call('sessionMetadata', { nativeId });
   }
 
   async deleteSession(nativeId: string, cwd: string): Promise<void> {

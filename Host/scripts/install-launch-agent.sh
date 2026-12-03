@@ -93,7 +93,8 @@ done
 /bin/rmdir "$(dirname "$NEW_APP")"
 /bin/mkdir -p "$ROOT/launcher"
 /bin/cp "$ROOT/versions/$VERSION/launcher/launcher.ts" "$ROOT/launcher/launcher.ts"
-"${NODE[@]}" "$ROOT/launcher/launcher.ts" --root "$ROOT" --install "$VERSION"
+# The version's own copy installs it: the one in $ROOT/launcher may not load yet (see launcher.ts).
+"${NODE[@]}" "$ROOT/versions/$VERSION/launcher/launcher.ts" --root "$ROOT" --install "$VERSION"
 
 /bin/launchctl bootstrap "gui/$(id -u)" "$PLIST_PATH"
 /bin/launchctl kickstart "gui/$(id -u)/$LABEL"

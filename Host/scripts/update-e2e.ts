@@ -95,7 +95,7 @@ const launcher = (() => {
   const first = stage(HOST);
   mkdirSync(join(root, 'launcher'), { recursive: true });
   cpSync(join(root, 'versions', first, 'launcher', 'launcher.ts'), join(root, 'launcher', 'launcher.ts'));
-  execFileSync(NODE[0]!, [...NODE.slice(1), join(root, 'launcher', 'launcher.ts'), '--root', root, '--install', first]);
+  execFileSync(NODE[0]!, [...NODE.slice(1), join(root, 'versions', first, 'launcher', 'launcher.ts'), '--root', root, '--install', first]);
   symlinkSync(HOST, source);
   const child = spawn(NODE[0]!, [...NODE.slice(1), join(root, 'launcher', 'launcher.ts'), '--root', root, '--prepared-timeout', '120'], {
     stdio: ['ignore', 'pipe', 'pipe'],

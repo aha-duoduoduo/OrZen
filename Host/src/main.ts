@@ -1,4 +1,4 @@
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { AcpDriver } from './agents/acp/driver.ts';
 import { antigravityAgent } from './agents/acp/antigravity.ts';
@@ -16,6 +16,7 @@ import { loadConfig } from './config.ts';
 import { discover } from './core/loader.ts';
 import { log } from './log.ts';
 import { LauncherLink } from './server/updates.ts';
+import { markLauncherModule } from '../launcher/launcher.ts';
 import { traceWriter } from './traces.ts';
 import { errorText } from './contracts/errors.ts';
 
@@ -38,6 +39,9 @@ const agents = [
   ...[...(antigravity ? [antigravity] : []), ...(openCode ? [openCode] : []), ...(deepSeek ? [deepSeek] : []), ...config.acpAgents].map(agent => new AcpDriver(agent, { environment, hostVersion: packageVersion(), dataDirectory: config.dataDirectory, log, ...trace(agent.id) }))
 ].filter(agent => config.onlyAgents.length === 0 || config.onlyAgents.includes(agent.id));
 const launcher = LauncherLink.fromProcess();
+// A runtime installed before the launcher had its package.json gets it, or the launcher may not
+// load at its next start (launcher.ts).
+if (launcher) await markLauncherModule(dirname(launcher.statePath)).catch(error => log('launcher.mark.failed', { error: errorText(error) }));
 const host = await startHost({
   config,
   log,

@@ -82,7 +82,8 @@ UNIT
 systemctl --user stop "$NAME.service" 2>/dev/null || true
 mkdir -p "$ROOT/launcher"
 cp "$ROOT/versions/$VERSION/launcher/launcher.ts" "$ROOT/launcher/launcher.ts"
-"${NODE[@]}" "$ROOT/launcher/launcher.ts" --root "$ROOT" --install "$VERSION"
+# The version's own copy installs it: the one in $ROOT/launcher may not load yet (see launcher.ts).
+"${NODE[@]}" "$ROOT/versions/$VERSION/launcher/launcher.ts" --root "$ROOT" --install "$VERSION"
 
 # Without lingering, user services stop when the last session of this user ends.
 loginctl enable-linger "$(id -un)" 2>/dev/null || echo "提示：无法开启 linger，退出登录后 Host 会停止；可用 sudo loginctl enable-linger $(id -un)" >&2

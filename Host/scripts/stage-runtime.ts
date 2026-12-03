@@ -24,9 +24,20 @@ const ENVIRONMENT = { ...process.env, PATH: [NODE_DIRECTORY, process.env.PATH].f
 function run(command: string, args: string[], cwd: string, timeout = 120_000): Promise<string> {
   return new Promise((done, fail) => execFile(command, args, { cwd, env: ENVIRONMENT, timeout, maxBuffer: 32 * 1024 * 1024 }, (error, stdout, stderr) => {
     if (!error) return done(stdout);
-    const tail = String(stderr || stdout).trim().split('\n').slice(-5).join('\n');
-    fail(new Error(tail || error.message));
+    // All of it for the log; the error says why in one line.
+    const said = String(stderr || stdout).trim();
+    if (said) process.stderr.write(`${said}\n`);
+    fail(new Error(cause(said) ?? error.message));
   }));
+}
+
+/// The line of a failed program's output that says why: when Node stopped on an uncaught error,
+/// that error's own line rather than the stack and the “Node.js v22…” line it ends with.
+function cause(output: string): string | undefined {
+  const lines = output.split('\n').map(line => line.trim()).filter(Boolean);
+  const crashed = lines.at(-1)?.startsWith('Node.js v');
+  const said = lines.filter(line => !line.startsWith('at ') && !line.startsWith('Node.js v') && !line.startsWith('(Use `node'));
+  return (crashed ? said.findLast(line => /^[A-Za-z]*Error( \[[A-Z0-9_]+\])?:/.test(line)) : undefined) ?? said.at(-1);
 }
 
 const step = (name: string) => process.stderr.write(`暂存：${name}\n`);

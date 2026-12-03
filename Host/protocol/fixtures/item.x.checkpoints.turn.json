@@ -10,6 +10,7 @@
   "data": {
     "before": "commit",
     "after": "commit",
+    "cwd": "/data/chats/2026-01-01-0000abcd",
     "files": [
       {
         "path": "outputs/report.md",

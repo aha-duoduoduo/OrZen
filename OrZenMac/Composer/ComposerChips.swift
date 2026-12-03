@@ -12,26 +12,29 @@ final class HarnessChip: PressView {
     var showsModel = false { didSet { if showsModel != oldValue { changed() } } }
     var onOpen: ((NSView) -> Void)?
 
-    private static let iconSize: CGFloat = 15
+    private static var iconSize: CGFloat { Theme.scaled(15) }
     private static let gap: CGFloat = 8
 
     private var title = NSAttributedString()
     private var titleWidth: CGFloat = 0
-    private(set) var fittingWidth: CGFloat = Theme.control
+    private(set) var fittingWidth: CGFloat = Theme.composerControl
 
     override init(frame: NSRect) {
         super.init(frame: frame)
     }
     required init?(coder: NSCoder) { fatalError() }
 
-    private var button: CGRect { CGRect(x: 0, y: (bounds.height - Theme.control) / 2, width: Theme.control, height: Theme.control) }
+    private var button: CGRect {
+        let side = Theme.composerControl
+        return CGRect(x: 0, y: (bounds.height - side) / 2, width: side, height: side)
+    }
 
     func refreshFont() { changed() }
 
     private func changed() {
         title = LineText.string(model, font: Theme.meta(), color: Theme.t3)
         titleWidth = LineText.width(title)
-        fittingWidth = showsModel && !model.isEmpty ? ceil(Theme.control + Self.gap + titleWidth + 4) : Theme.control
+        fittingWidth = showsModel && !model.isEmpty ? ceil(Theme.composerControl + Self.gap + titleWidth + 4) : Theme.composerControl
         setAccessibilityLabel(model)
         needsDisplay = true
     }
@@ -45,7 +48,7 @@ final class HarnessChip: PressView {
             icon.draw(in: CGRect(x: button.midX - Self.iconSize / 2, y: button.midY - Self.iconSize / 2, width: Self.iconSize, height: Self.iconSize))
         }
         guard showsModel else { return }
-        let x = Theme.control + Self.gap
+        let x = Theme.composerControl + Self.gap
         LineText.draw(title, width: titleWidth, in: CGRect(x: x, y: 0, width: max(0, bounds.width - x), height: bounds.height))
     }
 
@@ -62,9 +65,9 @@ final class EffortWord: PressView {
     var word = "" { didSet { if word != oldValue { needsDisplay = true; setAccessibilityLabel(word) } } }
     var onOpen: (() -> Void)?
 
-    private static let padding: CGFloat = 8
-    /// In half points, so the dots stay sharp.
-    static var pitch: CGFloat { max(1, (1.5 * Theme.fontScale * 2).rounded() / 2) }
+    /// With the text's scale, as the words beside it.
+    private static var padding: CGFloat { (8 * Theme.fontScale).rounded() }
+    static var pitch: CGFloat { 1.5 * Theme.fontScale }
 
     var fittingWidth: CGFloat { ceil(Self.padding * 2 + DotMatrix.width(word, pitch: Self.pitch)) }
 
@@ -115,7 +118,7 @@ final class FastToggle: PressView {
     var note = "" { didSet { toolTip = String(localized: "快速模式：\(note)") } }
     var onToggle: (() -> Void)?
 
-    static let width: CGFloat = 26
+    static var width: CGFloat { (26 * Theme.fontScale).rounded() }
     private var scale: CGFloat = 1
 
     override init(frame: NSRect) {
@@ -130,7 +133,7 @@ final class FastToggle: PressView {
             NSBezierPath(roundedRect: bounds, xRadius: bounds.height / 2, yRadius: bounds.height / 2).fill()
         }
         let color = isOn ? Theme.t1 : hovering ? Theme.t2 : Theme.t3
-        guard let image = Symbol.image(isOn ? "bolt.fill" : "bolt", size: 12 * scale, weight: .semibold, color: color) else { return }
+        guard let image = Symbol.image(isOn ? "bolt.fill" : "bolt", size: Theme.scaled(12) * scale, weight: .semibold, color: color) else { return }
         Symbol.draw(image, centeredIn: bounds)
     }
 

@@ -89,7 +89,7 @@ private struct ClientsCard: View {
             ForEach(Array(clients.enumerated()), id: \.element.id) { index, client in
                 HStack(spacing: 10) {
                     Image(systemName: client.symbol)
-                        .font(.system(size: Theme.symbolBeside)).foregroundStyle(Color(Theme.t3)).frame(width: Theme.markBox)
+                        .font(.system(size: Theme.symbolBeside)).foregroundStyle(Color(Theme.t3)).frame(width: Theme.scaled(14))
                     SettingsWords(title: client.name, detail: client.lastSeenAt.map { TimeText.ago($0) })
                     Spacer(minLength: 12)
                     if model.canRevoke {

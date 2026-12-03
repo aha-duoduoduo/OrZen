@@ -152,8 +152,10 @@ struct SettingField: View {
             Toggle("", isOn: Binding(get: { (setting.value ?? setting.default)?.bool ?? false }, set: { save(.bool($0)) }))
                 .toggleStyle(.switch).labelsHidden()
         case "choice":
-            SettingsMenu(options: (setting.choices ?? []).map { .init(id: $0.value, title: $0.label) },
-                         chosen: (setting.value ?? setting.default)?.string ?? "") { save(.string($0)) }
+            Picker("", selection: Binding(get: { (setting.value ?? setting.default)?.string ?? "" }, set: { save(.string($0)) })) {
+                ForEach(setting.choices ?? [], id: \.value) { Text($0.label).tag($0.value) }
+            }
+            .settingsMenu()
         case "secret":
             SecureField("", text: $text).textFieldStyle(.plain)
                 .inputBox(String(localized: "输入新的值"), empty: text.isEmpty).font(.orzenUI)
@@ -243,21 +245,26 @@ private struct ModelPicker: View {
 
     var body: some View {
         let chosen = value?["agent"]?.string.map { Self.tag($0, value?["model"]?.string) } ?? ""
-        SettingsMenu(options: options(chosen), chosen: chosen) { tag in
+        let known = agents.contains { agent in agent.models.isEmpty ? Self.tag(agent.id, nil) == chosen : agent.models.contains { Self.tag(agent.id, $0.id) == chosen } }
+        Picker("", selection: Binding(get: { chosen }, set: { tag in
             let parts = tag.split(separator: "\n", maxSplits: 1, omittingEmptySubsequences: false).map(String.init)
             choose(parts.count == 2 ? .object(["agent": .string(parts[0]), "model": parts[1].isEmpty ? .null : .string(parts[1])]) : nil)
+        })) {
+            Text("自动").tag("")
+            if !known, !chosen.isEmpty {
+                Text(chosen.replacingOccurrences(of: "\n", with: " · ")).tag(chosen)
+            }
+            ForEach(agents) { agent in
+                if agent.models.isEmpty {
+                    Text(agent.name).tag(Self.tag(agent.id, nil))
+                } else {
+                    Section(agent.name) {
+                        ForEach(agent.models) { Text($0.displayName).tag(Self.tag(agent.id, $0.id)) }
+                    }
+                }
+            }
         }
-    }
-
-    /// 自动, each agent's models under its name, and the one chosen before where it is none of these.
-    private func options(_ chosen: String) -> [SettingsMenu<String>.Option] {
-        let known: [SettingsMenu<String>.Option] = agents.flatMap { agent -> [SettingsMenu<String>.Option] in
-            agent.models.isEmpty ? [.init(id: Self.tag(agent.id, nil), title: agent.name)]
-                : agent.models.map { .init(id: Self.tag(agent.id, $0.id), title: $0.displayName, group: agent.name) }
-        }
-        let gone: [SettingsMenu<String>.Option] = chosen.isEmpty || known.contains { $0.id == chosen } ? []
-            : [.init(id: chosen, title: chosen.replacingOccurrences(of: "\n", with: " · "))]
-        return [.init(id: "", title: String(localized: "自动"))] + gone + known
+        .settingsMenu()
     }
 
     /// The agent and the model in one tag; a model's ID may hold a slash, as Pi's do.

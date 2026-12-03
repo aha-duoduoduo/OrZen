@@ -12,7 +12,10 @@ struct VoiceSettingsRows: View {
     var body: some View {
         #if !ORZEN_DEVICE_VOICE
         SettingsRow(title: String(localized: "识别用的主机"), first: true) {
-            SettingsMenu(options: choice.hosts.map { .init(id: $0.id, title: $0.name) }, chosen: choice.machine) { choice.choose(machine: $0) }
+            Picker("", selection: Binding(get: { choice.machine }, set: { choice.choose(machine: $0) })) {
+                ForEach(choice.hosts) { host in Text(verbatim: host.name).tag(host.id) }
+            }
+            .settingsMenu()
         }
         .task(id: choice.machine) { await choice.load() }
         plugins
@@ -42,7 +45,10 @@ struct VoiceSettingsRows: View {
                 }
             } else if plugins.count > 1 {
                 SettingsRow(title: String(localized: "识别插件")) {
-                    SettingsMenu(options: plugins.map { .init(id: $0, title: $0) }, chosen: choice.chosenPlugin ?? "") { choice.choose(plugin: $0) }
+                    Picker("", selection: Binding(get: { choice.chosenPlugin ?? "" }, set: { choice.choose(plugin: $0) })) {
+                        ForEach(plugins, id: \.self) { Text(verbatim: $0).tag($0) }
+                    }
+                    .settingsMenu()
                 }
             }
         }

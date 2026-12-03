@@ -39,7 +39,7 @@ struct NewConversationView: View {
                     }
                     .padding(.leading, Self.tabInset)
                 }
-                PlaceCard(places: places, chosen: app.draft.cwd, name: { app.host(app.draft.host)?.placeName($0) ?? HostModel.placeName($0) },
+                PlaceCard(places: NewPagePicks.places(app), chosen: app.draft.cwd, name: { app.host(app.draft.host)?.placeName($0) ?? HostModel.placeName($0) },
                           mark: { place in place.flatMap { place in app.host(app.draft.host).flatMap { ProjectIcons.shared.mark(host: $0, cwd: place) } } }) {
                     app.choosePlace($0)
                 } choose: { chooseFolder() }
@@ -57,7 +57,7 @@ struct NewConversationView: View {
 
     /// Two small tabs over their list; without a machine that keeps the week, the list alone.
     @ViewBuilder private var overview: some View {
-        let now = activeConversations
+        let now = NewPagePicks.active(app)
         let week = usage.map { Self.recent($0.days ?? []) }.flatMap { $0.isEmpty ? nil : $0 }
         let waiting = !usageLoaded && tab == "week"
         let showsWeek = (week != nil || waiting) && tab == "week"
@@ -144,75 +144,10 @@ struct NewConversationView: View {
 
     // MARK: Now
 
-    struct Active: Identifiable {
-        var host: String
-        var id: String
-        var title: String
-        var place: String
-        /// Named when it is not the machine chosen below.
-        var machine: String?
-        /// The project's folder; nil for a chat.
-        var cwd: String?
-        var glyph: Glyph
-        var activityAt: String
-    }
-
-    /// How far back the page looks: what needs a look is recent, and twenty thousand conversations
-    /// are not read on every change.
-    private static let lookBack = 200
     /// Tabs sit in from a card's edge so their words start where the card's marks do.
     private static let tabInset: CGFloat = 6
 
-    /// Waiting for you first, then failed and not yet seen, running, finished and unread; the
-    /// newest first in each.
-    private var activeConversations: (entries: [Active], shared: String) {
-        var found: [Active] = []
-        for host in app.hosts {
-            for entry in host.sidebar.recent.prefix(Self.lookBack) {
-                guard let conversation = host.conversations[entry.id], SidebarIndex.isListed(conversation) else { continue }
-                let glyph = SidebarModel.glyph(conversation)
-                guard glyph == .needs || glyph == .running || glyph == .awaiting || glyph == .unread || glyph == .failedUnread else { continue }
-                let place = host.placeName(conversation.isProject ? conversation.projectPath : nil)
-                found.append(Active(host: host.id, id: conversation.id, title: conversation.title.isEmpty ? String(localized: "新对话") : conversation.title,
-                                    place: place, cwd: conversation.isProject ? conversation.projectPath : nil, glyph: glyph, activityAt: conversation.activityAt))
-            }
-        }
-        let rank: [Glyph: Int] = [.needs: 0, .failedUnread: 1, .running: 2, .awaiting: 2, .unread: 3]
-        var shown = Array(found.sorted { (rank[$0.glyph] ?? 3, $1.activityAt) < (rank[$1.glyph] ?? 3, $0.activityAt) }.prefix(4))
-        // Where they are: what all of them share once, on the list's header line, unless it is the
-        // place chosen below; what differs, on each row. The machine is named when it is not the
-        // one chosen below (a project's name can be on two), as the places under it are its own.
-        let machines = Set(shown.map(\.host))
-        let onePlace = Set(shown.map { "\($0.host)|\($0.place)" }).count == 1
-        func machine(_ host: String) -> String? {
-            app.hosts.count > 1 && host != app.draft.host ? app.host(host)?.name : nil
-        }
-        var shared = ""
-        if let first = shown.first, machines.count == 1 {
-            let chosen = onePlace && first.host == app.draft.host && first.cwd == app.draft.cwd
-            shared = chosen ? "" : onePlace ? [machine(first.host), first.place].compactMap { $0 }.joined(separator: " · ") : machine(first.host) ?? ""
-        }
-        for index in shown.indices {
-            shown[index].machine = onePlace || machines.count == 1 ? nil : machine(shown[index].host)
-            if onePlace { shown[index].place = "" }
-        }
-        return (shown, shared)
-    }
-
     // MARK: Where it starts
-
-    /// The chosen project and the most recent others on the draft's machine, then the chats.
-    private var places: [String?] {
-        guard let host = app.host(app.draft.host) else { return [nil] }
-        var seen = Set<String>()
-        var folders: [String] = []
-        for entry in host.sidebar.recent.prefix(Self.lookBack) where folders.count < 4 {
-            guard let conversation = host.conversations[entry.id], conversation.isProject, seen.insert(conversation.projectPath).inserted else { continue }
-            folders.append(conversation.projectPath)
-        }
-        if let chosen = app.draft.cwd, !folders.contains(chosen) { folders.insert(chosen, at: 0) }
-        return folders.map { Optional($0) } + [nil]
-    }
 
     private func chooseFolder() {
         FolderChoice.ask(ui, host: app.draft.host, start: app.draft.cwd) { [app] path in app.choosePlace(path) }
@@ -222,8 +157,8 @@ struct NewConversationView: View {
 /// Conversations that need a look, a line each: state, title, and where it is, unless that is
 /// the same for all, said once on the header line above.
 private struct NowList: View {
-    var entries: [NewConversationView.Active]
-    var open: (NewConversationView.Active) -> Void
+    var entries: [NewPagePicks.Active]
+    var open: (NewPagePicks.Active) -> Void
     /// Where a conversation is gives way to what it is about past this, about a third of the row:
     /// in full, a machine's name and a project's left a title a few words.
     private static var placeWidth: CGFloat { (110 * Theme.fontScale).rounded() }
@@ -235,7 +170,7 @@ private struct NowList: View {
 
     /// Another machine and the project there; the machine alone when both do not fit, as that is
     /// what the place chosen below does not say.
-    private static func place(_ entry: NewConversationView.Active) -> String {
+    private static func place(_ entry: NewPagePicks.Active) -> String {
         guard let machine = entry.machine else { return entry.place }
         let both = entry.place.isEmpty ? machine : machine + " · " + entry.place
         return width(both) > placeWidth ? machine : both
