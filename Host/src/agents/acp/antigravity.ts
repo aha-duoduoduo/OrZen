@@ -1,3 +1,4 @@
+import { execFile } from 'node:child_process';
 import { access } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
@@ -13,7 +14,9 @@ import { AntigravityQuota, isAntigravityQuotaFolder } from './antigravity-quota.
 import { antigravityNativeConfig } from './antigravity-config.ts';
 import { rulesFile } from '../rules-file.ts';
 
-/// Where agy keeps the Google sign-in it makes (1.5.19), under the user's folder.
+/// A file an earlier agy kept its Google sign-in in, under the user's folder. On a Mac, agy 1.5.19
+/// keeps it in the login keychain instead (service gemini, account antigravity), and a Mac signed
+/// in since has no file (2026-12-04).
 const SIGN_IN = join('.gemini', 'jetski-standalone-oauth-token');
 
 /// Where Google's installer reads the newest version for each system.
@@ -82,7 +85,7 @@ export async function antigravityAgent(
     flavor: antigravityFlavor,
     program: antigravityProgram(command, environment),
     limits: (quota => (options?: LimitsRead) => quota.limits(options))(new AntigravityQuota({ command, environment, ...options })),
-    signedIn: async () => access(join((await environment()).HOME || homedir(), SIGN_IN)).then(() => true, () => false),
+    signedIn: async () => antigravitySignedIn(await environment()),
     nativeConfig: antigravityNativeConfig(command, environment),
     // Its user-wide rules (antigravity.google/docs/rules): it reads all four, the one already
     // there is the one kept; else its own config folder's, which the Gemini CLI does not read.
@@ -90,6 +93,16 @@ export async function antigravityAgent(
     ignoreHistoryFolders: [join(options.dataDirectory, 'acp', 'antigravity-quota')],
     isInternalHistoryFolder: isAntigravityQuotaFolder
   };
+}
+
+/// Null where neither is found and where else it might keep it is unknown: other systems than a Mac.
+export async function antigravitySignedIn(environment: NodeJS.ProcessEnv): Promise<boolean | null> {
+  if (await access(join(environment.HOME || homedir(), SIGN_IN)).then(() => true, () => false)) return true;
+  if (platform() !== 'darwin') return null;
+  // Without -w or -g it says only whether the item is there: no secret, no keychain prompt; 44 when
+  // it is not (macOS 27.2, 2026-12-04). The same HOME as agy's, whose keychains it searches.
+  return new Promise(resolve => execFile('/usr/bin/security', ['find-generic-password', '-s', 'gemini', '-a', 'antigravity'],
+    { env: environment, timeout: 10_000 }, error => resolve(!error ? true : error.code === 44 ? false : null)));
 }
 
 /// Brought up to date by its own `agy update`, from the release Google's installer reads; not put

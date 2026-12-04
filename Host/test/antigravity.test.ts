@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { chmodSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, test } from 'node:test';
-import { antigravityFlavor } from '../src/agents/acp/antigravity.ts';
+import { antigravityFlavor, antigravitySignedIn } from '../src/agents/acp/antigravity.ts';
 import { AntigravityQuota, parseUsage } from '../src/agents/acp/antigravity-quota.ts';
 import { AcpDriver } from '../src/agents/acp/driver.ts';
 import type { Host } from '../src/app.ts';
@@ -274,6 +275,19 @@ function usage(groups: { name: string; buckets: { window: string; remaining_frac
     command: { name: 'usage', data: { description: 'lorem', groups: groups.map(group => ({ ...group, description: 'ipsum' })) } }
   };
 }
+
+// 0.1.7 took a Mac signed in by agy 1.5.19, with no sign-in file, as signed out, and turned it off.
+test('a Mac whose agy keeps its sign-in in the keychain alone is signed in', { skip: process.platform !== 'darwin' }, async () => {
+  const home = join(directory.path, 'home');
+  const keychain = join(home, 'Library', 'Keychains', 'login.keychain-db');
+  mkdirSync(join(home, 'Library', 'Keychains'), { recursive: true });
+  const security = (...args: string[]) => execFileSync('/usr/bin/security', args, { env: { ...process.env, HOME: home }, stdio: 'ignore' });
+  security('create-keychain', '-p', 'meaningless', keychain);
+  security('list-keychains', '-d', 'user', '-s', keychain);
+  assert.equal(await antigravitySignedIn({ ...process.env, HOME: home }), false);
+  security('add-generic-password', '-s', 'gemini', '-a', 'antigravity', '-w', 'meaningless', keychain);
+  assert.equal(await antigravitySignedIn({ ...process.env, HOME: home }), true);
+});
 
 test('its /usage gives Gemini\'s windows as the account\'s and the other group\'s by its name', () => {
   const limits = parseUsage(usage([
