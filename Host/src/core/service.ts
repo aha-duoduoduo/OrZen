@@ -22,6 +22,12 @@ import { withoutImagePaths } from '../contracts/media-types.ts';
 import { compactionPoint, idleCompactAfter } from './compaction.ts';
 
 const TITLE_LENGTH = 60;
+/// Claude Code's errors as it gave them for answers (2.1.x), as the titles extension cut them to a
+/// title: its first line, without the trailing full stop, at most 60 characters.
+const AGENT_ERRORS = [
+  /· Please run \/login$/, /^API Error\b/, /^There's an issue with the selected model/,
+  /^Claude AI usage limit reached/, /^You've hit your .*limit/, /^Credit balance is too low/, /^Prompt is too long$/
+];
 /// How deep conversations may nest, whichever extensions start them: an agent that keeps handing
 /// work to new subagents stops here.
 const MAX_NESTING = 8;
@@ -128,10 +134,24 @@ export class ConversationService {
     });
   }
 
-  /// Ends what the last run of the Host left running, as the Host starts, and says it did.
+  /// As the Host starts: puts back titles that were an agent's error, ends what the last run left
+  /// running, and says it did.
   started(): void {
+    this.#restoreErrorTitles();
     this.recover();
     this.#options.events.emit('recovered');
+  }
+
+  /// Titles a model "wrote" that were its error, from before such an answer counted as a failure
+  /// (2026-12-04): each goes back to the one cut from the first message. None are made since, so
+  /// only the first start finds any; looking takes some 20 ms for 536 conversations.
+  #restoreErrorTitles(): void {
+    const errors = [...this.#store.conversationCatalog()]
+      .filter(outline => outline.titleSource === 'generated' && AGENT_ERRORS.some(error => error.test(outline.title)));
+    if (!errors.length) return;
+    this.#write(tx => {
+      for (const outline of errors) transitions.updateConversation(tx, outline.id, { title: titleFrom(outline.firstMessage ?? ''), titleSource: 'auto' });
+    });
   }
 
   /// Ends what the last run of the Host left running, and reports each ended turn like any other.
@@ -302,23 +322,28 @@ export class ConversationService {
   /// reverted turn's message.
   /// `first` runs once nothing runs in it, before it goes back (files put back with it); when it
   /// fails, nothing has changed.
-  async rewind(conversationId: string, turnId: string, by: Sender, message?: { text: string; attachmentIds?: string[] }, first?: () => Promise<void>): Promise<RewindResult> {
-    return this.#mutex.run(conversationId, async () => {
-      const conversation = this.#require(conversationId);
-      const target = this.#store.turn(turnId);
-      if (!target || target.conversationId !== conversationId) throw new HostError('not_found', '轮次不存在');
-      if (target.reverted) throw new HostError('invalid', '这一轮已经回退');
-      if (this.#busy(conversationId)) throw new HostError('busy', '对话正在运行，请先停止');
-      const params: SendParams | null = message
-        ? { requestId: '', from: by, text: message.text, ...(message.attachmentIds ? { attachmentIds: message.attachmentIds } : {}) }
-        : null;
-      const input = params ? this.#input(params) : null;
-      await first?.();
-      await this.#runners.get(conversationId)?.close();
-      this.#runners.delete(conversationId);
-      const reverted = await this.#branches.revert(conversation, target, by);
-      const sent = input && params ? await this.#send(conversationId, input, params) : null;
-      return { reverted: reverted.map(turn => turn.id), sent };
+  /// Answered once the message's turn is recorded, as a message starting a conversation is: the
+  /// agent opening its session took Antigravity 2 to 5 seconds (2026-12-04). A start that then
+  /// fails shows as its turn's failure.
+  rewind(conversationId: string, turnId: string, by: Sender, message?: { text: string; attachmentIds?: string[] }, first?: () => Promise<void>): Promise<RewindResult> {
+    return new Promise<RewindResult>((resolve, reject) => {
+      this.#mutex.run(conversationId, async () => {
+        const conversation = this.#require(conversationId);
+        const target = this.#store.turn(turnId);
+        if (!target || target.conversationId !== conversationId) throw new HostError('not_found', '轮次不存在');
+        if (target.reverted) throw new HostError('invalid', '这一轮已经回退');
+        if (this.#busy(conversationId)) throw new HostError('busy', '对话正在运行，请先停止');
+        const params: SendParams | null = message
+          ? { requestId: '', from: by, text: message.text, ...(message.attachmentIds ? { attachmentIds: message.attachmentIds } : {}) }
+          : null;
+        const input = params ? this.#input(params) : null;
+        await first?.();
+        await this.#runners.get(conversationId)?.close();
+        this.#runners.delete(conversationId);
+        const reverted = (await this.#branches.revert(conversation, target, by)).map(turn => turn.id);
+        const sent = input && params ? await this.#send(conversationId, input, params, result => resolve({ reverted, sent: result })) : null;
+        return { reverted, sent };
+      }).then(resolve, reject);
     });
   }
 
@@ -518,6 +543,7 @@ export class ConversationService {
       onRequestOpened: item => this.#requests.opened(item),
       onInlineMedia: (item, media) => events.emit('inlineMedia', item, media),
       onBackgroundEnded: conversation => events.emit('backgroundEnded', conversation),
+      onAgentTitled: (conversation, title) => events.emit('agentTitled', conversation, title),
       onTurnEnded: turn => {
         this.#turnEnded(turn);
         this.#goOn(turn);

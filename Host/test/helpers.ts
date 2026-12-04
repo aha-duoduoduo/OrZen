@@ -250,6 +250,8 @@ export class FakeDriver implements AgentDriver {
   compactionSummary?: (nativeId: string, cwd: string) => Promise<string | null>;
   /// Where it keeps its memory of a project.
   memoryFolder?: (cwd: string) => Promise<string | null>;
+  /// What its status says over the usual, such as that it is not there or not signed in.
+  statusOverride: Partial<AgentStatus> = {};
   #next = 1;
 
   constructor(id = 'fake') {
@@ -261,7 +263,7 @@ export class FakeDriver implements AgentDriver {
     return {
       id: this.id, name: this.name, available: true, reason: null, version: '1.0.0',
       models: this.models, permissionModes: [{ id: 'default', name: '默认', description: null }],
-      capabilities: this.capabilities, commands: []
+      capabilities: this.capabilities, commands: [], ...this.statusOverride
     };
   }
 

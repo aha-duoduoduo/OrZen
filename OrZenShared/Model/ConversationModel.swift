@@ -38,6 +38,8 @@ final class ConversationModel {
     @ObservationIgnored var translations: [String: String] = [:]
     @ObservationIgnored var showingTranslation: Set<String> = []
     @ObservationIgnored var translating: Set<String> = []
+    /// Turns a new conversation is being branched from, until the Host has made it or could not.
+    @ObservationIgnored private(set) var branching: Set<String> = []
     /// Where the transcript was when the user left this conversation.
     @ObservationIgnored var scrollAnchor: ScrollAnchor?
     /// Opened from the notice of an ended turn: reading starts at the first answer that ended
@@ -287,6 +289,11 @@ final class ConversationModel {
             translations[id] = text
             showingTranslation.insert(id)
         }
+        changed()
+    }
+
+    func branch(_ turnId: String, waiting: Bool) {
+        if waiting { branching.insert(turnId) } else { branching.remove(turnId) }
         changed()
     }
 

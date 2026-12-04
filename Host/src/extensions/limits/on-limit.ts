@@ -20,8 +20,9 @@ export interface LimitStep {
 
 export interface LimitRule {
   steps: LimitStep[];
-  /// What it ran on when the rule was set, which it goes back to once that has usage again.
-  primary: { agent: string; model: string | null; effort: string | null };
+  /// What it ran on when the rule was set, which it goes back to once that has usage again; its
+  /// permissions and speed as they were when the rule moved off it, which another agent's defaults replace.
+  primary: { agent: string; model: string | null; effort: string | null; permissionMode?: string | null; fast?: boolean };
   /// `turn`: until a turn after `sincePosition` ends other than at its limit; else an ISO time.
   until: 'turn' | string | null;
   sincePosition: number;
@@ -126,7 +127,10 @@ export function handleRules(host: HostApi, reads: LimitReads): void {
         const key = runKey(step.agent!, step.model ?? null);
         if (tried.includes(key) || !hasRoom(await reads.read(step.agent!, { fresh: true }), step.model ?? null)) continue;
         if (conversation.agent === rule.primary.agent && conversation.model === rule.primary.model) {
-          host.setConversationData(conversation.id, { rule: { ...rule, out: { at: turn.completedAt ?? new Date().toISOString(), until: turn.failure?.resetAt ?? null } } });
+          host.setConversationData(conversation.id, { rule: {
+            ...rule, primary: { ...rule.primary, permissionMode: conversation.permissionMode, fast: conversation.fast === true },
+            out: { at: turn.completedAt ?? new Date().toISOString(), until: turn.failure?.resetAt ?? null }
+          } });
         }
         await host.setAgentSettings(conversation.id, { agent: step.agent!, model: step.model ?? null, effort: step.effort ?? null });
         line(host, conversation.id, turn.id, `${now} 额度用完`, `换成 ${runName(agents, step.agent!, step.model ?? null)} 接着做`);
@@ -150,7 +154,7 @@ export function handleRules(host: HostApi, reads: LimitReads): void {
       await goOn(host, turn, [...tried, key]);
       return { status: 'done' };
     }
-    line(host, conversation.id, turn.id, `${now} 额度用完`, '规则里的做法都用不上了，停下，额度恢复后自动继续');
+    line(host, conversation.id, turn.id, `${now} 额度用完`, '规则里的做法都用不上了，停下');
     return { status: 'done' };
   });
 }
@@ -221,7 +225,7 @@ async function clear(host: HostApi, conversation: Conversation, why: string): Pr
   const away = conversation.agent !== primary.agent || conversation.model !== primary.model;
   if (away) await host.setAgentSettings(conversation.id, primary);
   const back = away ? `，换回 ${runName(await host.agents(), primary.agent, primary.model)}` : '';
-  line(host, conversation.id, null, '额度规则', `${why}${back}；额度用完后停下，恢复后自动继续`);
+  line(host, conversation.id, null, '额度规则', `${why}${back}；额度用完后停下`);
 }
 
 function describe(agents: AgentStatus[], rule: LimitRule): string {

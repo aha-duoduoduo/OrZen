@@ -23,6 +23,7 @@ import { PiSession } from './session.ts';
 import { errorText } from '../../contracts/errors.ts';
 import { rulesFile } from '../rules-file.ts';
 import { parseObject } from '../jsonl.ts';
+import { lightModel } from '../light.ts';
 
 const THINKING_LEVELS = ['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
 const GENERATE_TIMEOUT_MS = 90_000;
@@ -104,7 +105,7 @@ export class PiDriver implements AgentDriver {
         ]);
         // The model the probe's session started with is the one any session starts with.
         const starting = (model: Record<string, any>) => model.provider === state?.model?.provider && model.id === state?.model?.id;
-        const light = models.find((model: Record<string, any>) => /flash|mini|haiku/i.test(String(model.id)));
+        const light = lightModel<{ id: string; name: string; model: Record<string, any> }>(models.map((model: Record<string, any>) => ({ id: String(model.id), name: String(model.name ?? model.id), model })))?.model;
         value = {
           ...base,
           available: models.length > 0,

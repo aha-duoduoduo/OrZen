@@ -26,6 +26,12 @@ async function machines(count: number, run: (hosts: [Host, Host, Host]) => Promi
   }
 }
 
+/// Once `to` has every one-way note `from` sent before: a round trip over the same peer connection.
+async function notesArrived(from: Host, to: Host): Promise<void> {
+  const stop = to.machines.handle('invite-test', { call: () => true });
+  try { await from.machines.call(to.info.id, 'invite-test.ready', {}); } finally { stop(); }
+}
+
 const redeem = (host: Host, id: string, claim?: string) => fetch(`http://127.0.0.1:${host.port}/v2/invite`, {
   method: 'POST', body: JSON.stringify({ id, claim })
 });
@@ -48,7 +54,8 @@ test('an invitation left on the machines is taken once, from any of them, after 
     assert.deepEqual([body.blob, body.host.id], ['sealed', b.info.id]);
     assert.equal((await redeem(b, id)).status, 404, '只能取一次');
     // The other machine was told it was taken.
-    await waitFor(async () => (await redeem(a, id)).status === 404, 10_000);
+    await notesArrived(b, a);
+    assert.equal((await redeem(a, id)).status, 404);
   });
 });
 
@@ -72,9 +79,7 @@ test('a lost invitation response can be read again only by its original claimant
     assert.equal(response.status, 200);
     assert.equal((await response.json() as { blob: string }).blob, 'sealed');
     // A freshly opened connection to the other host cannot claim the same invitation again.
-    // A can make a round trip over the same peer connection after its one-way note.
-    const stop = b.machines.handle('invite-test', { call: () => true });
-    try { await a.machines.call(b.info.id, 'invite-test.ready', {}); } finally { stop(); }
+    await notesArrived(a, b);
     assert.equal((await redeem(b, id, claim)).status, 404);
   });
 });

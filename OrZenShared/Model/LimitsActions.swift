@@ -4,7 +4,7 @@ import OrZenKit
 /// An agent's account as the settings and the phone's menu show its limits: one account once,
 /// whatever machines report it (the latest report), with the machine that reported it, which acts
 /// for it, and the name it goes by: the agent's, the account's added when the agent has more than
-/// one (audit 2026-11-18: this was written out three times).
+/// one.
 struct LimitsAccount: Identifiable {
     var host: HostModel
     var agent: String

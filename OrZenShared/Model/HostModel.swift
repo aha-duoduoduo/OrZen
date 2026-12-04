@@ -420,6 +420,18 @@ final class HostModel: Identifiable {
 
     // MARK: Catching up
 
+    #if os(iOS)
+    /// The machine's events name the phones to tell by their push keys: this phone's, as of now.
+    func followPush() {
+        guard !PushService.disabledForTest, connection.hello?.methods.contains("webhooks.follow") == true else { return }
+        let key = PushService.key
+        Task {
+            guard Owner.joinedDeviceID == membership else { return }
+            try? await connection.send("webhooks.follow", ["key": .string(key)])
+        }
+    }
+    #endif
+
     /// What the machine says of itself and the others, as on each connection (`onMachines`).
     func readMachines() {
         Task {
@@ -464,14 +476,7 @@ final class HostModel: Identifiable {
         Task { await learnTunnelRoute() }
         readMachines()
         #if os(iOS)
-        // The machine's events name the phones to tell by their push keys.
-        if !PushService.disabledForTest, connection.hello?.methods.contains("webhooks.follow") == true {
-            let key = PushService.key
-            Task {
-                guard Owner.joinedDeviceID == membership else { return }
-                try? await connection.send("webhooks.follow", ["key": .string(key)])
-            }
-        }
+        followPush()
         #endif
         Task {
             let started = ContinuousClock.now

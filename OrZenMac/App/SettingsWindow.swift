@@ -16,7 +16,7 @@ import AppKit
 @MainActor
 final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     init() {
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1000, height: 700),
+        let window = SettingsWindow(contentRect: NSRect(x: 0, y: 0, width: 1000, height: 700),
                               styleMask: [.titled, .closable, .fullSizeContentView], backing: .buffered, defer: false)
         window.title = String(localized: "设置")
         window.titleVisibility = .hidden
@@ -51,8 +51,55 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         window.makeKeyAndOrderFront(nil)
     }
 
+    func windowDidMove(_ notification: Notification) {
+        (window as? SettingsWindow)?.moved()
+    }
+
     /// Closed, it no longer goes where the main window goes.
     func windowWillClose(_ notification: Notification) {
         if let window { window.parent?.removeChildWindow(window) }
+    }
+}
+
+/// Dragged, it is the main window's child no more until it is put down. As a child, AppKit kept
+/// putting it back where it had been beside the main window while the system dragged it, and it
+/// jumped back and forth (2026-12-04, macOS 27, the position read every millisecond through a
+/// 312-point drag: 8 updates, 3 of them back; a window of its own, 19 and none). A drag by its
+/// background comes here at the button's press, and `windowWillMove` never comes. Dragging the
+/// main window carries it along as before.
+final class SettingsWindow: NSWindow {
+    private weak var heldBy: NSWindow?
+    private var holding: DispatchWorkItem?
+
+    override func performDrag(with event: NSEvent) {
+        if let parent {
+            parent.removeChildWindow(self)
+            heldBy = parent
+        }
+        super.performDrag(with: event)
+    }
+
+    override func sendEvent(_ event: NSEvent) {
+        super.sendEvent(event)
+        if event.type == .leftMouseUp, heldBy != nil { holdAgainSoon() }
+    }
+
+    func moved() {
+        if heldBy != nil, NSEvent.pressedMouseButtons & 1 == 0 { holdAgainSoon() }
+    }
+
+    /// A child goes where AppKit has it, and the window server is still carrying the window some
+    /// 20 to 50 ms after the button is up, AppKit hearing of it later still: held again at the
+    /// release, or when AppKit's place first matched the server's, it went back towards where the
+    /// drag began. So it waits for the moves to stop.
+    private func holdAgainSoon() {
+        holding?.cancel()
+        let hold = DispatchWorkItem { [weak self] in
+            guard let self, let heldBy = self.heldBy else { return }
+            self.heldBy = nil
+            if self.parent == nil, self.isVisible { heldBy.addChildWindow(self, ordered: .above) }
+        }
+        holding = hold
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2, execute: hold)
     }
 }

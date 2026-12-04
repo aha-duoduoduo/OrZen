@@ -16,8 +16,8 @@ final class WordFade {
         var start: CFTimeInterval
     }
 
-    /// Each answer row's words as last shown, and those fading in.
-    private var shown: [String: String] = [:]
+    /// Each row's text as last shown, and the words fading in.
+    private var shown: [String: MeasuredText] = [:]
     private var fading: [String: [Word]] = [:]
     /// When the last word given a start starts.
     private var lastStart: CFTimeInterval = 0
@@ -35,21 +35,28 @@ final class WordFade {
     /// The rows of a build: words that `live` answers gained since the last one fade in.
     /// `initial`: a conversation's first rows, which show as they are; `still`: the system asks for
     /// less motion, and nothing fades.
-    func note(_ rows: [TranscriptRow], texts: [String: MeasuredText], live: Set<String>, initial: Bool, still: Bool, now: CFTimeInterval) {
-        let fades = !initial && !live.isEmpty && !still
-        var next: [String: String] = [:]
-        for row in rows {
-            guard case .block(let block) = row.content, Self.isText(block), let text = texts[row.id]?.text.string else { continue }
-            next[row.id] = text
-            guard fades, let item = row.id.split(separator: "#").first.map(String.init), live.contains(item) else { continue }
-            let before = shown[row.id] ?? ""
-            let old = before.utf16.count, new = text.utf16.count
-            // Words rewritten, as emphasis closing, show as they are.
-            guard new > old, text.hasPrefix(before) else { continue }
-            add(NSRange(location: old, length: new - old), of: text as NSString, row: row.id, now: now)
+    /// Only the live answers' rows are read, found by their ids (`TranscriptBuilder.appendText`
+    /// numbers an answer's blocks from 0): every build of a 500-turn conversation reading every
+    /// row took 3 ms of the main thread (2026-12-04).
+    func note(_ rows: [TranscriptRow], indexes: [String: Int], texts: [String: MeasuredText], live: Set<String>, initial: Bool, still: Bool,
+              now: CFTimeInterval) {
+        let before = shown
+        shown = texts
+        fading = fading.filter { id, _ in texts[id] != nil }
+        guard !initial, !live.isEmpty, !still else { return }
+        for item in live {
+            var block = 0
+            while let index = indexes["\(item)#\(block)"] {
+                block += 1
+                let row = rows[index]
+                guard case .block(let content) = row.content, Self.isText(content), let measured = texts[row.id], before[row.id] !== measured else { continue }
+                let text = measured.text.string, earlier = before[row.id]?.text.string ?? ""
+                let old = earlier.utf16.count, new = text.utf16.count
+                // Words rewritten, as emphasis closing, show as they are.
+                guard new > old, text.hasPrefix(earlier) else { continue }
+                add(NSRange(location: old, length: new - old), of: text as NSString, row: row.id, now: now)
+            }
         }
-        shown = next
-        fading = fading.filter { next[$0.key] != nil }
     }
 
     private func add(_ range: NSRange, of text: NSString, row: String, now: CFTimeInterval) {

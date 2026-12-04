@@ -22,6 +22,9 @@ export interface AcpFlavor {
   /// comes; questions still go to the user. `native` null: an agent with no modes, whose session
   /// stays as it is.
   fullAccess?: { mode: PermissionMode; native: string | null };
+  /// It names a new session from its first message: in a `session_info_update` as the turn runs
+  /// ('update'), or only in what `session/list` says once the turn is done ('list').
+  namesSessions?: 'update' | 'list';
   /// Its `/compact` takes nothing after it: words there reach the model as a message.
   compactAlone?: boolean;
   /// HTTP MCP servers are passed though the agent does not declare them.
@@ -46,7 +49,7 @@ export interface AcpFlavor {
   /// `replay` is set while reading past turns via `session/load`, where no live request cards show.
   updates?(options?: { replay?: boolean }): (update: SessionUpdate) => SessionUpdate | null;
   /// A failure the agent said as its answer, from what it answered in the turn; null for none.
-  failure?(said: string[]): { class: 'auth'; message: string } | null;
+  failure?(said: string[]): { class: 'auth' | 'usage_limit'; message: string } | null;
   /// An error opening a session or running a turn, in words the user can act on; null to keep it.
   explain?(error: unknown): { message: string; class: 'auth' } | null;
 }

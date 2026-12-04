@@ -205,6 +205,29 @@ enum Owner {
         save(machines(of: current.id).filter { $0.hostId != hostId }, current.id)
     }
 
+    /// Hosts removed on this device that no other host has taken out yet: told to each host as it
+    /// connects, and kept out of the list meanwhile. On this device alone, under the key in use.
+    static var revokingHosts: [String] {
+        guard let current, let text = read("revoking-hosts." + current.id, synced: false),
+              let list = try? JSONDecoder().decode([String].self, from: Data(text.utf8)) else { return [] }
+        return list
+    }
+
+    static func revokingHost(_ hostId: String) {
+        saveRevokingHosts(revokingHosts.filter { $0 != hostId } + [hostId])
+    }
+
+    static func revokedHost(_ hostId: String) {
+        let list = revokingHosts
+        if list.contains(hostId) { saveRevokingHosts(list.filter { $0 != hostId }) }
+    }
+
+    private static func saveRevokingHosts(_ list: [String]) {
+        guard let current else { return }
+        if list.isEmpty { remove("revoking-hosts." + current.id, synced: false); return }
+        if let text = try? encoded(list) { write(text, "revoking-hosts." + current.id, synced: false) }
+    }
+
     private static func save(_ list: [OwnedMachine], _ id: String) {
         guard let data = try? JSONEncoder().encode(list) else { return }
         let (account, synced) = machinesPlace(id)

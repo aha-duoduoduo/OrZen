@@ -592,7 +592,13 @@ final class TextDrawer {
     /// Where the links of `text` laid out in `rect` are, a rectangle for each line of each, with
     /// their words.
     func links(in text: NSAttributedString, rect: CGRect) -> [TextLink] {
-        guard text.length > 0 else { return [] }
+        // Most text has no link: laying it out to find none was nearly all a table's layout while
+        // scrolling a long conversation on the phone (2026-12-04).
+        var linked = false
+        text.enumerateAttribute(TextStyles.linkKey, in: NSRange(location: 0, length: text.length)) { value, _, stop in
+            if value != nil { linked = true; stop.pointee = true }
+        }
+        guard linked else { return [] }
         container.size = CGSize(width: max(1, rect.width), height: .greatestFiniteMagnitude)
         storage.setAttributedString(text)
         var found: [TextLink] = []

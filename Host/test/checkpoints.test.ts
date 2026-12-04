@@ -117,7 +117,7 @@ test('starting over puts files back and goes back in one step, and neither happe
   assert.deepEqual(done.files.map((file: { path: string }) => file.path), ['a.txt']);
   assert.deepEqual(done.reverted, [sent.turnId]);
   assert.equal(readFileSync(join(repository, 'a.txt'), 'utf8'), 'one\n');
-  assert.equal(driver.latest.sent.at(-1)?.text, '重来');
+  await waitFor(() => driver.latest.sent.at(-1)?.text === '重来');
   driver.latest.end();
 });
 

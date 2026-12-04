@@ -80,6 +80,8 @@ export class AcpUpdateMapper {
         return [{ type: 'info', context: { usedTokens: update.used, maxTokens: update.size } }];
       case 'current_mode_update':
         return [{ type: 'info', permissionMode: update.currentModeId }];
+      case 'session_info_update':
+        return update.title?.trim() ? [{ type: 'info', title: update.title.trim() }] : [];
       case 'available_commands_update':
         return [{
           type: 'commands',

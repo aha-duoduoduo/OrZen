@@ -195,7 +195,7 @@ export function checkpoints(options: { now?: () => number } = {}): Extension {
       /// the last one's end being `now` while it has none. Other conversations' changes are left
       /// out: a turn none of them ran beside in the folder counts what its snapshots show, one they
       /// did counts only the files its agent said it changed, as the snapshots hold theirs too.
-      const ownFiles = async (conversation: Conversation, place: Place, from: Turn, now: string): Promise<Set<string>> => {
+      const ownFiles = async (conversation: Conversation, place: Place, from: Turn, now: () => Promise<string>): Promise<Set<string>> => {
         const family = familyOf(host, conversation);
         const here = await Promise.all(host.read.conversations({ includeArchived: true }).filter(other => !family.has(other.id))
           .map(async other => (await placeOf(other))?.top === place.top ? other : null));
@@ -210,23 +210,25 @@ export function checkpoints(options: { now?: () => number } = {}): Extension {
           if (!checkpoint || !span) continue;
           const paths = beside.some(other => other.start <= span.end && other.end >= span.start)
             ? await inTree(place, conversation.cwd, host.read.turnItems(turn.id, 'file_change').flatMap(item => said(item.data.changes)))
-            : (await changes(place, checkpoint.before, checkpoint.after ?? now)).map(file => file.path);
+            : (await changes(place, checkpoint.before, checkpoint.after ?? await now())).map(file => file.path);
           for (const path of paths) own.add(path);
         }
         return own;
       };
       /// The files the turns from `from` on changed and that differ now from before it, narrowed to
-      /// `paths` when given (those the person was shown); `now` is the folder as it is.
-      const toPutBack = async (conversation: Conversation, place: Place, from: Turn, checkpoint: TurnCheckpoint, now: string, paths: Set<string> | null) => {
+      /// `paths` when given (those the person was shown); `now` is the folder as it is, taken only
+      /// once some turn changed files: a snapshot of it took 0.4 seconds (2026-12-04).
+      const toPutBack = async (conversation: Conversation, place: Place, from: Turn, checkpoint: TurnCheckpoint, now: () => Promise<string>, paths: Set<string> | null) => {
         const own = await ownFiles(conversation, place, from, now);
-        return (await changes(place, checkpoint.before, now)).filter(file => own.has(file.path) && (!paths || paths.has(file.path)));
+        if (!own.size) return [];
+        return (await changes(place, checkpoint.before, await now())).filter(file => own.has(file.path) && (!paths || paths.has(file.path)));
       };
       /// Puts back those files as they were before the turn; a file changed since the preview and
       /// not in it stays. The state just before is kept.
       const restore = async (conversation: Conversation, place: Place, from: Turn, checkpoint: TurnCheckpoint, paths: Set<string> | null) => {
         const saved = ref(conversation.id, `restore-${Date.now()}`, 'before');
         const now = await snapshot(place, saved);
-        const files = await toPutBack(conversation, place, from, checkpoint, now, paths);
+        const files = await toPutBack(conversation, place, from, checkpoint, async () => now, paths);
         await putBack(place, checkpoint.before, files);
         return { files, saved };
       };
@@ -241,10 +243,11 @@ export function checkpoints(options: { now?: () => number } = {}): Extension {
           await quiet(place);
           return { ...await restore(conversation, place, turn, checkpoint, listed(params.paths)), restored: true };
         }
-        const now = await snapshot(place, ref(conversation.id, 'preview', 'before'));
+        let taken: Promise<string> | undefined;
+        const now = () => taken ??= snapshot(place, ref(conversation.id, 'preview', 'before'));
         const files = await toPutBack(conversation, place, turn, checkpoint, now, null);
         const patch = typeof params.previewPath === 'string'
-          ? await git(place, ['diff', '--no-color', now, checkpoint.before, '--', `:(literal)${params.previewPath}`]) : undefined;
+          ? await git(place, ['diff', '--no-color', await now(), checkpoint.before, '--', `:(literal)${params.previewPath}`]) : undefined;
         return { files, restored: false, saved: null,
           ...(patch !== undefined ? { patch: patch.slice(0, MAX_PATCH_BYTES), truncated: patch.length > MAX_PATCH_BYTES } : {}) };
       });

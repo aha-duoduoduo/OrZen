@@ -9,7 +9,7 @@
 // conversation through the Host's conversation_send, as an agent does; with 提醒你：<一句> it tells the
 // user that (notify_user), as a coordinator does; with 改设置 <对话>：模型=<id> 强度=<level> it changes what that
 // conversation runs on (team_set_agent), as a coordinator does; with 回话：<一句> it answers
-// with that line alone; with 没有新内容 it says a schedule's turn found nothing (nothing_new); with 先等 N 秒 it does nothing for N seconds first; with 中途压缩 it compacts within the turn, as a long one does, and works on until it is stopped; with 几个工具 it makes several calls of different kinds in a row, which the apps fold into one line, then answers. The phone's UI tests
+// with that line alone; with 没有新内容 it says a schedule's turn found nothing (nothing_new); with 先等 N 秒 it does nothing for N seconds first; with 慢启动 N 秒 it takes N seconds to take the message, as an agent opening its session does (Antigravity, 2 to 5); with ORZEN_PI_FORK_SECONDS set, branching a session takes that long, then fails as it does at once without it, so the branch starts fresh; with 中途压缩 it compacts within the turn, as a long one does, and works on until it is stopped; with 几个工具 it makes several calls of different kinds in a row, which the apps fold into one line, then answers; with 一次说完 a long answer arrives whole. The phone's UI tests
 // run on it too (`scripts/ios-ui-test.sh`), so they cost no tokens.
 // The arguments it was started with are reported back in `get_state`, with the model it starts with. In print mode (`-p`) it
 // answers with what follows the last 回答： in the prompt, or a fixed line.
@@ -75,8 +75,15 @@ const tableAnswer = [
   '下一步限制同一台设备在一段时间内只切一次地区。'
 ].join('\n');
 
+/// 一次说完: every answer of the run arrives whole, for seeding a conversation with many turns fast.
+let instant = false;
+
 /// The long answer, a piece at a time: sizes and pauses that change as a model's and the network's do.
 async function streamLong(text = longAnswer): Promise<void> {
+  if (instant) {
+    write({ type: 'message_update', assistantMessageEvent: { type: 'text_delta', contentIndex: 0, delta: text } });
+    return;
+  }
   let seed = 7;
   const random = () => { seed = (seed * 9301 + 49297) % 233280; return seed / 233280; };
   for (let at = 0; at < text.length && !aborted;) {
@@ -110,14 +117,20 @@ const codeCopyAnswer = [
   '示例结束。'
 ].join('\n');
 
+/// Turns run: tool calls are told apart by it, as an agent's ids differ from turn to turn and the
+/// Host takes a repeated id for the same call.
+let runs = 0;
+
 async function run(text: string): Promise<void> {
   aborted = false;
+  runs += 1;
+  instant = text.includes('一次说完');
   const script = scripted[text.trim()];
   if (script) {
     write({ type: 'agent_start' });
     for (const [index, [toolName, args]] of (script.tools ?? []).entries()) {
-      write({ type: 'tool_execution_start', toolCallId: `script_${index}`, toolName, args });
-      write({ type: 'tool_execution_end', toolCallId: `script_${index}`, toolName, result: { content: [{ type: 'text', text: '' }] }, isError: false });
+      write({ type: 'tool_execution_start', toolCallId: `script_${runs}_${index}`, toolName, args });
+      write({ type: 'tool_execution_end', toolCallId: `script_${runs}_${index}`, toolName, result: { content: [{ type: 'text', text: '' }] }, isError: false });
     }
     write({ type: 'message_start', message: { role: 'assistant', content: [] } });
     await streamLong(script.answer);
@@ -148,9 +161,9 @@ async function run(text: string): Promise<void> {
       write({ type: 'message_start', message: { role: 'assistant', content: [] } });
       await streamLong(words);
       write({ type: 'message_end', message: { role: 'assistant', provider: 'deepseek', model: 'deepseek-flash', stopReason: 'toolUse', content: [{ type: 'text', text: words }] } });
-      write({ type: 'tool_execution_start', toolCallId: `work_${index}`, toolName: 'bash', args: { command: 'ls' } });
+      write({ type: 'tool_execution_start', toolCallId: `work_${runs}_${index}`, toolName: 'bash', args: { command: 'ls' } });
       await new Promise(resolve => setTimeout(resolve, 1200));
-      write({ type: 'tool_execution_end', toolCallId: `work_${index}`, toolName: 'bash', result: { content: [{ type: 'text', text: 'a.txt' }] }, isError: false });
+      write({ type: 'tool_execution_end', toolCallId: `work_${runs}_${index}`, toolName: 'bash', result: { content: [{ type: 'text', text: 'a.txt' }] }, isError: false });
     }
     write({ type: 'message_start', message: { role: 'assistant', content: [] } });
     await streamLong('检查完了：两处都按预期工作。');
@@ -162,8 +175,8 @@ async function run(text: string): Promise<void> {
     const calls: [string, Record<string, unknown>][] = [['bash', { command: 'ls' }], ['bash', { command: 'pwd' }], ['bash', { command: 'git status' }],
       ['Read', { file_path: 'a.txt' }], ['Grep', { pattern: 'abc' }], ['Glob', { pattern: '*.txt' }]];
     for (const [index, [toolName, args]] of calls.entries()) {
-      write({ type: 'tool_execution_start', toolCallId: `call_${index}`, toolName, args });
-      write({ type: 'tool_execution_end', toolCallId: `call_${index}`, toolName, result: { content: [{ type: 'text', text: 'a.txt' }] }, isError: false });
+      write({ type: 'tool_execution_start', toolCallId: `call_${runs}_${index}`, toolName, args });
+      write({ type: 'tool_execution_end', toolCallId: `call_${runs}_${index}`, toolName, result: { content: [{ type: 'text', text: 'a.txt' }] }, isError: false });
     }
   }
   write({ type: 'message_start', message: { role: 'assistant', content: [] } });
@@ -247,18 +260,23 @@ async function run(text: string): Promise<void> {
   const telling = /提醒你：([^。\n]+。?)/.exec(own);
   if (telling) await callHostTool('notify_user', { message: telling[1]! });
   if (own.includes('没有新内容')) await callHostTool('nothing_new', {});
-  write({ type: 'tool_execution_start', toolCallId: 'call_1', toolName: 'bash', args: { command: 'ls' } });
-  write({ type: 'tool_execution_end', toolCallId: 'call_1', toolName: 'bash', result: { content: [{ type: 'text', text: 'a.txt' }] }, isError: false });
+  // 委派 <title>：<prompt>: a subagent on Pi that goes on after this turn ends, so its card shows.
+  for (const [, title, prompt] of own.matchAll(/委派 ([^\s：]+)：([^\n]+)/g)) {
+    await callHostTool('delegate_task', { agent: 'pi', title: title!, prompt: prompt!, wait: false });
+  }
+  write({ type: 'tool_execution_start', toolCallId: `call_${runs}_ls`, toolName: 'bash', args: { command: 'ls' } });
+  write({ type: 'tool_execution_end', toolCallId: `call_${runs}_ls`, toolName: 'bash', result: { content: [{ type: 'text', text: 'a.txt' }] }, isError: false });
   const seconds = Number(/sleep (\d+)/.exec(own)?.[1] ?? 0);
   await new Promise(resolve => setTimeout(resolve, seconds * 1000));
   write({ type: 'agent_settled', aborted });
 }
 
+let hostCalls = 0;
 /// One of the Host's own tools, by its tool server, as the bridge gives them to Pi.
-async function callHostTool(name: string, args: Record<string, string>): Promise<void> {
+async function callHostTool(name: string, args: Record<string, unknown>): Promise<void> {
   const servers = JSON.parse(process.env.ORZEN_MCP_SERVERS ?? '[]') as { name: string; url?: string }[];
   const url = servers.find(server => server.name === 'orzen')?.url;
-  const id = `call_${name}`;
+  const id = `call_${name}_${++hostCalls}`;
   write({ type: 'tool_execution_start', toolCallId: id, toolName: name, args });
   const response = url ? await fetch(url, {
     method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json' },
@@ -270,6 +288,9 @@ async function callHostTool(name: string, args: Record<string, string>): Promise
 
 // An extension's footer status, said as the session starts: before Pi answers anything.
 write({ type: 'extension_ui_request', id: 's0', method: 'setStatus', statusKey: 'jb', statusText: '⚡ jb · default' });
+
+/// Now, or that many seconds later.
+const later = (seconds: number, then: () => void) => (seconds ? setTimeout(then, seconds * 1000) : then());
 
 let buffer = '';
 process.stdin.setEncoding('utf8').on('data', (chunk: string) => {
@@ -309,7 +330,15 @@ process.stdin.setEncoding('utf8').on('data', (chunk: string) => {
           respond({ disposition: 'handled' });
           break;
         }
-        userEntries.push(`entry-${userEntries.length}`); respond({ disposition: 'started' }); void run(String(command.message)); break;
+        userEntries.push(`entry-${userEntries.length}`);
+        later(Number(/慢启动 (\d+) 秒/.exec(String(command.message))?.[1] ?? 0), () => {
+          respond({ disposition: 'started' });
+          void run(String(command.message));
+        });
+        break;
+      case 'fork': case 'clone':
+        later(Number(process.env.ORZEN_PI_FORK_SECONDS ?? 0), () => write({ id: command.id, type: 'response', command: command.type, success: false, error: 'unknown' }));
+        break;
       case 'steer': userEntries.push(`entry-${userEntries.length}`); respond({ disposition: 'queued' }); write({ type: 'queue_update', steering: [command.message], followUp: [] }); break;
       case 'abort': aborted = true; respond(); break;
       case 'set_model': respond({ provider: command.provider, id: command.modelId }); break;

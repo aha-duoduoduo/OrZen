@@ -40,7 +40,7 @@ struct AttentionTests {
         var alerted = conversation(.idle, last: "completed", preview: "设计稿在这里")
         alerted.lastTurnAlert = "两版设计稿都好了，**等你选**一版。"
         #expect(Attention.of(old: running, new: alerted) == .ended(failed: false))
-        #expect(Attention.ended(failed: false).notice(conversation: alerted, request: nil, failure: nil)?.body == "两版设计稿都好了，等你选一版。", "只是写给你的话")
+        #expect(Attention.ended(failed: false).notice(conversation: alerted, request: nil, failure: nil, resumes: false)?.body == "两版设计稿都好了，等你选一版。", "只是写给你的话")
         var waitingReply = conversation(.idle, last: "completed", continues: "reply")
         #expect(Attention.of(old: running, new: waitingReply) == .ended(failed: false), "你发起的一轮，在等别的对话回话也通知")
         waitingReply.lastTurnQuiet = true
@@ -66,21 +66,22 @@ struct AttentionTests {
     @Test func waitingSaysWhatWaits() {
         let waiting = conversation(.waiting)
         let question = request(["request": "question", "questions": [["id": "q1", "question": "选哪种颜色？"]]])
-        #expect(Attention.waiting.notice(conversation: waiting, request: question, failure: nil)?.body == "Waiting for your answer\n选哪种颜色？")
+        #expect(Attention.waiting.notice(conversation: waiting, request: question, failure: nil, resumes: false)?.body == "Waiting for your answer\n选哪种颜色？")
         let passedUp = request(["request": "permission", "tool": "Write", "forwardedFrom": ["title": "写测试的子代理"]])
-        #expect(Attention.waiting.notice(conversation: waiting, request: passedUp, failure: nil)?.body == "Subagent “写测试的子代理” needs your approval\nWrite")
-        #expect(Attention.waiting.notice(conversation: waiting, request: request(["request": "plan"]), failure: nil)?.body == "Plan waiting for approval")
-        #expect(Attention.waiting.notice(conversation: waiting, request: nil, failure: nil)?.body == "Waiting for you")
+        #expect(Attention.waiting.notice(conversation: waiting, request: passedUp, failure: nil, resumes: false)?.body == "Subagent “写测试的子代理” needs your approval\nWrite")
+        #expect(Attention.waiting.notice(conversation: waiting, request: request(["request": "plan"]), failure: nil, resumes: false)?.body == "Plan waiting for approval")
+        #expect(Attention.waiting.notice(conversation: waiting, request: nil, failure: nil, resumes: false)?.body == "Waiting for you")
     }
 
     @Test func endedSaysHowItEnded() {
         let done = conversation(.idle, last: "completed", preview: "## 结果\n已经完成**推送服务**")
-        #expect(Attention.ended(failed: false).notice(conversation: done, request: nil, failure: nil) == AttentionNotice(title: "整理推送服务", body: "结果 已经完成推送服务"))
+        #expect(Attention.ended(failed: false).notice(conversation: done, request: nil, failure: nil, resumes: false) == AttentionNotice(title: "整理推送服务", body: "结果 已经完成推送服务"))
         let failed = conversation(.idle, last: "failed")
-        let notice = { (failure: Failure?) in Attention.ended(failed: true).notice(conversation: failed, request: nil, failure: failure)?.body }
-        #expect(notice(Failure(class: "provider", message: "模型服务返回 500")) == "Failed\n模型服务返回 500")
-        #expect(notice(Failure(class: "usage_limit", message: "")) == "Usage limit reached; continues automatically when it resets")
-        #expect(notice(Failure(class: "host_restart", message: "Host 已重启")) == nil, "重启打断的一轮会自己继续")
+        let notice = { (failure: Failure?, resumes: Bool) in Attention.ended(failed: true).notice(conversation: failed, request: nil, failure: failure, resumes: resumes)?.body }
+        #expect(notice(Failure(class: "provider", message: "模型服务返回 500"), false) == "Failed\n模型服务返回 500")
+        #expect(notice(Failure(class: "usage_limit", message: ""), true) == "Usage limit reached; continues automatically when it resets")
+        #expect(notice(Failure(class: "usage_limit", message: ""), false) == "Usage limit reached", "没有排上续跑")
+        #expect(notice(Failure(class: "host_restart", message: "Host 已重启"), false) == nil, "重启打断的一轮会自己继续")
     }
 
     /// A notification the push service sends a phone opens the same way as one posted here.

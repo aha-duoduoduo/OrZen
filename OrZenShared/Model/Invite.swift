@@ -48,7 +48,7 @@ enum Invite {
     static let leaveLegacyCode = "leaveLegacy"
 
     // Only one invitation may replace the membership at a time, including across iPad windows.
-    private static var switching = false
+    private(set) static var switching = false
 
     /// Takes the invitation, then changes membership once the new local identity can be read back.
     /// A phone asks before clearing an unreachable group or a group paired without a shared key.

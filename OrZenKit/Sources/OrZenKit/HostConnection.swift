@@ -276,7 +276,7 @@ public final class HostConnection {
 
     /// Whether a route reaches this machine: its health check, which names the machine and asks no
     /// token, as `connect` asks before handing the token over. A whole connection for each, with a
-    /// session of its own, was made every minute while away from home (audit 2026-11-28, 合 129).
+    /// session of its own, was made every minute while away from home.
     private func reaches(_ route: URL) async -> Bool {
         guard let hostId else { return false }
         let tunneled = Self.isTunnel(route)

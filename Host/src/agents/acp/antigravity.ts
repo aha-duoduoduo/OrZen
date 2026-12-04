@@ -48,11 +48,20 @@ export const antigravityFlavor: AcpFlavor = {
   question,
   asks,
   updates,
+  // From Google's servers; not always in the message's language (1.5.19, 2026-12-04: an English
+  // title for a Chinese message once, a Chinese one the next time).
+  namesSessions: 'update',
   // Google wants the account verified: agy answers with this line alone, and nothing works until
   // it is done (its log has the reason, VALIDATION_REQUIRED, and the page).
-  failure: said => said.join('').trim() === '⚠ Verification Required'
-    ? { class: 'auth', message: 'Google 要求验证这个账号：在这台主机的终端运行 agy 发一句话，点开“Verify your account”，在浏览器里按提示验证' }
-    : null,
+  // Its quota for the model ran out: agy answers with this line alone (1.5.19, 2026-12-04:
+  // "⚠ Individual quota reached. Please upgrade your subscription").
+  failure: said => {
+    const answer = said.join('').trim();
+    if (answer === '⚠ Verification Required') {
+      return { class: 'auth', message: 'Google 要求验证这个账号：在这台主机的终端运行 agy 发一句话，点开“Verify your account”，在浏览器里按提示验证' };
+    }
+    return /^⚠ .*quota reached/i.test(answer) && !answer.includes('\n') ? { class: 'usage_limit', message: 'Antigravity 这个模型的额度用完了' } : null;
+  },
   explain: error => {
     const code = (error as { code?: unknown } | null)?.code;
     return code === -32000 ? { class: 'auth', message: 'Antigravity 没有登录：在这台主机的终端运行 agy，用 Google 账号登录' } : null;

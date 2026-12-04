@@ -10,7 +10,7 @@ import type { Log } from '../../contracts/extensions.ts';
 import { defaultPermissionOption } from '../permissions.ts';
 import { CODEX_IDLE_COMPACTION, compactionOptions } from '../compaction.ts';
 import { rulesFile } from '../rules-file.ts';
-import { ProbeCache } from '../status.ts';
+import { ProbeCache, withSignIn } from '../status.ts';
 import { CodexAppServer } from './client.ts';
 import { BUILT_IN_COMMANDS, codexSkills, generateOnce, summarizeThread } from './commands.ts';
 import { codexNativeConfig } from './config.ts';
@@ -23,6 +23,7 @@ import { codexProgram, findCodex } from './program.ts';
 import { CodexSession, PERMISSION_MODE_NAMES, PERMISSION_MODES } from './session.ts';
 import { errorText } from '../../contracts/errors.ts';
 import { parseObject } from '../jsonl.ts';
+import { lightModel } from '../light.ts';
 
 
 interface CodexDriverOptions {
@@ -64,8 +65,9 @@ export class CodexDriver implements AgentDriver {
     this.program = codexProgram(options);
   }
 
-  status(): Promise<AgentStatus> {
-    return this.#status.get();
+  async status(): Promise<AgentStatus> {
+    const status = await this.#status.get();
+    return status.available ? withSignIn(status, await this.signedIn().catch(() => null)) : status;
   }
 
   /// Signed in to ChatGPT or with a key, or set up with a provider that needs neither.
@@ -87,7 +89,7 @@ export class CodexDriver implements AgentDriver {
         server.request('account/read', { refreshToken: false }).catch(() => null)
       ]);
       const listed = (models.data ?? []).filter((model: Record<string, any>) => !model.hidden);
-      const light = listed.find((model: Record<string, any>) => /mini|nano|flash/i.test(String(model.id)))?.id;
+      const light = lightModel(listed.map((model: Record<string, any>) => ({ id: String(model.id), name: String(model.displayName ?? model.id) })))?.id;
       // A thread started without them runs the user's config.toml model and effort, whatever the
       // list says the model's own default is.
       const config = (await server.request('config/read', { includeLayers: false })).config ?? {};

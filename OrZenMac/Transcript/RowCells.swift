@@ -515,6 +515,10 @@ private final class CodeCopyButton: NSButton {
 /// A Markdown table, drawn directly: header in the meta size, a hairline under each row.
 final class TableCell: TranscriptCell {
     private var table: TableLayout?
+    /// The table, drawn in a view of its own at the column: the window getting wider or narrower
+    /// only moves it. Drawn across the whole row, every table in sight was drawn again at each step
+    /// of a resize, the main thread waiting on the system for each one's last picture (2026-12-04).
+    private let grid = TableGrid()
     /// Its links where they are drawn, and the one pressed.
     private var links: [TextLink] = []
     private var pressed: TextLink?
@@ -523,23 +527,24 @@ final class TableCell: TranscriptCell {
         super.init(frame: frame)
         setAccessibilityElement(true)
         setAccessibilityRole(.staticText)
+        addSubview(grid)
     }
     required init?(coder: NSCoder) { fatalError() }
 
     func configure(_ table: TableLayout) {
         self.table = table
+        grid.table = table
         // Drawn, not laid out in views: read out a row a line, its cells in order.
         setAccessibilityValue(table.rows.map { $0.cells.map(\.string).joined(separator: String(localized: "，")) }.joined(separator: "\n"))
-        needsDisplay = true
+        grid.needsDisplay = true
         needsLayout = true
-    }
-
-    override func draw(_ dirtyRect: NSRect) {
-        table?.draw(at: column.origin, width: column.width, line: 1, scale: window?.backingScaleFactor ?? 2)
     }
 
     override func layout() {
         super.layout()
+        let column = column
+        grid.columnWidth = column.width
+        grid.frame = CGRect(origin: column.origin, size: CGSize(width: max(column.width, table?.widths.reduce(0, +) ?? 0), height: column.height))
         links = table?.links(at: column.origin) ?? []
         window?.invalidateCursorRects(for: self)
     }
@@ -561,13 +566,26 @@ final class TableCell: TranscriptCell {
         guard let pressed, pressed.frame.contains(point) else { return super.mouseUp(with: event) }
         transcriptActions?.openLink(pressed.link)
     }
+}
 
-    /// Drawn, not laid out: a row grown taller as its cells wrap anew is drawn again, or the part
-    /// it grew by stays blank until it scrolls away and back.
+/// A table drawn from its top left; clicks go to the cell under it.
+private final class TableGrid: NSView {
+    var table: TableLayout?
+    var columnWidth: CGFloat = 0 { didSet { if columnWidth != oldValue { needsDisplay = true } } }
+    override var isFlipped: Bool { true }
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    /// A row grown taller as its cells wrap anew is drawn again, or the part it grew by stays blank
+    /// until it scrolls away and back.
     override func setFrameSize(_ newSize: NSSize) {
-        let taller = newSize.height != frame.height
+        let changed = newSize != frame.size
         super.setFrameSize(newSize)
-        if taller { needsDisplay = true }
+        if changed { needsDisplay = true }
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        table?.draw(at: .zero, width: columnWidth, line: 1, scale: window?.backingScaleFactor ?? 2)
     }
 }
 

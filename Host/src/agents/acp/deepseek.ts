@@ -4,6 +4,7 @@ import type { SessionUpdate } from '@agentclientprotocol/sdk';
 import type { AgentProgram } from '../../contracts/agents.ts';
 import { findProgram, programTools } from '../program.ts';
 import { deepSeekLimits } from './deepseek-balance.ts';
+import { deepSeekNativeConfig } from './deepseek-config.ts';
 import { deepSeekHistory } from './deepseek-history.ts';
 import { dshHome } from './deepseek-home.ts';
 import type { AcpFlavor } from './flavor.ts';
@@ -51,6 +52,7 @@ export async function deepSeekAgent(environment: () => Promise<NodeJS.ProcessEnv
     flavor: deepSeekFlavor,
     program: deepSeekProgram(command, environment),
     limits: async () => deepSeekLimits(await environment()),
+    nativeConfig: deepSeekNativeConfig(environment),
     // Its user-wide rules, in its home (dsh-agent-instructions: `$DSH_HOME/AGENTS.md`).
     rulesFile: async () => join(dshHome(await environment()), 'AGENTS.md'),
     history: deepSeekHistory(environment, classify)

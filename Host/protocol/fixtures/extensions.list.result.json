@@ -231,7 +231,7 @@
         {
           "key": "generators",
           "label": "起标题用的模型",
-          "description": "按对话所在的 Harness 分别设置；自动时选择便宜的模型",
+          "description": "自动时用对话所在 Harness 自己的",
           "type": "models",
           "default": {},
           "value": {}

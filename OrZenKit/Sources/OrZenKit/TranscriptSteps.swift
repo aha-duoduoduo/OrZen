@@ -125,13 +125,55 @@ extension TranscriptBuilder {
 
     /// Words mostly in English, outside code: worth putting into Chinese.
     public static func mostlyEnglish(_ text: String) -> Bool {
-        let prose = text.replacing(/```[\s\S]*?```/, with: "").replacing(/`[^`\n]*`/, with: "")
         var latin = 0, han = 0
-        for scalar in prose.unicodeScalars {
+        for scalar in withoutCode(text) {
             if ("a"..."z").contains(scalar) || ("A"..."Z").contains(scalar) { latin += 1 }
             else if (0x4E00...0x9FFF).contains(scalar.value) || (0x3400...0x4DBF).contains(scalar.value) { han += 1 }
         }
         return latin >= 24 && han * 8 < latin
+    }
+
+    /// The text without fenced code, then without code in backticks on one line: what the patterns
+    /// ```[\s\S]*?``` and `[^`\n]*` remove, scanned by hand. Every build asks this of every answer,
+    /// and Swift Regex took 27 times as long (0.4 ms for 2,000 characters, 2026-12-04), a sixth of
+    /// each build of a 500-turn conversation.
+    static func withoutCode(_ text: String) -> [Unicode.Scalar] {
+        let tick: Unicode.Scalar = "`", newline: Unicode.Scalar = "\n"
+        let source = Array(text.unicodeScalars)
+        func fence(at index: Int) -> Bool {
+            index + 2 < source.count && source[index] == tick && source[index + 1] == tick && source[index + 2] == tick
+        }
+        var prose: [Unicode.Scalar] = []
+        prose.reserveCapacity(source.count)
+        // Once a fence has no close after it, none after it has.
+        var index = 0, closes = true
+        while index < source.count {
+            if closes, fence(at: index) {
+                if let close = (index + 3..<max(index + 3, source.count)).first(where: fence(at:)) {
+                    index = close + 3
+                    continue
+                }
+                closes = false
+            }
+            prose.append(source[index])
+            index += 1
+        }
+        var kept: [Unicode.Scalar] = []
+        kept.reserveCapacity(prose.count)
+        index = 0
+        while index < prose.count {
+            if prose[index] == tick {
+                var end = index + 1
+                while end < prose.count, prose[end] != tick, prose[end] != newline { end += 1 }
+                if end < prose.count, prose[end] == tick {
+                    index = end + 1
+                    continue
+                }
+            }
+            kept.append(prose[index])
+            index += 1
+        }
+        return kept
     }
 
     /// The first line of markdown, without its marks.

@@ -18,8 +18,8 @@ final class StreamFade: NSObject {
     }
 
     /// The rows of a build: words that `live` answers gained since the last one fade in.
-    func note(_ rows: [TranscriptRow], texts: [String: MeasuredText], live: Set<String>, initial: Bool, in view: NSView) {
-        words.note(rows, texts: texts, live: live, initial: initial, still: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
+    func note(_ rows: [TranscriptRow], indexes: [String: Int], texts: [String: MeasuredText], live: Set<String>, initial: Bool, in view: NSView) {
+        words.note(rows, indexes: indexes, texts: texts, live: live, initial: initial, still: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
                    now: CACurrentMediaTime())
         if !words.isEmpty, link == nil {
             let link = view.displayLink(target: self, selector: #selector(frame))

@@ -49,11 +49,23 @@ const hostTests = (start) => {
   return [...seen].filter((file) => file.endsWith('.test.ts')).map((file) => relative(host, file));
 };
 
+// Stand-in agents and recorded samples are not imported: the tests name them, by file name or, for the
+// protocol's samples, by message name.
+const testTexts = [...files(host), ...files(join(root, 'Plugins'))].filter((file) => file.endsWith('.test.ts'))
+  .map((file) => [file, readFileSync(file, 'utf8')]);
+const namedBy = (path) => {
+  const name = path.split('/').at(-1).replace(/\.[^.]+$/, '');
+  return testTexts.filter(([, text]) => text.includes(name)).map(([file]) => relative(host, file));
+};
+
 for (const path of changed) {
   const [top] = path.split('/');
   if (top === 'Host') {
-    if (/\.(ts|mts|mjs|js)$/.test(path)) {
-      const tests = hostTests(join(root, path));
+    const sample = /^Host\/(test|protocol)\//.test(path) && !path.endsWith('.test.ts');
+    // The push service's and OrZenKit's tests read the protocol's samples too.
+    if (path.startsWith('Host/protocol/')) { add('push'); add('kit'); }
+    if (/\.(ts|mts|mjs|js)$/.test(path) || sample) {
+      const tests = [...(/\.(ts|mts|mjs|js)$/.test(path) ? hostTests(join(root, path)) : []), ...(sample ? namedBy(path) : [])];
       tests.length ? add('host', ...tests) : add('host-types');
     } else if (path === 'Host/package.json' || path === 'Host/package-lock.json' || path === 'Host/tsconfig.json') add('host-types');
   } else if (top === 'Plugins') {

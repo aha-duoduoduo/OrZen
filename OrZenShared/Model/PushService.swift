@@ -8,13 +8,15 @@ import Foundation
 /// name it by.
 @MainActor
 enum PushService {
-    static let address = Identity.pushService
     private static let secretAccount = "device"
 
     #if ORZEN_TEST_HOOKS
     static var disabledForTest: Bool { UserDefaults.standard.bool(forKey: "OrZenNoPushService") }
+    /// `-OrZenPushService <url>`: the phone's tests reach a push service on the Mac instead.
+    static let address = UserDefaults.standard.string(forKey: "OrZenPushService").flatMap(URL.init(string:)) ?? Identity.pushService
     #else
     static let disabledForTest = false
+    static let address = Identity.pushService
     #endif
 
     /// Each new membership gets its own credential. Earlier registrations used the root value.
@@ -24,7 +26,13 @@ enum PushService {
     }
 
     static var secret: String {
-        if let existingSecret { return existingSecret }
+        existingSecret ?? newSecret()
+    }
+
+    /// A new credential, for every membership: also when the service retired this one, as by a
+    /// change of group that did not finish.
+    @discardableResult
+    static func newSecret() -> String {
         let root = SymmetricKey(size: .bits256).withUnsafeBytes { hex(Data($0)) }
         Keychain.push.write(root, for: secretAccount)
         return forMembership(root)

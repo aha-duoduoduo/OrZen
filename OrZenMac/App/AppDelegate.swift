@@ -109,6 +109,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
                 guard (try? await HostInstall.ensure()) != nil, let own = app?.host(LocalHost.key) else { return }
                 await HostInstall.follow(own)
             }
+            Task.detached(priority: .utility) { await UCUInstall.replaceOld() }
             watch = ConnectionWatch(app: app)
             // Copies of other machines' files a preview left at the last quit.
             DispatchQueue.global(qos: .utility).async { PreviewLoader.clearCopies() }

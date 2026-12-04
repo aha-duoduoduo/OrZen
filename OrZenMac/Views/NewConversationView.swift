@@ -276,7 +276,7 @@ private struct PlaceCard: View {
                 .lineLimit(1)
             Spacer(minLength: 8)
             if checked {
-                Image(systemName: "checkmark").font(.system(size: Theme.capSize, weight: .semibold)).foregroundStyle(Color(Theme.t2))
+                Image(systemName: StepSymbols.chosen).font(.system(size: Theme.capSize, weight: .semibold)).foregroundStyle(Color(Theme.t2))
             }
         }
         .padding(.horizontal, 10)

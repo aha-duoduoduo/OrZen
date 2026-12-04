@@ -3,7 +3,7 @@
 # (`limits` runs test/limits*.test.ts and the like), a path picks that file, --name <pattern> runs
 # only the tests whose names match, --no-types leaves out the type check and --only-types runs
 # nothing else.
-#   node_check <folder> <name> [arguments...]
+#   [also_all=<pattern>] node_check <folder> <name> [arguments...]
 node_check() {
   local folder="$1" name="$2"; shift 2
   source "$(dirname "${BASH_SOURCE[0]}")/checks.sh"
@@ -26,7 +26,8 @@ node_check() {
         shift ;;
     esac
   done
-  [ ${#files[@]} -gt 0 ] || files=("test/**/*.test.ts")
+  # All of them: the folder's own, and those the caller adds (the Host's plugins' tests).
+  [ ${#files[@]} -gt 0 ] || files=("test/**/*.test.ts" ${also_all:+"$also_all"})
   new_log "$name"
   local types_log="$log.types" status=0 types_status=0
   cd "$root/$folder"

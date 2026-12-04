@@ -292,7 +292,7 @@ WebSocket 地址 `ws://<主机>:8765/v2/socket`，令牌放在 `Authorization: B
 | `host.updateStatus` | | 本次运行里更新的进度 `{status: idle \| staging \| switching \| failed, id, step?, error?}`；切换之后 Host 重新启动，结果看 `hello.update` |
 | `devices.list` | | 只限主令牌和你的设备。连过这台主机的客户端：编号、名称、系统、最近在线 |
 | `devices.invite` | `id`、`blob` | 只限主令牌和你的设备。存一份加密的邀请，十分钟内由新设备凭链接取走一次（`POST /v2/invite`） |
-| `agents.list` | | 各 Agent 是否装了（`installed`：能启动，或程序答得出版本，没登录也算；借用别台的 Claude Code 能用时算）、是否可用、版本、模型与思考强度（含没选时的默认强度 `defaultEffort`：Codex 取模型目录的默认值，Claude Code 取用户设置的 `effortLevel`、没有时为 high，Pi 取设置里给这个模型的 `modelThinkingLevels`，没有时取 `defaultThinkingLevel`，再没有为 medium，模型没有这一档时按 Pi 的规则取相近的）、快速模式（模型有 `fast` 时可开，值是 Agent 对代价的说明）、权限模式（编号、显示名称、说明）、能力（`usageWindows` 表示已识别的账号能提供用量窗口，独立于数字读到的时间）、斜杠命令（缓存 5 分钟） |
+| `agents.list` | | 各 Agent 是否装了（`installed`：能启动，或程序答得出版本，没登录也算；借用别台的 Claude Code 能用时算）、是否可用（装了但没登录的不算可用，原因是“某某没有登录”：Claude Code 读 `claude auth status`，Codex 读账号，Antigravity 看登录文件，Pi 看有没有能用的模型；OpenCode 和 DeepSeek 不需要登录）、版本、模型与思考强度（含没选时的默认强度 `defaultEffort`：Codex 取模型目录的默认值，Claude Code 取用户设置的 `effortLevel`、没有时为 high，Pi 取设置里给这个模型的 `modelThinkingLevels`，没有时取 `defaultThinkingLevel`，再没有为 medium，模型没有这一档时按 Pi 的规则取相近的）、快速模式（模型有 `fast` 时可开，值是 Agent 对代价的说明）、权限模式（编号、显示名称、说明）、能力（`usageWindows` 表示已识别的账号能提供用量窗口，独立于数字读到的时间）、斜杠命令（缓存 5 分钟） |
 | `agents.detect` | | 首次启动用：这台主机上运行的每个 Agent 装了没有（`installed`、`version`）、登录没有（`signedIn`，没装或看不出时为 `null`；Claude Code 读它的登录，Codex 读账号，Pi 看有没有能用的模型，Antigravity 看它的登录文件），以及 UCU（`~/.local/bin/ucu`）装了没有。只读，不安装、不开始登录；别的主机运行的 Agent 不列 |
 | `agents.commands` | `agent`、`cwd` | 这个 Agent 在某个工作目录下的斜杠命令，包括项目自己的 Skill（带 `skill: true`：Claude Code 是 SDK 没标 `builtin` 的命令，Codex 是 `skills/list` 列出的，Pi 是 `source` 为 `skill` 的）；输入框里以 `/名字` 开头的消息由 Agent 执行 |
 | `sync` | `since`、`previews?` | `since` 之后变化的对话摘要（0 表示全部未归档、未删除的），之后持续推送。带 `deletedAt` 的是已删除的对话，客户端移除它。`previews: false` 不带每个对话最后回答的开头（列表用不到，约占第一次同步的三分之一） |
@@ -460,7 +460,7 @@ WebSocket 地址 `ws://<主机>:8765/v2/socket`，令牌放在 `Authorization: B
 
 装了 `dsh`（DeepSeek Harness，DeepSeek 官方的编程 Harness，npm 包 `@deepseek-ai/dsh`）的主机列出 DeepSeek（`agents/acp/deepseek.ts`），走它自己的 ACP 配置档（`dsh --profile acp`）。用的是它官方的 DeepSeek 路线和官方模型名，只是地址指向用户自建的 XAPI：地址写在 `~/.dsh/profiles/acp/cordis.patch.yml` 的 `llm-deepseek` 条目（它不许把地址放进环境文件），密钥在 `~/.dsh/.env` 的 `DEEPSEEK_API_KEY`（权限 600）；两样都不在仓库里，Host 不经手。它没有模式，按自己的审批策略问；OrZen 的“完全放开”不选模式，直接允许它发来的请求（`fullAccess.native` 为空）。它把所有工具都报成 `other`，按工具名归成命令、读文件、改文件、搜索、网页，实时和导入一样。思考强度是它报的 off、low、high、max，上下文用量随每轮报来。它的协议也不收对话说明：写进 `acp/instructions/deepseek-<对话>.yml` 这个配置补丁，启动时 `--patch` 给它，设它系统提示的 `personaSuffix`（排在它自己的说明之后）；那段文字按模板解析，`{{名字}}` 必须是它的变量，所以连着的两个左花括号拆开。全局规则文件是 `$DSH_HOME/AGENTS.md`（默认 `~/.dsh`），它会话开始时读，之后再读 `~/.agents/AGENTS.md`。
 
-它的 ACP 服务没有 `session/load`，历史直接读它自己存的会话文件（`deepseek-history.ts`）：`$DSH_HOME/sessions/<文件夹>/<编号>/session.v4.jsonl.zstd`，每行一条记录、每次写入一个 zstd 帧（Node 自带的解压只解第一帧，所以先按帧切开）。记录换成 ACP 的更新再走同一套映射，每一轮的时间、结束方式和模型取自它的轮次记录；子代理的会话不列。文件版本不是 4 或解不开时报“会话格式变了”，首次引导和导入窗口显示“读取失败”，以后格式变了再改。导入后用 `session/resume` 在原会话上接着做。
+它的 ACP 服务没有 `session/load`，历史直接读它自己存的会话文件（`deepseek-history.ts`）：`$DSH_HOME/sessions/<文件夹>/<编号>/session.v4.jsonl.zstd`，每行一条记录、每次写入一个 zstd 帧（Node 自带的解压只解第一帧，所以先按帧切开）。记录换成 ACP 的更新再走同一套映射，每一轮的时间、结束方式和模型取自它的轮次记录；子代理的会话不列。某个会话的日志版本不是 4、为空或解不开时，列表跳过它，其余照常；有会话、却一个都读不了时才报“会话格式变了”，首次引导和导入窗口显示“读取失败”。最后一次写入没写完、末尾的帧不完整时，读到它之前为止。读一个会话只按编号找它自己的文件夹。列表要解开每个日志，摘要按文件的大小和修改时间记在内存里，没变的不再解（300 个、每个 400 帧的会话，第一次约 2 秒，之后约 40 毫秒）。导入后用 `session/resume` 在原会话上接着做。
 
 ### Pi
 
@@ -534,7 +534,7 @@ WebSocket 地址 `ws://<主机>:8765/v2/socket`，令牌放在 `Authorization: B
 
 ### webhooks
 
-推送服务的地址来自身份设置的 `ORZEN_PUSH_HOST`，没有设置项。事件只发给告诉过推送密钥的设备：设备每次连上时调用 `webhooks.follow {key}`（只有凭设备证书换来令牌的设备能调用，`key` 是 64 位十六进制），扩展按设备记下；设备被撤销时马上发一个不带它的事件，之后不再带它；没有这样的设备时什么都不发，也不注册。第一次要发时向推送服务的 `POST /v1/hosts` 注册，拿到编号和签名用的 secret，存在扩展的状态里（`registration`，地址改了就重新注册）。一轮结束、出现待回答的请求、扩展的通知时，以及那个数变了而没有事件说过时（等 2 秒，类型 `attention`，不带对话），建一个发送任务，POST 到 `<地址>/v1/events` 的 JSON：事件编号、类型、时间、主机（编号、名称）、对话（编号、上层对话 `parentId`、标题、Agent、预览前 300 字、`continues`、通知设置 `notifications`，默认为 `null`）、项目（文件夹 `path` 与 App 里显示的名字 `name`，聊天为 `null`）、这台主机等你处理或未读的对话数 `attention`、轮次（编号、状态、失败、是否安静 `quiet`、Agent 用 `notify_user` 给的原因 `alert`）或请求（编号、种类、摘要、转自哪个子对话 `from`，以及 Agent 的权限请求能怎么答 `decisions`：`allow`、可以时 `allowForSession`、`deny`，其他请求为空），以及要通知的设备的推送密钥 `devices`。请求头 `X-OrZen-Host` 为注册得到的编号，`X-OrZen-Timestamp` 为秒级时间戳，`X-OrZen-Signature` 为 `sha256=` 加上以 secret 对“时间戳.请求体”计算的 HMAC-SHA256。网络错误与 5xx 按 5 秒、30 秒、2 分钟、10 分钟、1 小时重试，Host 重启也不会丢。
+推送服务的地址来自身份设置的 `ORZEN_PUSH_HOST`，没有设置项。事件只发给告诉过推送密钥的设备：设备每次连上时调用 `webhooks.follow {key}`（只有凭设备证书换来令牌的设备能调用，`key` 是 64 位十六进制），扩展按设备记下；设备被撤销时马上发一个不带它的事件，之后不再带它；没有这样的设备时什么都不发，也不注册。第一次要发时向推送服务的 `POST /v1/hosts` 注册，拿到编号和签名用的 secret，存在扩展的状态里（`registration`，地址改了就重新注册）。一轮结束、出现待回答的请求、扩展的通知时，以及那个数变了而没有事件说过时（等 2 秒，类型 `attention`，不带对话），建一个发送任务，POST 到 `<地址>/v1/events` 的 JSON：事件编号、类型、时间、主机（编号、名称）、对话（编号、上层对话 `parentId`、标题、Agent、预览前 300 字、`continues`、通知设置 `notifications`，默认为 `null`）、项目（文件夹 `path` 与 App 里显示的名字 `name`，聊天为 `null`）、这台主机等你处理或未读的对话数 `attention`、轮次（编号、状态、失败、是否安静 `quiet`、Agent 用 `notify_user` 给的原因 `alert`；额度用完的，加上主机是否排上了恢复后自动继续 `resumes`，在各扩展都听到这一轮结束之后再看，所以这一种晚一拍发）或请求（编号、种类、摘要、转自哪个子对话 `from`，以及 Agent 的权限请求能怎么答 `decisions`：`allow`、可以时 `allowForSession`、`deny`，其他请求为空），以及要通知的设备的推送密钥 `devices`。请求头 `X-OrZen-Host` 为注册得到的编号，`X-OrZen-Timestamp` 为秒级时间戳，`X-OrZen-Signature` 为 `sha256=` 加上以 secret 对“时间戳.请求体”计算的 HMAC-SHA256。网络错误与 5xx 按 5 秒、30 秒、2 分钟、10 分钟、1 小时重试，Host 重启也不会丢。
 
 ### handoff
 
@@ -646,6 +646,8 @@ WebSocket 地址 `ws://<主机>:8765/v2/socket`，令牌放在 `Authorization: B
 | Codex | App Server 的 `config/read`（只取用户层）与 `config/value/write`（注释和其余内容不动） | `skills/`，共用 `~/.agents/skills` | `skills/list` 里路径在 `plugins/` 下的 |
 | Pi | `mcp.json`（权限 600） | `skills/`，共用 `~/.agents/skills` | 无 |
 | Antigravity | 读 `~/.gemini/config/mcp_config.json`；写用它自己的 `agy mcp add` / `remove`（`add` 整条替换并启用，原来停用的再 `disable`；不支持 SSE） | `~/.gemini/config/skills/`，共用 `~/.agents/skills`（1.5.19 在家目录之外运行也读这里） | 无 |
+| OpenCode | 全局配置的 `mcp`：有 `opencode.jsonc` 用它，否则 `opencode.json`（`$XDG_CONFIG_HOME/opencode`）；命令和参数合成一个数组，超时是毫秒，停用是 `enabled: false`。它自己的 `opencode mcp add` 是问答式的，用不了；文件里有注释时只读不写 | `skills/`，共用 `~/.agents/skills`（1.19.3 也读 `~/.claude/skills`，那是 Claude Code 的，不列在这里） | 无 |
+| DeepSeek | 补丁文件里它的 MCP 客户端插件（`@deepseek-ai/dsh-mcp-client`）在 `insert` 列表里的条目：接入配置的 `profiles/acp/cordis.patch.yml` 和家目录的 `cordis.patch.yml`（后者对所有配置生效）。新加的写进家目录那份，不碰接入配置那份（那里还有它的服务地址）；已有的在原文件里改，注释和其余条目原样，写入前核对 MCP 以外的内容读出来和原来一样。文件删到没有条目时写 `[]`（空文件会让它起不来）；不支持 SSE；服务名最多 32 个字符 | `$DSH_HOME/skills/`，共用 `~/.agents/skills`（`DSH_AGENTS_HOME` 可改） | 无 |
 
 - `harness-config.list()`：`{agents: [{id, name}], items: [{kind, name, agent, hash, detail, origin, plugin?, broken?, disabled?, size?, modified?, description?}]}`。`kind` 是 `mcp` 或 `skill`；`origin` 是 `own`、`shared`（共用文件夹）或 `plugin`；`broken` 是目标已不存在的链接；`hash` 跨 Harness、跨主机可比，不含密钥。
 - `harness-config.read({kind, agent, name, cursor?})`：`{value}`。MCP 是共有字段的形式；Skill 是一页 `{chunks: [{path, mode, offset, data}], next}`，一页最多 4 MB，大文件分段，`next` 传回 `cursor` 取下一页。
@@ -657,7 +659,9 @@ WebSocket 地址 `ws://<主机>:8765/v2/socket`，令牌放在 `Authorization: B
 
 - **MCP 的比较与复制：** 只看命令、参数、环境变量、工作目录、地址、请求头。超时不算不同（各家默认值不同），只有来源设了才写，否则目标保留自己的。只有一家才有的字段（Pi 的 `exposure`、Codex 的 `env_vars`、`enabled`）留在目标原来的条目里，不随复制带走。家目录写成 `~` 比较和传输，写入时换成目标主机的。不检查目标主机上有没有这个命令，用户自己决定装不装。
 - **共用文件夹：** Skill 总是写进这个 Harness 自己的文件夹，让选择只影响它一个。一个 Harness 离开 `~/.agents/skills` 里的 Skill（移除或覆盖）时，还在读它的 Harness（共用这个文件夹的，或用链接指向它的）各得到一份真实文件夹，然后共用的那份删除。
-- **Host 自带的 Skill：** `Host/skills/` 里是我们自己写的 Skill（现在只有 `project-icon`），跟着 Host 进 Mac App、服务器的安装包和更新包，也在开源导出里；别人的 Skill 不放进来，要用的由自带的 Skill 在第一次用到时从原仓库装（`project-icon` 用的 `logo-design`）。Host 每次启动（所以也是每次更新后）把它们装进这台主机上装了的每个 Harness（`bundled.ts`）：没有的放进它自己的文件夹，已有而内容不同的就地换成 Host 带的这份（在共用文件夹里的换那一份，读它的 Harness 一起更新）。装过的记在扩展的状态里；装过又不见了，是用户删的，以后不再装回；用户自己装回来，又照常跟着更新。启动后的 `list` 等它做完再列。之后才装的 Harness 在下次启动时装上。
+- **Host 自带的 Skill：** `Host/skills/` 里是我们自己写的 Skill（现在只有 `project-icon`），跟着 Host 进 Mac App、服务器的安装包和更新包，也在开源导出里；别人的 Skill 不放进来，要用的由自带的 Skill 在第一次用到时从原仓库装（`project-icon` 用的 `logo-design`）。Host 把它们装进这台主机上装了的每个 Harness（`bundled.ts`）：没有的放进它自己的文件夹；Host 装过的，内容不同就地换成 Host 带的这份（在共用文件夹里的换那一份，读它的 Harness 一起更新）；从没装过而已有同名的，是用户自己的，不动。装过的记在扩展的状态里；装过又不见了，是用户删的，以后不再装回；用户自己装回来，又照常跟着更新。
+- **UCU：** 只有这台 Mac 的正式主机（数据在平常的文件夹里；测试主机和别的数据目录里的主机不做）在这台 Mac 有 UCU 时，给每个还没有 `ucu` 的 Harness 加上 UCU 的 MCP，和 UCU 自己的“连接”一样：名字 `ucu`，它的程序加 `mcp`；Pi、OpenCode、DeepSeek 的工具调用默认一分钟超时，会切断交给用户的一步，所以给 660 秒（UCU 给 Pi 的也是这个）。已有的不动；记录同 Skill，用户删了的不再加回。
+- **什么时候装：** 每次启动（所以也是每次更新后），之后每分钟看一次装了的 Harness 和 UCU 有没有变，变了就再装一遍；Mac 首次启动装好 UCU 后调用 `harness-config.bundle()` 马上装。启动后的 `list` 等第一遍做完再列。
 - **内容不同：** App 不自动选，列出各版本的位置、修改时间和大小，由用户选一份。插件带来的只能复制出去，不能在这里移除。
 
 `Host/scripts/harness-config-e2e.ts` 用真实的 `claude`、`codex`、`pi` 在临时目录验证写入后程序自己读得到，Host 自带的 Skill 装进去后 Codex 的命令列表里有它。
@@ -785,11 +789,16 @@ Pi 每一轮开始（`before_agent_start`）按当时的模型读映射与模板
 
 ### titles
 
-用模型给对话起标题，做法参考 T3 Code：用户新建的对话开始第一轮时，在后台把第一条消息交给一个便宜的模型，要求 8 个词或 20 个汉字以内、概括主题与目标、不照抄消息、用消息的语言。结果写入标题（`titleSource: "generated"`）；有人改过的标题（`user`）不会被替换。生成失败时保留从第一条消息截取的标题。
+用模型给对话起标题，做法参考 T3 Code：用户新建的对话开始第一轮时，在后台把第一条消息交给模型，要求 8 个词或 20 个汉字以内、概括主题与目标、不照抄消息、用消息的语言。结果写入标题（`titleSource: "generated"`）；有人改过的标题（`user`）不会被替换。生成失败时保留从第一条消息截取的标题。
 
-- 用哪个模型：设置 `generators`（`models` 类型）按对话所在的 Harness 分别指定 Agent 与模型，App 在设置的“扩展 › 自动标题”里用菜单选择。没有指定的 Harness 自动选择：按 Agent 的顺序取第一个标了 `light` 的模型（现在是 Claude Code 的 Haiku），都没有时用第一个可用 Agent 的默认模型。
-- `titles.regenerate({conversationId})`：根据第一条与最近的消息重新起标题；这是用户要求的，有人改过的标题也会被替换。
-- 生成通过适配器的单次生成能力（`AgentDriver.generate`，扩展里是 `host.generate`）：不带工具、不保存会话。Claude Code 用 SDK 加 `--no-session-persistence` 等价的 `persistSession: false`，不加载设置与钩子；Codex 用临时线程；Pi 用打印模式。ACP Agent 没有这个能力。
+- 用哪个模型：设置 `generators`（`models` 类型）按对话所在的 Harness 分别指定 Agent 与模型，可以是别家的，App 在设置的“扩展 › 自动标题”里用菜单选择。没有指定（自动）时只用对话所在的那一家，因为第一条消息会交给起标题的模型（用户 2026-12-04 定下）：
+  - 这一家自己会给会话起标题（`AgentCapabilities.titles`）就用它起的，不再另外调用模型。Claude Code 在新会话第一轮开始时用它自己的小模型（跟着它的 Haiku 设置）起标题，写进会话记录的 `ai-title` 行，适配器在第一轮结束前读出（2.1.318 实测）；Antigravity 由 Google 的服务端起，经 `session_info_update` 发来，不一定是消息的语言（1.5.19 实测一次英文、一次中文）；OpenCode 用它配置里标题 Agent 的模型或 `small_model` 起，协议不发，第一轮结束前从 `session/list` 读（1.19.3）。适配器把它报成 `info` 事件的 `title`，Host 发出 `agentTitled`。第一轮结束还没收到时，再按下一条自己起。
+  - 不自己起标题的（Codex、Pi、DeepSeek）用这一家标了 `light` 的模型，没有就用它的默认模型。`light` 按档位名标：haiku、luna、flash、mini、nano，几个都符合时取名字里版本号最新的（`agents/light.ts`，各适配器共用）；OpenCode 配置里指定了标题模型时标它。2026-12-04 本机：Claude Code 是 `haiku`，Codex 是 `gpt-6-luna`，OpenCode 是 `opencode/deepseek-v4.1-flash-free`，DeepSeek 是 DeepSeek-V4.1-Flash，Antigravity 没有（用默认模型）。Codex 的终端会自己起标题，但应用服务端不起（0.172.0）。
+  - 这一家不可用（没装、启动不了、没登录）时不起标题，记一条日志，不换别家。
+- `titles.regenerate({conversationId})`：根据第一条与最近的消息重新起标题，用上面同样的模型（不读这一家自己起的）；这是用户要求的，有人改过的标题也会被替换。这一家用不了或生成失败时报错、标题不变，App 显示一条“没能重新生成标题”。
+- 生成通过适配器的单次生成能力（`AgentDriver.generate`，扩展里是 `host.generate`）：不带工具、不保存会话。Claude Code 用 SDK 加 `--no-session-persistence` 等价的 `persistSession: false`，不加载设置与钩子；Codex 用临时线程；Pi 用打印模式；ACP Agent 在 Host 自己的文件夹（`acp/<agent>-models`，不出现在会话列表里）开一个不带 MCP 的会话，工具的权限请求一律拒绝，用完关掉，能删的删掉（OpenCode 用它自己的命令删；Antigravity、DeepSeek 没有删除的办法，留在那个文件夹里）。Agent 报错时一律算生成失败：Claude Code 没登录、额度用完、模型不存在时以“成功”结束、把报错当回答（`is_error` 为真，2.1.318 实测“Not logged in · Please run /login”），Host 按失败处理；Codex 的报错在这一轮的 `error` 里，Pi 以非零退出；Antigravity 把额度用完说成回答（“⚠ Individual quota reached…”），按额度用完处理。不可用的 Agent（包括装了但没登录的）`host.generate` 直接拒绝，不启动它。
+- 验证：`Host/test/titles.test.ts` 用测试替身覆盖自动时不跨家、没登录时不起也不换家、用户设了别家就用别家、自己起标题的那一家与第一轮结束时的补救；`Host/scripts/titles-e2e.ts` 用本机真实的 Agent 各起一次标题、再重新生成一次，打印标题是怎么起的、用了哪家哪个模型，跑完删掉测试对话（`E2E_AGY_MODEL` 给 Antigravity 换一个还有额度的模型）。
+- 2026-12-04 之前，没登录的 Claude Code 的报错曾被写成标题；Host 每次启动时找出模型写的、正好是 Claude Code 报错的标题，改回从第一条消息截取的标题（`#restoreErrorTitles`，536 个对话约 20 毫秒；修好后不会再产生，所以只有第一次启动找得到）。
 
 ### commands
 

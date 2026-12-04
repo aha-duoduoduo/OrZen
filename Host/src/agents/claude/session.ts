@@ -10,7 +10,7 @@ import {
 import type { Log } from '../../contracts/extensions.ts';
 import { ClaudeMessageMapper } from './mapping.ts';
 import { turnEnd, turnUsage, type UsageTotals } from './turn-end.ts';
-import { claudeHome, sessionFile, subagentCall } from './session-files.ts';
+import { aiTitle, claudeHome, sessionFile, subagentCall } from './session-files.ts';
 import { recordedUsage } from './transcript.ts';
 import { describeRequest, permissionResult, refusedWhenBypassed } from './permissions.ts';
 import { isImage } from '../attachments.ts';
@@ -84,13 +84,17 @@ export class ClaudeSession implements AgentSession {
   /// goes on until it is answered, so it is answered in the turn it joined, to its sender
   /// (2026-11-27: 5 of 562 turns Claude Code began by itself were such a message).
   #joined = new Set<string>();
+  /// Claude Code's own folder, for a session opened new here whose first turn has not ended: the
+  /// name Claude Code gives it is read from its record then.
+  #unnamed: string | null;
   #finished: Promise<void>;
 
   private constructor(state: {
     nativeId: string; model: string | null; query: Query; input: InputQueue; emit: (event: AgentEvent) => void;
     log: Log; usage: UsageTotals; trusted: string[]; trace: AgentTrace | null; permissionMode: string; remote: boolean;
-    rateLimit: ((info: SDKRateLimitInfo) => void) | null; record: string | null;
+    rateLimit: ((info: SDKRateLimitInfo) => void) | null; record: string | null; unnamed: string | null;
   }) {
+    this.#unnamed = state.unnamed;
     const record = state.record;
     this.#mapper = new ClaudeMessageMapper(taskId => record ? subagentCall(record, taskId) : null);
     this.#rateLimit = state.rateLimit;
@@ -184,7 +188,8 @@ export class ClaudeSession implements AgentSession {
       rateLimit: dependencies.rateLimit ?? null,
       permissionMode,
       remote: options.remote === true,
-      record
+      record,
+      unnamed: options.nativeId ? null : claudeHome(sdkOptions.env ?? {})
     });
     return session;
   }
@@ -352,6 +357,8 @@ export class ClaudeSession implements AgentSession {
           this.#usage = totals;
           this.#calls.clear();
           this.#emit({ type: 'state', state: { usage: totals } satisfies SavedState });
+          // Before the turn ends, which is when the Host titles it otherwise.
+          if (this.#unnamed) await this.#ownTitle(this.#unnamed);
           this.#emit({
             type: 'turnEnded', ...ended, usage, durationMs: null, nativeTurnId: this.#mapper.lastEntryId
           });
@@ -379,6 +386,17 @@ export class ClaudeSession implements AgentSession {
       });
     }
     this.#emit({ type: 'ended', error: failure });
+  }
+
+  /// The name Claude Code gave the session from its first message, with its own small model, as it
+  /// does in the terminal (2.1.318: an "ai-title" line in its record, written as the turn starts).
+  async #ownTitle(home: string): Promise<void> {
+    this.#unnamed = null;
+    const title = await aiTitle(home, this.nativeId).catch(error => {
+      this.#log('claude.title.failed', { nativeId: this.nativeId, error: errorText(error) });
+      return null;
+    });
+    if (title) this.#emit({ type: 'info', title });
   }
 
   #counted(message: { id?: string; model?: string }): void {

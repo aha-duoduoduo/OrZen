@@ -153,6 +153,7 @@ final class AppModel {
                 guard let self, let host, self.hosts.contains(where: { $0 === host }) else { return }
                 if let own, host === own { self.ownHost(state.hostId) }
                 self.learnMachines(state)
+                self.passOnRevokedHosts(to: host, state)
                 if !state.enrolled, let key = Owner.key { Task { await self.enroll(host, state, with: key) } }
                 self.mergeOwners()
             }
@@ -209,8 +210,8 @@ final class AppModel {
     /// What a machine told of itself and the others: kept in the synced list, and the machines this
     /// device does not have yet are added and reached.
     private func learnMachines(_ state: MachineState) {
-        // A host removed on another client: it goes here too.
-        let removed = Set(state.revoked ?? [])
+        // A host removed on another client, or here while no other host took it: it goes or stays out.
+        let removed = Set(state.revoked ?? []).union(Owner.revokingHosts)
         for record in machines where record.hostId.map(removed.contains) == true { removeMachine(record.id) }
         Owner.learn(state.owned.filter { !removed.contains($0.hostId) }, owner: state.owner)
         let here = Set(hosts.compactMap { $0.connection.hello?.host.id } + machines.compactMap(\.hostId))
@@ -342,8 +343,6 @@ final class AppModel {
         adopt(MachineRecord(id: hostId, hostId: hostId, name: name, routes: routes))
     }
 
-    /// Lists the machines in this order, by their ids, as the phone's settings were dragged: the
-    /// menu and the pull's scale list them so. One left out (the Mac's own) stays first.
     /// Which agents' usage rings show and in what order: the newest any machine keeps.
     var limitsDisplay: LimitsDisplay { hosts.limitsDisplay }
 
@@ -388,17 +387,17 @@ final class AppModel {
         host(id)?.connection.setRoutes(machines[index].urls)
     }
 
-    /// Takes a host out of the owner's devices: it leaves (its place among them revoked, every host
-    /// reached told, and they pass it on), and every client drops it as it next hears from a host.
+    /// Takes a host out of the owner's devices: every host reached is told and passes it on (with
+    /// none but itself, the next to connect), and every client drops it as it next hears from a host.
     /// The conversations on it stay there.
     func removeHost(_ id: String) async {
         guard let host = host(id) else { return }
-        if let hostId = host.connection.hello?.host.id ?? machines.first(where: { $0.id == id })?.hostId,
-           let revocation = try? Owner.revocation(of: hostId) {
+        if let hostId = host.connection.hello?.host.id ?? machines.first(where: { $0.id == id })?.hostId, Owner.key != nil {
+            // Kept until another host takes it: the removed one does not pass on its own revocation.
             // The host itself first, while it still answers this client, then the others.
-            for other in [host] + hosts.filter({ $0 !== host }) where other.isConnected {
-                let _: JSONValue? = try? await other.request("machines.revoke", ["revocation": revocation])
-            }
+            Owner.revokingHost(hostId)
+            let taken = (try? await revoke(hostId, at: [host] + hosts.filter { $0 !== host })) ?? []
+            if taken.contains(where: { $0 !== host }) { Owner.revokedHost(hostId) }
         }
         removeMachine(id)
     }

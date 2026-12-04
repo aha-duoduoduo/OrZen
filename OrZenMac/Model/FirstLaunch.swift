@@ -200,10 +200,10 @@ final class FirstLaunch {
         let offerOnly = false
         #endif
         if installUCU, !ucuInstalled, ucuInstall == nil, !offerOnly {
-            // Installed, it is added to the agents here as an MCP server, as the settings' MCP page adds one.
+            // Installed, the Host puts it into the agents here at once, as it does at each start.
             ucuInstall = Task { [host] in
                 guard let placed = await UCUInstall.install() else { return nil }
-                await UCUInstall.connect(placed, on: host)
+                let _: JSONValue? = try? await host.request("harness-config.bundle")
                 return placed
             }
         }

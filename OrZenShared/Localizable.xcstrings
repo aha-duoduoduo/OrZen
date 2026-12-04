@@ -264,6 +264,22 @@
         }
       }
     },
+    "%@ 没有移除：%@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ wasn’t removed: %2$@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "new",
+            "value": "%1$@ 没有移除：%2$@"
+          }
+        }
+      }
+    },
     "%@ 现在连不上": {
       "localizations": {
         "en": {
@@ -927,17 +943,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "UCU Requests"
-          }
-        }
-      }
-    },
-    "UCU.zip 里没有 UCU.app": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "UCU.zip has no UCU.app"
           }
         }
       }
@@ -6645,17 +6650,6 @@
         }
       }
     },
-    "没有能放 UCU 的应用程序文件夹": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "No Applications folder to install UCU in"
-          }
-        }
-      }
-    },
     "没有装": {
       "localizations": {
         "en": {
@@ -6682,6 +6676,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "No active conversations"
+          }
+        }
+      }
+    },
+    "没有连上的主机": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No host is connected"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "new",
+            "value": "没有连上的主机"
           }
         }
       }
@@ -6734,6 +6744,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Couldn’t Join"
+          }
+        }
+      }
+    },
+    "没能重新生成标题：%@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn’t regenerate the title: %@"
           }
         }
       }
@@ -9472,6 +9492,24 @@
           "stringUnit": {
             "state": "translated",
             "value": "Extra Usage"
+          }
+        }
+      }
+    },
+    "额度已用完": {
+      "comment": "Push notification text, sent by the push service as its key; no code uses it.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Usage limit reached"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "额度已用完"
           }
         }
       }

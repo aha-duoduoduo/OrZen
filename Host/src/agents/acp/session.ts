@@ -21,6 +21,7 @@ import { AcpUpdateMapper } from './mapping.ts';
 import type { AcpFlavor, FlavorQuestion } from './flavor.ts';
 import { isImage } from '../attachments.ts';
 import { exitEvents, withTimeout } from '../process.ts';
+import { errorText } from '../../contracts/errors.ts';
 
 /// Where an agent's past sessions are listed and read from.
 export interface AcpHistorySource {
@@ -41,6 +42,9 @@ export interface AcpAgentConfig {
   program?: AgentProgram;
   /// Its account's limits, for one built in that can read them.
   limits?: (options?: LimitsRead) => Promise<UsageLimits | null>;
+  /// The model its own settings give small jobs such as a title, for one built in that has such a
+  /// setting; null when the user left it to the agent.
+  titleModel?: () => Promise<string | null>;
   /// Whether it is signed in on this machine, for one built in that keeps its sign-in where it can be seen.
   signedIn?: () => Promise<boolean | null>;
   /// Its own servers and skills, for one built in whose configuration is known.
@@ -169,15 +173,20 @@ export class AcpSession implements AgentSession {
   /// is still reported as full access instead of overwriting the conversation's mode.
   #enteringAllowAll = false;
   #flavor: AcpFlavor | undefined;
+  /// A session it names only in its list, opened new here, whose first turn has not ended.
+  #unnamed: boolean;
+  #cwd: string;
   #transform: ((update: SessionNotification['update']) => SessionNotification['update'] | null) | null;
 
   private constructor(state: {
     nativeId: string; child: ChildProcessWithoutNullStreams; connection: ClientSideConnection;
     initialized: InitializeResponse; emit: (event: AgentEvent) => void; dependencies: AcpSessionDependencies;
-    mapper: AcpUpdateMapper; flavor: AcpFlavor | undefined;
+    mapper: AcpUpdateMapper; flavor: AcpFlavor | undefined; created: boolean; cwd: string;
   }) {
     this.nativeId = state.nativeId;
+    this.#cwd = state.cwd;
     this.#flavor = state.flavor;
+    this.#unnamed = state.created && state.flavor?.namesSessions === 'list';
     this.#transform = state.flavor?.updates?.() ?? null;
     this.canSteer = supportsSteering(state.initialized) || Boolean(state.flavor?.steersWithPrompt?.(state.initialized));
     this.#child = state.child;
@@ -255,7 +264,7 @@ export class AcpSession implements AgentSession {
     }
     session = new AcpSession({
       nativeId, child, connection, initialized, emit, dependencies,
-      mapper: new AcpUpdateMapper(randomBytes(4).toString('hex')), flavor
+      mapper: new AcpUpdateMapper(randomBytes(4).toString('hex')), flavor, created: !options.nativeId, cwd: options.cwd
     });
     session.#configOptions = configOptions;
     dependencies.onInfo({ configOptions, modes });
@@ -330,10 +339,12 @@ export class AcpSession implements AgentSession {
     this.#prompts += 1;
     this.#dependencies.trace?.('out', { prompt });
     void this.#connection.prompt({ sessionId: this.nativeId, prompt }).then(
-      response => {
+      async response => {
         this.#dependencies.trace?.('in', { promptResponse: response });
         if (--this.#prompts > 0) return;
         this.#endTurn();
+        // Before the turn ends, which is when the Host titles it otherwise.
+        if (this.#unnamed && response.stopReason === 'end_turn') await this.#listedTitle();
         // An agent may say a failure as its answer, as Antigravity does an account to verify.
         const said = response.stopReason === 'end_turn' ? this.#flavor?.failure?.(this.#said) ?? null : null;
         const status = response.stopReason === 'cancelled' || this.#cancelled ? 'interrupted'
@@ -358,6 +369,20 @@ export class AcpSession implements AgentSession {
         });
       }
     );
+  }
+
+  /// The name the agent gave this session, as its list shows it once the first turn is done.
+  async #listedTitle(): Promise<void> {
+    this.#unnamed = false;
+    try {
+      const listed = await withTimeout(this.#connection.listSessions({ cwd: this.#cwd }), 5_000, '列出会话超时');
+      const title = listed.sessions.find(entry => entry.sessionId === this.nativeId)?.title?.trim();
+      // OpenCode 1.19.3 names a session "New session - <ISO time>" until it has titled it.
+      if (!title || /^(New|Child) session - \d{4}-\d{2}-\d{2}T/.test(title)) return;
+      this.#emit({ type: 'info', title });
+    } catch (error) {
+      this.#dependencies.log('acp.title.failed', { nativeId: this.nativeId, error: errorText(error) });
+    }
   }
 
   async interrupt(): Promise<void> {

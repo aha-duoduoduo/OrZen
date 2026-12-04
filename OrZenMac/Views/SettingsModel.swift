@@ -211,13 +211,10 @@ final class SettingsModel {
     func revoke(_ device: DeviceInfo) {
         Task {
             do {
-                guard let revocation = try Owner.revocation(of: device.id) else { return }
-                for host in app.hosts where host.isConnected {
-                    let _: JSONValue? = try? await host.request("machines.revoke", ["revocation": revocation])
-                }
+                try await app.revoke(device.id, at: app.hosts)
                 for id in devices.keys { devices[id]?.removeAll { $0.id == device.id } }
             } catch {
-                self.error = error.localizedDescription
+                self.error = String(localized: "\(device.name) 没有移除：\(error.localizedDescription)").spacedName
             }
         }
     }

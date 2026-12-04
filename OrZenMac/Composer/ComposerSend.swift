@@ -86,20 +86,27 @@ extension ComposerView {
             }
             return
         case .startOver(let target):
-            // The edit stays until the conversation has gone back: backed out, or should the Host
-            // not manage it, the words and files are as they were, to send again or cancel.
+            // Once it goes to the Host, asked about files first or not, the banner goes and the
+            // draft from before the edit is back. Should the Host not manage it, the edit comes
+            // back as it was written, to send again or cancel; backed out, it never went.
             guard let host = app.host(target.host) else { return }
+            var edited: (text: String, files: [PendingAttachment], takenBack: [(text: String, files: [PendingAttachment])])?
             sending = true
             updateSend()
-            MessageMenu.startOver(app: app, host: host, target: target, text: message, attachments: files, in: window) { [weak self] went in
+            MessageMenu.startOver(app: app, host: host, target: target, text: message, attachments: files, in: window, going: { [weak self] in
+                guard let self, app.editing == target else { return }
+                edited = (field.text, attachments, takenBack)
+                takenBack = []
+                app.editing = nil
+                onSend?()
+            }, went: { [weak self] went in
                 guard let self else { return }
                 sending = false
                 updateSend()
-                guard went else { return }
-                takenBack = []
-                if app.editing == target { app.editing = nil }
-                onSend?()
-            }
+                guard !went, let edited, app.editing == nil else { return }
+                unsent = (target, edited.text, edited.files, edited.takenBack)
+                app.editing = target
+            })
             return
         case .send:
             break
@@ -201,8 +208,11 @@ extension ComposerView {
         }
         if let target, editBanner.target != target {
             editBanner.target = target
-            field.text = target.text
-            attachments = app.host(target.host).map { tiles(target.attachments, host: $0) } ?? []
+            let back = unsent?.target == target ? unsent : nil
+            unsent = nil
+            field.text = back?.text ?? target.text
+            attachments = back?.files ?? app.host(target.host).map { tiles(target.attachments, host: $0) } ?? []
+            takenBack = back?.takenBack ?? []
             tray.show(attachments)
             editBanner.isHidden = false
             textChanged()

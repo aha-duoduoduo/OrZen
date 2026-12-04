@@ -13,12 +13,12 @@ final class SidebarTop: NSView {
     let mark = MarkButton()
     let device = DeviceButton()
     let settings = BarButton(symbol: StepSymbols.settings, label: String(localized: "设置"), help: String(localized: "设置（⌘,）"), symbolSize: SidebarTop.size(of: StepSymbols.settings))
-    let search = BarButton(symbol: "magnifyingglass", label: String(localized: "搜索"), help: String(localized: "搜索（⌘K）"), symbolSize: SidebarTop.size(of: "magnifyingglass"))
+    let search = BarButton(symbol: StepSymbols.name(.search), label: String(localized: "搜索"), help: String(localized: "搜索（⌘K）"), symbolSize: SidebarTop.size(of: StepSymbols.name(.search)))
     let compose = BarButton(symbol: StepSymbols.newConversation, label: String(localized: "新对话"), help: String(localized: "新对话（⌘N）"), symbolSize: SidebarTop.size(of: StepSymbols.newConversation), weight: .light)
     /// The point size that draws a symbol about 14 points across, as measured on macOS 27.
     static func size(of symbol: String) -> CGFloat {
         switch symbol {
-        case "magnifyingglass": 15
+        case StepSymbols.name(.search): 15
         // Thin and open, the plus drew 11.5 across at 14 and read small; at 18 it draws 14.5,
         // as the glass does, and light, its strokes 1.25 as the glass's (regular drew 1.5, too
         // heavy: the user's, 11-30). The gear, solid all round, drew 15.5 at 14 (measured 11-30).

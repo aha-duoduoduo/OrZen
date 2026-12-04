@@ -66,6 +66,8 @@ export interface HostReader {
   /// following stretch starts, null at the oldest. A long search goes a stretch at a time.
   searchStretch(text: string, below: number | null, span: number, cwd?: string): { found: { item: Item; row: number }[]; next: number | null };
   task(id: string): Task | null;
+  /// A conversation's tasks still to run, soonest first.
+  openTasks(conversationId: string): Task[];
   /// A project's name as the apps show it: the one given to it, which they keep in the shared
   /// preferences, else its folder's.
   projectName(cwd: string): string;
@@ -243,6 +245,8 @@ export interface HostEvents {
   /// What an agent left running in the background ended without a turn of its own to say so: its
   /// session closed, or it dropped the work.
   backgroundEnded: [Conversation];
+  /// The agent named the conversation's session itself (`AgentCapabilities.titles`).
+  agentTitled: [Conversation, string];
   /// The Host is back after a restart, and has ended what the restart cut.
   recovered: [];
   /// Pictures and sound a tool handed back with this item, which is not to keep them.
@@ -364,10 +368,10 @@ export interface HostApi {
   delete(conversationId: string): Promise<void>;
   /// Archives a top conversation, or brings it back; see `conversation.update`.
   archive(conversationId: string, archived: boolean): Promise<Conversation>;
-  /// Changes the agent, model or effort a conversation runs on, as the apps do (`conversation.update`):
+  /// Changes the agent, model, effort, permissions or speed a conversation runs on, as the apps do (`conversation.update`):
   /// a running turn goes on as it was, the change holding from the next one; another agent starts
   /// from its own defaults unless given others, and gets the history it has not seen.
-  setAgentSettings(conversationId: string, settings: { agent?: string; model?: string | null; effort?: string | null }): Promise<Conversation>;
+  setAgentSettings(conversationId: string, settings: { agent?: string; model?: string | null; effort?: string | null; permissionMode?: string | null; fast?: boolean }): Promise<Conversation>;
   /// Where an attachment's bytes are on this machine.
   attachmentPath(id: string): string | null;
   /// A top conversation with everything under it, to go to another machine. Fails while any of it

@@ -45,7 +45,7 @@ export const ENGLISH: Record<string, string> = {
   '在对话旁边问一句：可以带上对话的内容，Agent 只读，不进对话列表': 'Ask a side question beside a conversation, with its context if you like; the agent only reads',
   '用模型给新对话起标题': 'Names new conversations with a model',
   '起标题用的模型': 'Models for Titles',
-  '按对话所在的 Harness 分别设置；自动时选择便宜的模型': 'Set for each harness; Automatic picks an inexpensive model',
+  '自动时用对话所在 Harness 自己的': 'Automatic uses the conversation’s own harness',
   '把任务交给这台主机上任意的 Agent 与模型（子代理）': 'Hands tasks to any agent and model on this host (subagents)',
   '子代理最多几层': 'Maximum Subagent Depth',
   '等待结果最长分钟数': 'Maximum Wait for a Result (Minutes)',
@@ -249,9 +249,6 @@ export const ENGLISH: Record<string, string> = {
   '项目对话需要工作目录': 'A project conversation needs a working folder',
   '消息太长': 'The message is too long',
   '消息为空': 'The message is empty',
-  '只有主令牌可以管理设备与扩展': 'Only the owner token can manage devices and extensions',
-  '配对尝试过多，请稍后再试': 'Too many pairing attempts. Try again later.',
-  '配对码无效或已过期': 'The pairing code is invalid or has expired',
   '主机之间的连接还没有准备好': 'The connections between hosts aren’t ready yet',
   '不认识这台主机': 'Unknown host',
   '这台主机还没有加入你的设备': 'This host hasn’t joined your devices yet',
@@ -539,7 +536,6 @@ export const ENGLISH_PATTERNS: [string, string, true?][] = [
   ['识别插件“{}”出错退出（{}）', 'The recognition plugin “{}” quit with an error ({})'],
   ['连不上 {}', 'Can’t reach {}'],
   ['缺少{}', 'Missing {}', true],
-  ['运行：{}\n第一条消息：\n{}', 'Runs: {1}\nFirst message:\n{2}'],
   ['{} · {} · {}', '{} · {} · {}', true],
 
   // A coordinator's name, as the settings make it: the project's name and “协调”.

@@ -187,7 +187,7 @@ extension HostModel {
 
     /// What a conversation on `agent` could run on here once moved: nil when this machine has that
     /// agent (or has not said yet which it has), else the ones it has, one to choose. Claude Code
-    /// is on one machine only, so its conversations always need one elsewhere (audit 2026-11-18, 8).
+    /// is on one machine only, so its conversations always need one elsewhere.
     func substitutes(for agent: String) -> [AgentInfo]? {
         guard !agents.isEmpty else { return nil }
         let usable = agents.filter(\.available)
@@ -329,7 +329,8 @@ extension HostModel {
             ? try? await connection.request("conversation.open", ["id": .string(conversation.id), "limit": 1]) : nil
         let request = details.flatMap { ($0.items + ($0.requests ?? [])).last { $0.kind == "request" && $0.status == "pending" } }
         let failure = details?.turns.last(where: { $0.status == "failed" })?.failure
-        return attention.notice(conversation: conversation, request: request, failure: failure).map { ($0, request) }
+        let resumes = details?.tasks?.contains { $0.kind.hasSuffix(".resume") && $0.status == "scheduled" } ?? false
+        return attention.notice(conversation: conversation, request: request, failure: failure, resumes: resumes).map { ($0, request) }
     }
 
     // MARK: Team
@@ -413,7 +414,13 @@ extension HostModel {
 
     /// The new title comes back as a change to the conversation.
     func regenerateTitle(_ id: String) {
-        Task { try? await connection.send("titles.regenerate", ["conversationId": .string(id)]) }
+        Task {
+            do {
+                try await connection.send("titles.regenerate", ["conversationId": .string(id)])
+            } catch {
+                onFailure?(String(localized: "没能重新生成标题：\(error.localizedDescription)").spacedName)
+            }
+        }
     }
 
     /// Calls off work the Host would do by itself, such as sending a turn on after a limit.

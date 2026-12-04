@@ -6,7 +6,7 @@ import Testing
 @MainActor
 struct HostConnectionTests {
     /// Trying a machine's routes before it is added, called off: it ends at once, not when the route
-    /// gives up (audit 2026-11-28, 合 54).
+    /// gives up.
     @Test func aConnectionTriedOnceEndsWhenCalledOff() async throws {
         let port = try silentListener()
         let connection = HostConnection(routes: [URL(string: "ws://127.0.0.1:\(port)/v2/socket")!], clientName: "测试", token: { "t" })

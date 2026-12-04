@@ -31,6 +31,8 @@ public struct AnswerActions: Sendable, Equatable {
     public var translated = false
     /// Being put into Chinese.
     public var translating = false
+    /// A new conversation being branched from its turn.
+    public var branching = false
     /// The conversation's last answer, whose actions stay in sight on the Mac.
     public var last = false
     /// What the turn changed, on the same line at its start.

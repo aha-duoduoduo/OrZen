@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process';
 import { readFileSync } from 'node:fs';
-import { mkdir, readdir, realpath, rename, rm, stat } from 'node:fs/promises';
+import { mkdir, readFile, readdir, realpath, rename, rm, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 
@@ -69,6 +69,15 @@ export async function sessionFile(home: string, nativeId: string): Promise<strin
     if (await stat(file).then(info => info.isFile(), () => false)) return file;
   }
   return null;
+}
+
+/// The name Claude Code last gave the session itself; null when it has given none.
+export async function aiTitle(home: string, nativeId: string): Promise<string | null> {
+  const file = await sessionFile(home, nativeId);
+  if (!file) return null;
+  const line = (await readFile(file, 'utf8')).split('\n').findLast(entry => entry.includes('"type":"ai-title"'));
+  const title = line ? (JSON.parse(line) as { aiTitle?: unknown }).aiTitle : null;
+  return typeof title === 'string' && title.trim() ? title.trim() : null;
 }
 
 /// The call that started one of a session's subagents, as Claude Code notes it beside the

@@ -64,8 +64,9 @@ final class ActionsCell: TranscriptCell {
         if actions.itemId != self.actions?.itemId || drawnScale != Theme.fontScale {
             drawnScale = Theme.fontScale
             showCopied(false)
-            branch.image = StepSymbols.image(StepSymbols.branch, color: Theme.t3)
         }
+        branch.image = StepSymbols.image(StepSymbols.branch, color: actions.branching ? Theme.t1 : Theme.t3)
+        if actions.branching { Shimmer.mask(branch.layer ?? CALayer()) } else { branch.layer?.mask = nil }
         let files = actions.files
         for view in [filesGlyph, filesLabel, filesChevron] as [NSView] { view.isHidden = files == nil }
         if let files {

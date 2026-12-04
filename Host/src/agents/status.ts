@@ -1,3 +1,5 @@
+import type { AgentStatus } from '../contracts/agents.ts';
+
 /// An agent's answer about itself (available, models, commands), probed at most every few
 /// minutes, since probing starts a process or a request.
 ///
@@ -58,4 +60,10 @@ export class ProbeCache<T> {
     this.#shown = { value: shown, at: now };
     return shown;
   }
+}
+
+/// An agent that starts but is not signed in answers nothing, or answers with its sign-in error as
+/// Claude Code does: it is not one to start conversations or background work with.
+export function withSignIn(status: AgentStatus, signedIn: boolean | null): AgentStatus {
+  return status.available && signedIn === false ? { ...status, available: false, reason: `${status.name} 没有登录` } : status;
 }

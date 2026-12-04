@@ -208,6 +208,7 @@ extension TranscriptBuilder {
             found.translatable = Self.mostlyEnglish(answer.text)
             found.translated = showingTranslation.contains(answer.id) && translations[answer.id] != nil
             found.translating = translating.contains(answer.id)
+            found.branching = branching.contains(turnId)
             actions = found
         }
         var changes: (summary: Summary, item: Item)?

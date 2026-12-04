@@ -125,7 +125,7 @@ export function webhooks({ retryDelaysMs = RETRY_DELAYS_MS, attentionDelayMs = 2
       });
       // What an event says of the machine is as of when it is sent, not when it happened: a
       // delivery tried again late put the badge and the Lock Screen back to how they were, and a
-      // request answered meanwhile rang again (audit 2026-11-18, item 11). False: not to be sent.
+      // request answered meanwhile rang again. False: not to be sent.
       // The first try goes at once, as the event left it.
       const current = (event: Record<string, any>, retry: boolean): boolean => {
         if (!retry) return true;
@@ -147,8 +147,16 @@ export function webhooks({ retryDelaysMs = RETRY_DELAYS_MS, attentionDelayMs = 2
         if (host.read.pendingRequests(conversation.id).length) return;
         // `quiet`: another conversation's doing that tells the user nothing; `alert`: why its agent
         // asked for the user to be told all the same.
-        send('turn.ended', conversation, {
-          turn: { id: turn.id, status: turn.status, failure: turn.failure, quiet: conversation.lastTurnQuiet === true, alert: turn.alert ?? null }
+        const ended = { id: turn.id, status: turn.status, failure: turn.failure, quiet: conversation.lastTurnQuiet === true, alert: turn.alert ?? null };
+        if (turn.failure?.class !== 'usage_limit') {
+          send('turn.ended', conversation, { turn: ended });
+          return;
+        }
+        // `resumes`: whether it goes on by itself once usage comes back, which another extension
+        // schedules as it hears of the end; told once every extension has.
+        setImmediate(() => {
+          const resumes = host.read.openTasks(conversation.id).some(task => task.kind.endsWith('.resume'));
+          send('turn.ended', conversation, { turn: { ...ended, resumes } });
         });
       });
       host.on('noticed', (conversation, notice) => send('notice', conversation, { notice }));

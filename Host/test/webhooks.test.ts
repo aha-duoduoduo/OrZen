@@ -255,6 +255,28 @@ test('a turn ended says when the conversation goes on by itself: with background
   }
 });
 
+// A turn that ran out was told as going on once usage came back, also where nothing would send it
+// on: no reset time (Pi, DeepSeek), or that setting off.
+test('a turn that ran out says whether it goes on by itself once usage comes back', async () => {
+  const driver = new FakeDriver();
+  const host = await start(driver, [automation({ afterResetMs: 3_600_000 })]);
+  try {
+    const outOf = async (text: string, resetAt: string | null) => {
+      await host.service.send({ requestId: text, from: { kind: 'user' }, create: { agent: 'fake', kind: 'chat' }, text });
+      const count = received.length;
+      driver.latest.end('failed', { failure: { class: 'usage_limit', message: '额度用完', resetAt } });
+      await waitFor(() => received.slice(count).some(event => JSON.parse(event.body).type === 'turn.ended'));
+      return received.slice(count).map(event => JSON.parse(event.body)).find(event => event.type === 'turn.ended').turn.resumes;
+    };
+    assert.equal(await outOf('甲', null), false, '没有恢复时间');
+    assert.equal(await outOf('乙', new Date(Date.now() + 3_600_000).toISOString()), true, '排上了续跑');
+    await host.extensions.configure('automation', { resumeOnLimit: false });
+    assert.equal(await outOf('丙', new Date(Date.now() + 3_600_000).toISOString()), false, '开关关着');
+  } finally {
+    await host.close();
+  }
+});
+
 test('a delivery the receiver failed is retried, and one it refused is given up', async () => {
   const driver = new FakeDriver();
   const host = await start(driver);

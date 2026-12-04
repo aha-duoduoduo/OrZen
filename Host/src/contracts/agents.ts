@@ -45,6 +45,9 @@ export interface AgentCapabilities {
   /// shortly before the provider lets its prompt cache go, so the next message does not write the
   /// whole context into the cache again.
   idleCompaction?: { afterMs: number };
+  /// It names a new session from its first message by itself, with the model its own settings
+  /// give that, and reports the name in an `info` event (`title`).
+  titles?: boolean;
 }
 
 /// A branch of a native session: it keeps the first `keep` of the turns the session ran.
@@ -427,6 +430,8 @@ export interface AgentInfoEvent {
   background?: boolean;
   /// With `background`: all it has are wake-ups it set (`AgentSession.wakeupsOnly`).
   wakeupsOnly?: boolean;
+  /// The name the agent gave the session itself (`AgentCapabilities.titles`).
+  title?: string;
 }
 
 /// State to keep with the native session, handed back in `OpenSessionOptions.state`.

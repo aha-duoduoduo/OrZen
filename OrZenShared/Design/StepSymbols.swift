@@ -42,6 +42,8 @@ enum StepSymbols {
     static let copy = "square.on.square"
     /// Copied: a check in the copy button's place for a moment.
     static let copied = "checkmark"
+    /// The one chosen in a list of picks, as the new page's places: a check at the row's end.
+    static let chosen = "checkmark"
     /// Words chosen in the transcript quoted in the composer: the button after them.
     static let quote = "quote.opening"
     /// A branch: a conversation from one of its turns, a subagent's worktree.

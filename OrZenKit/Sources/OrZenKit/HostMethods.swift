@@ -9,7 +9,7 @@ public enum HostMethods {
         "delegate.cleanup", "delegate.merge", "delegate.stop", "delegate.tree",
         "devices.invite", "devices.list", "extensions.configure", "extensions.disable", "extensions.enable", "extensions.list",
         "files.folders", "files.read", "files.search",
-        "harness-config.cloneSkill", "harness-config.list", "harness-config.read", "harness-config.remove", "harness-config.write", "agents.detect", "import.all", "import.candidates", "import.counts", "import.progress", "import.run", "import.selected", "import.selectedProgress", "item.get", "limits.get", "limits.queryResets", "limits.reset", "machine.info",
+        "harness-config.bundle", "harness-config.cloneSkill", "harness-config.list", "harness-config.read", "harness-config.remove", "harness-config.write", "agents.detect", "import.all", "import.candidates", "import.counts", "import.progress", "import.run", "import.selected", "import.selectedProgress", "item.get", "limits.get", "limits.queryResets", "limits.reset", "machine.info",
         "machines.enroll", "machines.handover", "machines.install", "machines.installStatus", "machines.revoke", "machines.state", "moves.transfer", "login.start",
         "pi-config.models", "pi-config.offered", "pi-config.renameProvider", "pi-config.setDefault", "pi-config.setModels",
         "agent-updates.install", "agent-updates.status", "message.send", "pi-config.list", "pi-config.read", "pi-config.remove", "pi-config.write", "preferences.change", "preferences.get", "preferences.set", "prompts.compare", "prompts.compose", "prompts.copyRules", "prompts.get", "prompts.machines", "prompts.releaseRules", "prompts.removeTemplate", "prompts.rules", "prompts.saveTemplate", "prompts.setHarness", "prompts.setRules", "project.delete",

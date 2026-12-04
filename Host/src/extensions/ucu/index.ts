@@ -1,15 +1,10 @@
 import { existsSync } from 'node:fs';
-import { join } from 'node:path';
 import { CONVERSATION_VARIABLE } from '../../contracts/agents.ts';
 import { errorText, HostError } from '../../contracts/errors.ts';
 import type { Extension, HostApi } from '../../contracts/extensions.ts';
 import { LineProcess } from '../../contracts/line-process.ts';
 import type { RequestAnswer, RequestChoice } from '../../contracts/records.ts';
-import { ucuProgram } from '../../contracts/ucu.ts';
-import { identity } from '../../identity.ts';
-
-/// Where the machine's Host keeps this extension's data (`config.ts`, `defaultDataDirectory`).
-const OWN_DATA = join('Library', 'Application Support', identity.hostFolder, 'extension-data', 'ucu');
+import { inMachineHost, ucuProgram } from '../../contracts/ucu.ts';
 
 export interface UcuOptions {
   /// The program and its first arguments; the user's own `ucu` when not given.
@@ -71,9 +66,7 @@ export function ucu(options: UcuOptions = {}): Extension {
     name: 'ucu',
     description: '把 UCU 里等你处理的事显示到对话里，并把回答送回去',
     setup(host) {
-      // The user's own UCU is the machine's Host's alone, the one in its usual folder: a Host
-      // started for a test, in a folder of its own, answered real system dialogs on 2026-11-29.
-      if (!options.command && (process.platform !== 'darwin' || host.paths.data !== join(host.paths.home, OWN_DATA))) return;
+      if (!options.command && !inMachineHost(host.paths, 'ucu')) return;
       const bridge = new Bridge(host, options);
       stopping = () => bridge.stop();
       host.method('screenshot', params => bridge.screenshot(params));

@@ -10,7 +10,7 @@ import { ClaudeAccount, planLimits, updateWindow, type PlanUsage } from './limit
 import type { Log, SettingSpec } from '../../contracts/extensions.ts';
 import { withTimeout } from '../process.ts';
 import { rulesFile } from '../rules-file.ts';
-import { ProbeCache } from '../status.ts';
+import { ProbeCache, withSignIn } from '../status.ts';
 import { claudeNativeConfig } from './config.ts';
 import { SESSION_VARIABLES } from './mcp.ts';
 import { claudeLogin, startClaudeLogin } from './login.ts';
@@ -27,6 +27,7 @@ import { ClaudeSession, namedModel } from './session.ts';
 import { errorText } from '../../contracts/errors.ts';
 import { parseObject } from '../jsonl.ts';
 import { identity } from '../../identity.ts';
+import { lightModel } from '../light.ts';
 
 /// Under the SDK's own name (`sdk-ts`) its requests count about 1.7 times as much against the
 /// 5-hour limit as Claude Code's own interface's (`cli`) do (anthropics/claude-code#97074); the
@@ -64,7 +65,7 @@ interface ClaudeDriverOptions {
 export class ClaudeDriver implements AgentDriver {
   readonly id = 'claude-code';
   readonly name = 'Claude Code';
-  readonly capabilities: AgentCapabilities = { history: true, declineReason: true, compactAt: true, idleCompaction: CLAUDE_IDLE_COMPACTION };
+  readonly capabilities: AgentCapabilities = { history: true, declineReason: true, compactAt: true, idleCompaction: CLAUDE_IDLE_COMPACTION, titles: true };
   readonly options = OPTIONS;
   readonly nativeConfig: NativeConfig;
   #entrypoint = true;
@@ -90,7 +91,7 @@ export class ClaudeDriver implements AgentDriver {
     const status = await this.#status.get();
     // Also when it does not start: signed out is one reason.
     const login = await this.login().catch(() => null);
-    return { ...status, login };
+    return { ...withSignIn(status, login?.signedIn ?? null), login };
   }
 
   /// The claude.ai sign-in this machine keeps.
@@ -299,6 +300,9 @@ export class ClaudeDriver implements AgentDriver {
       for await (const message of query) {
         if (message.type !== 'result') continue;
         if (message.subtype !== 'success') throw new Error(message.errors?.join('；') || 'Claude Code 没有给出回答');
+        // Signed out, out of usage or given a model it lacks, it ends "successfully" with the error
+        // as the answer: "Not logged in · Please run /login" (2.1.318, 2026-12-04).
+        if (message.is_error) throw new Error(message.result || 'Claude Code 没有给出回答');
         return message.result;
       }
       throw new Error('Claude Code 没有给出回答');
@@ -390,6 +394,8 @@ export async function defaultEfforts(query: Pick<ReturnType<Sdk['query']>, 'init
 }
 
 export function describe(init: SDKControlInitializeResponse, defaults = new Map<string, string | null>()): Pick<AgentStatus, 'version' | 'models' | 'commands'> {
+  // Its "haiku" follows the user's own choice of it in Claude Code (ANTHROPIC_DEFAULT_HAIKU_MODEL).
+  const light = lightModel(init.models.map(model => ({ id: model.value, name: model.displayName })))?.id;
   return {
     version: init.claude_code_version ?? null,
     models: init.models.map(model => {
@@ -401,7 +407,7 @@ export function describe(init: SDKControlInitializeResponse, defaults = new Map<
       const runs = init.models.find(other => other !== model && other.displayName === named)?.value;
       return {
         id: model.value, name: model.displayName, efforts, ...(fallback ? { defaultEffort: fallback } : {}),
-        ...(/haiku/i.test(model.value) ? { light: true } : {}), ...(runs ? { runs } : {})
+        ...(model.value === light ? { light: true } : {}), ...(runs ? { runs } : {})
       };
     }),
     // What Claude Code does not mark as its own is a Skill: the user's, the project's or a plugin's.

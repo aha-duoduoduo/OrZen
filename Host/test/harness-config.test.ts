@@ -349,15 +349,17 @@ fs.writeFileSync(file, JSON.stringify(whole));
   assert.deepEqual(await config.skillFolders(), { own: join(home, '.gemini', 'config', 'skills'), shared: join(home, '.agents', 'skills') });
 });
 
-test('the Host\'s own skills go into every agent at each start, old copies replaced, and stay away where the user removed them', async () => {
+// A skill of the user's own with the same name, never put in by the Host, was replaced whole at a
+// start and its other files went with it.
+test('the Host\'s own skills go into every agent at each start, kept up to date, away where the user removed them, and never over one of the user\'s own', async () => {
   const bundled = path('host-skills');
   skill(bundled, 'project-icon', '第一版');
   const shared = path('a', 'agents');
   const claude = fakeConfig(path('a', 'claude'));
   const codex = fakeConfig(path('a', 'codex'), shared);
   const pi = fakeConfig(path('a', 'pi'), shared);
-  skill(path('a', 'claude'), 'project-icon', '旧副本');
-  skill(shared, 'project-icon', '旧副本');
+  skill(path('a', 'claude'), 'project-icon', '用户自己的');
+  writeFileSync(path('a', 'claude', 'project-icon', 'notes.md'), '用户的文件');
   const text = (folder: string) => readFileSync(join(folder, 'project-icon', 'SKILL.md'), 'utf8');
   const start = async (configs: Record<string, NativeConfig>) => {
     await Promise.all(hosts.splice(0).map(host => host.close()));
@@ -368,23 +370,25 @@ test('the Host\'s own skills go into every agent at each start, old copies repla
   };
 
   let a = await start({ claude, codex, pi });
-  assert.match(text(path('a', 'claude')), /第一版/);
-  assert.match(text(shared), /第一版/, '共用文件夹里的旧副本换成新的');
-  assert.ok(!existsSync(path('a', 'codex', 'project-icon')) && !existsSync(path('a', 'pi', 'project-icon')), '读共用文件夹的不另放一份');
-  const hashes = (await a('list')).items.filter((item: Listed) => item.name === 'project-icon').map((item: Listed) => item.hash);
-  assert.equal(hashes.length, 3);
-  assert.equal(new Set(hashes).size, 1);
+  assert.match(text(path('a', 'claude')), /用户自己的/, '从没装过的同名技能不替换');
+  assert.ok(existsSync(path('a', 'claude', 'project-icon', 'notes.md')));
+  assert.match(text(path('a', 'codex')), /第一版/);
+  assert.match(text(path('a', 'pi')), /第一版/);
 
-  await a('remove', { kind: 'skill', agent: 'claude', name: 'project-icon' });
+  await a('remove', { kind: 'skill', agent: 'codex', name: 'project-icon' });
   skill(bundled, 'project-icon', '第二版');
   const antigravity = fakeConfig(path('a', 'antigravity'), shared);
   a = await start({ claude, codex, pi, antigravity });
-  assert.ok(!existsSync(path('a', 'claude', 'project-icon')), '用户删了的不再装回');
-  assert.match(text(shared), /第二版/, '跟着 Host 更新');
+  assert.ok(!existsSync(path('a', 'codex', 'project-icon')), '用户删了的不再装回');
+  assert.match(text(path('a', 'pi')), /第二版/, '装过的跟着 Host 更新');
+  assert.match(text(path('a', 'antigravity')), /第二版/, '后来有的也装上');
+  assert.match(text(path('a', 'claude')), /用户自己的/);
 
-  // Brought back by the user, it is kept up to date again.
-  skill(path('a', 'claude'), 'project-icon', '自己装回');
+  // Brought back by the user, it is kept up to date again; the user's own, once gone, is replaced by the Host's.
+  skill(path('a', 'codex'), 'project-icon', '自己装回');
+  execFileSync('rm', ['-rf', path('a', 'claude', 'project-icon')]);
   skill(bundled, 'project-icon', '第三版');
   a = await start({ claude, codex, pi, antigravity });
+  assert.match(text(path('a', 'codex')), /第三版/);
   assert.match(text(path('a', 'claude')), /第三版/);
 });

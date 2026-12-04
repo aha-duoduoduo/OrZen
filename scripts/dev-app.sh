@@ -2,8 +2,9 @@
 # Builds and opens the test copy of OrZen ("OrZen 测试", ORZEN_TEST_BUNDLE_ID), the one test copy on
 # this Mac: its own settings and cache, so it runs beside the OrZen in use, and allowed once in UCU
 # and the system's settings. The build is scripts/build-mac.sh's.
-#   scripts/dev-app.sh [--fresh] [app arguments…]   build, wait for the test copy to be free, quit
-#                                                    the running one, open this checkout's
+#   scripts/dev-app.sh [--fresh] [--perf] [app arguments…]   build, wait for the test copy to be free,
+#                                                    quit the running one, open this checkout's; --perf
+#                                                    builds it optimized as the installed one is
 #   scripts/dev-app.sh --build                        only build
 #   scripts/dev-app.sh --quit                         quit it and free it for the others
 # One checkout has it at a time, across conversations: another waits until it is quit, or until 30
@@ -50,9 +51,10 @@ if [ "${1:-}" = "--quit" ]; then
   if [ -n "$holding" ] && [ "$holding" != "$root" ]; then echo "测试副本正被 $holding 使用，没有退出它" >&2; exit 1; fi
   quit; rm -rf "${lease:?}"; echo "测试副本已退出"; exit 0
 fi
-fresh=""
+fresh="" perf=()
 [ "${1:-}" = "--fresh" ] && { fresh=1; shift; }
-"$root/scripts/build-mac.sh"
+[ "${1:-}" = "--perf" ] && { perf=(--perf); shift; }
+"$root/scripts/build-mac.sh" ${perf[@]+"${perf[@]}"}
 [ "${1:-}" = "--build" ] && exit 0
 
 told=""

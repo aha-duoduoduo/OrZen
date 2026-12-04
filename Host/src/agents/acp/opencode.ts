@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import type { AgentProgram } from '../../contracts/agents.ts';
 import { findProgram, programTools } from '../program.ts';
 import { rulesFile } from '../rules-file.ts';
+import { openCodeFolder, openCodeNativeConfig, openCodeTitleModel } from './opencode-config.ts';
 import { openCodeLimits } from './opencode-usage.ts';
 import type { AcpFlavor } from './flavor.ts';
 import type { AcpAgentConfig } from './session.ts';
@@ -17,6 +18,8 @@ export const openCodeFlavor: AcpFlavor = {
     build: { name: '直接动手', description: '按 OpenCode 自己的权限设置修改文件、运行命令' },
     plan: { name: '先出计划', description: '只读和计划，不修改文件', changes: 'never' }
   },
+  // With its own config's `small_model`, or the title agent's model (1.19.3).
+  namesSessions: 'list',
   // Its build mode asks only what its own settings say to ask; as for Antigravity, OrZen's mode
   // that asks nothing allows those requests as they come.
   fullAccess: { mode: { id: 'bypassPermissions', name: '完全放开', description: '不再询问，所有操作直接执行' }, native: 'build' },
@@ -41,10 +44,12 @@ export async function openCodeAgent(environment: () => Promise<NodeJS.ProcessEnv
     program: openCodeProgram(command, environment),
     // Its Go subscription's limits, with the key it signed in with.
     limits: async () => openCodeLimits(await environment()),
+    nativeConfig: openCodeNativeConfig(environment),
+    titleModel: () => openCodeTitleModel(environment),
     // Its user-wide rules, in its own folder (docs: opencode.ai/docs/rules).
     rulesFile: async () => {
       const values = await environment();
-      return rulesFile(join(values.XDG_CONFIG_HOME || join(values.HOME || homedir(), '.config'), 'opencode'), ['AGENTS.md']);
+      return rulesFile(openCodeFolder(values), ['AGENTS.md']);
     },
     // Its protocol closes sessions but does not delete them; its own command does.
     deleteSession: async sessionId => {

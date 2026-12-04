@@ -51,6 +51,7 @@ export function hostApi(name: string, extensions: ExtensionHost, options: Extens
     nextTaskDue: () => store.nextScheduled(),
     searchStretch: (text, below, span, cwd) => store.searchStretch(text, below, span, cwd),
     task: id => store.task(id),
+    openTasks: conversationId => store.openTasks(conversationId),
     projectName: cwd => extensions.projectName(cwd) || basename(cwd)
   };
   return {
@@ -96,6 +97,9 @@ export function hostApi(name: string, extensions: ExtensionHost, options: Extens
     generate: async (agent, input) => {
       const driver = agents.get(agent);
       if (!driver?.generate) throw new HostError('unsupported', `${agent} 不能单独生成文字`);
+      // One that is not signed in is not started for it.
+      const status = await driver.status();
+      if (!status.available) throw new HostError('unsupported', status.reason ?? `${driver.name} 当前不可用`);
       return driver.generate(input);
     },
     agentUpdated: agent => agents.get(agent)?.updated?.(),

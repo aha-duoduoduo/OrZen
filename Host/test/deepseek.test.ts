@@ -78,6 +78,30 @@ test('a log of another version, or one it cannot read, is unreadable, not empty'
   assert.deepEqual(await deepSeekHistory(async () => ({ DSH_HOME: join(home, 'none') })).list({ limit: 10 }), [], 'never used: none');
 });
 
+// One log it could not read made the whole list fail, so none of its sessions could be imported,
+// and reading one session failed on another's folder.
+test('a log it cannot read is left out of the list and does not stop reading another, a write cut off at the end reads up to it', async () => {
+  const home = directory.path;
+  const cwd = join(directory.path, 'work');
+  session(home, 'good', cwd, [user(1, 'm1', '甲'), { type: 'session/title', seq: 2, time: t0 + 2000, data: { title: '乙' } }]);
+  const log = join(home, 'sessions', cwd.replace(/\//g, '-'), 'good', 'session.v4.jsonl.zstd');
+  const { readFileSync, appendFileSync } = await import('node:fs');
+  appendFileSync(log, zstdCompressSync(Buffer.from(`${JSON.stringify(user(3, 'm2', '丙'))}\n`)).subarray(0, 9));
+  const broken = (id: string, name: string, bytes: Buffer | string) => {
+    const folder = join(home, 'sessions', 'other', id);
+    mkdirSync(folder, { recursive: true });
+    writeFileSync(join(folder, name), bytes);
+  };
+  broken('empty', 'session.v4.jsonl.zstd', '');
+  broken('cut', 'session.v4.jsonl.zstd', readFileSync(log).subarray(0, 20));
+  broken('newer', 'session.v5.jsonl.zstd', 'lorem');
+  const history = deepSeekHistory(async () => ({ DSH_HOME: home }));
+  assert.deepEqual((await history.list({ limit: 10 })).map(entry => [entry.nativeId, entry.title]), [['good', '乙']]);
+  assert.deepEqual((await history.read('good')).turns.map(turn => turn.text), ['甲']);
+  await assert.rejects(history.read('newer'), /会话格式变了/);
+  await assert.rejects(history.read('none'), /找不到/);
+});
+
 test('完全放开 on an agent with no modes allows what it asks without choosing a mode', async () => {
   const path = join(directory.path, 'agy');
   writeFileSync(path, `#!/bin/sh\nexec node --disable-warning=ExperimentalWarning ${join(import.meta.dirname, 'fake-agy.ts')} "$@"\n`);
@@ -99,7 +123,7 @@ test('完全放开 on an agent with no modes allows what it asks without choosin
 });
 
 // Its key must reach only the endpoint it itself uses: it was sent to DeepSeek's own when the
-// endpoint came from `DEEPSEEK_BASE_URL` (audit 2026-12-04, 合 2).
+// endpoint came from `DEEPSEEK_BASE_URL`.
 test('its balance is asked only of the endpoint it uses, and not at all when that is not known', async () => {
   const home = join(directory.path, 'dsh');
   mkdirSync(join(home, 'profiles', 'acp'), { recursive: true });

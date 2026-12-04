@@ -89,7 +89,7 @@ test('a rule tries its steps in order when a turn runs out, leaves a line each t
 });
 
 // A turn on the other agent took the conversation back to the first one while it was still out,
-// as nothing in its read was a window: each message then failed once first (audit 2026-12-04, 合 3).
+// as nothing in its read was a window: each message then failed once first.
 test('the rule goes back to the first agent only once a read since it ran out shows usage, its balance where it has no windows', async () => {
   const balance = (remaining: number): UsageLimits => ({ plan: null, windows: [], checkedAt: new Date().toISOString(), balances: [{ id: 'key', label: 'key', used: null, remaining, unit: 'USD', expiresAt: null }] });
   driver.usageLimits = balance(0);
@@ -109,6 +109,35 @@ test('the rule goes back to the first agent only once a read since it ran out sh
   other.latest.end();
   await waitFor(() => host.store.conversation(sent.conversationId)?.agent === 'fake', 5_000);
   assert.equal(ruleLines(sent.conversationId).at(-1), 'Fake fake 额度恢复：下一轮换回它');
+});
+
+// Moving off and back started the first agent from its defaults again: a conversation set to ask
+// before each action came back allowing everything where that agent's default does.
+test('going back to the first agent, and ending the rule away from it, keeps the permissions and speed it had', async () => {
+  driver.usageLimits = account(100);
+  const sent = await host.service.send({ requestId: crypto.randomUUID(), from: { kind: 'user' }, create: { agent: 'fake', kind: 'chat', permissionMode: 'default', fast: true }, text: '跑一个长任务' });
+  const set = await callTool(driver.latest, 'usage_limit_rule', { steps: [{ do: 'switch', agent: 'other' }] });
+  assert.equal(set.isError, false, set.text);
+  const away = async () => {
+    driver.latest.end('failed', { failure: { class: 'usage_limit', message: '额度用完', resetAt: null } });
+    await waitFor(() => host.store.conversation(sent.conversationId)?.agent === 'other', 5_000);
+  };
+  const kept = () => { const conversation = host.store.conversation(sent.conversationId)!; return [conversation.agent, conversation.permissionMode, conversation.fast === true]; };
+  await away();
+  driver.usageLimits = account(10);
+  clock = 61_000;
+  other.latest.end();
+  await waitFor(() => host.store.conversation(sent.conversationId)?.agent === 'fake', 5_000);
+  assert.deepEqual(kept(), ['fake', 'default', true], '换回时');
+  // Out again, and the rule is cancelled while it runs on the other agent.
+  await host.service.send({ requestId: crypto.randomUUID(), from: { kind: 'user' }, conversationId: sent.conversationId, text: '下一条' });
+  await waitFor(() => driver.sessions.length === 2, 5_000);
+  driver.usageLimits = account(100);
+  clock = 122_000;
+  await away();
+  const cancelled = await callTool(driver.latest, 'usage_limit_rule', { conversation: sent.conversationId, cancel: true });
+  assert.equal(cancelled.text, 'Cancelled.');
+  assert.deepEqual(kept(), ['fake', 'default', true], '取消规则时');
 });
 
 test('a rule set for another conversation for one turn ends with that turn; without a rule a turn that runs out only stops', async () => {

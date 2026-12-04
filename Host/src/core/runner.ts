@@ -43,6 +43,7 @@ export interface RunnerDependencies {
   onDelta(delta: TextDelta): void;
   onTurnEnded(turn: Turn): void;
   onBackgroundEnded(conversation: Conversation): void;
+  onAgentTitled(conversation: Conversation, title: string): void;
   onRequestOpened(item: Item): void;
   onInlineMedia(item: Item, media: InlineMedia[]): void;
   log: Log;
@@ -455,6 +456,8 @@ export class ConversationRunner {
   }
 
   #info(event: Extract<AgentEvent, { type: 'info' }>): void {
+    const titled = event.title ? this.#deps.store.conversation(this.conversationId) : null;
+    if (titled) this.#deps.onAgentTitled(titled, event.title!);
     if (event.version || event.model) {
       this.#saveThread({ ...(event.version ? { agentVersion: event.version } : {}), ...(event.model ? { model: event.model } : {}) });
     }

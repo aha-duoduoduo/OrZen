@@ -3,7 +3,8 @@ import type { NativeConfig, NativeSkillFolders } from '../../contracts/agents.ts
 import type { Extension } from '../../contracts/extensions.ts';
 import { HostError } from '../../contracts/errors.ts';
 import { entryName } from '../shared/files.ts';
-import { BUNDLED_SKILLS, putBundledSkills, type BundledRecord } from './bundled.ts';
+import { inMachineHost, ucuProgram } from '../../contracts/ucu.ts';
+import { BUNDLED_SKILLS, putBundledSkills, putUcu, type BundledRecord } from './bundled.ts';
 import { checkServerName, parseServer, serverHash, withoutTilde, withTilde } from './servers.ts';
 import {
   cloneSkill, install, leaveShared, readPage, receive, removeFolder, skillsIn, stage, summarize, sweepIncoming,
@@ -38,8 +39,13 @@ interface Agent {
 /// The MCP servers and skills of every agent on this machine, in each agent's own configuration, so
 /// a terminal session has them too. An app reaches every machine: it reads an item from one agent
 /// and writes it to another, here or elsewhere, and nothing here knows of the others.
+/// How often it looks for an agent installed, or UCU, since the last time the Host's own were put in.
+const LOOK_MS = 60_000;
+
 /// `skills` is where the Host's own skills are, its `skills/` folder unless a test says otherwise.
-export function harnessConfig({ skills = BUNDLED_SKILLS }: { skills?: string } = {}): Extension {
+/// `ucu` finds UCU's program, for a test; else it is the user's UCU, for the machine's own Host alone.
+export function harnessConfig({ skills = BUNDLED_SKILLS, ucu }: { skills?: string; ucu?: () => string | null } = {}): Extension {
+  let looking: NodeJS.Timeout | null = null;
   return {
     name: 'harness-config',
     description: '查看和修改这台主机上各 Harness 的 MCP 与 Skill',
@@ -86,14 +92,46 @@ export function harnessConfig({ skills = BUNDLED_SKILLS }: { skills?: string } =
         return next;
       };
 
-      // The Host's own skills, into every agent here, after each start and so after each update;
-      // what is listed comes after them.
-      const bundled = inTurn(async () => {
-        const { record, put, failed } = await putBundledSkills(await host.nativeConfigs(), host.state.get<BundledRecord>('bundled') ?? {}, skills);
+      // The Host's own skills, and UCU, into every agent here: after each start and so after each
+      // update, when an agent or UCU is installed while it runs, and when the Mac's first start has
+      // installed UCU. What is listed comes after them.
+      const findUcu = ucu ?? (() => inMachineHost(host.paths, 'harness-config') ? ucuProgram(host.paths.home) : null);
+      let seen = '';
+      const seeing = async () => {
+        const agents = await host.nativeConfigs();
+        const program = findUcu();
+        return { agents, program, sight: JSON.stringify([agents.map(entry => entry.agent).sort(), program]) };
+      };
+      const putAll = () => inTurn(async () => {
+        const { agents, program, sight } = await seeing();
+        let record = host.state.get<BundledRecord>('bundled') ?? {};
+        const put: string[] = [];
+        for (const step of [
+          () => putBundledSkills(agents, record, skills),
+          ...(program ? [() => putUcu(agents, record, program)] : [])
+        ]) {
+          const done = await step();
+          record = done.record;
+          put.push(...done.put);
+          for (const failure of done.failed) host.log('bundledFailed', failure);
+        }
         host.state.set('bundled', record);
         if (put.length) host.log('bundled', { put });
-        for (const failure of failed) host.log('bundledFailed', failure);
+        seen = sight;
       }).catch((error: Error) => host.log('bundledFailed', { message: error.message }));
+      let bundled = putAll();
+      looking = setInterval(() => {
+        void seeing().then(({ sight }) => {
+          if (sight !== seen) bundled = putAll();
+        }, () => undefined);
+      }, LOOK_MS);
+      looking.unref();
+
+      host.method('bundle', async () => {
+        bundled = putAll();
+        await bundled;
+        return null;
+      });
 
       host.method('list', async () => {
         await bundled;
@@ -173,6 +211,9 @@ export function harnessConfig({ skills = BUNDLED_SKILLS }: { skills?: string } =
           await clone.remove();
         }
       }));
+    },
+    async stop() {
+      if (looking) clearInterval(looking);
     }
   };
 }

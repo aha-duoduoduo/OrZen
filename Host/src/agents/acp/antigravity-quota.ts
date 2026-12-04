@@ -108,8 +108,8 @@ interface UsageBucket { window?: string; remaining_fraction?: number; reset_time
 interface UsageGroup { name?: string; buckets?: UsageBucket[] }
 
 /// Its `/usage` as JSON: groups of models, each with its weekly and five-hour windows, what is left
-/// of each and when it refreshes. Gemini's are the account's windows; the other group's are named
-/// by it. A window that has not been used refreshes at no time it says (`1970-01-01T00:00:00Z`).
+/// of each and when it refreshes. Gemini's are the account's windows; every other group is labelled
+/// Claude 与 GPT. A window that has not been used refreshes at no time it says (`1970-01-01T00:00:00Z`).
 export function parseUsage(output: unknown, now: Date): UsageLimits | null {
   const command = (output as { command?: { name?: string; data?: { groups?: UsageGroup[] } } } | null)?.command;
   if (command?.name !== 'usage') return null;
@@ -132,7 +132,7 @@ export function parseUsage(output: unknown, now: Date): UsageLimits | null {
     }
   }
   // As many windows as the account has (a Starter one's Gemini group has a weekly one alone); the
-  // shorter first, as the others list theirs.
+  // Gemini ones first, then the others, the shorter window first in each.
   if (!windows.length) return null;
   windows.sort((left, right) => Number(Boolean(left.model)) - Number(Boolean(right.model)) || (left.windowMinutes ?? 0) - (right.windowMinutes ?? 0));
   return { account: null, plan: null, windows, checkedAt: now.toISOString() };

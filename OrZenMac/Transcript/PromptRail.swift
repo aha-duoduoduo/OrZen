@@ -9,8 +9,7 @@ import OrZenKit
 /// it stays put while the text moves; only its marks take the pointer.
 ///
 /// Where they stand, the way they grow, the dots' size and their gray are the user's own tuning:
-/// an audit on 2026-11-11 put them beside the text, growing away from it, 3 points and brighter,
-/// and all of it was asked back the same day. Only the column's place moved by a point, so the
+/// they stand beside the text, growing away from it, 3 points and brighter. Only the column's place moved by a point, so the
 /// dots stand on the middle of the sidebar's switch above them.
 final class PromptRail: NSView {
     struct Mark: Equatable {

@@ -44,8 +44,8 @@ public enum Attention: Equatable, Sendable {
 
     /// What the notification says, or nil when this is not worth one after all: a turn the Host's
     /// restart cut, which goes on by itself. `request` is the request waiting and `failure` why the
-    /// turn failed, when they could be read.
-    public func notice(conversation: Conversation, request: Item?, failure: Failure?) -> AttentionNotice? {
+    /// turn failed, when they could be read; `resumes`, whether the Host will send it on by itself.
+    public func notice(conversation: Conversation, request: Item?, failure: Failure?, resumes: Bool) -> AttentionNotice? {
         let title = conversation.title.isEmpty ? String(localized: "新对话", bundle: .module) : conversation.title
         switch self {
         case .waiting:
@@ -63,7 +63,10 @@ public enum Attention: Equatable, Sendable {
             guard let failure else { return AttentionNotice(title: title, body: String(localized: "没有完成", bundle: .module)) }
             switch failure.class {
             case "host_restart": return nil
-            case "usage_limit": return AttentionNotice(title: title, body: String(localized: "额度已用完，恢复后会自动继续", bundle: .module))
+            case "usage_limit":
+                return AttentionNotice(title: title, body: resumes
+                    ? String(localized: "额度已用完，恢复后会自动继续", bundle: .module)
+                    : String(localized: "额度已用完", bundle: .module))
             default:
                 if failure.message.isEmpty { return AttentionNotice(title: title, body: String(localized: "运行失败，原因不明", bundle: .module)) }
                 return AttentionNotice(title: title, body: String(localized: "运行失败\n\(failure.message)", bundle: .module))

@@ -15,14 +15,15 @@ extension AppModel {
         return (idle && !faded, !faded && turn.map { !$0.isRunning && !$0.isQueued } == true)
     }
 
+    /// `going`: the choice is made and the message goes to the Host, the moment an edit is out.
     /// `went`: whether the conversation went back, not when the person backed out or the Host
-    /// could not, so an edited message stays until it has.
+    /// could not.
     func startOver(_ target: MessageTarget, text: String?, attachments: [String], ask: @escaping @MainActor ([CheckpointFile]) async -> Bool?,
-                   went: @escaping @MainActor (Bool) -> Void = { _ in }) {
+                   going: @escaping @MainActor () -> Void = {}, went: @escaping @MainActor (Bool) -> Void = { _ in }) {
         guard let host = host(target.host) else { return went(false) }
         Task {
             do {
-                went(try await startOver(on: host, target, text: text, attachments: attachments, ask: ask))
+                went(try await startOver(on: host, target, text: text, attachments: attachments, ask: ask, going: going))
             } catch {
                 lastError = error.localizedDescription
                 went(false)
@@ -47,8 +48,9 @@ extension AppModel {
     }
 
     private func startOver(on host: HostModel, _ target: MessageTarget, text: String?, attachments: [String],
-                           ask: @MainActor ([CheckpointFile]) async -> Bool?) async throws -> Bool {
+                           ask: @MainActor ([CheckpointFile]) async -> Bool?, going: @MainActor () -> Void) async throws -> Bool {
         guard let restore = try await restoreChoice(on: host, target, ask: ask) else { return false }
+        going()
         try await goBack(on: host, target, restore: restore, text: text, attachments: attachments)
         return true
     }
@@ -66,10 +68,16 @@ extension AppModel {
         try await host.startOver(target.conversationId, turnId: target.turnId, restoring: paths, text: text, attachments: attachments)
     }
 
-    /// A new conversation that ends with this turn, opened.
+    /// A new conversation that ends with this turn, opened. Until the Host has made it, the turn
+    /// shows it on its way, and branching the turn again does nothing: a second tap while waiting
+    /// is not a second conversation.
     func branch(_ target: MessageTarget) {
         guard let host = host(target.host) else { return }
+        let source = host.open(target.conversationId)
+        guard !source.branching.contains(target.turnId) else { return }
+        source.branch(target.turnId, waiting: true)
         Task {
+            defer { source.branch(target.turnId, waiting: false) }
             do {
                 let conversation = try await host.fork(target.conversationId, through: target.turnId)
                 selection = .conversation(host: host.id, id: conversation.id)

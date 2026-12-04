@@ -79,6 +79,8 @@ final class TranscriptController: TranscriptRows, NSTableViewDataSource, NSTable
     var findQuery: String?
     var matches: [(row: Int, occurrence: Int)] = []
     var currentMatch = 0
+    /// How often the query occurs in each row, while the row shows the same (`matchAgain`).
+    var findCounts: [String: (content: RowContent, count: Int)] = [:]
     /// The number of matches and which one is shown, after each change.
     var onMatches: ((_ count: Int, _ current: Int) -> Void)?
     /// The turn under the pointer: its answer's actions show.
@@ -131,7 +133,25 @@ final class TranscriptController: TranscriptRows, NSTableViewDataSource, NSTable
         table.addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
                                              owner: self, userInfo: nil))
         wordFade.views = { [weak self] ids in self?.textViews(ids) ?? [] }
+        #if ORZEN_TEST_HOOKS
+        // A test in the background picks from the menu of the last of your messages by the item's
+        // title, posted as `orzen.test.messageMenu`: the menu itself takes the keyboard while open.
+        DistributedNotificationCenter.default().addObserver(forName: .init("orzen.test.messageMenu"), object: nil, queue: .main) { [weak self] note in
+            let title = note.object as? String
+            MainActor.assumeIsolated { self?.pickInLastMessage(title) }
+        }
+        #endif
     }
+
+    #if ORZEN_TEST_HOOKS
+    private func pickInLastMessage(_ title: String?) {
+        // Conversations opened before stay in the window, hidden.
+        guard scrollView.window != nil, !scrollView.isHidden, let index = rows.lastIndex(where: { if case .user = $0.content { true } else { false } }),
+              let cell = table.view(atColumn: 0, row: index + 1, makeIfNecessary: true) as? BubbleCell,
+              let item = cell.onMenu?()?.items.first(where: { $0.title == title && $0.isEnabled }), let action = item.action else { return }
+        NSApp.sendAction(action, to: item.target, from: item)
+    }
+    #endif
 
     /// The text views on screen of these rows.
     private func textViews(_ ids: Set<String>) -> [(id: String, text: TranscriptTextView)] {
@@ -283,7 +303,8 @@ final class TranscriptController: TranscriptRows, NSTableViewDataSource, NSTable
         columnWidth = prepared.width
         fontScale = prepared.fontScale
         keep(prepared)
-        wordFade.note(rows, texts: texts, live: pacer.live, initial: quiet, in: table)
+        wordFade.note(rows, indexes: prepared.rowIndexes, texts: texts, live: pacer.live, initial: quiet, in: table)
+        let matchMoved = findQuery != nil ? matchAgain() : []
         // The Host's record took the place of the message shown while it went: the flight goes on to it.
         if let flying, index(of: flying) == nil { self.flying = model?.recordOf[flying] }
         // Rewrapping or inserting above the reader moves the visible range before its anchor is
@@ -324,7 +345,7 @@ final class TranscriptController: TranscriptRows, NSTableViewDataSource, NSTable
             pinned = isAtBottom
             updateAway()
         }
-        if findQuery != nil { updateMatches(keepingPlace: true) }
+        if findQuery != nil { remark(matchMoved) }
         scrollToUnread()
         if rowsAhead, !rows.isEmpty {
             rowsAhead = false

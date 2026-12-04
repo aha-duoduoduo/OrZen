@@ -33,6 +33,7 @@ struct LayoutInput: Sendable {
     var showingTranslation: Set<String> = []
     var translating: Set<String> = []
     var canTranslate = false
+    var branching: Set<String> = []
     var forkedFrom: ForkOrigin?
     /// A team's coordinator: its exchanges with other conversations fold into their lines.
     var foldsExchanges = false
@@ -79,12 +80,24 @@ final class MeasuredText: @unchecked Sendable {
     }
 }
 
+/// A table's height, kept between builds while the row's content is unchanged, as `MeasuredText`
+/// is: measuring every cell of every table again took three quarters of each build of a 500-turn
+/// conversation with a table in every other answer (about 200 ms a build, 2026-12-04).
+struct MeasuredTable: Sendable {
+    let content: RowContent
+    let height: CGFloat
+}
+
 /// What a build hands back: the rows and every height it could work out, plus the caches for the
 /// next build. Request cards are measured on the main thread, since SwiftUI lays them out.
 struct PreparedLayout: @unchecked Sendable {
     var rows: [TranscriptRow]
+    /// Each row's index, by id, worked out here: on the main thread it took 1 ms of each build of a
+    /// 500-turn conversation (2026-12-04).
+    var rowIndexes: [String: Int] = [:]
     var heights: [String: CGFloat]
     var texts: [String: MeasuredText]
+    var tables: [String: MeasuredTable] = [:]
     var markdown: [String: (text: String, blocks: [MarkdownBlock])]
     var width: CGFloat
     var fontScale: CGFloat = Theme.fontScale
@@ -95,11 +108,13 @@ struct PreparedLayout: @unchecked Sendable {
 /// Builds rows and measures them. Pure: the same input gives the same layout, on any thread.
 enum TranscriptLayout {
     /// At the input's text size, which may be ahead of the one drawn (`FontScale`).
-    static func prepare(_ input: LayoutInput, texts: [String: MeasuredText], markdown: [String: (text: String, blocks: [MarkdownBlock])]) -> PreparedLayout {
-        LayoutScale.$building.withValue(input.fontScale) { build(input, texts: texts, markdown: markdown) }
+    static func prepare(_ input: LayoutInput, texts: [String: MeasuredText], markdown: [String: (text: String, blocks: [MarkdownBlock])],
+                        tables: [String: MeasuredTable] = [:]) -> PreparedLayout {
+        LayoutScale.$building.withValue(input.fontScale) { build(input, texts: texts, markdown: markdown, tables: tables) }
     }
 
-    private static func build(_ input: LayoutInput, texts: [String: MeasuredText], markdown: [String: (text: String, blocks: [MarkdownBlock])]) -> PreparedLayout {
+    private static func build(_ input: LayoutInput, texts: [String: MeasuredText], markdown: [String: (text: String, blocks: [MarkdownBlock])],
+                              tables: [String: MeasuredTable]) -> PreparedLayout {
         var markdown = markdown
         var kept: [String: (text: String, blocks: [MarkdownBlock])] = [:]
         let agents = Dictionary(input.agents.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
@@ -126,6 +141,7 @@ enum TranscriptLayout {
         builder.translations = input.translations
         builder.showingTranslation = input.showingTranslation
         builder.translating = input.translating
+        builder.branching = input.branching
         builder.forkedFrom = input.forkedFrom
         builder.foldsExchanges = input.foldsExchanges
         builder.showsQueued = input.showsQueued
@@ -150,6 +166,7 @@ enum TranscriptLayout {
         let measurer = TextMeasurer()
         var heights: [String: CGFloat] = [:]
         var measured: [String: MeasuredText] = [:]
+        var measuredTables: [String: MeasuredTable] = [:]
         // From the foot up: the newest rows, and those just above what is already there when
         // history arrives, are the next to be shown.
         var toLayOut = laidOutRows
@@ -168,10 +185,22 @@ enum TranscriptLayout {
             let text = Self.text(for: row, width: input.width, cached: cached, measurer: measurer, layOut: toLayOut > 0)
             if let text, text !== cached { toLayOut -= 1 }
             if let text { measured[row.id] = text }
-            heights[row.id] = Theme.gap(row.gap) + contentHeight(row, width: input.width, text: text, opened: input.openedBlocks, scope: input.imageScope, measurer: measurer)
+            let height: CGFloat
+            if case .block(.table) = row.content {
+                if let table = tables[row.id], table.content == row.content {
+                    height = table.height
+                } else {
+                    height = contentHeight(row, width: input.width, text: nil, opened: input.openedBlocks, scope: input.imageScope, measurer: measurer)
+                }
+                measuredTables[row.id] = MeasuredTable(content: row.content, height: height)
+            } else {
+                height = contentHeight(row, width: input.width, text: text, opened: input.openedBlocks, scope: input.imageScope, measurer: measurer)
+            }
+            heights[row.id] = Theme.gap(row.gap) + height
         }
-        return PreparedLayout(rows: rows, heights: heights, texts: measured, markdown: kept, width: input.width, fontScale: input.fontScale, revision: input.revision,
-                              quiet: input.quiet)
+        return PreparedLayout(rows: rows, rowIndexes: Dictionary(rows.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { first, _ in first }),
+                              heights: heights, texts: measured, tables: measuredTables, markdown: kept, width: input.width, fontScale: input.fontScale,
+                              revision: input.revision, quiet: input.quiet)
     }
 
     /// How many new or changed rows a build lays out for their views to take over: more than a

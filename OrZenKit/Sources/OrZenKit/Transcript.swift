@@ -24,6 +24,8 @@ public struct TranscriptBuilder {
     public var translations: [String: String] = [:]
     public var showingTranslation: Set<String> = []
     public var translating: Set<String> = []
+    /// Turns a new conversation is being branched from, until the Host has made it.
+    public var branching: Set<String> = []
     /// The conversation this one branched from: a line marks where it left it.
     public var forkedFrom: ForkOrigin?
     /// A team's coordinator: a turn another conversation started (`Turn.isExchange`) is the line

@@ -4,8 +4,16 @@
 import { execFileSync } from 'node:child_process';
 import { accessSync, constants } from 'node:fs';
 import { join } from 'node:path';
+import { identity } from '../identity.ts';
 
 export const UCU_APP_ID = 'com.infinite-explorations.UCU';
+
+/// Whether an extension runs in the machine's own Host, the one in its usual folder, which alone
+/// works with the user's UCU: a Host started for a test, in a folder of its own, answered real
+/// system dialogs on 2026-11-29.
+export function inMachineHost(paths: { home: string; data: string }, extension: string): boolean {
+  return process.platform === 'darwin' && paths.data === join(paths.home, 'Library', 'Application Support', identity.hostFolder, 'extension-data', extension);
+}
 
 export interface UcuSearch {
   /// Folders an UCU.app may be in; by default /Applications and ~/Applications.

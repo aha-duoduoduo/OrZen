@@ -81,6 +81,7 @@ class TranscriptRows: NSObject {
     var heights: [String: CGFloat] = [:]
     private var markdown: [String: (text: String, blocks: [MarkdownBlock])] = [:]
     private(set) var texts: [String: MeasuredText] = [:]
+    private var tables: [String: MeasuredTable] = [:]
     let measurer = TextMeasurer()
     private var building = false
     private var buildAgain = false
@@ -158,6 +159,7 @@ class TranscriptRows: NSObject {
         pacer.reset()
         markdown = [:]
         texts = [:]
+        tables = [:]
         heights = [:]
         listener = model.listen { [weak self] in self?.scheduleBuild() }
     }
@@ -207,6 +209,7 @@ class TranscriptRows: NSObject {
                            translations: model.translations, showingTranslation: model.showingTranslation, translating: model.translating,
                            canTranslate: translator != nil, forkedFrom: ownTurnsOnly ? nil : conversation?.forkedFrom, revision: model.revision)
         input.quiet = paced.quiet
+        input.branching = model.branching
         input.names = host.linkedNames(in: model, others: app?.hosts ?? [])
         input.foldsExchanges = conversation?.isCoordinator == true
         input.queueHeld = conversation?.queueHeld == true
@@ -282,13 +285,14 @@ class TranscriptRows: NSObject {
         input.width = requestedColumnWidth
         input.fontScale = leading ?? Theme.fontScale
         building = true
-        let texts = input.width == columnWidth && input.fontScale == fontScale ? self.texts : [:]
+        let same = input.width == columnWidth && input.fontScale == fontScale
+        let texts = same ? self.texts : [:], tables = same ? self.tables : [:]
         let markdown = self.markdown, model = self.model
         let wanted = input
         let started = ContinuousClock.now
         Task { [weak self] in
             let prepared = await Task.detached(priority: .userInitiated) {
-                TranscriptLayout.prepare(wanted, texts: texts, markdown: markdown)
+                TranscriptLayout.prepare(wanted, texts: texts, markdown: markdown, tables: tables)
             }.value
             guard let self else { return }
             self.building = false
@@ -320,8 +324,9 @@ class TranscriptRows: NSObject {
     /// A build's rows and what was measured for them.
     func keep(_ prepared: PreparedLayout) {
         rows = prepared.rows
-        rowIndexes = Dictionary(rows.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { first, _ in first })
+        rowIndexes = prepared.rowIndexes
         texts = prepared.texts
+        tables = prepared.tables
         markdown = prepared.markdown
         heights = prepared.heights
     }
@@ -340,6 +345,7 @@ class TranscriptRows: NSObject {
     func measureAgain(width: CGFloat) {
         columnWidth = width
         texts = [:]
+        tables = [:]
         heights = [:]
     }
 

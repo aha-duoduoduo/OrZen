@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { afterEach, beforeEach, test } from 'node:test';
 import type { Host } from '../src/app.ts';
 import { handoff } from '../src/extensions/handoff/index.ts';
-import { connect, FakeDriver, temporaryDirectory, testHost } from './helpers.ts';
+import { connect, FakeDriver, temporaryDirectory, testHost, waitFor } from './helpers.ts';
 
 let directory: ReturnType<typeof temporaryDirectory>;
 let claude: FakeDriver;
@@ -57,7 +57,7 @@ test('going back before a turn sets it and later ones aside, and each agent cont
   // Editing a message: go back before it and send the new text in its place.
   const edited = await host.service.rewind(id, next.turnId, user, { text: '改成问 ALPHA' });
   assert.equal(edited.sent?.delivery, 'started');
-  assert.equal(claude.latest.sent.at(-1)?.text, '改成问 ALPHA');
+  await waitFor(() => claude.latest.sent.at(-1)?.text === '改成问 ALPHA');
   claude.latest.end();
 
   await host.service.update(id, { agent: 'codex' });
@@ -74,6 +74,25 @@ test('going back before a turn sets it and later ones aside, and each agent cont
   assert.deepEqual(fork.forkedFrom, { conversationId: id, turnId: second.turnId });
   assert.equal(host.store.latestThreads(fork.id).find(thread => thread.agent === 'claude')?.nativeId, `${claudeSession}~2`);
   assert.equal(host.store.conversationTurns(id).length, 7, '原对话不变');
+});
+
+test('an edited message is answered once its turn is recorded, not once the agent has opened its session', async () => {
+  const first = await host.service.send({ requestId: 'r1', from: user, create: { agent: 'claude', kind: 'chat' }, text: '测试文字一' });
+  answer(claude, '收到一');
+  const second = await send(first.conversationId, '测试文字二');
+  answer(claude, '收到二');
+  let opened = () => {};
+  const opening = new Promise<void>(resolve => { opened = resolve; });
+  const open = claude.open.bind(claude);
+  claude.open = async (options, listener) => { await opening; return open(options, listener); };
+
+  const answered = host.service.rewind(first.conversationId, second.turnId, user, { text: '测试文字三' });
+  const early = await Promise.race([answered.then(() => true), new Promise<boolean>(resolve => setTimeout(resolve, 500, false))]);
+  opened();
+  assert.ok(early, 'Agent 还没打开会话，编辑后重来已经回答');
+  const edited = await answered;
+  assert.equal(host.store.turn(edited.sent!.turnId)?.status, 'running');
+  await waitFor(() => claude.latest.sent.at(-1)?.text === '测试文字三');
 });
 
 test('rewind preview includes finished history beyond the client window and excludes already reverted turns', async () => {

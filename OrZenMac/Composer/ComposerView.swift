@@ -101,6 +101,8 @@ final class ComposerView: NSView {
     /// Messages come back into the edit of an earlier one (taken off the queue, or not steered in):
     /// their conversation's draft once the edit ends without them.
     var takenBack: [(text: String, files: [PendingAttachment])] = []
+    /// An edit sent that did not go: it opens again as it was written, not as the message was.
+    var unsent: (target: MessageTarget, text: String, files: [PendingAttachment], takenBack: [(text: String, files: [PendingAttachment])])?
     /// Quotes changing open or close the box over a moment.
     var quotes: [QuoteDraft] = [] { didSet { morphNext = true } }
     var draftQuotes: [String: [QuoteDraft]] = [:]
@@ -195,8 +197,8 @@ final class ComposerView: NSView {
         send.action = { [weak self] in self?.pressSend() }
         observing = Observing { [weak self] in self?.refresh() }
         NotificationCenter.default.addObserver(self, selector: #selector(fontScaleChanged), name: FontScale.didChangeNotification, object: nil)
-            voice = ComposerVoice(composer: self)
-        }
+        voice = ComposerVoice(composer: self)
+    }
     required init?(coder: NSCoder) { fatalError() }
 
     @objc private func fontScaleChanged() {
