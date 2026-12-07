@@ -240,6 +240,11 @@ export class ClaudeSession implements AgentSession {
     return 'applied';
   }
 
+  /// Claude Code changes its mode mid-turn as its own terminal does: the turn's next tool asks or not by it.
+  permissionNow(permissionMode: string | null): void {
+    void this.update({ permissionMode }).catch(error => this.#log('claude.permission.mode.failed', { nativeId: this.nativeId, error: errorText(error) }));
+  }
+
   async close(): Promise<void> {
     this.#input.close();
     this.#query.close();

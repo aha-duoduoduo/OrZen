@@ -47,7 +47,8 @@ export class AcpDriver implements AgentDriver {
   #efforts = new Map<string, string[]>();
   #probe = new ProbeCache(() => this.#initialize(), probe => probe.available);
   #history: AcpHistorySource;
-  /// Whether this Host has opened its session to learn the models, which it does once.
+  /// Whether this Host has opened its session to learn the models, which it does once a process
+  /// while none are known, and again for a new version.
   #learned = false;
 
   readonly capabilities: AgentCapabilities = {};
@@ -117,6 +118,7 @@ export class AcpDriver implements AgentDriver {
   /// A new version is probed again; sessions running keep the process they have.
   updated(): void {
     this.#probe.forget();
+    this.#learned = false;
     void this.#history.stop();
   }
 
@@ -147,10 +149,18 @@ export class AcpDriver implements AgentDriver {
     });
   }
 
+  /// A report with no models keeps the ones known, with their efforts: agy 1.5.25 reports none
+  /// when it cannot reach Google as it starts, and asks no more in that process (2026-12-07).
   #remember(info: Partial<AcpSessionInfo>): void {
-    this.#info = { ...this.#info, ...info };
+    const reported = info.configOptions;
+    const withModels = Boolean(reported && selectEntries(reported, 'model').length);
+    const configOptions = reported && !withModels
+      ? [...this.#info.configOptions.filter(option => option.category === 'model' || (option.category === 'thought_level' && !reported.some(other => other.category === 'thought_level'))),
+        ...reported.filter(option => option.category !== 'model')]
+      : reported;
+    this.#info = { ...this.#info, ...info, ...(configOptions ? { configOptions } : {}) };
     const current = currentValue(this.#info.configOptions, 'model');
-    if (current && info.configOptions) this.#efforts.set(current, selectEntries(info.configOptions, 'thought_level').map(entry => entry.value));
+    if (current && withModels) this.#efforts.set(current, selectEntries(reported!, 'thought_level').map(entry => entry.value));
     this.#save();
   }
 
@@ -160,13 +170,13 @@ export class AcpDriver implements AgentDriver {
     return this.#options.dataDirectory ? join(this.#options.dataDirectory, 'acp', `${this.id}-models`) : null;
   }
 
-  /// An agent reports its models and modes only for a session: on a Host no session has run it on
-  /// yet, one is opened, once, with no MCP servers of OrZen's, in a folder of the Host's, then
+  /// An agent reports its models and modes only for a session: on a Host that knows none of its
+  /// models yet, one is opened, once a process, with no MCP servers of OrZen's, in a folder of the Host's, then
   /// closed, then deleted where the agent can delete it (the protocol's `session/delete`, or its own
   /// command), so its own list keeps no empty session; else one is left in that folder.
   async #learn(connection: ClientSideConnection, initialized: InitializeResponse): Promise<void> {
     const folder = this.#ownFolder;
-    if (!folder || this.#learned || selectEntries(this.#info.configOptions, 'model').length || this.#info.modes) return;
+    if (!folder || this.#learned || selectEntries(this.#info.configOptions, 'model').length) return;
     this.#learned = true;
     try {
       mkdirSync(folder, { recursive: true });

@@ -122,6 +122,24 @@ test('only the owner\'s certificates are taken, and a revoked machine is turned 
   assert.equal(c.machines.find(b.info.id)?.online, false);
 });
 
+// A client keeps a host it removed until a Host takes the revocation: one it has already is
+// taken again, and one it cannot verify (a Host not enrolled yet has no owner's key) is refused,
+// not answered as one it has (2026-12-07, a new Host added by its main token was sent one first).
+test('a revocation a Host has is taken again, and one it cannot verify is refused', async () => {
+  const [a, fresh] = [await machine('A'), await machine('N')];
+  const owner = enrollMachines([a]);
+  const revocation = signedBy(owner.privateKey, { revoked: 'host-taken-out', at: new Date().toISOString() });
+  const client = await connect(a.port);
+  await client.call('machines.revoke', { revocation });
+  const again = await client.call('machines.revoke', { revocation });
+  assert.ok(again.revoked.includes('host-taken-out'));
+  client.socket.close();
+  const unenrolled = await connect(fresh.port);
+  await assert.rejects(unenrolled.call('machines.revoke', { revocation }), (error: { code?: string }) => error.code === 'invalid');
+  assert.equal(fresh.machines.state().revoked.includes('host-taken-out'), false);
+  unenrolled.socket.close();
+});
+
 test('two machines that connect at once keep one connection, and an HTTP ticket fetches only what machines fetch', async () => {
   const [a, b] = [await machine('A'), await machine('B')];
   enrollMachines([a, b]);

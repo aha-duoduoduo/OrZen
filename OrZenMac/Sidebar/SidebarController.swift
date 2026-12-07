@@ -51,6 +51,16 @@ final class SidebarController: NSViewController, NSTableViewDataSource, NSTableV
     }
     required init?(coder: NSCoder) { fatalError() }
 
+    enum TopPart { case blank, button }
+
+    /// What of the sidebar's top is at a point in the window: nil off it or while the sidebar is hidden.
+    func topPart(at point: NSPoint) -> TopPart? {
+        guard let holder = top.superview, !top.isHiddenOrHasHiddenAncestor else { return nil }
+        let inHolder = holder.convert(point, from: nil)
+        guard top.frame.contains(inHolder) else { return nil }
+        return top.hitTest(inHolder) == nil ? .blank : .button
+    }
+
     override func loadView() {
         let column = NSTableColumn(identifier: .init("main"))
         column.resizingMask = .autoresizingMask
@@ -122,6 +132,9 @@ final class SidebarController: NSViewController, NSTableViewDataSource, NSTableV
         top.device.onFlag = { [weak self] in self?.updateButtons() }
         updateButtons(animated: false)
         view = root
+        #if ORZEN_TEST_HOOKS
+        renderTopForTest()
+        #endif
     }
 
     override func viewDidLoad() {
@@ -526,3 +539,37 @@ private final class SidebarRootView: NSView {
     override func mouseEntered(with event: NSEvent) { onPointer?(true) }
     override func mouseExited(with event: NSEvent) { onPointer?(false) }
 }
+
+#if ORZEN_TEST_HOOKS
+extension SidebarController {
+    /// `-OrZenRenderTop <folder>`: a few seconds in, the sidebar's top drawn at one and at two pixels
+    /// a point, over a plain ground, as top-1x.png and top-2x.png: how it looks on a screen at 1x
+    /// without one (every screen here is at 2x). Symbols and text come out as drawn; layers drawn
+    /// by Core Animation (the mark) do not.
+    fileprivate func renderTopForTest() {
+        guard let folder = UserDefaults.standard.string(forKey: "OrZenRenderTop") else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 4) { [weak self] in
+            guard let self else { return }
+            let bounds = self.top.bounds
+            for scale in [1, 2] {
+                // At 1x the parts sit on whole points, as the top puts them on a screen at 1x
+                // (`backingAlignedRect`); this Mac's screens are at 2x, where they sit on half points.
+                if scale == 1 {
+                    for view in self.top.subviews { view.frame = NSIntegralRectWithOptions(view.frame, .alignAllEdgesNearest) }
+                }
+                defer { if scale == 1 { self.top.needsLayout = true; self.top.layoutSubtreeIfNeeded() } }
+                guard let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(bounds.width) * scale, pixelsHigh: Int(bounds.height) * scale,
+                                                 bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0) else { continue }
+                rep.size = bounds.size
+                NSGraphicsContext.saveGraphicsState()
+                NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+                self.top.effectiveAppearance.performAsCurrentDrawingAppearance { NSColor.windowBackgroundColor.setFill() }
+                bounds.fill()
+                NSGraphicsContext.restoreGraphicsState()
+                self.top.cacheDisplay(in: bounds, to: rep)
+                try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: folder).appendingPathComponent("top-\(scale)x.png"))
+            }
+        }
+    }
+}
+#endif

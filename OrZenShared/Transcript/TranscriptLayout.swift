@@ -216,6 +216,7 @@ enum TranscriptLayout {
         case .block(.paragraph(let runs)), .block(.heading(_, let runs)), .block(.quote(let runs)): return plain(runs)
         case .block(.list(let entries)): return entries.map { $0.paragraphs.map(plain).joined(separator: "\n") }.joined(separator: "\n")
         case .block(.code(_, let text, _)): return text
+        case .block(.math(_, let raw, _)): return raw
         default: return nil
         }
     }
@@ -259,6 +260,12 @@ enum TranscriptLayout {
                                 measurer: measurer, layOut: false)
         case .block(.code), .block(.table), .block(.rule), .block(.media):
             return nil
+        case .block(.math(let latex, let raw, let depth)):
+            // Valid display formulas render in `MathCell`; broken LaTeX falls back to raw prose text.
+            guard MathRenderer.displayHeight(latex) == nil else { return nil }
+            let fallback = TextStyles.plain(raw, font: Theme.read(), color: Theme.t1, line: Theme.readLine,
+                                            paragraph: TextStyles.paragraph(line: Theme.readLine, indent: TextStyles.listIndent(depth)))
+            return MeasuredText(content: row.content, text: fallback, width: width, measurer: measurer, layOut: layOut)
         case .block(let block):
             // Room for a translate button after its last word, as wide as the button's mark.
             let text = row.translate == nil ? TextStyles.block(block) : TextStyles.withRoomAtEnd(TextStyles.block(block))
@@ -305,6 +312,8 @@ enum TranscriptLayout {
         case .block(.table(let alignments, let header, let body, let depth)):
             return TableLayout.make(alignments: alignments, header: header, rows: body, width: width - TextStyles.listIndent(depth),
                                     measurer: measurer).height
+        case .block(.math(let latex, _, _)):
+            return MathRenderer.displayHeight(latex) ?? text?.size.height ?? Theme.readLine
         case .block(.rule):
             return 13
         case .block:

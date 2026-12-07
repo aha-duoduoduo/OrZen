@@ -15,7 +15,7 @@ Host 在每台主机上运行编程 Agent，并保存对话。客户端只连接
 规则（`test/architecture.test.ts` 检查第一、二、五、六条）：
 
 1. **依赖单向**：`server` → `core` → `store` → `contracts`；`agents/` 和 `extensions/` 只依赖 `contracts/`，扩展之间不互相引用，只共用 `extensions/shared/`（它也只依赖 `contracts/`）。
-2. **职责唯一**：只有 `store/` 编写 SQL；只有 `core/transitions/` 修改对话、轮次、条目的状态。
+2. **职责唯一**：只有 `store/` 编写 SQL（例外只有只读别家程序自己的数据库，列在架构测试里并写明理由）；只有 `core/transitions/` 修改对话、轮次、条目的状态。
 3. **新功能的位置**：新的条目种类、任务种类、方法、MCP 工具、能力声明，或扩展自己的 `state`。需要改内核的表结构时，先重新审视设计。
 4. **进内核的门槛**：一项能力至少有两个扩展需要，才放进内核。
 5. **扩展相互独立**：只通过方法和记录交流；关掉任何一个扩展，内核和其他扩展照常运行。
@@ -292,9 +292,9 @@ WebSocket 地址 `ws://<主机>:8765/v2/socket`，令牌放在 `Authorization: B
 | `host.updateStatus` | | 本次运行里更新的进度 `{status: idle \| staging \| switching \| failed, id, step?, error?}`；切换之后 Host 重新启动，结果看 `hello.update` |
 | `devices.list` | | 只限主令牌和你的设备。连过这台主机的客户端：编号、名称、系统、最近在线 |
 | `devices.invite` | `id`、`blob` | 只限主令牌和你的设备。存一份加密的邀请，十分钟内由新设备凭链接取走一次（`POST /v2/invite`） |
-| `agents.list` | | 各 Agent 是否装了（`installed`：能启动，或程序答得出版本，没登录也算；借用别台的 Claude Code 能用时算）、是否可用（装了但没登录的不算可用，原因是“某某没有登录”：Claude Code 读 `claude auth status`，Codex 读账号，Antigravity 看登录文件或 Mac 钥匙串里它的登录项（只查在不在，不读内容、不弹授权框；别的系统没有登录文件时算不知道，照常可用），Pi 看有没有能用的模型；OpenCode 和 DeepSeek 不需要登录）、版本、模型与思考强度（含没选时的默认强度 `defaultEffort`：Codex 取模型目录的默认值，Claude Code 取用户设置的 `effortLevel`、没有时为 high，Pi 取设置里给这个模型的 `modelThinkingLevels`，没有时取 `defaultThinkingLevel`，再没有为 medium，模型没有这一档时按 Pi 的规则取相近的）、快速模式（模型有 `fast` 时可开，值是 Agent 对代价的说明）、权限模式（编号、显示名称、说明）、能力（`usageWindows` 表示已识别的账号能提供用量窗口，独立于数字读到的时间）、斜杠命令（缓存 5 分钟） |
-| `agents.detect` | | 首次启动用：这台主机上运行的每个 Agent 装了没有（`installed`、`version`）、登录没有（`signedIn`，没装或看不出时为 `null`；Claude Code 读它的登录，Codex 读账号，Pi 看有没有能用的模型，Antigravity 看它的登录文件或钥匙串里的登录项），以及 UCU（`~/.local/bin/ucu`）装了没有。只读，不安装、不开始登录；别的主机运行的 Agent 不列 |
-| `agents.commands` | `agent`、`cwd` | 这个 Agent 在某个工作目录下的斜杠命令，包括项目自己的 Skill（带 `skill: true`：Claude Code 是 SDK 没标 `builtin` 的命令，Codex 是 `skills/list` 列出的，Pi 是 `source` 为 `skill` 的）；输入框里以 `/名字` 开头的消息由 Agent 执行 |
+| `agents.list` | | 各 Agent 是否装了（`installed`：能启动，或程序答得出版本，没登录也算；借用别台的 Claude Code 能用时算）、是否可用（装了但没登录的不算可用，原因是“某某没有登录”：Claude Code 读 `claude auth status`，Codex 读账号，Antigravity 看登录文件或 Mac 钥匙串里它的登录项（只查在不在，不读内容、不弹授权框；别的系统没有登录文件时算不知道，照常可用），Pi 看有没有能用的模型；OpenCode 和 DeepSeek 不需要登录）、版本、模型与思考强度（含没选时的默认强度 `defaultEffort`：Codex 取模型目录的默认值，Claude Code 取用户设置的 `effortLevel`、没有时为 high，Pi 取设置里给这个模型的 `modelThinkingLevels`，没有时取 `defaultThinkingLevel`，再没有为 medium，模型没有这一档时按 Pi 的规则取相近的）、快速模式（模型有 `fast` 时可开，值是 Agent 对代价的说明）、权限模式（编号、显示名称、说明）、能力（`usageWindows` 表示已识别的账号能提供用量窗口，独立于数字读到的时间）、斜杠命令（缓存 5 分钟）、`setup`（同 `agents.detect`：有桌面 App、缺命令行工具或没登录时的安装和登录命令，设置的 Harness 页最上面列出） |
+| `agents.detect` | | 首次启动用：这台主机上运行的每个 Agent 装了没有（`installed`、`version`）、登录没有（`signedIn`，没装或看不出时为 `null`；Claude Code 读它的登录，Codex 读账号，Pi 看有没有能用的模型，Antigravity 看它的登录文件或钥匙串里的登录项），以及 UCU（`~/.local/bin/ucu`）装了没有。这家的 Mac 桌面 App 在、命令行工具却没装或没登录时带 `setup`：`missing`（`program` 或 `signIn`）和官方的安装、登录命令（`install`、`signIn`）；没装命令行工具、但有桌面 App 的也列出。只读，不安装、不开始登录；别的主机运行的 Agent 不列 |
+| `agents.commands` | `agent`、`cwd?` | 这个 Agent 在某个工作目录下的斜杠命令，包括项目自己的 Skill（带 `skill: true`：Claude Code 是 SDK 没标 `builtin` 的命令，Codex 是 `skills/list` 列出的，Pi 是 `source` 为 `skill` 的）；不给 `cwd`（闲聊、没选目录的新对话）时在闲聊总目录下取，Codex 不给目录就不列 Skill；输入框里以 `/名字` 开头的消息由 Agent 执行 |
 | `sync` | `since`、`previews?` | `since` 之后变化的对话摘要（0 表示全部未归档、未删除的），之后持续推送。带 `deletedAt` 的是已删除的对话，客户端移除它。`previews: false` 不带每个对话最后回答的开头（列表用不到，约占第一次同步的三分之一） |
 | `conversation.watch` | `id`、`since`、`limit` | 开始查看：变化不超过 500 条时返回增量（`mode: "delta"`），否则返回最近 `limit` 条（默认 60，`mode: "window"`）、近期与未完成的轮次、窗口之外仍在等待的请求、未完成的任务 |
 | `conversation.unwatch` / `conversation.open` | `id` | 停止查看 / 只读取不查看 |
@@ -331,7 +331,7 @@ WebSocket 地址 `ws://<主机>:8765/v2/socket`，令牌放在 `Authorization: B
 
 适配器把 Agent 的输出转成统一事件：条目的新建与更新（已归入统一种类）、流式文字、请求与取消、一轮结束（状态、失败、按模型的用量、耗时）、信息（模型、权限模式、上下文用量）、适配器状态、会话结束。
 
-**默认权限：** Claude Code、Codex、Pi 都有选项 `defaultPermissionMode`（Mac 设置里每个 Harness 的“默认权限”，按主机保存），新对话和换 Agent 时没有指定权限就用它。初始值是完全放开：Claude Code 的 `bypassPermissions`、Codex 的 `full-access`、Pi 的 `default`。子代理换 Agent 时同样用它；旁问仍明确用只读模式。已有对话保持原来的权限。
+**默认权限：** Claude Code、Codex、Pi 都有选项 `defaultPermissionMode`（Mac 设置里每个 Harness 的“默认权限”，按主机保存），新对话、导入的对话和换 Agent 时没有指定权限就用它。初始值是完全放开：Claude Code 的 `bypassPermissions`、Codex 的 `full-access`、Pi 的 `default`。子代理换 Agent 时同样用它；旁问仍明确用只读模式。已有对话保持原来的权限。
 
 适配器可以声明选项（`AgentDriver.options`，与扩展的设置同一种格式），说明它在这台主机上怎样运行 Agent，例如 Claude Code 的客户端名。Host 把值存在 `state`（`host` / `agent-options`），启动时与修改时交给适配器的 `configure`；`agents.list` 的每个 Agent 带 `options`（说明与当前值），`agents.configure({agent, values})` 修改（只限主令牌和你的设备，`null` 恢复默认），App 按通用的设置表单显示。
 
@@ -358,7 +358,7 @@ WebSocket 地址 `ws://<主机>:8765/v2/socket`，令牌放在 `Authorization: B
 - 额度：`rate_limit_event` 状态为 `rejected`（且没有使用超额额度）时记下重置时间；这一轮失败时归为 `usage_limit` 并带上重置时间。助手消息的 `error` 为认证类时归为 `auth`，为 `model_not_found` 时归为 `model`。
 - 权限经 `canUseTool` 转成请求：AskUserQuestion 是提问，答案按问题文字写回；ExitPlanMode 是计划确认；其他是权限，“本会话允许”时把 SDK 给出的规则建议一并返回。
 - 完全放开时 Claude Code 仍会为自己的 rm 检查询问：目标在运行前无法确定（变量可能为空、`cd` 之后的相对路径、命令替换的输出、`sh -c` 脚本里拼出的路径）或指向 `~` 这类目录，原因以 `Dangerous rm operation` 开头。这类询问不发给用户，Host 直接拒绝并把原因交给模型，模型改成写明路径的命令再执行，与 Codex 在 never 策略下拒绝 `rm -f` 相同。用户自己设置的 ask 规则（`matchedAskRule`）和其他检查（如写 `.git`）照常询问。会话当前模式取自打开时的设定、`setPermissionMode` 和 Claude Code 报告的模式变化。`CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS` 在注册了 `canUseTool` 或 `PermissionRequest` 钩子的会话里不起作用，Host 用不上它。
-- 运行中修改：模型用 `setModel`，思考强度用 `applyFlagSettings`，权限模式用 `setPermissionMode`。启动时总是带 `allowDangerouslySkipPermissions`：不带时，以其他模式启动的会话拒绝切到“完全放开”（`bypassPermissions`）。
+- 运行中修改：模型用 `setModel`，思考强度用 `applyFlagSettings`，权限模式用 `setPermissionMode`。一轮进行中改的模型和思考强度等这一轮结束再改；权限模式马上改，这一轮接下来的工具就按新模式问或不问（借用另一台主机的 Claude Code 也一样）。启动时总是带 `allowDangerouslySkipPermissions`：不带时，以其他模式启动的会话拒绝切到“完全放开”（`bypassPermissions`）。
 - 客户端名：SDK 默认把请求标为 `sdk-ts`，这样的请求按约 1.7 倍计入 5 小时额度（[claude-code#97074](https://github.com/anthropics/claude-code/issues/97074)）。适配器的额度修复选项（`entrypoint`，默认开）打开时，SDK 会话带上 `CLAUDE_CODE_ENTRYPOINT=<名字>`，做法与 T3 Code 的修复（[#25597](https://github.com/pingdotgg/t3code/pull/25597)）相同。名字和选项名在身份设置里（`ORZEN_CLAUDE_ENTRYPOINT`，默认 `orzen`、“OrZen 额度修复”）；Claude Code 自己的界面以 `cli` 的名字计入。
 - Claude Code 自带的跨会话发消息（列出本机其他会话、经收件端口互发）在 Host 启动的 Claude 上关掉：会话与探测用的进程都带 `CLAUDE_CODE_HARBOR_KITE=0`（`mcp.ts` 的 `SESSION_VARIABLES`）。2.1.318 实测：会话列表工具消失、不再建收件端口，给自己子代理续发的 SendMessage 照常可用。这套自带功能只看得到此刻在运行的其他 Claude 进程，名字也是 Claude 自己起的，容易发错对象，所以对话之间只经 OrZen 的工具（relay）。这是没写进文档的内部开关，升级 Claude Code 后要检查：带这个环境变量、以 `--input-format stream-json --output-format stream-json --verbose` 启动 `claude` 并发一条消息，初始化消息的 `tools` 里不应有 `ListAgents`，`/tmp/cc-socks/` 里不应出现它进程号的收件端口。
 - 项目记忆：`memoryFolder(cwd)` 是 Claude Code 的 auto memory 文件夹（用户设置里的 `autoMemoryDirectory`，否则会话记录所在的项目文件夹里的 `memory/`），memory 扩展把它交给同一项目里其他 Agent 的对话。
@@ -398,7 +398,7 @@ WebSocket 地址 `ws://<主机>:8765/v2/socket`，令牌放在 `Authorization: B
 ```
 
 - DeepSeek Harness（`npm i -g @deepseek-ai/dsh`，验证时为预发布版 0.2.1-rc.2）：走 Anthropic 兼容接口，默认 `https://api.deepseek.com/anthropic`，`DEEPSEEK_BASE_URL` 可指向 new-api 网关（网关上的模型需支持 Anthropic 接口，如 `deepseek-v4-flash`）。它的正文在一轮结束时才一次发出，模型编号是 JSON（如 `["deepseek-official","deepseek-v4-flash"]`），没有声明插话，运行中发送的消息由 Host 排队。
-- OpenCode（`npm i -g opencode-ai`，验证时为 1.19.3）：模型来自它自己的配置（`~/.config/opencode/opencode.json`，或环境变量 `OPENCODE_CONFIG_CONTENT`），例如以 `@ai-sdk/openai-compatible` 接 new-api 网关。报告模型、`build`/`plan` 两种模式、命令与用量，不报告上下文用量，没有声明插话。
+- OpenCode（第 1 版 `npm i -g opencode-ai`，验证时为 1.19.3；第 2 版是另一个包 `@opencode/cli`，安装脚本在 `opencode.ai/v2/install`，2026-12-07 用 2.4.5 验证过检测、模型、额度和对话；检查更新时按已装的主版本查对应的包；第 2 版用自己的登录命令登录时，密钥存在它的数据库里而不是登录文件，读额度时两处都找）：模型来自它自己的配置（`~/.config/opencode/opencode.json`，或环境变量 `OPENCODE_CONFIG_CONTENT`），例如以 `@ai-sdk/openai-compatible` 接 new-api 网关。报告模型、`build`/`plan` 两种模式、命令与用量，不报告上下文用量，没有声明插话。
 - 端到端脚本对只在结尾发出正文的 Agent，开始几秒后照样停止，检查停止时这一轮记为已停止。
 
 - 每个对话启动一个 Agent 子进程，通过标准输入输出交换 JSON-RPC；环境变量取自登录 shell，再叠加配置与扩展给出的变量。Host 声明不提供文件读写与终端，Agent 自己读写文件、运行命令。
@@ -408,7 +408,7 @@ WebSocket 地址 `ws://<主机>:8765/v2/socket`，令牌放在 `Authorization: B
 - 文字与思考片段没有结束标记：一段文字在工具调用、思考或这一轮结束时结束，以完整文字写入条目。工具按 ACP 的 `kind` 归类（`execute` → `command`，`read`/`search` → `search`，`edit`/`delete`/`move` → `file_change`，`fetch` → `web`），没有 `kind` 时按工具名归类。`plan` → `todo`，`usage_update` 是上下文用量，`current_mode_update` 是权限模式。一轮结束时 `usage` 记为当前模型的用量。
 - 权限请求按 Agent 给出的选项回答：允许对应 `allow_once`，本会话允许对应 `allow_always`，拒绝对应 `reject_once`；停止这一轮时未回答的请求按 ACP 要求回复 `cancelled`。
 - 插话：Agent 在 `initialize` 返回的 `_meta.steering.supported` 中声明支持时，Host 用扩展方法 `_session/steering` 把消息插入当前一轮（带 `idleBehavior: "promptRequired"`），并先结束正在输出的那段文字，插话之后的回答另起一个条目。没有声明的 Agent，运行中发送的消息由 Host 排队。
-- 模型与思考强度通过会话配置项（类别 `model`、`thought_level`）修改；权限模式通过配置项 `mode` 或 `session/set_mode` 修改。模型、模式和命令来自最近一个会话的报告，存在数据目录的 `acp/<Agent>.json`，Host 重启后直接用，会话跑过后用新的报告覆盖。还没有任何报告时（新装的 Host，或这个 Agent 在这台主机上从没跑过会话），状态探测在 `initialize` 之后开一个会话读取模型和模式：每个 Host 进程只开一次，不带 OrZen 的 MCP 服务，工作目录是数据目录的 `acp/<Agent>-models`，读完随即关闭；Agent 能删除会话的（协议的 `session/delete`，或它自己的命令，如 OpenCode 的 `opencode session delete`）随即删除，不能删的（DeepSeek、Antigravity，2026-12-03）在这个文件夹里留一条空会话，不出现在导入列表里。2026-12-03 实测开这个会话 OpenCode 约 1 秒、DeepSeek 约 1.7 秒、Antigravity 约 2.8 秒。
+- 模型与思考强度通过会话配置项（类别 `model`、`thought_level`）修改；权限模式通过配置项 `mode` 或 `session/set_mode` 修改。模型、模式和命令来自最近一个会话的报告，存在数据目录的 `acp/<Agent>.json`，Host 重启后直接用，会话跑过后用新的报告覆盖；新报告里没有模型时（Antigravity 1.5.25 启动时连不上谷歌就报一个空的模型列表，同一个进程里不再补，2026-12-07），原来的模型和它们的思考强度保留，其他照常更新。还不知道任何模型时（新装的 Host，这个 Agent 在这台主机上从没跑过会话，或以前的 Host 存下了没有模型的报告），状态探测在 `initialize` 之后开一个会话读取模型和模式：每个 Host 进程只开一次，Agent 更新版本后可以再开一次，不带 OrZen 的 MCP 服务，工作目录是数据目录的 `acp/<Agent>-models`，读完随即关闭；Agent 能删除会话的（协议的 `session/delete`，或它自己的命令，如 OpenCode 的 `opencode session delete`）随即删除，不能删的（DeepSeek、Antigravity，2026-12-03）在这个文件夹里留一条空会话，不出现在导入列表里。2026-12-03 实测开这个会话 OpenCode 约 1 秒、DeepSeek 约 1.7 秒、Antigravity 约 2.8 秒。
 
 ### Antigravity
 
@@ -445,7 +445,7 @@ WebSocket 地址 `ws://<主机>:8765/v2/socket`，令牌放在 `Authorization: B
 | 全局规则文件 | — | `~/.gemini/config/AGENTS.md`；它还读 `~/.gemini/AGENTS.md`、两处的 `GEMINI.md`，已有哪个就写哪个 | — | 官方说明 antigravity.google/docs/rules；`~/.gemini/GEMINI.md` 和 Gemini CLI 共用，所以不选它 |
 | 客户端的工具（MCP） | 以网络地址传入（它没声明也能用） | 同 | 是 | |
 | 步骤清单 | `update_steps` 工具调用转成计划 | 转成任务清单 | 是 | |
-| 权限模式 | 自己的四种模式对照到它的模式；“完全放开”让会话停在默认、审批请求由 T3 代为批准 | 它的四种模式（名字换成中文）加 OrZen 的“完全放开”：会话停在默认，工具的审批请求由 OrZen 直接批准，提问仍交给用户；新对话默认用它，和 Claude Code、Codex 一样 | 是 | 都通过协议的会话模式选项。官方参数 `--dangerously-skip-permissions` 也能跳过审批，但对整个进程生效，对话中途改回逐项确认要重启进程；1.5.17 实测两种做法下子代理的命令都马上执行（T3 记录过的子代理审批卡 60 秒没有出现），所以照 T3 |
+| 权限模式 | 自己的四种模式对照到它的模式；“完全放开”让会话停在默认、审批请求由 T3 代为批准 | 它的四种模式（名字换成中文）加 OrZen 的“完全放开”：会话停在默认，工具的审批请求由 OrZen 直接批准，提问仍交给用户；新对话默认用它，和 Claude Code、Codex 一样；一轮进行中切进或切出它，OrZen 代为批准这件事马上生效，会话自己的模式等这一轮结束再改（改失败记 `runner.settings.failed`） | 是 | 都通过协议的会话模式选项。官方参数 `--dangerously-skip-permissions` 也能跳过审批，但对整个进程生效，对话中途改回逐项确认要重启进程；1.5.17 实测两种做法下子代理的命令都马上执行（T3 记录过的子代理审批卡 60 秒没有出现），所以照 T3 |
 | 额度 | 取出登录凭据，借谷歌客户端的标识调未公开的内部接口 | 官方命令行自己的 `/usage` 命令（无界面模式的 JSON 输出） | 否 | T3 的做法被指出有账号风险（问题单 #42308），OrZen 不用 |
 | 子代理详情、失败原因、用量历史 | 读它的私有数据库 | 不读 | 否 | OrZen 不做 |
 | 标题等小任务 | 临时会话 | 不用它（由其他 Agent 生成） | 否 | 官方不支持把无界面模式套进第三方应用 |

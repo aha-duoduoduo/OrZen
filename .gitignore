@@ -10,6 +10,8 @@ coverage/
 .derived-data-device/
 .derived-device/
 .derived-device-residency/
+# Helper tools the scripts compile (scripts/mac-*.swift say how).
+/build/
 
 # Local upstream source references (independent Git repositories)
 /参考/

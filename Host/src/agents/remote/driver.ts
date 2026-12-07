@@ -347,6 +347,11 @@ class RemoteSession implements AgentSession {
     return this.#runner.call('update', { ref: this.#ref, settings });
   }
 
+  /// The other machine's session takes it at once, as one there does.
+  permissionNow(permissionMode: string | null): void {
+    void this.update({ permissionMode }).catch(() => undefined);
+  }
+
   async close(): Promise<void> {
     this.#closed();
     if (this.#runner.online) await this.#runner.call('close', { ref: this.#ref }).catch(() => undefined);

@@ -52,7 +52,8 @@ def public_ip(text):
         address = ipaddress.ip_address(text)
     except ValueError:
         return False
-    documentation = [ipaddress.ip_network(n) for n in ("192.0.2.0/24", "198.51.100.0/24", "203.0.113.0/24")]
+    # 100.64/10 is the carriers' shared space, which Tailscale takes for its own: not reachable from outside.
+    documentation = [ipaddress.ip_network(n) for n in ("192.0.2.0/24", "198.51.100.0/24", "203.0.113.0/24", "100.64.0.0/10")]
     if address.is_private or address.is_loopback or address.is_unspecified or address.is_link_local or address.is_multicast:
         return False
     if any(address in network for network in documentation) or str(address) == "1.2.3.4":

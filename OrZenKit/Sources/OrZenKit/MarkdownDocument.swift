@@ -29,18 +29,26 @@ public enum MarkdownDocument {
     public static let imageMark = "\u{FFFC}"
 
     public static func parse(_ text: String) -> [DocumentBlock] {
+        let protected = MathBlocks.protect(text)
+        let spans = protected.spans
         var reader = HTMLReader()
         var blocks: [DocumentBlock] = []
-        for child in Document(parsing: MarkdownBlocks.closingEmphasis(text), options: [.disableSmartOpts]).children {
+        for child in Document(parsing: MarkdownBlocks.closingEmphasis(protected.text), options: [.disableSmartOpts]).children {
             if let html = child as? HTMLBlock {
-                reader.read(html.rawHTML)
+                reader.read(MathBlocks.restore(html.rawHTML, spans: spans))
                 blocks += reader.take()
                 continue
             }
             reader.closeTable()
             blocks += reader.take()
-            let parsed = (child as? ListItemContainer).map { MarkdownBlocks.listBlocks($0, rich: true) }
-                ?? MarkdownBlocks.block(child, rich: true).map { [$0] } ?? []
+            let parsed: [MarkdownBlock]
+            if let list = child as? ListItemContainer {
+                parsed = MarkdownBlocks.listBlocks(list, rich: true, spans: spans)
+            } else if let paragraph = child as? Paragraph {
+                parsed = MarkdownBlocks.paragraphBlocks(paragraph, depth: 0, rich: true, spans: spans)
+            } else {
+                parsed = MarkdownBlocks.block(child, rich: true, spans: spans).map { [$0] } ?? []
+            }
             blocks += parsed.map { DocumentBlock($0, alignment: reader.alignment) }
         }
         reader.closeTable()

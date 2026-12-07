@@ -128,6 +128,12 @@ extension TranscriptController {
             cell.configure(TableLayout.make(alignments: alignments, header: header, rows: body, width: columnWidth - indent, measurer: measurer))
             cell.place(gap: gap, width: columnWidth, indent: indent)
             return cell
+        case .block(.math(let latex, let raw, let depth)) where text(row) == nil:
+            let cell = reuse(MathCell.self, tableView)
+            let answerId = row.id.contains("#plan") ? nil : row.id.split(separator: "#").first.map(String.init)
+            cell.configure(latex: latex, raw: raw, answer: answerId.map { id in { [weak self] in self?.model?.items[id]?.text } })
+            cell.place(gap: gap, width: columnWidth, indent: TextStyles.listIndent(depth))
+            return cell
         case .block(.rule):
             let cell = reuse(RuleCell.self, tableView)
             cell.place(gap: gap, width: columnWidth)

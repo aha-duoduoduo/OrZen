@@ -25,7 +25,8 @@ OrZen/
 - `Host/src/main.ts`、`app.ts`、`config.ts`：进程入口（选择 Agent 与扩展）、内核组装、环境变量；启动方传入父进程 ID（`ORZEN_PARENT_PID`）时，父进程退出后 Host 一起退出。
 - `Host/src/contracts/`：记录与条目种类、适配器接口、扩展接口的类型，以及两边共用的错误、媒体类型、远程通道与按行收发 JSON 的子进程（`line-process.ts`：Codex 的 app server、Pi 的 RPC、UCU 与隧道共用，只按 LF 分行）；适配器与扩展只依赖这里。
 - `Host/src/contracts/language.ts`：Host 自己的文字按语言换成英文：连接按 `hello.language` 在发出时换，推送扩展给推送服务附上英文；`english.ts` 是英文表。见 [docs/host-language.md](docs/host-language.md)。
-- `Host/src/contracts/ucu.ts`：找 `ucu` 命令：先用源码安装留下的 `~/.local/bin/ucu`，没有就按包标识 `com.infinite-explorations.UCU` 找 UCU.app（应用程序文件夹，再问 Spotlight），用它里面的 `Contents/MacOS/ucu`（下载版）。识别 UCU 和“UCU 请求”扩展都用它。
+- `Host/src/contracts/mac-apps.ts`：按包标识找 Mac App（应用程序文件夹，再问 Spotlight）；`ORZEN_APP_FOLDERS` 让测试主机只看给它的文件夹。
+- `Host/src/contracts/ucu.ts`：找 `ucu` 命令：先用源码安装留下的 `~/.local/bin/ucu`，没有就按包标识 `com.infinite-explorations.UCU` 找 UCU.app，用它里面的 `Contents/MacOS/ucu`（下载版）。识别 UCU 和“UCU 请求”扩展都用它。
 - `Host/src/contracts/request-choices.ts`：扩展自己的按钮里，“拒绝”和“允许得最少”的那一对（UCU 操作 App 是“不允许”和“允许本次会话”）；手机通知和实时活动上的允许、拒绝按它换成那个按钮。
 - `Host/src/store/`：SQLite 表结构与读写，唯一编写 SQL 的地方；每行保存完整记录的 JSON，每次写入带同一个递增序号，提交后按组推送。`database.ts` 建表与迁移，`store.ts` 查询与事务，`writer.ts` 一次事务里的写入（各表的列、盖序号、收集改动），`unused-attachments.ts` 在单独线程里找没人用的附件。
 - `Host/src/core/`：状态转换（`transitions/`，按记录种类分文件，唯一修改状态的地方）、对话服务、单个对话的运行器、任务执行器、扩展加载与钩子；`extensions.ts` 加载与注册扩展，`host-api.ts` 是扩展拿到的接口；`agent-options.ts` 各 Agent 的状态与适配器声明的选项（保存、检查、交给适配器），`settings.ts` 是它与扩展的设置共用的取值、给 App 的说明与检查；`sessions.ts` 删除对话、把对话移到别的文件夹（`ConversationPlaces`），各 Agent 自己的原生会话跟着走：删除对话时删掉、移动对话时移过去；`service.ts` 是运行中的对话操作：发送、停止、修改设置、排队、回退，回答请求在 `requests.ts`（`ConversationRequests`），回退的原生分支、从某一轮分支与导入会话在 `branching.ts`（`ConversationBranches`），`repository.ts` 认出工作目录所在的 git worktree 属于哪个仓库（对话的 `project`，侧栏把它列在那个仓库的项目下）。`compaction.ts` 是对话在哪里压缩（项目的协调者更早压缩）与压缩命令的识别，`Host/src/agents/compaction.ts` 是各 Agent 共用的“协调者的压缩点”选项与 Claude Code 的压缩窗口（[docs/compaction.md](docs/compaction.md)）。
@@ -39,6 +40,7 @@ OrZen/
 - `Host/src/server/devices.ts` 你的设备（凭证书来的，各自的令牌只存摘要），`device-sessions.ts` 设备拿证书换令牌（`/v2/session`），`invites.ts` 邀请（加密的内容存十分钟、凭链接交给第一份领取请求，同一请求断开后可重试，`/v2/invite`），见 [docs/connection.md](docs/connection.md)。
 - `Host/src/server/machines/`：你的各台主机上的 Host 两两直连：`identity.ts` 主机密钥、共用密钥签的证书（主机的与客户端的）、撤销与已知主机，`network.ts` 认证、连接、分发与票据，`routes.ts` 拨号与握手；`src/contracts/machines.ts` 是给适配器与扩展的接口，`src/contracts/remote-channel.ts` 是带编号、断线补发的消息通道。见 [docs/cross-machine-conversations.md](docs/cross-machine-conversations.md)。
 - `Host/src/agents/light.ts`：哪个模型是这一家又快又便宜的（起标题用），按档位名（haiku、luna、flash、mini、nano）取版本最新的，各适配器共用。
+- `Host/src/core/desktop-apps.ts`：各家的 Mac 桌面 App（Claude、ChatGPT/Codex、Antigravity、OpenCode、DeepSeek Harness）和它们命令行工具的官方安装、登录命令；有 App 却没装命令行工具或没登录时，`agents.list` 和 `agents.detect` 带上 `setup`。
 - `Host/src/agents/late.ts`：Antigravity、OpenCode、DeepSeek 没装时也列出、标明没装，最多每 30 秒再找一次程序，用户之后装上不用重启 Host。
 - `Host/src/agents/replay.ts` 与各适配器的 `replay.ts`：把历史写成 Agent 自己的格式；`writeHistory` 是打开会话前写入历史的共同流程（写好通知、失败记日志后照常打开）。
 - `Host/scripts/*-e2e.ts`：用真实 Agent 在临时端口与临时目录验证的端到端脚本，花费 Token，手动运行。`claude-e2e.ts`、`codex-e2e.ts`、`pi-e2e.ts`、`acp-e2e.ts` 各测一个 Agent 的权限、提问、Host 的 MCP 工具、插话、停止与重启后续接；`replay-e2e.ts` 换 Agent 时把历史写进原生会话；`orchestration-e2e.ts` 委派与对话互发（Claude 开一个带角色的 Codex 对话）；`branching-e2e.ts` 回退、编辑后重来、分叉与还原文件；`sessions-e2e.ts` 对话移到别的文件夹、被删除时原生会话跟着走；`features-e2e.ts` 单次生成、按目录列命令、`/compact` 与起标题、导入原生会话、运行时不睡眠、网关余额；`continues-e2e.ts` 一轮结束后等后台命令或自约唤醒；`background-e2e.ts` Pi 的命令转后台与子代理拿到最终答案；`notes-e2e.ts` Pi 后台命令的消息随工具结果送到、到期的提醒合并成一条；`remote-claude-e2e.ts` 另一台主机上的 Claude Code；`memory-machines-e2e.ts` 服务器借用 Mac 的 Claude Code 时项目记忆只有服务器上一份（Claude 写的 Pi 读到，Pi 写的 Claude 读到，Mac 上原有的合进来）；`harness-config-e2e.ts` 各 Agent 自己的配置经真实程序读到（不用登录）。`compaction-e2e.ts` 对话的压缩点交给真实 Agent、Host 发起的压缩、压缩进行中插话（`COMPACT_AGENT` 选 Agent）；`late-join-e2e.ts` 一轮最后的回答写完的一刻插话，在同一轮里得到回答（`LATE_AGENT` 选 Agent）。`titles-e2e.ts` 各家真实 Agent 自动起标题只用这一家（自己起的直接用，否则用它的便宜模型）、重新生成用哪家哪个模型。`effort-e2e.ts` Claude Code 没选强度时跑的是列表里的默认（按用户设置里的模型设置）、进行中改强度与清除后回到默认都生效，并打印 Codex 列表里的默认模型与强度。`e2e-client.ts` 是它们共用的部分：`runE2E` 启动临时 Host、失败时打印日志、结束时清理，连接与配置复用 `test/helpers.ts`，另有发送并等这一轮完成、随时允许权限请求，以及各 Agent 共用的几步。`record-fixtures.ts`：录制测试样例；`install-launch-agent.sh`：安装 macOS LaunchAgent 与启动器（会停止正在运行的 Host）。
@@ -47,6 +49,7 @@ OrZen/
 - `Host/bin/orzen-host`：启动脚本，按 `ORZEN_TOKEN`、`ORZEN_TOKEN_FILE`、macOS 钥匙串的顺序取主令牌。`Host/bin/identity.sh`：给 shell 脚本读身份设置（`identity ORZEN_HOST_ID`）。
 - `Host/skills/`：Host 自带的 Skill，只放我们自己写的：`project-icon` 给项目做 OrZen 的图标。跟着 Host 安装和更新，每次启动和新装了 Harness 时装进各 Harness，这台 Mac 的正式主机还给各 Harness 接上 UCU（`extensions/harness-config/bundled.ts`）。
 - `Host/launcher/launcher.ts`：启动器，launchd 与 systemd 运行它，它运行 `runtime/versions/<版本>/` 里的 Host；新版本试运行、准备好后确认、失败时回到旧版本（表结构变化时连同数据库），状态在 `runtime/state.json`。只用 Node 自带的库，不引用 Host 的代码；`--install <版本>` 供安装脚本与手动回滚使用。`Host/scripts/stage-runtime.ts`：把一个 Host 源码目录暂存成新版本（复制、在副本里安装依赖、写 `build.json` 与 `schema.json`、预检）。见 [docs/host-updates.md](docs/host-updates.md)。`Host/scripts/host-package.ts`：发布页里给 Linux 服务器的 Host 包，和“添加主机”下载的安装包同一份（[docs/connection.md](docs/connection.md#添加服务器)）。
+- `Host/test/demo/`：演示主机的替身 Agent：`playbook.ts` 是共用的剧本、节奏、改文件与调用 Host 工具，`claude.ts`、`codex.ts`、`pi.ts`、`acp.ts`（Antigravity、OpenCode、DeepSeek）各按自己的协议照剧本回答；`sample.json` 是一轮用到每种步骤的剧本，改替身时拿它核对。
 - `Host/test/launcher.test.ts`：用按协议写的假 Host 进程测试启动器；`test/updates.test.ts`：确认之前不服务、不运行任务；`Host/scripts/update-e2e.ts`：临时目录与端口上的更新端到端（确认与回滚）。
 - 对话里的富媒体：`Host/src/extensions/media/`、`OrZenShared/Media/`、`OrZenMac/Media/`，见 [docs/rich-media.md](docs/rich-media.md)。
 - `Tunnel/`：隧道（Go，[连接与部署](docs/connection.md#隧道)）：`serve.go` Host 一侧，`forward.go` App 一侧的转发（端口、客户端与连接），`paths.go` 转发的路径检查、丢包探测与什么时候改走中继，`cmd/orzen-tunnel` 命令行，`capi` 给 App 的 C 接口。`scripts/build-tunnel.sh` 构建。`Host/src/extensions/tunnel/` 在 Host 旁边运行它，`OrZenShared/Model/Tunnel.swift` 接到 App 的连接层。`Host/scripts/install-derp.sh` 装自己的中继。
@@ -59,7 +62,7 @@ OrZen/
 - `UsageCalendar.swift`：用量日历的日期：周一开头的 7 行、按周排的列（最后一列是本周）、深浅等级、每周与累计、月份标签的位置；Host 写日子的格式（`dayFormat`）与连续天数（`streak`），用量页与“最近 7 天”共用。
 - `HostConnection.swift`：一台主机的 WebSocket 连接：请求与回复按编号对应，`changes` 与 `delta` 推送交给回调，解析在后台按到达顺序进行；断开后退避重连，重连后由调用方补齐。`connectOnce` 连一次、等结果再断开（试路线、添加主机前试连）。附件经同一端口的 HTTP 上传与下载（`HostAttachments.swift`）。
 - `MarkdownDocument.swift`：把整个 Markdown 文件读成块：图片留在行内，README 里写的 HTML（居中、徽章、带宽度的图片、链接、表格）按它的意思读，标题的锚点与 GitHub 相同。
-- `MarkdownBlocks.swift`：把回答解析成顶层块（段落、标题、列表、引用、代码、表格、单独成段的图片），每块在正文里是一行；列表项保留各自的段落。
+- `MarkdownBlocks.swift`：把回答解析成顶层块（段落、标题、列表、引用、代码、表格、独立公式、单独成段的图片），每块在正文里是一行；列表项保留各自的段落。`MathBlocks.swift` 在 CommonMark 解析前保护代码块与行内代码之外的 LaTeX 公式（`$...$`、`\(...\)`、`$$...$$`、`\[...\]`），避开普通美元金额。
 - `Transcript.swift`：把条目和轮次排成对话行：你的消息、Agent 与用时、过程（运行中展开、结束后收起；按发生的顺序排，Agent 说的话照常显示，两段话之间的工具调用合成一行：运行中显示正在做的那一步，做完写做了什么，点开逐条显示；运行中发的消息排在发出的位置）、等你确认的计划（按正文排版）、回答、汇总、失败（最后一轮的失败可重试；Host 安排了额度恢复后自动继续时写出时间、可以取消）、等你处理的请求；已回退的轮次折叠为一行；不是你打的消息（别的对话、子代理、任务板、自动继续、定时消息）收起成一行来源（`Relayed.swift`），点开在左边显示全文；回答已作为消息回来的“已发给”一行不再显示；协调对话里别的对话发起的一轮整轮收进那一行，写给用户的话（`alert`）留在外面；行与行的间距在这里统一决定。一轮先由 `TurnParts` 分好类（你的消息、回答、要收起的过程、等你的请求、失败），再依次排标题行、过程、过程之后的部分；行的种类在 `TranscriptRows.swift`。这个文件只放总的规则和行距，其余按职责分在下面三个文件。
 - `TranscriptExchanges.swift`：协调对话里别的对话发起的轮次：收进来源一行、连续几轮合成一行、用户插话后“回复”一行、写给用户的话；转来的消息的来源行。
 - `TranscriptTurn.swift`：一轮的各部分：`TurnParts` 分类、标题行、过程展开与收起、过程之后的部分、你的消息、回答、计划和停止。
@@ -84,6 +87,7 @@ OrZen/
 - `App/SettingsWindow.swift`：设置窗口：主窗口的子窗口（总在主窗口之上，主窗口全屏时在同一个空间；拖动时暂时解除，松开后挂回），固定大小（系统不平铺），每次在主窗口正中打开。
 - `App/MainMenu.swift`：菜单栏（⌘N、⌘K、⌘F 查找、⌘G 下一个、⌘↩ 允许当前请求、⌘. 停止、⌃⌘S 边栏、对话的重命名置顶归档删除），系统补的项目（窗口排列、听写、表情）随中文显示。
 - `App/Notifier.swift`：你没在看 OrZen 时，本机或其他主机上的对话等你处理、一轮结束，发系统通知（写什么由 OrZenKit 的 `Attention` 决定），点开即打开那台主机上的对话；Dock 图标显示等你处理的对话数；系统不允许发通知时侧边栏底部显示提示。
+- `Window/MainWindow.swift`：主窗口本身：顶部一行没有按钮的地方双击，按系统设置“连按窗口标题栏”缩放、最小化或不动（标题栏收不到那里的点击）。
 - `Window/MainWindowController.swift`（全屏时标题栏随菜单栏滑下、退出全屏回到原来的框在 `Window/MainWindowFullScreen.swift`）：主窗口：`NSSplitViewController` 的侧边栏与详情（两栏都是普通的一栏，各自画），浮在详情上的卡片（`Cards/`），侧边栏与卡片的开关（“显示”菜单按状态写显示或隐藏，另有上一张、下一张卡片与新的旁问），回答里的链接去哪里打开（卡片上预览或外部），正文让开卡片，进出全屏的自定义转场（窗口逐帧变大小、红绿灯淡出淡入、边栏开关让出或占用红绿灯的位置、全屏时隐藏系统工具栏、滑下的红绿灯横条出现时顶部一行淡出），窗口位置自己恢复（AppKit 自带的恢复会把其他显示器上的窗口拉回主屏），⌘K 浮层（对齐对话列）、出错提示。
 - `Window/WindowGround.swift`：窗口的磨砂底（窗口背后的桌面模糊后压暗）；进出全屏时自己画圆角（与窗口大小一起在系统圆角和直角之间过渡），进入全屏时铺一层桌面图片的磨砂替身，盖住全屏空间还是黑色的那段时间。
 - `Window/DesktopPicture.swift`：在后台读屏幕的桌面图片（跟随外观的动态图片取浅色或深色那张、按填充或适合摆放），给全屏转场的替身用。
@@ -112,7 +116,7 @@ OrZen/
 - `Window/DetailController.swift`（选中文字的翻译与引用在 `Window/DetailTranslation.swift`）：详情区：正文或新对话页、浮在底部的输入框与命令列表、查找条；文字在标题下与输入框上方用遮罩淡出；最近 6 个对话的正文创建后保留，切回时只需显示；指针停留在侧边栏某行时提前创建它的正文（最多 2 个、先被替换；侧边栏滚动时掠过的行不算停留；正在显示和正在打开的正文从不关闭）。
 - `Window/FindBar.swift`：对话内查找条：结果数与当前一个、上一个与下一个。
 - `Cards/AgentsCard.swift`：子代理列表卡片（每一叠都有，不能关）：对话的子代理与 Agent 自带的子代理（Codex 的等待、发消息等协作调用不算），按开始的先后（已回退那一轮的不列），每个写会动的头像、标题与状态，标题下面是 Harness 图标、模型、思考强度与时间，再下面是最后说的话（Agent 自带的子代理：模型取它消息里记录的，没有时取调用时指定的；强度只在调用时指定了才有）；点一行整叠转到它的卡片，停止、合并分支、删除工作树、全部停止。清单由卡片叠跟着（`SubagentList`）交给它。
-- `Model/FirstLaunch.swift`：首次启动的步骤（开场时等本机 Host 装好、没有共用密钥时问“这是第一台设备”还是“用已有设备的邀请加入”（粘贴或打开邀请链接，等待时钥匙串同步过来就跳过）、识别装了的 Agent 和 UCU、问是否导入已有对话、完成），没设置过的 Mac 才走（没完成过首次启动，也没有本机 Host 的对话缓存）；界面在 `Views/FirstLaunchView.swift`（单独的小窗口，图标从中间移到上方，导入这一步 Agent 图标不动、问题和个数浮现）。`Model/UCUInstall.swift`：勾了“安装 UCU”时下载、校验（包标识、团队签名、公证）、保留签名解压到“应用程序”或用户自己的“应用程序”，按包标识认，点“开始”时打开一次；每次启动时把低于 0.2.0 的已装 UCU 换成最新版（先校验、停它的后台服务、原子对换，常驻菜单栏的再打开）。
+- `Model/FirstLaunch.swift`：首次启动的步骤（开场时等本机 Host 装好、没有共用密钥时问“这是第一台设备”还是“用已有设备的邀请加入”（粘贴或打开邀请链接，等待时钥匙串同步过来就跳过）、有某家桌面 App 却缺它的命令行工具时列出安装和登录命令（每两秒再查，装好登录好就打对勾）、识别装了的 Agent 和 UCU、问是否导入已有对话、完成），没设置过的 Mac 才走（没完成过首次启动，也没有本机 Host 的对话缓存）；界面在 `Views/FirstLaunchView.swift`（单独的小窗口，图标从中间移到上方，导入这一步 Agent 图标不动、问题和个数浮现）。`Views/HarnessSetupRow.swift`：这一步的一行（图标、名字、命令和拷贝按钮，完成后是对勾）和标题下问号展开的一句说明，设置的 Harness 页最上面用同样的行和说明。`Model/UCUInstall.swift`：勾了“安装 UCU”时下载、校验（包标识、团队签名、公证）、保留签名解压到“应用程序”或用户自己的“应用程序”，按包标识认，点“开始”时打开一次；每次启动时把低于 0.2.0 的已装 UCU 换成最新版（先校验、停它的后台服务、原子对换，常驻菜单栏的再打开）。
 - `Model/LocalHost.swift`：本机 Host 的地址与令牌；令牌经 `/usr/bin/security` 读钥匙串，不弹授权。
 - `Model/MotionProbe.swift`：`-OrZenMotionProbe`：App 自己调整窗口大小、收起展开侧边栏、切换对话，记下主线程每轮耗时与帧到达时间（`scripts/mac-motion.sh` 汇总），每一轮与每次切换也记成系统日志的区间，Time Profiler 的录制可以按它切片；`-OrZenMotionRest <秒>` 改每次点击前停留多久；加上 `-OrZenMotionRecord <秒>` 只记录，由外面的工具（`scripts/mac-scroll.swift`）操作。`-OrZenExpandSteps` 展开所有轮次的过程，用来测量最长的正文。
 - `Design/CapsuleChoice.swift`：几个选项里选一个的胶囊轨道（选中项滑动）：新对话页与设置里选主机、导入旧会话时选 Agent；新对话页的主机一行放不下时折到下一行。
@@ -174,7 +178,7 @@ OrZen/
 - `Model/Threads.swift`：`LockedValue`、`Pending`：线程之间交接数据。
 - `Model/DraftStore.swift`：没发出的草稿存盘（停止输入半秒后、退出时写入）。草稿里的附件告诉 Host 还在用（`attachments.hold`：附件进草稿、重新打开带附件的草稿时），清理时 30 天内告知过的不算没用的上传。
 - `Model/SubagentStep.swift`：Agent 自己的子代理（对话里的一步）当作一个对话来读，跟着它的进展更新。
-- `Transcript/TextStyles.swift`：正文的文字样式与测量（与绘制同一套 TextKit 设置），`LaidOutText` 是后台排好的一整套文字对象，`TextDecorations` 画文字后面的东西（行内代码的底、链接线、改动行的底色、引用的竖条），`TextDrawer` 画表格的格子。
+- `Transcript/TextStyles.swift`：正文的文字样式与测量（与绘制同一套 TextKit 设置），`LaidOutText` 是后台排好的一整套文字对象，`TextDecorations` 画文字后面的东西（行内代码的底、链接线、改动行的底色、引用的竖条），`TextDrawer` 画表格的格子。`Transcript/MathRenderer.swift` 接入原生绘制库 SwaTex，负责行内公式附件与块级公式测量、动态深浅色与复制原文回填；Mac 和手机的独立公式行在各自的 `MathCell.swift`（超宽横向滚动并在边缘渐隐）。
 - `Transcript/WordFade.swift`：回答里新放出的词何时淡入（每个词 0.2 秒从透明到原色，每个字符错开 2.5 毫秒，最多提前排到 0.6 秒后；系统“减少动态效果”打开时直接显示）。
 - `Transcript/StreamPacer.swift`：正在到来的回答按均匀的节奏放出（照 Claude 桌面版：每步约 22 个字符，积压的约 0.55 秒内放完，两步间隔 25–150 毫秒）；只放慢打开对话之后才到的文字，已有的回答与历史直接显示。
 - `Transcript/TranscriptRows.swift`：正文控制器的基类：这一次构建的行、行高与文字、一次一个的后台构建、按前后缀比对变化的行（`RowChanges`）、被点的行留在原处、屏幕上的位置（`OnScreen`）；Mac 的控制器只加表格视图、滚动与单元格。`Transcript/RowText.swift`：每轮、每步、汇总、已回退的一行文字与图标，代码块折叠后显示的部分。`Transcript/TranscriptRowMedia.swift`：媒体行显示什么（图片与它的取回、网络图片点了才载入、步骤的图片与声音、文件的说明、视频与 PDF 的封面、你的消息里的附件）。`Transcript/FileLink.swift`：回答里文件链接的路径与行号（`path:12`、Codex 写的 `path:12:5`、`path#L12`）。表格的格子是画出来的（`TableLayout`、`TextDrawer`），链接与正文同色、同样一条细线，各自的位置供点击与读屏。
@@ -212,6 +216,7 @@ OrZen/
 - `scripts/update-hosts.sh`：在测试副本里试“全部更新”：两台临时主机，前面各一个替身 `Host/test/fake-update.mjs`（说能更新、落后，按方式演正常、断网不回来、已更新），不更新真实主机（[说明](docs/host-updates.md#在-app-里验证全部更新)）。
 - `scripts/build-mac.sh`：Mac 能否编过（唯一的测试副本，标识是 `ORZEN_TEST_BUNDLE_ID`，逐个文件编译；`--perf` 整体优化）；`--install` 构建正式版、校验签名并换掉正在用的那个，只在主工作目录。`scripts/dev-app.sh` 用它构建后打开测试副本，几个工作树轮流用。`scripts/build-host-bundle.sh` 构建 Mac App 自带的 Host 与 Node，`scripts/embed-host.sh` 是 Mac App 最后一个构建步骤，把它放进 App（[Mac App 自带的 Host](docs/host-in-app.md)）。
 - `scripts/lib/checks.sh`：这些脚本共用的部分：日志（系统临时目录的 `orzen-checks/`，保留两天）、最后一行、工作树里从主目录链接 `node_modules` 与 App 要链接的库、构建排队、各工作树共用的编译缓存。`scripts/lib/summarize.py`：从完整输出摘出结论（类型检查、Xcode 构建、Xcode 测试、Swift Testing、`go test -json`）。`scripts/lib/node-test-summary.mjs`：Node 测试的报告器，只写结论，完整的 TAP 输出另由 Node 写进日志。
+- `scripts/mark-column.py`：量截图里列表每行图标的中心横坐标，按列归组，偏离本列中位数超过半点的报出来（手机列表与 Mac 侧栏通用）。
 - `scripts/media-samples.sh`：在一个文件夹里生成图片、视频、声音和 PDF，用来试 App 的媒体显示，并打印回答里显示它们的写法。
 - `scripts/host-call.mjs`：用这台 Mac 的 Host 令牌依次调用 Host 的方法，每个结果打印一行 JSON。
 - `scripts/mac-launch-time.sh`：连续启动 Mac App，给出启动到第一帧的时间和 CPU 时间。`scripts/mac-motion.sh`：轮流测量几个 App 调整窗口、收起展开侧边栏、切换对话时的掉帧。界面测试与性能测量时在后台操作 App 的工具（`swiftc` 编译到 `build/`，不动指针、不抢焦点）：`scripts/mac-scroll.swift` 给一个 App 的窗口发送触控板式的滚动事件，`scripts/mac-click.swift` 在窗口里的一点左键点击（可按住 ⌘ 或 ⇧），`scripts/mac-record.swift` 只录一个窗口、每秒 60 帧，`scripts/mac-message-menu.swift` 让测试副本对正在显示的对话里最后一条自己的消息执行菜单里的一项（编辑后重来、从这里重来、从这里分出新对话），菜单本身打开时会抢键盘。`scripts/mac-window-trace.swift` 约每毫秒读一次窗口的位置，看拖动时有没有往回跳；`scripts/mac-drag-edge.swift` 用真实指针拖窗口右边再拉回（会占用指针，只在用户不在时用）。`scripts/seed-turns.mjs` 给一个对话快速加上几百轮（假 Pi 的表格回答与工具调用，`ORZEN_SEED_IMAGE` 让每十轮一张图片），量长对话用。

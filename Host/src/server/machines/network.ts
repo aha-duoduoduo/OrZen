@@ -159,7 +159,8 @@ export class Machines implements MachineNetwork {
 
   /// The owner took a Host out: it is dropped here, and the others are told.
   revoke(revocation: Signed): void {
-    if (!this.#revoked(revocation)) throw new HostError('invalid', '撤销无效，或已经撤销');
+    // One it has is taken again: the client keeps the revocation until a Host takes it.
+    if (!this.#revoked(revocation) && !this.identity.has(revocation)) throw new HostError('invalid', '撤销无效');
   }
 
   list(): MachineInfo[] {

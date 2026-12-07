@@ -6,12 +6,12 @@ public enum ConnectionState: Sendable, Equatable {
 }
 
 /// One WebSocket connection to a Host (`/v2/socket`). A machine can be reached several ways
-/// (the local network, a tunnel): its routes are tried in order, each given a few seconds to
-/// answer `hello`, and one that reaches another machine (a different `hostId`) is skipped.
-/// Requests are matched to replies by id; pushes go to the handlers. Parsing runs off the main
-/// thread, in arrival order. A dropped connection reconnects with backoff, by the route it was on
-/// first, and `onConnected` runs again so the caller can catch up. Connected by a later route, the
-/// earlier ones are tried every minute, and on `recheck`; the first that answers takes over.
+/// (the local network, a tunnel): a known machine's routes are all asked at once and the first
+/// that answers as it is used; one not known yet is tried route by route. Requests are matched to
+/// replies by id; pushes go to the handlers. Parsing runs off the main thread, in arrival order.
+/// A dropped connection reconnects with backoff, and `onConnected` runs again so the caller can
+/// catch up. Connected by a later route, the earlier ones are asked again every minute, on
+/// `recheck` and on new routes; the first that answers takes over.
 @MainActor
 public final class HostConnection {
     public private(set) var routes: [URL]
@@ -48,8 +48,11 @@ public final class HostConnection {
     /// its whole limit (a minute, half an hour for a move).
     private var limits: [Int: Task<Void, Never>] = [:]
     private var attempt = 0
-    /// Which route the next try uses.
+    /// Which route the next try uses, for a machine not known yet.
     private var routeIndex = 0
+    /// How many times no route answered, or the one that did failed: a caller waiting for an
+    /// attempt to end sees this go up.
+    public private(set) var failures = 0
     private var reconnectTask: Task<Void, Never>?
     private var pingTask: Task<Void, Never>?
     private var probing: Task<Void, Never>?
@@ -82,12 +85,17 @@ public final class HostConnection {
         self.token = token
     }
 
-    /// More routes learned while connected: the connection stays as it is, unless its route is gone.
+    /// More routes learned while connected: the connection stays as it is, unless its route is gone;
+    /// on a later route than the first, the earlier ones are tried now, as a new address may lead home.
     public func learn(routes next: [URL]) {
         guard !next.isEmpty, next != routes else { return }
         guard next.contains(url) else { return setRoutes(next) }
         routes = next
         routeIndex = 0
+        guard socket != nil else { return }
+        probing?.cancel()
+        probing = nil
+        tryEarlierRoutes()
     }
 
     /// New routes, from the settings: tried from the first, now.
@@ -125,36 +133,108 @@ public final class HostConnection {
             scheduleReconnect()
             return
         }
-        url = routes[min(routeIndex, routes.count - 1)]
-        address = url
-        let tunneled = Self.isTunnel(url)
-        let hostId = self.hostId
-        guard hostId != nil || tunneled else { return open(token: token) }
-        // The token goes only to the machine it belongs to: on another network the same address may
-        // be someone else's, which `hello` would tell only after being handed it.
-        let route = url
         state = .connecting
+        guard let hostId else { return connectInOrder(token: token) }
+        probing?.cancel()
+        probing = nil
+        // Every route at once, the tunnel's too, and the first that answers as this machine is used:
+        // the local ones each wait 3 seconds, the tunnel 20 (2026-12-07, a phone away from where it
+        // was paired waited out each address it had kept before the tunnel). The token goes only to
+        // the machine it belongs to: on another network the same address may be someone else's,
+        // which `hello` would tell only after being handed it.
+        let routes = self.routes
         vetting = Task { [weak self] in
-            var local = route
-            var failure: Error?
-            if tunneled {
-                do {
-                    guard let open = Self.openTunnel else { throw URLError(.unsupportedURL) }
-                    local = try await open(route)
-                } catch {
-                    failure = error
+            let answers = Self.answers(routes, hostId: hostId)
+            var failure = String(localized: "连不上这个地址", bundle: .module)
+            for await answer in answers.stream {
+                guard let local = answer.local else {
+                    failure = answer.failure ?? failure
+                    continue
                 }
+                answers.cancel()
+                guard let self, !Task.isCancelled else { return }
+                self.vetting = nil
+                self.url = answer.route
+                self.address = local
+                self.open(token: token)
+                // Through the tunnel: the local ones are asked on, and one that answers takes over.
+                if Self.isTunnel(answer.route) { self.tryEarlierRoutes() }
+                return
             }
-            if failure == nil, let hostId { failure = await Self.refusal(of: local, for: hostId, tunneled: tunneled) }
+            answers.cancel()
             guard let self, !Task.isCancelled else { return }
             self.vetting = nil
-            self.address = local
-            if let failure { self.routeFailed(failure) } else { self.open(token: token) }
+            self.routeFailed(HostErrorBody(code: "offline", message: failure))
         }
     }
 
+    /// A machine not known yet, as one being added: its routes one after another, each handed the token.
+    private func connectInOrder(token: String) {
+        url = routes[min(routeIndex, routes.count - 1)]
+        address = url
+        guard Self.isTunnel(url) else { return open(token: token) }
+        let route = url
+        vetting = Task { [weak self] in
+            do {
+                guard let open = Self.openTunnel else { throw URLError(.unsupportedURL) }
+                let local = try await open(route)
+                guard let self, !Task.isCancelled else { return }
+                self.vetting = nil
+                self.address = local
+                self.open(token: token)
+            } catch {
+                guard let self, !Task.isCancelled else { return }
+                self.vetting = nil
+                self.routeFailed(error)
+            }
+        }
+    }
+
+    /// One route's answer to whether it leads to the machine: the address that carries it, the
+    /// tunnel's local end for one through it, or why not.
+    public struct Answer: Sendable {
+        public var route: URL
+        public var local: URL?
+        public var failure: String?
+    }
+
+    /// Every route asked at once whether it leads to the machine `hostId`, by its health check,
+    /// which names the machine and asks no token; the answers as they come. `cancel` calls off the
+    /// ones still out.
+    public nonisolated static func answers(_ routes: [URL], hostId: String) -> (stream: AsyncStream<Answer>, cancel: @Sendable () -> Void) {
+        let (stream, continuation) = AsyncStream.makeStream(of: Answer.self)
+        let asking = routes.map { route in
+            Task {
+                do {
+                    continuation.yield(Answer(route: route, local: try await probe(route, hostId: hostId)))
+                } catch {
+                    continuation.yield(Answer(route: route, failure: describe(error, response: nil)))
+                }
+            }
+        }
+        Task {
+            for task in asking { await task.value }
+            continuation.finish()
+        }
+        return (stream, {
+            for task in asking { task.cancel() }
+            continuation.finish()
+        })
+    }
+
+    private nonisolated static func probe(_ route: URL, hostId: String) async throws -> URL {
+        let tunneled = isTunnel(route)
+        var local = route
+        if tunneled {
+            guard let open = openTunnel else { throw URLError(.unsupportedURL) }
+            local = try await open(route)
+        }
+        if let refusal = await refusal(of: local, for: hostId, tunneled: tunneled) { throw refusal }
+        return local
+    }
+
     /// Why a route is not this machine's, asked without the token; nil when it is.
-    private static func refusal(of route: URL, for hostId: String, tunneled: Bool) async -> Error? {
+    private nonisolated static func refusal(of route: URL, for hostId: String, tunneled: Bool) async -> Error? {
         guard var parts = URLComponents(url: route, resolvingAgainstBaseURL: false) else { return URLError(.badURL) }
         parts.scheme = parts.scheme == "wss" ? "https" : "http"
         parts.path = "/healthz"
@@ -172,25 +252,28 @@ public final class HostConnection {
         }
     }
 
-    /// A route that never answered: the next one at once. After the last, a pause, then the first again.
+    /// No route answered, or the one that did then failed. A machine not known yet goes on to its next
+    /// route at once; after the last, or for a known one, a pause, then all again.
     private func routeFailed(_ error: Error, response: URLResponse? = nil) {
-        if routeIndex + 1 < routes.count {
+        if hostId == nil, routeIndex + 1 < routes.count {
             routeIndex += 1
             connect()
             return
         }
         routeIndex = 0
+        failures += 1
         state = .failed(Self.describe(error, response: response))
         scheduleReconnect()
     }
 
-    private func open(token: String) {
+    /// `quietly`: taking over from a connection that works, which shows as it is meanwhile.
+    private func open(token: String, quietly: Bool = false) {
         var request = URLRequest(url: address)
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         let socket = session.webSocketTask(with: request)
         socket.maximumMessageSize = 64 << 20
         self.socket = socket
-        state = .connecting
+        if !quietly { state = .connecting }
         socket.resume()
         receive(on: socket)
         Task {
@@ -222,6 +305,7 @@ public final class HostConnection {
     public func disconnect() {
         reconnectTask?.cancel()
         probing?.cancel()
+        probing = nil
         vetting?.cancel()
         vetting = nil
         if let socket { drop(socket, CancellationError(), reconnect: false) }
@@ -230,11 +314,14 @@ public final class HostConnection {
 
     /// After the Mac wakes, the network changes or the app comes to the front, a connection that
     /// looks open may be dead, and a route tried first may answer again (home Wi-Fi after
-    /// Tailscale): checked now, not at the next ping. One waiting to try again tries now.
+    /// Tailscale): checked now, not at the next ping. One not connected tries again now, an attempt
+    /// under way starting over: its routes were asked before the change.
     public func recheck() {
         guard let socket else {
-            guard case .failed = state else { return }
+            guard state != .idle else { return }
             reconnectTask?.cancel()
+            vetting?.cancel()
+            vetting = nil
             attempt = 0
             routeIndex = 0
             connect()
@@ -254,38 +341,37 @@ public final class HostConnection {
         tryEarlierRoutes()
     }
 
-    /// Connected by a later route: the earlier ones are tried quietly, one connection each that
-    /// only says hello, and the first that answers as this machine takes over.
+    /// Connected by a later route: the earlier ones are asked quietly, all at once, and the first
+    /// that answers as this machine takes over; none answering, nothing shows.
     private func tryEarlierRoutes() {
-        guard probing == nil, let index = routes.firstIndex(of: url), index > 0, hostId != nil else { return }
+        guard probing == nil, let hostId, let index = routes.firstIndex(of: url), index > 0 else { return }
         let current = url
+        let earlier = Array(routes.prefix(index))
         probing = Task { [weak self] in
-            defer { self?.probing = nil }
-            for route in self?.routes.prefix(index) ?? [] {
+            let answers = Self.answers(earlier, hostId: hostId)
+            for await answer in answers.stream {
+                guard let local = answer.local else { continue }
+                answers.cancel()
                 guard let self, !Task.isCancelled else { return }
-                guard await self.reaches(route) else { continue }
-                guard self.state == .connected, self.url == current, let socket = self.socket else { return }
-                self.drop(socket, CancellationError(), reconnect: false)
-                self.attempt = 0
-                self.routeIndex = self.routes.firstIndex(of: route) ?? 0
-                self.connect()
+                self.probing = nil
+                if self.url == current { self.takeOver(answer.route, local) }
                 return
             }
+            answers.cancel()
+            guard !Task.isCancelled else { return }
+            self?.probing = nil
         }
     }
 
-    /// Whether a route reaches this machine: its health check, which names the machine and asks no
-    /// token, as `connect` asks before handing the token over. A whole connection for each, with a
-    /// session of its own, was made every minute while away from home.
-    private func reaches(_ route: URL) async -> Bool {
-        guard let hostId else { return false }
-        let tunneled = Self.isTunnel(route)
-        var local = route
-        if tunneled {
-            guard let open = Self.openTunnel, let opened = try? await open(route) else { return false }
-            local = opened
-        }
-        return await Self.refusal(of: local, for: hostId, tunneled: tunneled) == nil
+    /// An earlier route that answered takes the place of the one in use.
+    private func takeOver(_ route: URL, _ local: URL) {
+        guard let token = token(), !token.isEmpty else { return }
+        let quietly = state == .connected
+        if let socket { drop(socket, CancellationError(), reconnect: false) }
+        url = route
+        address = local
+        attempt = 0
+        open(token: token, quietly: quietly)
     }
 
     /// Connects, waits for the first outcome and closes again for good: the Host's `hello`, or why
@@ -437,17 +523,14 @@ public final class HostConnection {
         }
         if neverAnswered { return routeFailed(error, response: socket.response) }
         // One that was working dropped (sleep, the network, the Host restarting): tried again
-        // quietly, by the route it was on. Away from home, starting over from the first would
-        // wait out each home address before the tunnel, as a phone did on every return to the
-        // screen; the earlier routes are tried quietly instead (`tryEarlierRoutes`). A failure
-        // shows once trying again fails too.
-        routeIndex = wasConnected ? routes.firstIndex(of: url) ?? 0 : 0
+        // quietly. A failure shows once trying again fails too.
+        routeIndex = 0
         state = wasConnected ? .connecting : .failed(Self.describe(error, response: socket.response))
         scheduleReconnect()
     }
 
     /// Why a connection failed, in words a person can act on.
-    static func describe(_ error: Error, response: URLResponse?) -> String {
+    nonisolated static func describe(_ error: Error, response: URLResponse?) -> String {
         if let status = (response as? HTTPURLResponse)?.statusCode, status == 401 || status == 403 { return String(localized: "令牌不对", bundle: .module) }
         if let body = error as? HostErrorBody { return body.message }
         if (error as NSError).domain == NSPOSIXErrorDomain { return String(localized: "连接断开了", bundle: .module) }

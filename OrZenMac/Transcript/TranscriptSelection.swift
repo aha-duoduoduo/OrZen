@@ -163,10 +163,15 @@ final class TranscriptSelection {
     func passage() -> String? {
         guard spansRows, let controller, let anchor, let focus, let a = tableRow(anchor.id), let f = tableRow(focus.id) else { return nil }
         var parts: [String] = []
-        for index in min(a, f)...max(a, f) {
-            guard let row = row(atTableRow: index), Self.takesPart(row), let text = controller.text(row)?.text else { continue }
-            guard let range = range(forTableRow: index, length: text.length), range.length > 0 else { continue }
-            parts.append(Passage.of(text, range: range))
+        let first = min(a, f), last = max(a, f)
+        for index in first...last {
+            guard let row = row(atTableRow: index), Self.takesPart(row) else { continue }
+            if let text = controller.text(row)?.text {
+                guard let range = range(forTableRow: index, length: text.length), range.length > 0 else { continue }
+                parts.append(Passage.of(text, range: range))
+            } else if case .block(let block) = row.content, index > first, index < last, let piece = Passage.of(block) {
+                parts.append(piece)
+            }
         }
         return parts.joined(separator: "\n\n")
     }

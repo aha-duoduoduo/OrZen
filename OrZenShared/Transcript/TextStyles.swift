@@ -37,6 +37,8 @@ enum TextStyles {
 
     /// Marks a picture's place in a document's line, with the `InlineImage` to show there.
     static let imageKey = NSAttributedString.Key("OrZenInlineImage")
+    /// Keeps the original raw LaTeX text on a rendered formula attachment, so copying restores it.
+    static let mathSourceKey = NSAttributedString.Key("OrZenMathSource")
     /// Marks a word of code inside a sentence; the text view draws its rounded fill.
     static let codeKey = NSAttributedString.Key("OrZenInlineCode")
     /// The fill reaches this far past a word of code on each side; the space comes from kerning,
@@ -57,6 +59,15 @@ enum TextStyles {
     /// `strong` is the color of bold runs: brighter than the text around them.
     static func inline(_ runs: [InlineRun], font: PlatformFont, color: PlatformColor, strong: PlatformColor? = nil, line: CGFloat,
                        paragraph: NSParagraphStyle) -> NSMutableAttributedString {
+        // Inline formulas taller than the fixed reading line (fractions, sums) need room to grow
+        // without clipping; paragraphs without math keep the exact fixed line height.
+        let effectiveParagraph: NSParagraphStyle
+        if runs.contains(where: { $0.math != nil }), let copy = paragraph.mutableCopy() as? NSMutableParagraphStyle {
+            copy.maximumLineHeight = 0
+            effectiveParagraph = copy
+        } else {
+            effectiveParagraph = paragraph
+        }
         let result = NSMutableAttributedString()
         for run in runs {
             var runFont = font
@@ -77,12 +88,19 @@ enum TextStyles {
                 result.addAttribute(.kern, value: kern + 3, range: range)
             }
             var attributes: [NSAttributedString.Key: Any] = [
-                .font: runFont, .foregroundColor: runColor, .paragraphStyle: paragraph, .baselineOffset: lift(runFont, line: line)
+                .font: runFont, .foregroundColor: runColor, .paragraphStyle: effectiveParagraph, .baselineOffset: lift(runFont, line: line)
             ]
             if run.strike { attributes[.strikethroughStyle] = NSUnderlineStyle.single.rawValue }
             // Kept as written: a path with spaces or Chinese in it is no web address, but still a link.
             if let link = run.link, !link.isEmpty { attributes[linkKey] = link }
             if let image = run.image { attributes[imageKey] = image }
+            if let latex = run.math, let attachment = MathRenderer.inlineAttachment(latex, font: runFont, color: runColor) {
+                attributes[mathSourceKey] = run.text
+                let piece = NSMutableAttributedString(attachment: attachment)
+                piece.addAttributes(attributes, range: NSRange(location: 0, length: piece.length))
+                result.append(piece)
+                continue
+            }
             guard run.code, !run.text.isEmpty else {
                 result.append(NSAttributedString(string: run.text, attributes: attributes))
                 continue
@@ -182,7 +200,12 @@ enum TextStyles {
                         result.append(plain("\n", font: prose.font(), color: prose.color, line: line, paragraph: style))
                     }
                     // A line break inside a paragraph keeps the hanging indent.
-                    let lines = runs.map { run in var run = run; run.text = run.text.replacingOccurrences(of: "\n", with: "\u{2028}"); return run }
+                    let lines = runs.map { run -> InlineRun in
+                        guard run.math == nil else { return run }
+                        var run = run
+                        run.text = run.text.replacingOccurrences(of: "\n", with: "\u{2028}")
+                        return run
+                    }
                     result.append(inline(lines, font: prose.font(), color: prose.color, strong: prose.strong, line: line, paragraph: style))
                 }
                 if index < entries.count - 1 { result.append(plain("\n", font: prose.font(), color: prose.color, line: line, paragraph: style)) }
@@ -209,6 +232,18 @@ enum TextStyles {
                                     line: line, paragraph: prose.paragraph()))
             }
             return result
+        case .math(let latex, let raw, let depth):
+            guard prose.size != Theme.readSize else { return NSAttributedString() }
+            let style = NSMutableParagraphStyle()
+            style.setParagraphStyle(prose.paragraph(indent: listIndent(depth)))
+            style.maximumLineHeight = 0
+            if let attachment = MathRenderer.displayAttachment(latex, fontSize: MathRenderer.displayFontSize(for: prose.size), color: prose.color) {
+                let piece = NSMutableAttributedString(attachment: attachment)
+                piece.addAttributes([.font: prose.font(), .foregroundColor: prose.color, .paragraphStyle: style, mathSourceKey: raw],
+                                    range: NSRange(location: 0, length: piece.length))
+                return piece
+            }
+            return plain(raw, font: prose.font(), color: prose.color, line: line, paragraph: prose.paragraph(indent: listIndent(depth)))
         case .rule:
             return NSAttributedString()
         }
@@ -367,6 +402,9 @@ enum TextStyles {
         let result = NSMutableAttributedString(attributedString: text)
         var attributes = text.attributes(at: text.length - 1, effectiveRange: nil)
         attributes[linkKey] = nil
+        attributes[codeKey] = nil
+        attributes[mathSourceKey] = nil
+        attributes[.attachment] = nil
         let font = attributes[.font] as? PlatformFont ?? Theme.read()
         let side = ceil(font.pointSize + 2)
         result.append(NSAttributedString(string: "\u{00A0}", attributes: attributes))

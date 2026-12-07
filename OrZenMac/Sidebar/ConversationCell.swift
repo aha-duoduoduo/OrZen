@@ -136,19 +136,8 @@ final class ConversationCell: SidebarCell {
         needsDisplay = true
     }
 
-    /// By time, its project's mark ends where its day's name starts, and its title follows it as a
-    /// group's name follows the group's mark (2026-11-17, the user chose this over the mark in the
-    /// groups' column, then asked for these lines, `markedX`).
-    private var markRect: CGRect { CGRect(x: markedX + inkInset, y: box.minY, width: Self.markBox, height: box.height) }
-    /// A symbol's drawing in from its box's right edge: the folder and the bubble end a point in
-    /// (measured, 2026-11-17).
-    static let symbolInset: CGFloat = 1
-    /// How far in from its box's right edge what the mark draws ends: a project's own is drawn its
-    /// width, 11 to 13.5 points, centered.
-    private var inkInset: CGFloat {
-        guard let mark else { return Self.symbolInset }
-        return max(0, (Self.markBox - mark.size.width) / 2)
-    }
+    /// By time, its project's mark, centred in the marks' column (`markedX`).
+    private var markRect: CGRect { CGRect(x: markedX, y: box.minY, width: Self.markBox, height: box.height) }
     /// Where its title starts: after its mark when it has one, all in one column.
     private var titleX: CGFloat { shown?.symbol == nil ? childTitleX : markedTitleX }
 

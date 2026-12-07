@@ -1,3 +1,4 @@
+import { mkdirSync } from 'node:fs';
 import { homedir } from 'node:os';
 import type { AgentDriver } from '../contracts/agents.ts';
 import type { HostInfo, MethodHandler, NewConversation } from '../contracts/extensions.ts';
@@ -51,6 +52,8 @@ export interface MethodDependencies {
   machines: Machines;
   installs: Installs;
   updates: Updates;
+  /// Where chats live: the folder an agent's commands are asked in for a conversation with none.
+  chatRoot: string;
   /// Gives this Host a new name, which every app and machine shows.
   rename: (name: string) => HostInfo;
 }
@@ -80,7 +83,7 @@ export class Methods {
 }
 
 function kernelMethods(
-  { info, store, service, agents, agentOptions, extensions, tasks, devices, invites, machines, installs, updates, rename }: MethodDependencies,
+  { info, store, service, agents, agentOptions, extensions, tasks, devices, invites, machines, installs, updates, chatRoot, rename }: MethodDependencies,
   names: () => string[]
 ): Record<string, Method> {
   const user = userOf;
@@ -215,13 +218,16 @@ function kernelMethods(
       return { extensions: extensions.list() };
     },
 
-    /// The agent's commands in a working directory, with that project's own skills.
+    /// The agent's commands in a working directory, with that project's own skills; a chat, which
+    /// the apps send with no folder, gets them in the chats' folder (Codex lists no skills without one).
     'agents.commands': async params => {
       const id = string(params.agent, 'agent');
       const driver = agents.get(id);
       if (!driver) throw new HostError('not_found', `没有 ${id} 这个 Agent`);
+      if (!driver.commands) return { commands: (await driver.status()).commands };
       const cwd = optional(params.cwd);
-      return { commands: cwd && driver.commands ? await driver.commands(cwd) : (await driver.status()).commands };
+      if (!cwd) mkdirSync(chatRoot, { recursive: true });
+      return { commands: await driver.commands(cwd ?? chatRoot) };
     },
 
     /// Conversation summaries changed after `since` (all active ones when 0); afterwards the

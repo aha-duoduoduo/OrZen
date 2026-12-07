@@ -58,13 +58,17 @@ export async function openCodeAgent(environment: () => Promise<NodeJS.ProcessEnv
   };
 }
 
-/// Brought up to date by its own `opencode upgrade`, to the version npm has.
+/// Brought up to date by its own `opencode upgrade`, to the version npm has. OpenCode 2 is another
+/// npm package (checked 2026-12-07): asking the first one's would downgrade it.
 function openCodeProgram(command: string, environment: () => Promise<NodeJS.ProcessEnv>): AgentProgram {
   const tools = programTools({ environment });
   return {
     installable: false,
     version: () => tools.version(command),
-    newest: () => tools.view('opencode-ai'),
+    newest: async () => {
+      const major = Number((await tools.version(command))?.split('.')[0] ?? 0);
+      return tools.view(major >= 2 ? '@opencode/cli' : 'opencode-ai');
+    },
     install: version => tools.run(command, ['upgrade', version])
   };
 }

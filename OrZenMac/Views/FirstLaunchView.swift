@@ -41,6 +41,7 @@ struct FirstLaunchView: View {
     /// The opening has started; only a test holds it back (`-OrZenFirstLaunchDelay <seconds>`, for
     /// a recording that takes a moment to start).
     @State private var playing = false
+    @State private var setupHelp = false
 
     var body: some View {
         ZStack(alignment: .top) {
@@ -50,6 +51,7 @@ struct FirstLaunchView: View {
             if case .failed(let reason) = step { failure(reason).transition(.opacity) }
             if step == .owner { owner.transition(.opacity) }
             if step == .joining { joining.transition(.opacity) }
+            if step == .setup { setup.transition(.opacity) }
             footer
         }
         .frame(width: Self.size.width, height: Self.size.height)
@@ -70,7 +72,7 @@ struct FirstLaunchView: View {
     private var mark: some View {
         let place: (size: CGFloat, y: CGFloat) = switch step {
         case .opening: (96, 210)
-        case .failed, .owner, .joining, .found, .importing: (26, 57)
+        case .failed, .owner, .joining, .setup, .found, .importing: (26, 57)
         case .done: (56, 160)
         }
         return GapLight(waiting: step == .opening)
@@ -206,6 +208,42 @@ struct FirstLaunchView: View {
         .padding(.top, 128)
     }
 
+    // MARK: The CLIs
+
+    /// For each Harness whose desktop app is here without its CLI, the command left to run, each
+    /// done as soon as it is.
+    private var setup: some View {
+        let space = Self.setupSpace(rows: model.settingUp.count, open: setupHelp)
+        return VStack(spacing: 0) {
+            Text(HarnessSetupHelp.title).font(.system(size: 17)).foregroundStyle(Color(Theme.t1))
+            HarnessSetupHelp.Button(open: $setupHelp).padding(.top, space.title)
+            HarnessSetupHelp.Words(open: setupHelp, alignment: .center).frame(width: 572).padding(.top, setupHelp ? space.title : 0)
+            VStack(spacing: space.gap) {
+                ForEach(model.settingUp) { agent in
+                    HarnessSetupRow(agent: agent.id, name: agent.name, setup: agent.setup, height: space.row)
+                }
+            }
+            // Room for the longest command whole beside the names (`HarnessSetupRow`).
+            .frame(width: 572)
+            .padding(.top, space.head)
+        }
+        .animation(HarnessSetupHelp.motion, value: setupHelp)
+        .padding(.top, space.top)
+    }
+
+    /// The title stays where it is under the mark however many rows there are, and what is left
+    /// goes over 继续; the rows are looser the fewer they are. Only five with the words open take
+    /// the title up, so a name's two lines stay apart from the next (checked in the test copy: 18
+    /// points left over 继续, which starts at 352).
+    private static func setupSpace(rows: Int, open: Bool) -> (top: CGFloat, title: CGFloat, head: CGFloat, row: CGFloat, gap: CGFloat) {
+        switch rows {
+        case ...2: (88, 8, 30, 36, 14)
+        case 3: (88, 8, 26, 36, 12)
+        case 4: (88, 8, 18, 32, 8)
+        default: open ? (78, 3, 10, 30, 8) : (88, 8, 12, 30, 8)
+        }
+    }
+
     // MARK: A Host that did not start
 
     private func failure(_ reason: String) -> some View {
@@ -224,6 +262,7 @@ struct FirstLaunchView: View {
             Spacer()
             ZStack {
                 button(String(localized: "继续"), shows: step == .found) { model.goOn() }
+                button(String(localized: "继续"), shows: step == .setup) { model.setupOver() }
                 HStack(spacing: 10) {
                     button(String(localized: "跳过"), style: .soft, width: 96, shows: step == .importing) { model.skipImport() }
                     button(String(localized: "导入"), width: 96, shows: step == .importing) { model.importAll() }

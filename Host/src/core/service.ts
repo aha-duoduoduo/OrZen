@@ -126,7 +126,7 @@ export class ConversationService {
         return Boolean(agent && agents.get(agent)?.capabilities.declineReason);
       }
     });
-    this.#branches = new ConversationBranches({ store, agents, log, events, chatRoot, attachments: options.attachments });
+    this.#branches = new ConversationBranches({ store, agents, log, events, chatRoot, attachments: options.attachments, defaultPermission: options.defaultPermission });
     this.#places = new ConversationPlaces({
       store, agents, log, events, chatRoot,
       lock: (conversationId, body) => this.#mutex.run(conversationId, body),

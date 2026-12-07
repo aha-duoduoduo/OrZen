@@ -124,6 +124,9 @@ final class HostModel: Identifiable {
         loading = Pending { store.loadConversations().map(LoadedList.init) }
         connection.onState = { [weak self] state in
             self?.state = state
+            // Connected again by another route, quietly, the state stays as it was.
+            if let route = self?.connection.url, self?.route != route { self?.route = route }
+            if state == .connected, let self { Perf.log.info("host \(self.id, privacy: .public) connected by \(HostConnection.isTunnel(self.connection.url) ? "tunnel" : "local", privacy: .public)") }
             self?.followTunnel()
             switch state {
             case .connected: self?.isOffline = false
@@ -355,8 +358,11 @@ final class HostModel: Identifiable {
 
     /// The route in use, as an address and port, or how its tunnel is going.
     var routeLabel: String {
-        HostConnection.isTunnel(connection.url) ? Tunnel.label(tunnelStatus) : Route.label(connection.url)
+        let route = route ?? connection.url
+        return HostConnection.isTunnel(route) ? Tunnel.label(tunnelStatus) : Route.label(route)
     }
+    /// The route in use, as the connection last told.
+    private(set) var route: URL?
 
     /// Follows the tunnel while it is the route in use.
     private func followTunnel() {

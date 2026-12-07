@@ -8,6 +8,8 @@ import {
 } from './helpers.ts';
 import { startHost } from '../src/app.ts';
 import { packageVersion } from '../src/server/version.ts';
+import { routes } from '../src/server/devices.ts';
+import { hostname } from 'node:os';
 
 let directory: ReturnType<typeof temporaryDirectory>;
 let driver: FakeDriver;
@@ -136,4 +138,21 @@ test('a device taken out goes from the list, and ones a Host kept marked as take
   await host.close();
   host = await testHost(directory.path, [driver]);
   assert.ok(!host.store.states('host', 'devices').some((entry: any) => entry.id === kept.id), '以前标为作废的记录启动时删掉');
+});
+
+test('a Host tells only its addresses on the network it is on, not those of proxies, VPNs, its own links or virtual machines', async () => {
+  // As a Mac told a friend's phone (2026-12-07): Clash's interface and its range, Tailscale's, one
+  // the system gave itself, a virtual machine's network.
+  const entry = (address: string, internal = false) => ({ address, family: 'IPv4' as const, internal, netmask: '255.255.255.0', mac: '00:00:00:00:00:00', cidr: null });
+  const told = routes([], 8766, '0.0.0.0', {
+    lo0: [entry('127.0.0.1', true)],
+    en0: [entry('192.168.0.12')],
+    utun4: [entry('10.251.1.1')],
+    utun5: [entry('198.18.0.1')],
+    utun6: [entry('100.101.1.2')],
+    en5: [entry('169.254.20.7')],
+    bridge100: [entry('192.168.64.1')],
+    eth1: [entry('10.0.3.4')]
+  });
+  assert.deepEqual(told, [`ws://${hostname()}:8766`, 'ws://192.168.0.12:8766', 'ws://10.0.3.4:8766']);
 });

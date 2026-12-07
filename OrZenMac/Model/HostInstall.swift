@@ -44,8 +44,10 @@ enum HostInstall {
     }
 
     private static func install(timeout: Duration) async throws {
+        // The test copy not given this Mac's Host does not ask it whether it runs either.
+        guard LocalHost.usesOwnHost || pointedElsewhere else { throw Failure(reason: String(localized: "这台 Mac 的 Host 没有应答")) }
         if await answers() { return }
-        if let carried = carried, !installedFromCheckout, !pointedElsewhere {
+        if let carried = carried, !installedFromCheckout, !pointedElsewhere, managesHost {
             #if ORZEN_TEST_HOOKS
             // `-OrZenStageScript <path>`: the carried Node runs this in place of staging, before
             // anything is installed, so a test sees how a failing install is reported.
@@ -72,7 +74,7 @@ enum HostInstall {
     /// now carries: it is updated from it, as its update source is the app's copy. A Host installed
     /// from a checkout updates from there, as the user asks.
     static func follow(_ host: HostModel) async {
-        guard carried != nil, !installedFromCheckout, !pointedElsewhere, let commit = carriedCommit else { return }
+        guard carried != nil, !installedFromCheckout, !pointedElsewhere, managesHost, let commit = carriedCommit else { return }
         for _ in 0..<60 where !host.isConnected { try? await Task.sleep(for: .seconds(1)) }
         guard let version = host.connection.hello?.host.version, !version.contains("(\(commit),"), host.canUpdate else { return }
         host.updateHost()
@@ -91,6 +93,11 @@ enum HostInstall {
               FileManager.default.isExecutableFile(atPath: folder.appendingPathComponent("node").path) else { return nil }
         return folder
     }
+
+    /// Whether this copy installs the Host it carries and updates it: the test copy, opened to test
+    /// something else, once put the Host on this Mac as a login item that went on running after the
+    /// test (2026-12-04).
+    private static var managesHost: Bool { LocalHost.usesOwnHost }
 
     private static var agent: SMAppService { SMAppService.agent(plistName: Identity.hostID + ".plist") }
 

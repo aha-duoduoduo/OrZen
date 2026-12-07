@@ -14,10 +14,6 @@ extension AppModel {
             do {
                 let _: JSONValue? = try await host.request("machines.revoke", ["revocation": revocation])
                 taken.append(host)
-            } catch let error as HostErrorBody where error.code == "invalid" {
-                // The Host's answer to one it already has, as when a request that timed out here
-                // reached it after all; signed with the owner's key, it is not one it cannot verify.
-                taken.append(host)
             } catch {
                 failure = error
             }

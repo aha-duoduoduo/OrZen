@@ -85,3 +85,30 @@ test('apps ask the Host what is installed', async () => {
     client.socket.close();
   } finally { await host.close(); directory.remove(); }
 });
+
+test('an agent whose desktop app is here without its CLI is listed with what is left to do, until it is done', async () => {
+  const home = temporaryDirectory();
+  const before = process.env.ORZEN_APP_FOLDERS;
+  process.env.ORZEN_APP_FOLDERS = join(home.path, 'Applications');
+  const contents = join(home.path, 'Applications', 'Codex.app', 'Contents');
+  mkdirSync(contents, { recursive: true });
+  writeFileSync(join(contents, 'Info.plist'), '<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>CFBundleIdentifier</key><string>com.openai.codex</string></dict></plist>');
+  let version: string | null = null;
+  let signedIn = false;
+  const codex = new LocalDriver('codex', null, async () => signedIn);
+  (codex as { program: AgentProgram }).program = { ...program(null), version: async () => version };
+  // No app: an agent missing here is not shown.
+  const agents = new Map<string, FakeDriver>([['codex', codex], ['opencode', new FakeDriver('opencode')]]);
+  const search = { folders: [join(home.path, 'Applications')], spotlight: false };
+  const setup = async () => (await detectAgents(agents, home.path, search)).agents.map(({ id, installed, setup }) => ({ id, installed, missing: setup?.missing ?? null }));
+  try {
+    assert.deepEqual(await setup(), [{ id: 'codex', installed: false, missing: 'program' }]);
+    version = '0.174.0';
+    assert.deepEqual(await setup(), [{ id: 'codex', installed: true, missing: 'signIn' }]);
+    signedIn = true;
+    assert.deepEqual(await setup(), [{ id: 'codex', installed: true, missing: null }]);
+  } finally {
+    if (before === undefined) delete process.env.ORZEN_APP_FOLDERS; else process.env.ORZEN_APP_FOLDERS = before;
+    home.remove();
+  }
+});

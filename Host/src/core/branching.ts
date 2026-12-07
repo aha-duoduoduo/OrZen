@@ -20,6 +20,8 @@ export interface BranchingDependencies {
   log: Log;
   events: HostEventEmitter;
   chatRoot: string;
+  /// The mode the agent's new conversations start in, which an imported one starts in too.
+  defaultPermission?: (agent: string) => string | null;
   attachments: { keepBytes(conversationId: string | null, name: string, mimeType: string, bytes: Uint8Array): Promise<Attachment>; remove(id: string): Promise<void> };
 }
 
@@ -94,7 +96,7 @@ export class ConversationBranches {
       return store.write(tx => {
         if (previous) return transitions.repairImportedInputs(tx, previous.id, inputs, { source: history.source, named: history.named });
         if (tx.read.holdsNativeSession(agent, nativeId)) throw new HostError('invalid', '这个会话已经导入');
-        return transitions.importConversation(tx, agent, history, kind, project, archived, inputs, driver.historyAttachments);
+        return transitions.importConversation(tx, agent, history, kind, project, archived, inputs, this.#deps.defaultPermission?.(agent) ?? null, driver.historyAttachments);
       });
     } catch (error) {
       await Promise.allSettled(staged.map(ref => attachments.remove(ref.id)));

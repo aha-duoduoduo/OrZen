@@ -1,3 +1,5 @@
+import { homedir } from 'node:os';
+import { agentSetup } from './desktop-apps.ts';
 import { COMPACT_AT_OPTION, COORDINATOR_COMPACT_OPTION, DEFAULT_PERMISSION_OPTION, type AgentDriver, type AgentStatus } from '../contracts/agents.ts';
 import type { SettingSpec } from '../contracts/extensions.ts';
 import { HostError } from '../contracts/errors.ts';
@@ -77,9 +79,13 @@ export function agentStatuses(agents: Map<string, AgentDriver>): Promise<AgentSt
       id: agent.id, name: agent.name, available: false, reason: String(error?.message ?? error), version: null,
       models: [], permissionModes: [], capabilities: agent.capabilities, commands: []
     }));
+    const installed = status.available || status.version !== null || await programHere(agent);
+    // Not available while installed: signed out, or failing.
+    const signedIn = installed && !status.available ? await agent.signedIn?.().catch(() => null) ?? null : null;
     return {
       ...status,
-      installed: status.available || status.version !== null || await programHere(agent),
+      installed,
+      setup: agentSetup(agent.id, { installed, signedIn }, homedir()),
       capabilities: { ...status.capabilities, import: status.capabilities.import ?? Boolean(agent.listSessions && agent.readSession) }
     };
   }));

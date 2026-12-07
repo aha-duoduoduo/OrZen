@@ -5,7 +5,7 @@ import OrZenKit
 /// buttons' row, which a click turns from the list by project to the list by time and back, as a
 /// pull at the list's top does (`SidebarPull`); beside it, their feet on the mark's, the machine the
 /// list shows at the left, and settings, search and a new conversation at the right, in 28-point
-/// boxes 30 points apart. They look one size: each symbol's point size is chosen so its ink is about
+/// boxes 30 points apart (`placeSymbols`). They look one size: each symbol's point size is chosen so its ink is about
 /// 14 points across, the plus a little more (`size(of:)`). The buttons show only while the pointer
 /// is over the sidebar (`showButtons`), fading in and out; the mark stays.
 @MainActor
@@ -48,8 +48,13 @@ final class SidebarTop: NSView {
     static let height: CGFloat = buttonsMiddle + box / 2 + 4
     /// Tall enough to hold the row in a window too, without resizing during the transition.
     static let frameHeight: CGFloat = height + windowedDrop
-    /// Between the mark's drawing and the symbols or the name beside it.
+    /// Between the mark's drawing and the name beside it.
     static let markGap: CGFloat = 8
+    /// How wide the drawings are, measured on macOS 27 (2026-12-07): the mark 19 of its 20, the gear
+    /// and the magnifying glass 14.5, the plus 14.
+    static let markInk: CGFloat = 19
+    static let symbolInk: CGFloat = 14.5
+    static let composeInk: CGFloat = 14
     /// The machine's symbol over the rows' marks.
     static let edge = SidebarCell.inset + 8 + Theme.iconSize / 2 - box / 2
     /// Down from the full-screen place while the window's buttons show; animated with the
@@ -82,16 +87,36 @@ final class SidebarTop: NSView {
         let markMiddle = Self.markMiddle + rowDrop, buttonsMiddle = Self.buttonsMiddle + rowDrop
         let box = Self.box, size = MarkButton.size
         mark.frame = CGRect(x: ((bounds.width - size) / 2).rounded(), y: markMiddle - size / 2, width: size, height: size)
-        let markLeft = mark.frame.midX - MarkButton.markSize / 2, markRight = mark.frame.midX + MarkButton.markSize / 2
-        // The new conversation's symbol over the rows' state column, the others before it, closer
-        // in a narrow sidebar so the gear stays clear of the mark.
+        let markLeft = mark.frame.midX - MarkButton.markSize / 2
+        // The new conversation's symbol over the rows' state column, the others before it.
         compose.frame = CGRect(x: bounds.width - SidebarCell.inset - 8 - Theme.iconSize / 2 - box / 2, y: buttonsMiddle - box / 2, width: box, height: box)
-        let pitch = min(Self.pitch, max(24, (compose.frame.midX - (markRight + Self.markGap + 7)) / 2)).rounded()
-        search.frame = compose.frame.offsetBy(dx: -pitch, dy: 0)
-        settings.frame = search.frame.offsetBy(dx: -pitch, dy: 0)
+        placeSymbols(after: mark.frame.midX + Self.markInk / 2)
         // The machine's name up to the mark, its end fading out there.
         device.room = markLeft - Self.markGap - Self.edge
         device.frame = CGRect(x: Self.edge, y: buttonsMiddle - box / 2 + Self.deviceDrop, width: device.width, height: box)
+        // In a window the row is 8.5 lower: on a screen at 1x, half a pixel, and the name and the
+        // mark were drawn blurred (macOS 26, 2026-12-07). On whole pixels of the screen it is on.
+        for view in [mark, device, settings, search, compose] as [NSView] {
+            view.frame = backingAlignedRect(view.frame, options: .alignAllEdgesNearest)
+        }
+    }
+
+    /// Settings and search before the new conversation, 30 points apart, which leaves 15.5 between
+    /// their drawings; what is left goes between the mark and the gear. When that would be less than
+    /// 15.5 (a sidebar under about 239 points), the three gaps are shared evenly instead, 12.5 at its
+    /// narrowest (the user's, 2026-12-07: until then the gear closed in to 8 from the mark, the other
+    /// gaps staying 15.5, and they read uneven).
+    private func placeSymbols(after markEnd: CGFloat) {
+        let ink = Self.symbolInk, end = compose.frame.midX - Self.composeInk / 2
+        let even = (end - markEnd - ink * 2) / 3
+        guard even < Self.pitch - ink else {
+            search.frame = compose.frame.offsetBy(dx: -Self.pitch, dy: 0)
+            settings.frame = search.frame.offsetBy(dx: -Self.pitch, dy: 0)
+            return
+        }
+        let gear = markEnd + even + ink / 2
+        settings.frame = compose.frame.offsetBy(dx: gear - compose.frame.midX, dy: 0)
+        search.frame = settings.frame.offsetBy(dx: ink + even, dy: 0)
     }
 
     /// Whether the buttons show: while the pointer is over the sidebar, or the machines' menu is

@@ -252,7 +252,7 @@ export const ENGLISH: Record<string, string> = {
   '主机之间的连接还没有准备好': 'The connections between hosts aren’t ready yet',
   '不认识这台主机': 'Unknown host',
   '这台主机还没有加入你的设备': 'This host hasn’t joined your devices yet',
-  '撤销无效，或已经撤销': 'The revocation is invalid or already done',
+  '撤销无效': 'The revocation is invalid',
   '证书不是给这台主机的': 'The certificate isn’t for this host',
   '这台主机的 Host 还没有准备好': 'This host isn’t ready yet',
   '那台主机的 Host 重启了': 'That host restarted',

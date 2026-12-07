@@ -12,6 +12,7 @@ struct AgentsSection: View {
         if let host = model.host {
             let agents = host.agents.filter(\.available)
             let defaults = host.newConversationDefaults
+            HarnessSetupCard(host: host)
             SectionLabelText(text: String(localized: "新对话"))
             SettingsCard {
                 SettingsRow(title: String(localized: "默认 Agent"), first: true) {

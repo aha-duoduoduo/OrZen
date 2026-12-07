@@ -42,7 +42,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         detail = DetailController(app: app, ui: ui)
         cards = CardStackController(app: app)
         ground = GroundController(content: split, topBar: topBar)
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1440, height: 900),
+        let window = MainWindow(contentRect: NSRect(x: 0, y: 0, width: 1440, height: 900),
                               styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
                               backing: .buffered, defer: false)
         window.titlebarAppearsTransparent = true
@@ -59,6 +59,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         let restored = Self.restoreFrame(window)
         super.init(window: window)
         window.delegate = self
+        window.isBlankTop = { [weak self] point in self?.isBlankTop(point) ?? false }
         // An empty toolbar: it only makes the title bar as tall as the top row, so the window's
         // buttons line up with the row's. Set while the window is empty: added to the filled
         // window, it lays all of it out again.
@@ -129,6 +130,15 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         followColumns()
     }
     required init?(coder: NSCoder) { fatalError() }
+
+    /// On the top row, over the detail or the sidebar's top, and on nothing that takes a click.
+    private func isBlankTop(_ point: NSPoint) -> Bool {
+        guard let row = topBar.superview else { return false }
+        let inRow = row.convert(point, from: nil)
+        let sidebarTop = sidebarController?.topPart(at: point)
+        guard topBar.hitTest(inRow) == nil, sidebarTop != .button else { return false }
+        return topBar.frame.contains(inRow) || sidebarTop == .blank
+    }
 
     /// After the frame that shows it: a change to the defaults has AppKit read them again, half a
     /// millisecond of the click.

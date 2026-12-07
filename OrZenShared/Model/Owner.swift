@@ -347,14 +347,19 @@ enum Owner {
 
     // MARK: Where it is kept
 
-    /// With the temporary Hosts of `-OrZenTestMachines` all of it is kept in the test copy's
-    /// settings: a rebuilt copy reading its keychain items would ask on the user's screen, and a
-    /// synced one would reach the user's other devices.
-    #if ORZEN_TEST_HOOKS
-    private static var testing: Bool { UserDefaults.standard.string(forKey: "OrZenTestMachines") != nil }
-    #else
-    private static let testing = false
-    #endif
+    /// The Mac's test copy, and the temporary Hosts of `-OrZenTestMachines`, keep all of it in the
+    /// app's settings: a rebuilt copy reading its keychain items would ask on the user's screen, a
+    /// synced one would reach the user's other devices, and the test copy's items held machines of
+    /// the user's that it once paired with. The test copy is told by its id, so a copy built without
+    /// the test hooks keeps to its settings too.
+    private static var testing: Bool {
+        if Identity.isTestCopy { return true }
+        #if ORZEN_TEST_HOOKS
+        return UserDefaults.standard.string(forKey: "OrZenTestMachines") != nil
+        #else
+        return false
+        #endif
+    }
 
     private static func read(_ account: String, synced: Bool) -> String? {
         if testing { return UserDefaults.standard.string(forKey: testPrefix + account) }

@@ -27,7 +27,8 @@
         "import": false
       },
       "commands": [],
-      "installed": true
+      "installed": true,
+      "setup": null
     }
   ]
 }

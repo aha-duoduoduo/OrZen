@@ -92,7 +92,7 @@ final class WordFade {
     private static func isText(_ block: MarkdownBlock) -> Bool {
         switch block {
         case .paragraph, .heading, .list, .quote: true
-        case .code, .table, .media, .rule: false
+        case .code, .table, .math, .media, .rule: false
         }
     }
 }

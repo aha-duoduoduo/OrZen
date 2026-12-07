@@ -238,6 +238,18 @@ export interface AgentStatus {
   options?: (SettingSpec & { value: unknown })[];
   /// Its own sign-in on this machine, for an agent whose sign-in runs out.
   login?: AgentLogin | null;
+  /// Its maker's desktop app is on this Mac while the CLI OrZen runs is not, or is not signed in.
+  setup?: AgentSetup | null;
+}
+
+/// What a terminal needs for an agent whose desktop app is on this Mac without its CLI, by the
+/// commands its maker gives.
+export interface AgentSetup {
+  /// What is missing: the CLI, or its sign-in.
+  missing: 'program' | 'signIn';
+  install: string;
+  /// None for an agent whose adapter cannot tell whether it is signed in.
+  signIn: string | null;
 }
 
 export interface AgentLogin {
@@ -367,6 +379,9 @@ export interface AgentSession {
   interrupt(): Promise<void>;
   /// Applies new settings; `restart` means they take effect with the next session.
   update(settings: AgentSettings): Promise<'applied' | 'restart'>;
+  /// A permission mode chosen while a turn runs, which `update` gets once the turn ends: what of
+  /// it can change mid-turn changes at once (the Host's own allowing, Claude Code's mode).
+  permissionNow?(permissionMode: string | null): void;
   close(): Promise<void>;
 }
 

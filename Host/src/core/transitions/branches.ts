@@ -104,10 +104,10 @@ export interface ForkChild {
 interface ImportedInput extends TurnInput { original: string }
 
 export function importConversation(tx: Writer, agent: string, history: NativeHistory, kind: ConversationKind, project: string | null,
-  archived: boolean, inputs: ImportedInput[], media?: true): Conversation {
+  archived: boolean, inputs: ImportedInput[], permissionMode: string | null, media?: true): Conversation {
   const created = createConversation(tx, {
     title: titleOf(history.title.trim().split('\n')[0]!) || IMPORTED_TITLE, kind, cwd: history.cwd, ...(project ? { project } : {}), agent,
-    model: history.model, effort: null, permissionMode: null, parentId: null, origin: { kind: 'user' }
+    model: history.model, effort: null, permissionMode, parentId: null, origin: { kind: 'user' }
   });
   const thread = openThread(tx, { conversationId: created.id, agent, nativeId: history.nativeId, model: history.model });
   const seen = new Set<string>();

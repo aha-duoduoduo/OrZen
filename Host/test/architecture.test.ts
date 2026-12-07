@@ -11,6 +11,13 @@ const SOURCE = resolve(import.meta.dirname, '../src');
 const FILE_LIMIT = 700;
 const LONG_FILE_LIMIT = 1_500;
 const LONG_FILES: Record<string, string> = {};
+/// Files outside the store that read another program's own SQLite database, read-only, with why
+/// there is no other way to the data. They never open OrZen's database.
+const OTHER_DATABASES: Record<string, string> = {
+  // OpenCode 2 (2.4.5, 2026-12-07) keeps a sign-in made with its own command only in its database,
+  // not in auth.json.
+  'agents/acp/opencode-usage.ts': "reads the OpenCode Go key from OpenCode 2's credential table"
+};
 
 const files = (directory: string): string[] => readdirSync(directory, { withFileTypes: true }).flatMap(entry =>
   entry.isDirectory() ? files(join(directory, entry.name)) : entry.name.endsWith('.ts') ? [join(directory, entry.name)] : []);
@@ -40,7 +47,7 @@ test('dependencies point one way: agents and extensions see only contracts (and 
 });
 
 test('only the store writes SQL, and only the state transitions save conversations, turns, items and threads', () => {
-  const sql = sources.filter(file => !file.path.startsWith('store/') &&
+  const sql = sources.filter(file => !file.path.startsWith('store/') && !OTHER_DATABASES[file.path] &&
     (file.text.includes("'node:sqlite'") || /['`"]\s*(SELECT|INSERT INTO|UPDATE \w+ SET|DELETE FROM|CREATE TABLE)\b/.test(file.text)));
   assert.deepEqual(sql.map(file => file.path), []);
   const saves = sources.filter(file => file.path !== 'store/store.ts' && !file.path.startsWith('core/transitions/') && /\b(tx|writer)\.put(Conversation|Turn|Item|Thread)\(/.test(file.text));

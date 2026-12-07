@@ -46,6 +46,10 @@ status=0
 (cd "$root" && scripts/build-host-bundle.sh && xcodegen generate && xcodebuild -project OrZen.xcodeproj -scheme OrZenMac -configuration Release \
   -destination 'platform=macOS' -derivedDataPath "$derived" -allowProvisioningUpdates "${settings[@]}" "$@" build) > "$log" 2>&1 || status=$?
 summarize build "$log"
+# Xcode put this build on the system's list of apps; scripts/dev-app.sh puts back the copy it opens.
+if [ -z "$install" ] && ! ps -axo comm= | grep -Fx "$app/Contents/MacOS/OrZen" >/dev/null; then
+  "$lsregister" -u "$app" >/dev/null 2>&1 || true
+fi
 if [ "$status" -eq 0 ] && [ -n "$install" ]; then
   if ! codesign --verify --deep --strict "$app" >> "$log" 2>&1; then
     echo "签名校验：失败"; tail -3 "$log"; finish "$log"; exit 1

@@ -18,7 +18,14 @@ enum LocalHost {
         #if ORZEN_TEST_HOOKS
         if UserDefaults.standard.string(forKey: "OrZenLocalHost") != nil { return "test" }
         #endif
-        return password(Identity.hostID)
+        return usesOwnHost ? password(Identity.hostID) : nil
+    }
+
+    /// The test copy takes this Mac's own Host only when opened with `-OrZenInstallHost YES`, and
+    /// shows it as offline otherwise; the argument alone counts, not a setting kept from it.
+    static var usesOwnHost: Bool {
+        !Identity.isTestCopy
+            || (UserDefaults.standard.volatileDomain(forName: UserDefaults.argumentDomain)["OrZenInstallHost"] as? String) == "YES"
     }
 
     /// A password of this Mac's own services from the login keychain, read through

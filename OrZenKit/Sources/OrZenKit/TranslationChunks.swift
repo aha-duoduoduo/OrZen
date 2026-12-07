@@ -76,6 +76,11 @@ public enum TranslationChunks {
 
     /// A paragraph with English words in it outside code, and not mostly Chinese.
     static func worthTranslating(_ text: String) -> Bool {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if (trimmed.hasPrefix("$$") && trimmed.hasSuffix("$$") && trimmed.count > 4)
+            || (trimmed.hasPrefix("\\[") && trimmed.hasSuffix("\\]") && trimmed.count > 4) {
+            return false
+        }
         let prose = text.replacing(/`[^`\n]*`/, with: "")
         var latin = 0, han = 0
         for scalar in prose.unicodeScalars {

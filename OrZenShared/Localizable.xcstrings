@@ -997,6 +997,23 @@
         }
       }
     },
+    "harness.setup.signIn": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sign in"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "登录"
+          }
+        }
+      }
+    },
     "harness.skills": {
       "extractionState": "manual",
       "localizations": {
@@ -4570,6 +4587,16 @@
         }
       }
     },
+    "您似乎仅安装了这些 Harness 的 App，但 OrZen 需要连接它们的 CLI 工具": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "You seem to have only these Harnesses' apps, but OrZen needs to connect to their CLIs"
+          }
+        }
+      }
+    },
     "手机、iPad 或另一台 Mac 扫码加入": {
       "localizations": {
         "en": {
@@ -4791,6 +4818,16 @@
         }
       }
     },
+    "拷贝公式": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Copy Formula"
+          }
+        }
+      }
+    },
     "拷贝命令": {
       "localizations": {
         "en": {
@@ -4871,12 +4908,12 @@
         }
       }
     },
-    "按顺序尝试，第一个回应的就是当前路线。": {
+    "同时尝试，局域网优先。": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Tried in order; the first to answer is the current route."
+            "value": "Tried together, the local network first."
           }
         }
       }
@@ -5432,6 +5469,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Side Question: %@"
+          }
+        }
+      }
+    },
+    "无法连接到原主机": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Can’t connect to your previous hosts"
           }
         }
       }
@@ -6246,6 +6293,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Switching to the new version…"
+          }
+        }
+      }
+    },
+    "正在连接原来的主机…": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Connecting to your previous hosts…"
           }
         }
       }
@@ -8149,6 +8206,16 @@
         }
       }
     },
+    "说明": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "About"
+          }
+        }
+      }
+    },
     "请求": {
       "localizations": {
         "en": {
@@ -8672,6 +8739,16 @@
         }
       }
     },
+    "这些 Harness 需要安装和登录 CLI": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "These Harnesses need their CLI installed and signed in"
+          }
+        }
+      }
+    },
     "这台 Mac": {
       "localizations": {
         "en": {
@@ -8879,16 +8956,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Pi’s model catalog is unreachable, so default settings are used"
-          }
-        }
-      }
-    },
-    "连不上原来的主机": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Can’t reach your previous hosts"
           }
         }
       }
@@ -9125,12 +9192,12 @@
         }
       }
     },
-    "那台主机的 IP 或域名加端口，例如 192.168.1.20:8765。有几个就写几行，按顺序尝试。": {
+    "那台主机的 IP 或域名加端口，例如 192.168.1.20:8765。有几个就写几行。": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "The host’s IP address or domain name and port, such as 192.168.1.20:8765. One per line, tried in order."
+            "value": "The host’s IP address or domain name and port, such as 192.168.1.20:8765. One per line."
           }
         }
       }

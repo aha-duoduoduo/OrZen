@@ -6,11 +6,15 @@
 #                                                    quit the running one, open this checkout's; --perf
 #                                                    builds it optimized as the installed one is
 #   scripts/dev-app.sh --build                        only build
-#   scripts/dev-app.sh --quit                         quit it and free it for the others
+#   scripts/dev-app.sh --quit                         quit it and free it for the others; a Host it
+#                                                    installed is taken off this Mac first
+# It installs the Host it carries only with -OrZenInstallHost YES (docs/host-in-app.md), and connects to
+# this Mac's Host only then or with -OrZenLocalHost. The system knows only the copy open now, so
+# nothing opens another checkout's by the id (scripts/lib/checks.sh).
 # One checkout has it at a time, across conversations: another waits until it is quit, or until 30
 # minutes after it was last opened. --fresh opens it as a Mac without OrZen has it: its settings,
-# Application Support folder, caches and saved windows deleted first (the keychain is left; the test
-# hooks stand in for it, as -OrZenAskOwner and -OrZenTestMachines do).
+# Application Support folder, caches, saved windows and login keychain items deleted first (it keeps
+# its owner identity in its settings, OrZenShared/Model/Owner.swift).
 set -euo pipefail
 source "$(dirname "$0")/lib/checks.sh"
 app="$root/DerivedData.noindex/dev/Build/Products/Release/OrZen.app"
@@ -31,6 +35,25 @@ quit() {
   for _ in $(seq 1 40); do [ -n "$(running)" ] || return 0; sleep 0.25; done
   for pid in $(running); do kill "$pid" 2>/dev/null || true; done
 }
+# The Host's login item is the test copy's: it installed it. grep reads all of the output, as -q
+# would end the pipe early, which pipefail counts as a failure.
+host_id="$(identity ORZEN_HOST_ID)"
+test_host() { launchctl print "gui/$(id -u)/$host_id" 2>/dev/null | grep "parent bundle identifier = $test_id\$" >/dev/null; }
+# Takes it off as the app does (-OrZenUninstallHost): its login item, data, logs and token.
+remove_test_host() {
+  test_host || return 0
+  if [ -d "$app" ]; then
+    open -g "$app" --args -ApplePersistenceIgnoreState YES -OrZenUninstallHost YES
+    for _ in $(seq 1 80); do test_host || break; sleep 0.25; done
+    # The app quits by itself once the files and the token are gone too.
+    for _ in $(seq 1 40); do [ -n "$(running)" ] || break; sleep 0.25; done
+    quit
+  fi
+  if test_host; then
+    echo "测试副本装的主机还在运行（$host_id）：运行 scripts/dev-app.sh -OrZenUninstallHost YES 卸掉" >&2; return 1
+  fi
+  echo "测试副本装的主机已卸掉（$host_id）"
+}
 # Whose it is: the checkout that opened it, while it runs and for 30 minutes since.
 holder() {
   [ -f "$lease/owner" ] && [ -n "$(running)" ] || return 0
@@ -49,7 +72,8 @@ if [ "${1:-}" = "--quit" ]; then
   take_mutex
   holding="$(holder)"
   if [ -n "$holding" ] && [ "$holding" != "$root" ]; then echo "测试副本正被 $holding 使用，没有退出它" >&2; exit 1; fi
-  quit; rm -rf "${lease:?}"; echo "测试副本已退出"; exit 0
+  quit; left=0; remove_test_host || left=1; forget_test_copies
+  rm -rf "${lease:?}"; echo "测试副本已退出"; exit "$left"
 fi
 fresh="" perf=()
 [ "${1:-}" = "--fresh" ] && { fresh=1; shift; }
@@ -71,9 +95,29 @@ if [ -n "$fresh" ]; then
   defaults delete "$test_id" >/dev/null 2>&1 || true
   rm -rf "$HOME/Library/Application Support/$test_id" "$HOME/Library/Caches/$test_id" "$HOME/Library/HTTPStorages/$test_id" \
     "$HOME/Library/Saved Application State/$test_id.savedState"
+  # Its items in the login keychain (OrZenShared/Model/Keychain.swift): the tokens Hosts gave it, its
+  # device key, its push secret. One goes at each call.
+  for kind in machine device push owner; do
+    while security delete-generic-password -s "$test_id.$kind" >/dev/null 2>&1; do :; done
+  done
 fi
 mkdir -p "$lease"; echo "$root" > "$lease/owner"
 touch "$app"
+forget_test_copies "$app"
 open -g "$app" --args -ApplePersistenceIgnoreState YES "$@"
 for _ in $(seq 1 40); do [ -z "$(running)" ] || break; sleep 0.25; done
+if [ "$(test_copies)" != "$app" ]; then
+  echo "系统记着的测试副本不止这一份：" >&2; test_copies >&2; exit 1
+fi
+# Opened without being given a Host on this Mac, it leaves this Mac's Host alone: one
+# that connects to its port in the first three seconds is quit.
+case " $* " in *" -OrZenInstallHost "*|*" -OrZenLocalHost "*) ;; *)
+  port="$(identity ORZEN_HOST_PORT)"
+  for _ in $(seq 1 12); do
+    if lsof -nP -a -p "$(running | paste -sd , -)" -iTCP:"$port" >/dev/null 2>&1; then
+      quit; echo "测试副本没带参数却连了这台 Mac 的主机（端口 ${port}），已退出它" >&2; exit 1
+    fi
+    sleep 0.25
+  done ;;
+esac
 echo "测试副本已打开（${test_id}，用完 scripts/dev-app.sh --quit）"

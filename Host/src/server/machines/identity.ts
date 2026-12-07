@@ -137,6 +137,12 @@ export class MachineIdentity {
     return this.#get<Signed[]>('revoked') ?? [];
   }
 
+  /// Whether a revocation it can verify takes out one it has taken out already.
+  has(revocation: unknown): boolean {
+    const body = this.#verified<RevocationBody>(revocation);
+    return !!body && typeof body.revoked === 'string' && this.revoked(body.revoked);
+  }
+
   revoked(hostId: string): boolean {
     return this.revocations().some(entry => (JSON.parse(entry.payload) as RevocationBody).revoked === hostId);
   }

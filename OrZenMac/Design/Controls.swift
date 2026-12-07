@@ -118,9 +118,17 @@ enum Symbol {
         return image
     }
 
+    /// On whole pixels: a symbol's picture is a whole number of points, but centered it often
+    /// started half a point in (the gear, 17 wide in a 28-point box), and on a screen at 1x it came
+    /// out blurred beside sharp ones (the user's, on macOS 26, 2026-12-07).
     static func draw(_ image: NSImage, centeredIn rect: CGRect) {
         let size = image.size
-        image.draw(in: CGRect(x: rect.midX - size.width / 2, y: rect.midY - size.height / 2, width: size.width, height: size.height))
+        var origin = CGPoint(x: rect.midX - size.width / 2, y: rect.midY - size.height / 2)
+        if let context = NSGraphicsContext.current?.cgContext {
+            let device = context.convertToDeviceSpace(origin)
+            origin = context.convertToUserSpace(CGPoint(x: device.x.rounded(), y: device.y.rounded()))
+        }
+        image.draw(in: CGRect(origin: origin, size: size))
     }
 }
 

@@ -123,8 +123,9 @@ final class AppModel {
         hadMachines = !kept.isEmpty
         machines = kept
         // Machines the owner's other devices know and this one does not yet.
-        for owned in Owner.machines where owned.hostId != ownHostId && !machines.contains(where: { $0.hostId == owned.hostId }) {
-            machines.append(MachineRecord(id: owned.hostId, hostId: owned.hostId, name: owned.name, routes: owned.routes))
+        // A host taken out here is not one of them, whatever list still has it.
+        for owned in Owner.machines where MachineStore.addsOwned && owned.hostId != ownHostId && !machines.contains(where: { $0.hostId == owned.hostId }) && !Owner.revokingHosts.contains(owned.hostId) {
+            machines.append(MachineRecord(owned))
         }
         MachineStore.save(machines)
         hosts = (own.map { [$0] } ?? []) + machines.map(Self.host)
@@ -153,7 +154,9 @@ final class AppModel {
                 guard let self, let host, self.hosts.contains(where: { $0 === host }) else { return }
                 if let own, host === own { self.ownHost(state.hostId) }
                 self.learnMachines(state)
-                self.passOnRevokedHosts(to: host, state)
+                self.learnRoutes(of: state.hostId) { $0.learn(told: state.routes, via: host.isConnected ? host.connection.url : nil) }
+                // One not enrolled yet cannot verify a revocation: it is told once enrolled.
+                if state.enrolled { self.passOnRevokedHosts(to: host, state) }
                 if !state.enrolled, let key = Owner.key { Task { await self.enroll(host, state, with: key) } }
                 self.mergeOwners()
             }
@@ -173,7 +176,7 @@ final class AppModel {
         let account = MachineStore.tokenAccount(id, membership: membership)
         let host = HostModel(id: id, name: record.name, routes: record.urls, hostId: record.hostId, token: { MachineStore.token(for: account) }, renew: {
             guard Owner.joinedDeviceID == membership else { throw CancellationError() }
-            let routes = MachineStore.load().first { $0.id == id }?.urls ?? record.urls
+            let routes = MachineStore.load().first { $0.id == id }?.lastReachedFirst ?? record.urls
             let opened = try await DeviceSession.open(routes: routes, hostId: record.hostId, previous: MachineStore.token(for: account))
             guard Owner.joinedDeviceID == membership else { throw CancellationError() }
             Keychain.machines.write(opened.token, for: account)
@@ -187,7 +190,7 @@ final class AppModel {
     private func watch(_ host: HostModel) {
         host.onTunnelRoute = { [weak self, weak host] route in
             guard let self, let host, self.hosts.contains(where: { $0 === host }) else { return }
-            self.learnTunnelRoute(host.id, route)
+            self.learnRoutes(of: host.id) { $0.learn(tunnel: route) }
         }
         host.onName = { [weak self, weak host] name in
             guard let self, let host, self.hosts.contains(where: { $0 === host }) else { return }
@@ -215,8 +218,8 @@ final class AppModel {
         for record in machines where record.hostId.map(removed.contains) == true { removeMachine(record.id) }
         Owner.learn(state.owned.filter { !removed.contains($0.hostId) }, owner: state.owner)
         let here = Set(hosts.compactMap { $0.connection.hello?.host.id } + machines.compactMap(\.hostId))
-        for owned in state.owned where !here.contains(owned.hostId) && !removed.contains(owned.hostId) && !owned.routes.isEmpty {
-            adopt(MachineRecord(id: owned.hostId, hostId: owned.hostId, name: owned.name, routes: owned.routes))
+        for owned in state.owned where MachineStore.addsOwned && !here.contains(owned.hostId) && !removed.contains(owned.hostId) && !owned.routes.isEmpty {
+            adopt(MachineRecord(owned))
         }
     }
 
@@ -231,6 +234,7 @@ final class AppModel {
             }
             let enrolled: MachineState = try await host.request("machines.enroll", ["owner": .string(Owner.publicKey(of: key)), "certificate": certificate, "machines": .array(machines)])
             learnMachines(enrolled)
+            passOnRevokedHosts(to: host, enrolled)
         } catch {
             lastError = error.localizedDescription
         }
@@ -273,9 +277,9 @@ final class AppModel {
             host.takeCertificate()
         }
         ownerChanges += 1
-        let here = Set(machines.compactMap(\.hostId))
-        for owned in Owner.keys.flatMap({ Owner.machines(of: $0.id) }) where !here.contains(owned.hostId) && !owned.routes.isEmpty {
-            adopt(MachineRecord(id: owned.hostId, hostId: owned.hostId, name: owned.name, routes: owned.routes))
+        let here = Set(machines.compactMap(\.hostId)).union(Owner.revokingHosts)
+        for owned in Owner.keys.flatMap({ Owner.machines(of: $0.id) }) where MachineStore.addsOwned && !here.contains(owned.hostId) && !owned.routes.isEmpty {
+            adopt(MachineRecord(owned))
         }
         mergeOwners()
     }
@@ -317,13 +321,11 @@ final class AppModel {
 
     // MARK: Machines
 
-    /// A machine's way in through the tunnel goes last, in place of any it had: its address changes
-    /// only when the machine changes relays.
-    private func learnTunnelRoute(_ id: String, _ route: String) {
-        guard let index = machines.firstIndex(where: { $0.id == id }), !machines[index].routes.contains(route) else { return }
-        machines[index].routes = machines[index].routes.filter { Route.url($0).map(HostConnection.isTunnel) != true } + [route]
+    /// A machine's routes as it tells them (`MachineRecord.learn`): kept, and handed to its connection.
+    func learnRoutes(of hostId: String, _ change: (inout MachineRecord) -> Bool) {
+        guard let index = machines.firstIndex(where: { $0.hostId == hostId || $0.id == hostId }), change(&machines[index]) else { return }
         MachineStore.save(machines)
-        host(id)?.connection.learn(routes: machines[index].urls)
+        host(machines[index].id)?.connection.learn(routes: machines[index].urls)
     }
 
     /// Adds a machine whose routes answered, with the token it gave (its main token, on the Mac):
@@ -340,7 +342,7 @@ final class AppModel {
             return
         }
         Keychain.machines.write(token, for: MachineStore.tokenAccount(hostId, membership: Owner.joinedDeviceID))
-        adopt(MachineRecord(id: hostId, hostId: hostId, name: name, routes: routes))
+        adopt(MachineRecord(id: hostId, hostId: hostId, name: name, routes: routes, told: []))
     }
 
     /// Which agents' usage rings show and in what order: the newest any machine keeps.

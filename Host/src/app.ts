@@ -131,7 +131,7 @@ export async function startHost({ config, agents, extensions = [], log, version 
   // Host takes on a version without a restart, they are told again.
   const announce = () => server.deliver({ all: true }, { type: 'host', host: info, methods: methods.names() });
   const methods = new Methods({
-    info, store, service, agents: drivers, agentOptions, extensions: extensionHost, tasks, devices, machines, installs,
+    info, store, service, agents: drivers, agentOptions, extensions: extensionHost, tasks, devices, machines, installs, chatRoot: config.chatRoot,
     updates: new Updates({
       launcher, source: config.updateSource, log, running: () => store.runningTurns().length,
       ...(config.updateSource ? {} : { upstream }),

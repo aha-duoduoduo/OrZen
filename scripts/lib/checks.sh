@@ -9,6 +9,26 @@ HOST_DIR="$root/Host"; source "$root/Host/bin/identity.sh"
 app_id="$(identity ORZEN_BUNDLE_ID)"
 # The test copy's id: the one test copy on this Mac (scripts/dev-app.sh), "OrZen 测试".
 test_id="$(identity ORZEN_TEST_BUNDLE_ID)"
+# The system's list of apps opens one by its id from any copy on the list, and Xcode adds each
+# build to it, every checkout's: on 2026-12-06 `open -b` started another checkout's test copy,
+# which connected to the user's own Host. So the system knows the test copy only while
+# scripts/dev-app.sh has it open, and only the copy it opened.
+lsregister=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
+# The copies on the list that are on disk: the list keeps folders long deleted too, which open nothing
+# and cannot be taken off.
+test_copies() {
+  "$lsregister" -dump 2>/dev/null | awk -v id="$test_id" '
+    /^path:/ { path = $0; sub(/^path: */, "", path); sub(/ \(0x[0-9a-f]+\)$/, "", path) }
+    $1 == "identifier:" && $2 == id { print path }' | while IFS= read -r copy; do [ -d "$copy" ] && echo "$copy"; done
+  return 0
+}
+# Takes every test copy but the one given off the list.
+forget_test_copies() {
+  local copy
+  while IFS= read -r copy; do
+    [ -n "$copy" ] && [ "$copy" != "${1:-}" ] && "$lsregister" -u "$copy" >/dev/null 2>&1 || true
+  done <<< "$(test_copies)"
+}
 logs="${ORZEN_CHECK_LOGS:-${TMPDIR:-/tmp}}"; logs="${logs%/}/orzen-checks"
 mkdir -p "$logs"
 find "$logs" -type f -mtime +2 -delete 2>/dev/null || true

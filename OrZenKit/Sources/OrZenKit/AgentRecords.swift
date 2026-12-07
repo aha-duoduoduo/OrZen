@@ -69,6 +69,15 @@ public struct AgentLogin: Codable, Sendable, Equatable, Hashable {
     public var expiresAt: String?
 }
 
+/// What a terminal needs for an agent whose desktop app is on the Mac without its CLI, by the
+/// commands its maker gives.
+public struct AgentSetup: Codable, Sendable, Equatable, Hashable {
+    public enum Missing: String, Codable, Sendable { case program, signIn }
+    public var missing: Missing
+    public var install: String
+    public var signIn: String?
+}
+
 public struct AgentInfo: Codable, Sendable, Equatable, Hashable, Identifiable {
     public var id: String
     public var name: String
@@ -85,6 +94,8 @@ public struct AgentInfo: Codable, Sendable, Equatable, Hashable, Identifiable {
     public var options: [SettingSpec]?
     /// Its own sign-in on the machine, for an agent whose sign-in runs out.
     public var login: AgentLogin?
+    /// Its maker's desktop app is on the Mac while the CLI OrZen runs is not, or is not signed in.
+    public var setup: AgentSetup?
 
     /// The permission mode its new conversations start in, as set on the machine (`options`).
     public var defaultPermission: String? {

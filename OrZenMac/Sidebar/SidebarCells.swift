@@ -24,10 +24,11 @@ class SidebarCell: HoverView {
     /// A mark's box and the space after it: 14 and 6 at 100%, growing with the text.
     static var markBox: CGFloat { Theme.scaled(14) }
     static var markGap: CGFloat { Theme.scaled(6) }
-    /// By time, where a conversation's project mark's box starts: what the mark draws ends on the
-    /// line its day's name starts on (the user, 2026-11-17), each moved in by what its drawing leaves
-    /// of the 14-point box (`ConversationCell.inkInset`).
-    var markedX: CGFloat { nameX - Self.markBox }
+    /// By time, where a conversation's project mark's box starts: every mark centred in it, so marks
+    /// of any width line up down the list (the user, 2026-12-06; until then each ended on the line
+    /// its day's name starts on, 2026-11-17). The widest, the folder and the bubble, still end on
+    /// that line: they draw a point in from their box's edge (measured, 2026-11-17).
+    var markedX: CGFloat { nameX - Self.markBox + Theme.scaled(1) }
     /// Where a title starts under its group, by project: where a row's mark starts by time, so the
     /// rows start at one line in either order (the user, 2026-11-25); the marks draw about 12.5 wide.
     var childTitleX: CGFloat { nameX - Theme.scaled(12.5) }

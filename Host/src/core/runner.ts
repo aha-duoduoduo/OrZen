@@ -231,6 +231,7 @@ export class ConversationRunner {
     if (!this.#session) return;
     if (this.#turnId !== null) {
       this.#pendingSettings = { ...this.#pendingSettings, ...settings };
+      if (settings.permissionMode !== undefined) this.#session.permissionNow?.(settings.permissionMode);
       return;
     }
     if (await this.#session.update(settings) === 'restart') await this.close();
@@ -437,7 +438,9 @@ export class ConversationRunner {
     this.#lastTurnId = turnId;
     const pending = this.#pendingSettings;
     this.#pendingSettings = null;
-    if (pending) void this.update(pending).catch(() => undefined);
+    if (pending) {
+      void this.update(pending).catch(error => this.#deps.log('runner.settings.failed', { conversationId: this.conversationId, settings: pending, error: errorText(error) }));
+    }
     this.#scheduleIdleClose();
     this.#deps.onTurnEnded(turn);
     if (this.#closeAfterTurn) {

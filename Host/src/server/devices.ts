@@ -110,14 +110,25 @@ export class Devices {
 /// Addresses a device can reach this Host at, in the order to try them: the configured ones, or
 /// else this machine's network addresses and name. The Host does not tell which network an
 /// address belongs to. Listening on this machine only, it has none to offer.
-export function routes(configured: string[], port: number, bindAddress: string): string[] {
+export function routes(configured: string[], port: number, bindAddress: string, interfaces = networkInterfaces()): string[] {
   if (configured.length) return configured;
   if (LOOPBACK.has(bindAddress)) return [];
-  const addresses = Object.values(networkInterfaces()).flat()
-    .filter(entry => entry && entry.family === 'IPv4' && !entry.internal)
-    .map(entry => `ws://${entry!.address}:${port}`);
+  const addresses = Object.entries(interfaces)
+    .filter(([name]) => !VIRTUAL.test(name))
+    .flatMap(([, entries]) => entries ?? [])
+    .filter(entry => entry.family === 'IPv4' && !entry.internal && !ELSEWHERE.some(range => range.test(entry.address)))
+    .map(entry => `ws://${entry.address}:${port}`);
   return [`ws://${hostname()}:${port}`, ...addresses];
 }
+
+/// Interfaces that are not the network the machine is on: VPNs and proxies (Clash's, Tailscale's,
+/// WireGuard's), the system's own links, virtual machines and containers. A device on the same
+/// network never reaches their addresses; each told, it waits it out (2026-12-07, a friend's
+/// phone was told a Clash interface's).
+const VIRTUAL = /^(utun|tun|tap|wg|tailscale|zt|ppp|ipsec|gif|stf|awdl|llw|anpi|ap\d|bridge|vmnet|vboxnet|docker|br-|veth|virbr)/;
+/// Addresses no other device on the network reaches: assigned by the system for want of one
+/// (169.254/16), Tailscale's (100.64/10) and the range proxies take for their own (198.18/15).
+const ELSEWHERE = [/^169\.254\./, /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./, /^198\.1[89]\./];
 
 function visible({ tokenHash: _hash, replaces: _replaces, ...device }: StoredDevice): Device {
   return device;

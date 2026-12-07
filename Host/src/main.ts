@@ -1,10 +1,11 @@
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { AcpDriver } from './agents/acp/driver.ts';
-import { antigravityAgent } from './agents/acp/antigravity.ts';
-import { openCodeAgent } from './agents/acp/opencode.ts';
-import { deepSeekAgent } from './agents/acp/deepseek.ts';
+import { antigravityAgent, antigravityFlavor } from './agents/acp/antigravity.ts';
+import { openCodeAgent, openCodeFlavor } from './agents/acp/opencode.ts';
+import { deepSeekAgent, deepSeekFlavor } from './agents/acp/deepseek.ts';
 import type { AcpAgentConfig } from './agents/acp/session.ts';
+import type { AcpFlavor } from './agents/acp/flavor.ts';
 import { lateAgent } from './agents/late.ts';
 import { ClaudeDriver } from './agents/claude/driver.ts';
 import { CodexDriver } from './agents/codex/driver.ts';
@@ -35,17 +36,19 @@ const acp = (agent: AcpAgentConfig) => new AcpDriver(agent, { environment, hostV
 // which is looked for again while it is not, so one installed later shows up without a restart.
 const late = (id: string, name: string, find: () => Promise<AcpAgentConfig | null>) =>
   lateAgent(id, name, async () => { const found = await find(); return found && acp(found); });
+const BUILT_IN_FLAVORS: Record<string, AcpFlavor | undefined> = { antigravity: antigravityFlavor, opencode: openCodeFlavor, deepseek: deepSeekFlavor };
 const agents = [
   claude,
   new CodexDriver({ executablePath: config.codexPath, environment, hostVersion: packageVersion(), log, ...trace('codex') }),
   new PiDriver({ executablePath: config.piPath, environment, log, ...trace('pi') }),
-  // One configured by the same id (a stand-in, in tests) takes a built-in one's place.
+  // One configured by the same id (a stand-in, in tests and the demo) takes a built-in one's
+  // place, and speaks the protocol its way.
   ...[
     late('antigravity', 'Antigravity', () => antigravityAgent(environment, { dataDirectory: config.dataDirectory, log })),
     late('opencode', 'OpenCode', () => openCodeAgent(environment)),
     late('deepseek', 'DeepSeek', () => deepSeekAgent(environment))
   ].filter(agent => !config.acpAgents.some(configured => configured.id === agent.id)),
-  ...config.acpAgents.map(acp)
+  ...config.acpAgents.map(agent => acp({ ...agent, flavor: BUILT_IN_FLAVORS[agent.id] }))
 ].filter(agent => config.onlyAgents.length === 0 || config.onlyAgents.includes(agent.id));
 const launcher = LauncherLink.fromProcess();
 // A runtime installed before the launcher had its package.json gets it, or the launcher may not

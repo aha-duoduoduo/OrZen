@@ -32,3 +32,6 @@ settingGroups:
 packages:
   OrZenKit:
     path: OrZenKit
+  SwaTex:
+    url: https://github.com/PhraseHQ/SwaTex.git
+    exactVersion: 0.6.0

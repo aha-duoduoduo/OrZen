@@ -113,7 +113,7 @@ test('an earlier import without its images gets them back, its later turns untou
   // As an import before images were kept left it: the messages run together, and no attachments.
   const history = await driver.readSession('agy-media', { legacyGrouping: true });
   const id = host.store.write(tx => importConversation(tx, 'antigravity', history, 'project', null, false,
-    history.turns.map(turn => ({ original: turn.text, text: turn.text, attachments: [] })))).id;
+    history.turns.map(turn => ({ original: turn.text, text: turn.text, attachments: [] })), null)).id;
   assert.deepEqual(host.store.conversationTurns(id).map(turn => turn.input.text), ['', '乙丙']);
   const listed = await client.call('import.candidates', { agent: 'antigravity', all: true });
   assert.equal(listed.sessions.find((session: { nativeId: string }) => session.nativeId === 'agy-media').repairable, true);

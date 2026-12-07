@@ -2,7 +2,10 @@ import assert from 'node:assert/strict';
 import { afterEach, beforeEach, test } from 'node:test';
 import type { Host } from '../src/app.ts';
 import type { UsageLimits } from '../src/contracts/agents.ts';
-import { parseOpenCodeUsage } from '../src/agents/acp/opencode-usage.ts';
+import { DatabaseSync } from 'node:sqlite';
+import { mkdirSync } from 'node:fs';
+import { join } from 'node:path';
+import { openCodeKey, parseOpenCodeUsage } from '../src/agents/acp/opencode-usage.ts';
 import { limits } from '../src/extensions/limits/index.ts';
 import { callTool, connect, FakeDriver, temporaryDirectory, testHost, waitFor } from './helpers.ts';
 
@@ -167,4 +170,21 @@ test("OpenCode Go's meters become windows", () => {
   } }, new Date('2026-11-21T12:00:00.000Z'))!;
   assert.deepEqual(read.windows.map(window => [window.id, window.usedPercent, window.windowMinutes]), [['rolling', 30, 300], ['weekly', 100, 10_080], ['monthly', 50, 43_200]]);
   assert.equal(parseOpenCodeUsage({ type: 'error' }, new Date()), null);
+});
+
+test('the Go key is found where OpenCode 2 keeps a sign-in made with its own command', async () => {
+  const data = temporaryDirectory();
+  const empty = temporaryDirectory();
+  const folder = data.path;
+  mkdirSync(join(folder, 'opencode'));
+  // The table as OpenCode 2.4.5 made it on `opencode auth login opencode-go` (2026-12-07).
+  const db = new DatabaseSync(join(folder, 'opencode', 'opencode.db'));
+  db.exec('CREATE TABLE credential (id TEXT PRIMARY KEY, integration_id TEXT NOT NULL, label TEXT NOT NULL, value TEXT NOT NULL, connector_id TEXT, method_id TEXT, active INTEGER NOT NULL, time_created INTEGER NOT NULL, time_updated INTEGER NOT NULL)');
+  db.prepare('INSERT INTO credential VALUES (?, ?, ?, ?, NULL, NULL, ?, ?, ?)').run('a', 'opencode-go', 'OpenCode Go', JSON.stringify({ type: 'key', key: 'old-key' }), 0, 1, 1);
+  db.prepare('INSERT INTO credential VALUES (?, ?, ?, ?, NULL, NULL, ?, ?, ?)').run('b', 'opencode-go', 'OpenCode Go', JSON.stringify({ type: 'key', key: 'test-key' }), 1, 2, 2);
+  db.close();
+  assert.equal(await openCodeKey({ XDG_DATA_HOME: folder }), 'test-key');
+  assert.equal(await openCodeKey({ XDG_DATA_HOME: empty.path }), null);
+  data.remove();
+  empty.remove();
 });

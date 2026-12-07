@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { CodexAppServer } from '../src/agents/codex/client.ts';
 import { resetTime } from '../src/agents/codex/limits.ts';
-import { itemEvent, subagentTaskName, turnEnded } from '../src/agents/codex/mapping.ts';
+import { itemEvent, subagentTaskName, todoEvent, turnEnded } from '../src/agents/codex/mapping.ts';
 import { CodexSession, type CodexSessionState } from '../src/agents/codex/session.ts';
 import type { AgentEvent } from '../src/contracts/agents.ts';
 
@@ -35,6 +35,14 @@ test('Codex items become Host items of their kind, named by thread and item', ()
     result: { content: [{ type: 'text', text: `{"content":[{"type":"image","data":"${'C'.repeat(3000)}"}]}` }] }
   }, 'completed');
   assert.equal(shown?.data.output, '{"content":[{"type":"image","data":"…"}]}');
+});
+
+// Codex 0.174's TurnPlanStepStatus is camelCase; the apps know a todo in progress as in_progress.
+test('a step Codex has in progress is the todo list\'s current one', () => {
+  const event = todoEvent('t1', { turnId: 'u1', plan: [{ step: '甲', status: 'completed' }, { step: '乙', status: 'inProgress' }, { step: '丙', status: 'pending' }] });
+  assert.deepEqual((event.data as { entries: unknown }).entries, [
+    { text: '甲', status: 'completed' }, { text: '乙', status: 'in_progress' }, { text: '丙', status: 'pending' }
+  ]);
 });
 
 test('a failed turn says what kind of failure it was', () => {

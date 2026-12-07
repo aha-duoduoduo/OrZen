@@ -11,9 +11,11 @@ public struct InlineRun: Sendable, Equatable, Hashable {
     public var link: String?
     /// A picture in the line, in a document only; `text` is the mark it stands as.
     public var image: InlineImage?
+    /// A LaTeX formula in the line; `text` keeps the raw formula with delimiters for copy, search and fallback.
+    public var math: String?
 
-    public init(_ text: String, bold: Bool = false, italic: Bool = false, code: Bool = false, strike: Bool = false, link: String? = nil, image: InlineImage? = nil) {
-        self.text = text; self.bold = bold; self.italic = italic; self.code = code; self.strike = strike; self.link = link; self.image = image
+    public init(_ text: String, bold: Bool = false, italic: Bool = false, code: Bool = false, strike: Bool = false, link: String? = nil, image: InlineImage? = nil, math: String? = nil) {
+        self.text = text; self.bold = bold; self.italic = italic; self.code = code; self.strike = strike; self.link = link; self.image = image; self.math = math
     }
 }
 
@@ -70,6 +72,8 @@ public enum MarkdownBlock: Sendable, Equatable, Hashable {
     /// `depth`: how many list levels it is set in, as an item's own code block or table is.
     case code(language: String?, text: String, depth: Int = 0)
     case table(alignments: [TableAlignment], header: [[InlineRun]], rows: [[[InlineRun]]], depth: Int = 0)
+    /// A standalone LaTeX display formula (`$$...$$` or `\[...\]`); `raw` keeps the original text.
+    case math(latex: String, raw: String, depth: Int = 0)
     /// Files shown on their own, by a paragraph that is only images, or only names them. Several
     /// are all pictures, shown side by side; any other kind has a row of its own.
     case media([MediaRef])
@@ -78,14 +82,17 @@ public enum MarkdownBlock: Sendable, Equatable, Hashable {
 
 public enum MarkdownBlocks {
     public static func parse(_ text: String) -> [MarkdownBlock] {
-        let document = Document(parsing: closingEmphasis(text), options: [.disableSmartOpts])
+        let protected = MathBlocks.protect(text)
+        let spans = protected.spans
+        let document = Document(parsing: closingEmphasis(protected.text), options: [.disableSmartOpts])
         return shownTogether(document.children.flatMap { child -> [MarkdownBlock] in
-            if let list = child as? ListItemContainer { return mediaList(list) ?? listBlocks(list) }
+            if let list = child as? ListItemContainer { return mediaList(list, spans: spans) ?? listBlocks(list, spans: spans) }
             if let paragraph = child as? Paragraph {
-                if let refs = media(paragraph) { return refs.map { .media([$0]) } }
-                if let parts = separated(paragraph) { return parts }
+                if let refs = media(paragraph, spans: spans) { return refs.map { .media([$0]) } }
+                if let parts = separated(paragraph, spans: spans) { return parts }
+                return paragraphBlocks(paragraph, depth: 0, rich: false, spans: spans)
             }
-            return block(child).map { [$0] } ?? []
+            return block(child, spans: spans).map { [$0] } ?? []
         })
     }
 
@@ -104,49 +111,93 @@ public enum MarkdownBlocks {
     }
 
     /// `rich`: read for a document, its pictures and HTML kept in the lines (`inline`).
-    static func block(_ markup: Markup, rich: Bool = false) -> MarkdownBlock? {
+    static func block(_ markup: Markup, rich: Bool = false, spans: [MathBlocks.Span] = []) -> MarkdownBlock? {
         switch markup {
         case let paragraph as Paragraph:
-            let runs = inline(paragraph, rich: rich)
+            let runs = inline(paragraph, rich: rich, spans: spans)
             return runs.isEmpty ? nil : .paragraph(runs)
         case let heading as Heading:
-            return .heading(level: heading.level, inline(heading, rich: rich))
+            return .heading(level: heading.level, inline(heading, rich: rich, spans: spans))
         case let quote as BlockQuote:
-            return .quote(joined(quote.children.map { child in child is Paragraph ? inline(child, rich: rich) : [InlineRun(child.format())] }))
+            return .quote(joined(quote.children.map { child in
+                child is Paragraph ? inline(child, rich: rich, spans: spans) : [InlineRun(MathBlocks.restore(child.format(), spans: spans))]
+            }))
         case let code as CodeBlock:
-            return self.code(code, depth: 0)
+            return self.code(code, depth: 0, spans: spans)
         case let table as Table:
-            return self.table(table, depth: 0, rich: rich)
+            return self.table(table, depth: 0, rich: rich, spans: spans)
         case is ThematicBreak:
             return .rule
         case let html as HTMLBlock:
-            let raw = html.rawHTML.trimmingCharacters(in: .whitespacesAndNewlines)
+            let raw = MathBlocks.restore(html.rawHTML, spans: spans).trimmingCharacters(in: .whitespacesAndNewlines)
             return raw.isEmpty ? nil : .paragraph([InlineRun(raw)])
         default:
-            let raw = markup.format().trimmingCharacters(in: .whitespacesAndNewlines)
+            let raw = MathBlocks.restore(markup.format(), spans: spans).trimmingCharacters(in: .whitespacesAndNewlines)
             return raw.isEmpty ? nil : .paragraph([InlineRun(raw)])
         }
     }
 
-    private static func code(_ code: CodeBlock, depth: Int) -> MarkdownBlock {
-        var text = code.code
+    static func paragraphBlocks(_ paragraph: Paragraph, depth: Int = 0, rich: Bool = false, spans: [MathBlocks.Span] = []) -> [MarkdownBlock] {
+        guard !spans.isEmpty else {
+            let runs = inline(paragraph, rich: rich)
+            return runs.isEmpty ? [] : [.paragraph(runs)]
+        }
+        let parts = inlineParts(paragraph, rich: rich, spans: spans)
+        guard parts.contains(where: { if case .displayMath = $0 { true } else { false } }) else {
+            let runs = parts.map { part -> InlineRun in
+                switch part {
+                case .run(let run): run
+                case .displayMath(let latex, let raw): InlineRun(raw, math: latex)
+                }
+            }
+            return runs.isEmpty ? [] : [.paragraph(runs)]
+        }
+        var blocks: [MarkdownBlock] = []
+        var current: [InlineRun] = []
+        func flush() {
+            while let first = current.first, first.math == nil, first.image == nil, !first.code {
+                let trimmed = String(first.text.drop { $0 == " " || $0 == "\n" || $0 == "\t" })
+                if trimmed.isEmpty { current.removeFirst() } else { current[0].text = trimmed; break }
+            }
+            while let last = current.last, last.math == nil, last.image == nil, !last.code {
+                let trimmed = String(last.text.reversed().drop { $0 == " " || $0 == "\n" || $0 == "\t" }.reversed())
+                if trimmed.isEmpty { current.removeLast() } else { current[current.count - 1].text = trimmed; break }
+            }
+            if !current.isEmpty { blocks.append(.paragraph(current)) }
+            current = []
+        }
+        for part in parts {
+            switch part {
+            case .run(let run):
+                current.append(run)
+            case .displayMath(let latex, let raw):
+                flush()
+                blocks.append(.math(latex: latex, raw: raw, depth: depth))
+            }
+        }
+        flush()
+        return blocks
+    }
+
+    private static func code(_ code: CodeBlock, depth: Int, spans: [MathBlocks.Span] = []) -> MarkdownBlock {
+        var text = MathBlocks.restore(code.code, spans: spans)
         if text.hasSuffix("\n") { text.removeLast() }
         return .code(language: code.language.flatMap { $0.isEmpty ? nil : $0 }, text: text, depth: depth)
     }
 
-    private static func table(_ table: Table, depth: Int, rich: Bool = false) -> MarkdownBlock {
+    private static func table(_ table: Table, depth: Int, rich: Bool = false, spans: [MathBlocks.Span] = []) -> MarkdownBlock {
         let alignments = table.columnAlignments.map { alignment -> TableAlignment in
             switch alignment { case .center: .center; case .right: .trailing; default: .leading }
         }
-        let header: [[InlineRun]] = table.head.cells.map { inline($0, rich: rich) }
-        let rows: [[[InlineRun]]] = table.body.rows.map { row in row.cells.map { inline($0, rich: rich) } }
+        let header: [[InlineRun]] = table.head.cells.map { inline($0, rich: rich, spans: spans) }
+        let rows: [[[InlineRun]]] = table.body.rows.map { row in row.cells.map { inline($0, rich: rich, spans: spans) } }
         return .table(alignments: alignments, header: header, rows: rows, depth: depth)
     }
 
     /// A list as blocks: its entries in order, nested lists after their item's text, broken where
     /// an item holds a code block or a table, which show as blocks of their own set in to the
     /// item's text; what follows goes on as the list, the item's later text without a marker.
-    static func listBlocks(_ list: ListItemContainer, rich: Bool = false) -> [MarkdownBlock] {
+    static func listBlocks(_ list: ListItemContainer, rich: Bool = false, spans: [MathBlocks.Span] = []) -> [MarkdownBlock] {
         var blocks: [MarkdownBlock] = []
         var entries: [ListEntry] = []
         func walk(_ list: ListItemContainer, depth: Int) {
@@ -173,18 +224,20 @@ public enum MarkdownBlocks {
                     if let inner = child as? ListItemContainer {
                         close()
                         walk(inner, depth: depth + 1)
-                    } else if !rich, let paragraph = child as? Paragraph, let parts = separated(paragraph) {
+                    } else if !rich, let paragraph = child as? Paragraph, let parts = separated(paragraph, depth: depth + 1, spans: spans) {
                         for part in parts {
                             if case .paragraph(let runs) = part { paragraphs.append(runs) } else { breakFor(part) }
                         }
-                    } else if child is Paragraph {
-                        paragraphs.append(inline(child, rich: rich))
+                    } else if let paragraph = child as? Paragraph {
+                        for part in paragraphBlocks(paragraph, depth: depth + 1, rich: rich, spans: spans) {
+                            if case .paragraph(let runs) = part { paragraphs.append(runs) } else { breakFor(part) }
+                        }
                     } else if let code = child as? CodeBlock {
-                        breakFor(self.code(code, depth: depth + 1))
+                        breakFor(self.code(code, depth: depth + 1, spans: spans))
                     } else if let table = child as? Table {
-                        breakFor(self.table(table, depth: depth + 1, rich: rich))
+                        breakFor(self.table(table, depth: depth + 1, rich: rich, spans: spans))
                     } else {
-                        paragraphs.append([InlineRun(child.format())])
+                        paragraphs.append([InlineRun(MathBlocks.restore(child.format(), spans: spans))])
                     }
                 }
                 close()
@@ -196,10 +249,10 @@ public enum MarkdownBlocks {
     }
 
     /// A list with nothing but files shown or named in it, an item each.
-    private static func mediaList(_ list: ListItemContainer) -> [MarkdownBlock]? {
+    private static func mediaList(_ list: ListItemContainer, spans: [MathBlocks.Span] = []) -> [MarkdownBlock]? {
         var blocks: [MarkdownBlock] = []
         for item in list.listItems {
-            guard item.childCount == 1, let paragraph = item.child(at: 0) as? Paragraph, let refs = media(paragraph) else { return nil }
+            guard item.childCount == 1, let paragraph = item.child(at: 0) as? Paragraph, let refs = media(paragraph, spans: spans) else { return nil }
             blocks += refs.map { .media([$0]) }
         }
         return blocks.isEmpty ? nil : blocks
@@ -210,7 +263,7 @@ public enum MarkdownBlocks {
     /// An agent told to write an image may still give the path. Anything else in it, and it is not
     /// all media (`separated`). An address on the web shows only as an image: a link to one is a
     /// page as often as a file, such as a Wikimedia Commons file page ending in .jpg.
-    private static func media(_ paragraph: Paragraph) -> [MediaRef]? {
+    private static func media(_ paragraph: Paragraph, spans: [MathBlocks.Span] = []) -> [MediaRef]? {
         var refs: [MediaRef] = []
         var label = ""
         func named(_ source: String, alt: String) -> MediaRef? {
@@ -227,9 +280,10 @@ public enum MarkdownBlocks {
                 guard let ref = named(link.destination ?? "", alt: link.plainText == link.destination ? "" : link.plainText) else { return nil }
                 refs.append(ref)
             case let code as InlineCode:
-                guard let ref = named(code.code, alt: "") else { return nil }
+                guard let ref = named(MathBlocks.restore(code.code, spans: spans), alt: "") else { return nil }
                 refs.append(ref)
             case let text as Markdown.Text:
+                if !spans.isEmpty, text.string.contains(MathBlocks.tokenPrefix) { return nil }
                 let words = text.string.trimmingCharacters(in: .whitespaces)
                 if words.isEmpty { continue }
                 if refs.isEmpty, label.isEmpty, let last = words.last, last == ":" || last == "：", words.count <= 24, !words.contains(" ") {
@@ -253,7 +307,7 @@ public enum MarkdownBlocks {
     /// A paragraph with images among its words, each coming out as a block where it stands: an
     /// agent often writes a picture with its caption on the next line, which Markdown takes as one
     /// paragraph, and the picture would be lost to its alt text.
-    private static func separated(_ paragraph: Paragraph) -> [MarkdownBlock]? {
+    private static func separated(_ paragraph: Paragraph, depth: Int = 0, spans: [MathBlocks.Span] = []) -> [MarkdownBlock]? {
         guard paragraph.children.contains(where: { $0 is Markdown.Image }) else { return nil }
         var blocks: [MarkdownBlock] = []
         var words: [InlineMarkup] = []
@@ -264,13 +318,17 @@ public enum MarkdownBlocks {
         func close() {
             while let first = words.first, isBlank(first) { words.removeFirst() }
             while let last = words.last, isBlank(last) { words.removeLast() }
-            var runs = inline(Paragraph(words))
-            // The space that stood between the words and the picture has nothing to part now.
-            if let first = runs.first?.text { runs[0].text = String(first.drop { $0 == " " }) }
-            if let last = runs.last?.text, last.hasSuffix(" ") {
-                runs[runs.count - 1].text = String(last.reversed().drop { $0 == " " }.reversed())
+            for var part in paragraphBlocks(Paragraph(words), depth: depth, spans: spans) {
+                if case .paragraph(var runs) = part {
+                    // The space that stood between the words and the picture has nothing to part now.
+                    if let first = runs.first, first.math == nil, !first.code { runs[0].text = String(first.text.drop { $0 == " " }) }
+                    if let last = runs.last, last.math == nil, !last.code, last.text.hasSuffix(" ") {
+                        runs[runs.count - 1].text = String(last.text.reversed().drop { $0 == " " }.reversed())
+                    }
+                    part = .paragraph(runs)
+                }
+                blocks.append(part)
             }
-            if !runs.isEmpty { blocks.append(.paragraph(runs)) }
             words = []
         }
         for child in paragraph.children {
@@ -312,10 +370,24 @@ public enum MarkdownBlocks {
 
     private struct Style { var bold = false, italic = false, strike = false, link: String? = nil }
 
+    private enum InlinePart {
+        case run(InlineRun)
+        case displayMath(latex: String, raw: String)
+    }
+
     /// `rich`, for a document: a picture stands in the line where it is written, and tags written
     /// in the line (`<img>`, `<br>`, `<a>`, `<b>`) do as HTML says instead of showing.
-    static func inline(_ markup: Markup, rich: Bool = false) -> [InlineRun] {
-        var runs: [InlineRun] = []
+    static func inline(_ markup: Markup, rich: Bool = false, spans: [MathBlocks.Span] = []) -> [InlineRun] {
+        inlineParts(markup, rich: rich, spans: spans).map { part in
+            switch part {
+            case .run(let run): run
+            case .displayMath(let latex, let raw): InlineRun(raw, math: latex)
+            }
+        }
+    }
+
+    private static func inlineParts(_ markup: Markup, rich: Bool = false, spans: [MathBlocks.Span] = []) -> [InlinePart] {
+        var parts: [InlinePart] = []
         // What the tags in the line have turned on so far, on top of the Markdown's.
         var tagged = InlineRun("")
         func walk(_ node: Markup, _ outer: Style) {
@@ -327,12 +399,12 @@ public enum MarkdownBlocks {
             switch node {
             case let text as Markdown.Text:
                 if tagged.code {
-                    runs.append(InlineRun(text.string, bold: style.bold, italic: style.italic, code: true, strike: style.strike, link: style.link))
+                    parts.append(.run(InlineRun(MathBlocks.restore(text.string, spans: spans), bold: style.bold, italic: style.italic, code: true, strike: style.strike, link: style.link)))
                 } else {
-                    append(text.string, style)
+                    appendMathAware(text.string, style)
                 }
             case let code as InlineCode:
-                runs.append(InlineRun(code.code, bold: style.bold, italic: style.italic, code: true, strike: style.strike, link: style.link))
+                parts.append(.run(InlineRun(MathBlocks.restore(code.code, spans: spans), bold: style.bold, italic: style.italic, code: true, strike: style.strike, link: style.link)))
             case is SoftBreak where rich:
                 append(" ", style)
             case is SoftBreak, is LineBreak:
@@ -343,7 +415,7 @@ public enum MarkdownBlocks {
                 if tag.name == "br" { append("\n", style) }
                 if let image = tag.image { picture(image, style) }
             case let html as InlineHTML:
-                append(html.rawHTML, style)
+                append(MathBlocks.restore(html.rawHTML, spans: spans), style)
             case let image as Markdown.Image where rich && (MediaKind.of(image.source ?? "") ?? .image) == .image && image.source?.isEmpty == false:
                 picture(InlineImage(source: image.source ?? "", alt: image.plainText), style)
             case let image as Markdown.Image where rich:
@@ -363,17 +435,28 @@ public enum MarkdownBlocks {
             }
         }
         func picture(_ image: InlineImage, _ style: Style) {
-            runs.append(InlineRun(MarkdownDocument.imageMark, bold: style.bold, italic: style.italic, link: style.link, image: image))
+            parts.append(.run(InlineRun(MarkdownDocument.imageMark, bold: style.bold, italic: style.italic, link: style.link, image: image)))
+        }
+        func appendMathAware(_ text: String, _ style: Style) {
+            guard !spans.isEmpty, text.contains(MathBlocks.tokenPrefix) else { return append(text, style) }
+            for piece in MathBlocks.splitTokens(text, spans: spans) {
+                switch piece {
+                case .text(let s): append(s, style)
+                case .span(let span) where span.display: parts.append(.displayMath(latex: span.latex, raw: span.raw))
+                case .span(let span): parts.append(.run(InlineRun(span.raw, bold: style.bold, italic: style.italic, strike: style.strike, link: style.link, math: span.latex)))
+                }
+            }
         }
         func append(_ text: String, _ style: Style) {
-            if let last = runs.last, !last.code, last.image == nil, last.bold == style.bold, last.italic == style.italic,
+            if case .run(var last)? = parts.last, !last.code, last.image == nil, last.math == nil, last.bold == style.bold, last.italic == style.italic,
                last.strike == style.strike, last.link == style.link {
-                runs[runs.count - 1].text += text
+                last.text += text
+                parts[parts.count - 1] = .run(last)
             } else {
-                runs.append(InlineRun(text, bold: style.bold, italic: style.italic, strike: style.strike, link: style.link))
+                parts.append(.run(InlineRun(text, bold: style.bold, italic: style.italic, strike: style.strike, link: style.link)))
             }
         }
         for child in markup.children { walk(child, Style()) }
-        return runs
+        return parts
     }
 }

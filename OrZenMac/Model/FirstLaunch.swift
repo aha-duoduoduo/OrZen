@@ -4,7 +4,8 @@ import SwiftUI
 
 /// The Mac's first start: the opening while the app's own Host
 /// is installed, then, without the owner's key, whether this is the owner's first device or joins
-/// the others by an invitation (docs/connection.md), then the agents found here and UCU, then whether
+/// the others by an invitation (docs/connection.md), then, for a Harness whose desktop app is here
+/// without its CLI, the commands that install and sign it in, then the agents found here and UCU, then whether
 /// to import the conversations they already keep, then done. It only reads what is installed and never installs an agent; UCU,
 /// which OrZen recommends, it installs when asked (`UCUInstall`), and opens once at the end so its
 /// own window leads the user through the permissions it needs.
@@ -20,6 +21,9 @@ final class FirstLaunch {
         case owner
         /// Joining by an invitation pasted or opened.
         case joining
+        /// A Harness's desktop app is here without its CLI: the commands left to run, each done as
+        /// soon as it is.
+        case setup
         case found
         case importing
         case done
@@ -31,11 +35,17 @@ final class FirstLaunch {
         let installed: Bool
         /// Null when its adapter cannot tell.
         let signedIn: Bool?
+        /// What is left to run in a terminal; nil when nothing is, or it has no desktop app here.
+        let setup: AgentSetup?
     }
 
     private(set) var step = Step.opening
     /// The agents installed here, in the Host's order.
     private(set) var agents: [Agent] = []
+    /// The agents the setup step shows, as they are now: those that had something left to run
+    /// when it was first asked, done ones included.
+    private(set) var settingUp: [Agent] = []
+    private var setupIds: [String] = []
     private(set) var ucuInstalled = false
     /// Install UCU on going on; on at first.
     var installUCU = true
@@ -104,7 +114,8 @@ final class FirstLaunch {
             try await HostInstall.ensure()
             for _ in 0..<75 where !host.isConnected { try await Task.sleep(for: .milliseconds(200)) }
             let found: Found = try await host.request("agents.detect")
-            agents = found.agents.filter(\.installed)
+            setupIds = found.agents.filter { $0.setup != nil }.map(\.id)
+            take(found)
             ucuInstalled = UCUInstall.installed != nil
             #if ORZEN_TEST_HOOKS
             // `-OrZenNoUCU YES`: the offer to install it, as a Mac without UCU has it; nothing is
@@ -127,7 +138,7 @@ final class FirstLaunch {
             step = .owner
             watchForKey()
         } else {
-            step = .found
+            afterOwner()
         }
     }
 
@@ -135,7 +146,7 @@ final class FirstLaunch {
     func firstDevice() {
         _ = Owner.makeKey()
         app.ownerArrived()
-        step = .found
+        afterOwner()
     }
 
     func askInvitation() {
@@ -158,7 +169,7 @@ final class FirstLaunch {
             defer { taking = false }
             do {
                 _ = try await Invite.join(parsed, into: app)
-                step = .found
+                afterOwner()
             } catch {
                 joinFailure = error.localizedDescription
             }
@@ -184,10 +195,36 @@ final class FirstLaunch {
                 Owner.reload()
                 if Owner.key != nil {
                     app.ownerArrived()
-                    step = .found
+                    afterOwner()
                 }
             }
         }
+    }
+
+    /// The owner is settled: the commands left to run when a Harness's desktop app is here without
+    /// its CLI, else what was found.
+    private func afterOwner() {
+        guard !setupIds.isEmpty else { step = .found; return }
+        step = .setup
+        Task {
+            // Asked again until the step is left, so each comes in done as soon as it is.
+            while step == .setup {
+                try? await Task.sleep(for: .seconds(2))
+                guard step == .setup, let found: Found = try? await host.request("agents.detect") else { continue }
+                take(found)
+            }
+        }
+    }
+
+    /// From the setup step: what was found, with what was installed meanwhile.
+    func setupOver() {
+        step = .found
+        countSessions()
+    }
+
+    private func take(_ found: Found) {
+        agents = found.agents.filter(\.installed)
+        settingUp = setupIds.compactMap { id in found.agents.first { $0.id == id } }
     }
 
     /// From 识别: UCU's install starts when asked, and the import is asked about unless there is

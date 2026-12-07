@@ -42,6 +42,8 @@ enum StepSymbols {
     static let copy = "square.on.square"
     /// Copied: a check in the copy button's place for a moment.
     static let copied = "checkmark"
+    /// What a part of a page is for, opened under its title and closed again.
+    static let help = "questionmark.circle"
     /// The one chosen in a list of picks, as the new page's places: a check at the row's end.
     static let chosen = "checkmark"
     /// Words chosen in the transcript quoted in the composer: the button after them.

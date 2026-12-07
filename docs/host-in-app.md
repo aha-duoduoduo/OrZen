@@ -19,7 +19,7 @@ Mac App 里带着一份打包好的 Host 和 Node，第一次打开时在后台�
 
 1. 本机 Host 已经能连上就直接返回。
 2. `~/Library/LaunchAgents` 里有同名的登录项，说明 Host 是从源码目录用 `Host/scripts/install-launch-agent.sh` 装的，不动它，只等它应答。
-3. 否则安装自带的：
+3. 否则安装自带的（测试副本只在带 `-OrZenInstallHost YES` 时安装，见下）：
    - 登录钥匙串里没有主令牌就生成一个，信任 `/usr/bin/security`，Host 的启动脚本和 App 读它都不会弹框；
    - 运行时目录（`~/Library/Application Support/<Host 文件夹>/runtime`）还没有版本时，用自带的 Node 运行 `stage-runtime.ts` 把自带的运行时暂存成第一个版本（依赖直接复制，不联网），装好启动器；
    - 用 SMAppService 注册 App 里的登录项，launchd 马上启动它。系统要求用户在“登录项”里允许时，打开那一页，并在失败原因里说明。
@@ -29,9 +29,11 @@ Mac App 里带着一份打包好的 Host 和 Node，第一次打开时在后台�
 
 登录项的 plist 不能写用户目录和 App 所在的位置，所以参数和环境变量里写 `~/`、`@app/`，由小程序在启动 Node 之前展开；`ORZEN_LOG_DIR` 让小程序把 Host 的输出写进 `~/Library/Logs/<Host 文件夹>/`。环境变量与安装脚本的一致：监听所有地址、数据目录、默认工作目录，`ORZEN_UPDATE_SOURCE` 指向 App 里的运行时，所以设置里的“更新 Host”从 App 自带的版本暂存（`stage-runtime.ts` 认出暂存好的运行时，直接复制依赖）。
 
+测试副本（标识以 `.dev` 结尾的“OrZen 测试”）默认不安装也不更新主机，要试安装、首次启动装主机或装好后跟着 App 更新，带 `-OrZenInstallHost YES` 打开。装上的和正式版是同一个主机（同一个登录项、端口和数据目录），会连上本机的 UCU；用完 `scripts/dev-app.sh --quit`，它发现登录项是测试副本装的就卸掉。默认不装，是因为为别的测试打开它时装上的主机会在测试结束后一直运行。
+
 测试用的构建可以用启动参数 `-OrZenUninstallHost YES` 打开 App：注销登录项，删掉 Host 的文件夹、日志和令牌，然后退出。
 
-要看安装失败时界面显示什么，用 `-OrZenFirstLaunch YES -OrZenStageScript <脚本>` 打开测试副本：App 先用自带的 Node 跑这个脚本，它失败就照真实失败报告，在写令牌和暂存之前停下，什么都不装。
+要看安装失败时界面显示什么，用 `-OrZenInstallHost YES -OrZenFirstLaunch YES -OrZenStageScript <脚本>` 打开测试副本：App 先用自带的 Node 跑这个脚本，它失败就照真实失败报告，在写令牌和暂存之前停下，什么都不装。
 
 ## 更新
 

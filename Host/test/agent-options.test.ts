@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { join } from 'node:path';
 import { test } from 'node:test';
 import { lateAgent } from '../src/agents/late.ts';
 import { defaultPermissionOption } from '../src/agents/permissions.ts';
@@ -90,6 +91,31 @@ test('agents are listed as installed when they start or their program is here, a
     const sent = await host.service.send({ requestId: 'r', from: { kind: 'user' }, create: { agent: 'later', kind: 'chat' }, text: 'x' });
     await waitFor(() => installed!.sessions.length === 1);
     assert.ok(sent.conversationId);
+  } finally {
+    await host.close();
+    directory.remove();
+  }
+});
+
+test("a chat's slash list is asked in the chats' folder, as Codex lists skills only for a folder", async () => {
+  const directory = temporaryDirectory();
+  const asked: string[] = [];
+  class Skills extends FakeDriver {
+    async commands(cwd: string) {
+      asked.push(cwd);
+      return [{ name: 'skill', description: 'a skill' }];
+    }
+  }
+  const host = await testHost(directory.path, [new Skills('skills')]);
+  try {
+    const client = await connect(host.port);
+    // The apps send no folder for a chat.
+    const chat = await client.call('agents.commands', { agent: 'skills' });
+    assert.deepEqual(chat.commands.map((command: { name: string }) => command.name), ['skill']);
+    assert.equal(asked[0], join(directory.path, 'chats'));
+    await client.call('agents.commands', { agent: 'skills', cwd: directory.path });
+    assert.equal(asked[1], directory.path);
+    client.socket.close();
   } finally {
     await host.close();
     directory.remove();

@@ -111,13 +111,14 @@ export function asyncQuestions(item: CodexItem): Question[] {
   }));
 }
 
-/// `turn/plan/updated` as the turn's todo list.
+/// `turn/plan/updated` as the turn's todo list. Codex says a step in progress is `inProgress`
+/// (0.174); the apps' is `in_progress`.
 export function todoEvent(threadId: string, params: Record<string, any>): AgentItemEvent {
   const steps = (Array.isArray(params.plan) ? params.plan : []) as { step?: string; status?: string }[];
   return {
     type: 'item', nativeId: `${threadId}:todo:${params.turnId}`, kind: 'todo', status: 'completed',
     data: {
-      tool: 'update_plan', input: {}, entries: steps.map(step => ({ text: String(step.step ?? ''), status: String(step.status ?? 'pending') })),
+      tool: 'update_plan', input: {}, entries: steps.map(step => ({ text: String(step.step ?? ''), status: step.status === 'inProgress' ? 'in_progress' : String(step.status ?? 'pending') })),
       ...(params.explanation ? { explanation: String(params.explanation) } : {})
     }
   };

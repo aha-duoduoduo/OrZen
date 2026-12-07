@@ -36,6 +36,8 @@ struct DocumentText: @unchecked Sendable {
                 attributes[TextStyles.linkKey] = nil
                 attributes[TextStyles.imageKey] = nil
                 attributes[TextStyles.codeKey] = nil
+                attributes[TextStyles.mathSourceKey] = nil
+                attributes[.attachment] = nil
                 string.append(NSAttributedString(string: "\n", attributes: attributes))
             }
             result.append(string)
@@ -74,6 +76,19 @@ struct DocumentText: @unchecked Sendable {
             return string
         case .table(let alignments, let header, let rows, _):
             return table(alignments, header: header, rows: rows)
+        case .math(let latex, let raw, let depth):
+            let style = NSMutableParagraphStyle()
+            style.setParagraphStyle(TextStyles.paragraph(line: Theme.readLine, indent: TextStyles.listIndent(depth)))
+            style.maximumLineHeight = 0
+            style.alignment = .center
+            if let attachment = MathRenderer.displayAttachment(latex, fontSize: MathRenderer.displayFontSize(), color: Theme.t1) {
+                let piece = NSMutableAttributedString(attachment: attachment)
+                piece.addAttributes([.font: Theme.read(), .foregroundColor: Theme.t1, .paragraphStyle: style, TextStyles.mathSourceKey: raw],
+                                    range: NSRange(location: 0, length: piece.length))
+                return piece
+            }
+            return TextStyles.plain(raw, font: Theme.read(), color: Theme.t1, line: Theme.readLine,
+                                    paragraph: TextStyles.paragraph(line: Theme.readLine, indent: TextStyles.listIndent(depth)))
         case .rule:
             let rule = NSMutableAttributedString(attributedString: TextStyles.plain("\n", font: Theme.read(), color: Theme.t1, line: Theme.readLine))
             rule.addAttribute(boxKey, value: Box.rule, range: NSRange(location: 0, length: 1))

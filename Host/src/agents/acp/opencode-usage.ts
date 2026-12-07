@@ -1,4 +1,6 @@
+import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
+import { DatabaseSync } from 'node:sqlite';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import type { UsageLimits, UsageWindow } from '../../contracts/agents.ts';
@@ -40,14 +42,36 @@ export function parseOpenCodeUsage(body: unknown, now: Date): UsageLimits | null
 }
 
 /// The key OpenCode signed in with, where it keeps it (`$XDG_DATA_HOME/opencode/auth.json`, else
-/// `~/.local/share/opencode/auth.json`), else the one its environment gives it.
-async function openCodeKey(environment: NodeJS.ProcessEnv): Promise<string | null> {
-  const folder = environment.XDG_DATA_HOME || join(environment.HOME || homedir(), '.local', 'share');
-  const saved = JSON.parse(await readFile(join(folder, 'opencode', 'auth.json'), 'utf8').catch(() => '{}')) as Record<string, Record<string, unknown>>;
+/// `~/.local/share/opencode/auth.json`; OpenCode 2 in its database there), else the one its
+/// environment gives it.
+export async function openCodeKey(environment: NodeJS.ProcessEnv): Promise<string | null> {
+  const folder = join(environment.XDG_DATA_HOME || join(environment.HOME || homedir(), '.local', 'share'), 'opencode');
+  const saved = JSON.parse(await readFile(join(folder, 'auth.json'), 'utf8').catch(() => '{}')) as Record<string, Record<string, unknown>>;
   for (const provider of PROVIDERS) {
     const entry = saved[provider];
     const key = entry?.type === 'api' ? entry.key : entry?.type === 'oauth' ? entry.access : entry?.type === 'wellknown' ? entry.token : null;
     if (typeof key === 'string' && key) return key;
   }
-  return environment.OPENCODE_API_KEY || null;
+  return databaseKey(join(folder, 'opencode.db')) ?? (environment.OPENCODE_API_KEY || null);
+}
+
+/// OpenCode 2's sign-ins with its own command (2.4.5, 2026-12-07): a `credential` row each, the one
+/// in use active, its value `{"type": "key", "key": …}`. OpenCode 1's database has no such table.
+function databaseKey(path: string): string | null {
+  if (!existsSync(path)) return null;
+  let db: DatabaseSync | null = null;
+  try {
+    db = new DatabaseSync(path, { readOnly: true, timeout: 2_000 });
+    const read = db.prepare('SELECT value FROM credential WHERE integration_id = ? AND active = 1 ORDER BY time_updated DESC LIMIT 1');
+    for (const provider of PROVIDERS) {
+      const row = read.get(provider) as { value?: string } | undefined;
+      const value = row?.value ? JSON.parse(row.value) as { type?: string; key?: unknown } : null;
+      if (value?.type === 'key' && typeof value.key === 'string' && value.key) return value.key;
+    }
+    return null;
+  } catch {
+    return null;
+  } finally {
+    db?.close();
+  }
 }

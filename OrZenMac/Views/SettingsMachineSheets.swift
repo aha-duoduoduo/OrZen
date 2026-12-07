@@ -33,7 +33,7 @@ struct AddMachineSheet: View {
     @ViewBuilder private var existing: some View {
         // Where each comes from in the line under it: in the box, an example read as one already
         // there.
-        field(String(localized: "地址"), hint: String(localized: "那台主机的 IP 或域名加端口，例如 192.168.1.20:8765。有几个就写几行，按顺序尝试。")) {
+        field(String(localized: "地址"), hint: String(localized: "那台主机的 IP 或域名加端口，例如 192.168.1.20:8765。有几个就写几行。")) {
             TextEditor(text: $addresses).frame(height: 40)
                 .scrollContentBackground(.hidden).padding(.horizontal, -5)
                 .inputBox(empty: addresses.isEmpty, height: nil)

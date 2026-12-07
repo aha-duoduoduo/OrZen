@@ -11,7 +11,8 @@ import { AgentSideConnection, ndJsonStream, RequestError, type SessionConfigOpti
 const log = (record: unknown) => { if (process.env.FAKE_AGY_LOG) appendFileSync(process.env.FAKE_AGY_LOG, `${JSON.stringify(record)}\n`); };
 const EFFORTS: Record<string, string[]> = { 'gemini-flash': ['low', 'high'], 'gemini-pro': ['low', 'medium', 'high', 'max'] };
 let model = 'gemini-flash';
-const options = (): SessionConfigOption[] => [
+// FAKE_AGY_NO_MODELS=1: no models, as 1.5.25 reports when it cannot reach Google for them.
+const options = (): SessionConfigOption[] => process.env.FAKE_AGY_NO_MODELS === '1' ? [] : [
   { id: 'model', name: 'Model', category: 'model', type: 'select', currentValue: model, options: Object.keys(EFFORTS).map(value => ({ value, name: value })) },
   { id: 'thinking', name: 'Thinking', category: 'thought_level', type: 'select', currentValue: EFFORTS[model]![0]!, options: EFFORTS[model]!.map(value => ({ value, name: value })) }
 ];
@@ -158,6 +159,17 @@ new AgentSideConnection(client => ({
       await client.sessionUpdate({ sessionId: params.sessionId, update: { sessionUpdate: 'tool_call', toolCallId: 'call_steps', title: 'Run update_steps', kind: 'other', status: 'pending', rawInput: { steps } } });
       await client.sessionUpdate({ sessionId: params.sessionId, update: { sessionUpdate: 'tool_call_update', toolCallId: 'call_steps', status: 'completed' } });
       await say('列好了');
+    } else if (text.includes('写两个文件')) {
+      const answers: string[] = [];
+      for (const name of ['one.txt', 'two.txt']) {
+        const answer = await client.requestPermission({
+          sessionId: params.sessionId,
+          toolCall: { toolCallId: `call_${name}`, title: `File ${name}`, kind: 'edit' },
+          options: [{ optionId: 'allow', name: 'Allow', kind: 'allow_once' }, { optionId: 'deny', name: 'Deny', kind: 'reject_once' }]
+        });
+        answers.push(answer.outcome.outcome === 'selected' ? answer.outcome.optionId : '取消');
+      }
+      await say(`审批：${answers.join('，')}`);
     } else if (text.includes('写文件')) {
       const answer = await client.requestPermission({
         sessionId: params.sessionId,

@@ -17,6 +17,10 @@ enum Identity {
     }
 
     static let bundleID = Bundle.main.bundleIdentifier ?? "OrZen"
+    /// The Mac's test copy, "OrZen 测试" (`ORZEN_TEST_BUNDLE_ID`): it never reaches the user's own
+    /// Hosts unless a test says so. Opened by its id without a test's arguments, it showed the user's
+    /// conversations and machines in pictures taken of it (2026-12-06).
+    static let isTestCopy = bundleID.hasSuffix(".dev")
     /// The group the app shares with the Live Activity.
     static let appGroup = value("AppGroup")
     /// The app's folder in Application Support.

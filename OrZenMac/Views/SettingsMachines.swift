@@ -267,7 +267,7 @@ private struct MachineRow: View {
     /// pointer over it. Another route is added by adding the machine again by it.
     @ViewBuilder private var routes: some View {
         if let record = model.app.machines.first(where: { $0.id == host.id }) {
-            let inUse = host.isConnected ? host.connection.url : nil
+            let inUse = host.isConnected ? host.route : nil
             ForEach(Array(record.routes.enumerated()), id: \.element) { index, route in
                 let used = Route.url(route) == inUse
                 let tunnel = used && HostConnection.isTunnel(inUse ?? URL(fileURLWithPath: "/"))

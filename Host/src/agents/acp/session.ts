@@ -414,6 +414,12 @@ export class AcpSession implements AgentSession {
     return 'applied';
   }
 
+  /// OrZen's allowing starts or stops at once; the agent's own mode changes when the turn ends.
+  permissionNow(permissionMode: string | null): void {
+    const full = this.#flavor?.fullAccess;
+    if (full) this.#allowAll = permissionMode === full.mode.id;
+  }
+
   async #choose(category: string, value: string | null | undefined): Promise<void> {
     if (!value) return;
     const option = this.#configOptions.find(candidate => candidate.category === category && candidate.type === 'select');

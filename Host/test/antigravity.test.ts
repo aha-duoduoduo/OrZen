@@ -159,6 +159,34 @@ test('on a Host no session has run it on, the models and modes are learned from 
   await fresh.stop();
 });
 
+test('a session reported without models, as agy does when it cannot reach Google, leaves the models known', async () => {
+  const folder = join(directory.path, 'offline');
+  mkdirSync(folder);
+  const make = (env: Record<string, string>) => new AcpDriver({
+    id: 'antigravity', name: 'Antigravity', command: join(directory.path, 'agy'), args: ['acp'],
+    env: { FAKE_AGY_LOG: join(folder, 'agy.log'), ...env }, flavor: antigravityFlavor
+  }, { environment: async () => process.env, hostVersion: 'test', dataDirectory: folder, log: () => undefined });
+  const known = (await make({}).status()).models;
+  assert.deepEqual(known.map(model => model.id), ['gemini-flash', 'gemini-pro']);
+  const offline = make({ FAKE_AGY_NO_MODELS: '1' });
+  const session = await offline.open({ conversationId: 'c', nativeId: null, state: null, cwd: folder, model: null, effort: null, permissionMode: null, instructions: null, mcpServers: [], attachmentDirectory: folder }, () => {});
+  await session.close();
+  assert.deepEqual((await offline.status()).models, known);
+  assert.deepEqual((await make({}).status()).models.map(model => model.id), ['gemini-flash', 'gemini-pro'], '重启后仍在');
+});
+
+test('models lost from what was kept, with the modes still there, are learned again', async () => {
+  const folder = join(directory.path, 'lost');
+  mkdirSync(join(folder, 'acp'), { recursive: true });
+  const modes = { currentModeId: 'default', availableModes: [{ id: 'default', name: 'Default' }, { id: 'plan', name: 'Plan' }] };
+  writeFileSync(join(folder, 'acp', 'antigravity.json'), JSON.stringify({ info: { configOptions: [], modes, commands: [] }, efforts: {} }));
+  const restarted = new AcpDriver({
+    id: 'antigravity', name: 'Antigravity', command: join(directory.path, 'agy'), args: ['acp'],
+    env: { FAKE_AGY_LOG: join(folder, 'agy.log') }, flavor: antigravityFlavor
+  }, { environment: async () => process.env, hostVersion: 'test', dataDirectory: folder, log: () => undefined });
+  assert.deepEqual((await restarted.status()).models.map(model => model.id), ['gemini-flash', 'gemini-pro']);
+});
+
 test('the session opened to learn the models is deleted where the agent can delete it: through the protocol, or else its own command', async () => {
   const learn = async (env: Record<string, string>, deleteSession?: (id: string) => Promise<void>) => {
     const folder = join(directory.path, `fresh-${Object.keys(env).length}-${Boolean(deleteSession)}`);
@@ -209,6 +237,20 @@ test('back to its default from 完全放开, it asks again', async () => {
   assert.equal(request.data.request, 'permission');
   host.service.respond(request.id, { decision: 'deny' }, { kind: 'user' });
   await finished(asking.turnId);
+});
+
+// A friend's long turns kept asking after 完全放开 was chosen in them: it took effect with the next turn.
+test('完全放开 chosen while a turn runs allows what the agent asks from then on in that turn', async () => {
+  const open = await send('你好');
+  await finished(open.turnId);
+  await host.service.update(open.conversationId, { permissionMode: 'default' });
+  const turn = await send('写两个文件', open.conversationId);
+  const first = await waitFor(() => host.store.pendingRequests(open.conversationId)[0]);
+  await host.service.update(open.conversationId, { permissionMode: 'bypassPermissions' });
+  host.service.respond(first.id, { decision: 'allow' }, { kind: 'user' });
+  await finished(turn.turnId);
+  assert.equal(texts(open.conversationId, 'assistant').at(-1)?.data.text, '审批：allow，allow');
+  assert.equal(host.store.recentItems(open.conversationId, 50).filter(item => item.kind === 'request' && item.turnId === turn.turnId).length, 1, 'only the request before 完全放开 was asked');
 });
 
 test('a stale model or unsupported effort on open does not drop 完全放开 on the first turn', async () => {
@@ -382,6 +424,8 @@ test('ACP history import lists newest first, decodes %20 paths, skips internal f
     assert.equal(projectConv.kind, 'project');
     assert.equal(chatConv.kind, 'chat');
     assert.equal(chatConv.cwd, chatDir);
+    // A friend's imported conversation asked about everything: it had no mode, new ones 完全放开.
+    assert.equal(projectConv.permissionMode, 'bypassPermissions', 'imported in the mode new conversations start in');
 
     const turns = host.store.conversationTurns(projectConv.id);
     assert.deepEqual(turns.map(turn => turn.input.text), ['先帮我查一下文件', '继续问个问题']);
