@@ -374,6 +374,11 @@ export interface HostApi {
   setAgentSettings(conversationId: string, settings: { agent?: string; model?: string | null; effort?: string | null; permissionMode?: string | null; fast?: boolean }): Promise<Conversation>;
   /// Where an attachment's bytes are on this machine.
   attachmentPath(id: string): string | null;
+  /// Keeps a file in the attachment store, for a message to carry (`SendInput.attachmentIds`), up
+  /// to its limit (1 GB). Given `size` and `sha256`, one that does not match them is not kept.
+  saveAttachment(file: { name: string; mimeType?: string; body: Readable; size?: number; sha256?: string }): Promise<AttachmentRef>;
+  /// Removes an attachment `saveAttachment` kept that no message carries after all.
+  discardAttachment(id: string): Promise<void>;
   /// A top conversation with everything under it, to go to another machine. Fails while any of it
   /// runs, waits for an answer, has messages queued or work in the background, or has scheduled
   /// tasks, which stay with extensions here. Until `settleExport`, messages to it are refused.

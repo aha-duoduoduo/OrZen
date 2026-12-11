@@ -1,7 +1,8 @@
 // The last step of a one-line install (src/server/machines/install.ts): once the new Host runs and
 // its tunnel serves, tells the machine that gave the command where it answers and its owner token,
 // so the app there adds and enrolls it. Uses no package: it runs from the downloaded copy.
-//   node install-join.ts --port 8765 --token-file ~/.config/orzen-host/token --to http://127.0.0.1:4xxxx --ticket … --relay host:port…
+//   node install-join.ts --port=8765 --token-file="$HOME/.config/orzen-host/token" --to=http://127.0.0.1:4xxxx --ticket=… --relay=host:port…
+// Each value joined by "=": a ticket may start with "-", which parseArgs takes for an option.
 import { readFileSync } from 'node:fs';
 import { parseArgs } from 'node:util';
 

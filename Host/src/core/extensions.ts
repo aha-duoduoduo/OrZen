@@ -27,7 +27,7 @@ export interface ExtensionHostOptions {
   attachments: {
     keepFile(conversationId: string, path: string): Promise<AttachmentRef>;
     keepBytes(conversationId: string, name: string, mimeType: string, bytes: Uint8Array): Promise<AttachmentRef>;
-    save(input: { id: string; name: string; mimeType: string; conversationId: string; body: Readable }): Promise<AttachmentRef>;
+    save(input: { id?: string; name: string; mimeType: string; conversationId: string | null; body: Readable }): Promise<AttachmentRef & { sha256: string }>;
     get(id: string): (AttachmentRef & { path: string }) | null;
     remove(id: string): Promise<void>;
   };

@@ -94,8 +94,18 @@ export function replyText(host: HostApi, turn: Turn): string {
   return limited(finalAnswer(host, turn.id) || '（没有回答）');
 }
 
+/// An answer as it goes to the other end: whole, or its first `REPLY_LIMIT` characters with a line
+/// saying it was cut and where, so a script cut short is not taken for a whole one.
 export function limited(text: string): string {
-  return text.length > REPLY_LIMIT ? `${text.slice(0, REPLY_LIMIT)}…` : text;
+  if (text.length <= REPLY_LIMIT) return text;
+  return `${text.slice(0, REPLY_LIMIT)}\n\n（这段回答有 ${text.length} 字，超过了 ${REPLY_LIMIT} 字的上限，只送到前 ${REPLY_LIMIT} 字，后面的没有送到。要后面的部分，请对方分段再发。）`;
+}
+
+/// What the agent that answers is told of an answer over the limit; empty when it went whole.
+export function cutNote(text: string): string {
+  if (text.length <= REPLY_LIMIT) return '';
+  return ` It was cut: only its first ${REPLY_LIMIT} of ${text.length} characters went, ending with "${text.slice(REPLY_LIMIT - 40, REPLY_LIMIT)}", with a line saying so. ` +
+    `Send the rest with another conversation_reply, in parts of at most ${REPLY_LIMIT} characters.`;
 }
 
 export function pairKey(one: string, other: string): string {

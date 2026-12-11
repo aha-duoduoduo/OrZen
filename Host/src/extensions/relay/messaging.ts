@@ -8,12 +8,13 @@ import { errorText } from '../../contracts/errors.ts';
 import { inheritedPermission } from '../shared/conversations.ts';
 import { optional } from '../../contracts/extensions.ts';
 import { folderPath, inChats } from '../shared/files.ts';
-import { find, type Names, standing } from './directory.ts';
+import { find, findAway, type Names, standing } from './directory.ts';
 import { answeredIn, asksOf, bySender, carry, forgetAnswered, ownTurn, recordAnswered, workSince } from './answers.ts';
+import { discard, fetchFiles, keepHere, named, olderHost, type File, type OfferedFile, Offers } from './files.ts';
 import { flush, reply } from './outbox.ts';
 import { modelChoices, modelOf, same, startingEffort } from './settings.ts';
 import {
-  limited, messageNote, noticeNote, pairKey, party, redirectNote, replyNote, replyText, sentDisplay, settled, stateName,
+  cutNote, limited, messageNote, noticeNote, pairKey, party, redirectNote, replyNote, replyText, sentDisplay, settled, stateName,
   type Ask, type Party, type Relayed
 } from './parties.ts';
 
@@ -34,6 +35,9 @@ export interface Delivery {
   model?: string | null;
   effort?: string | null;
   key: string;
+  /// Files it carries, which the receiving machine fetches under `filesKey` before it delivers it.
+  files?: OfferedFile[];
+  filesKey?: string;
   from: Party & { agent: string; model?: string | null; effort?: string | null; permissionMode: string | null };
 }
 
@@ -47,6 +51,8 @@ export interface Reply {
   from: Party;
   /// Which answer it is, with the text: a turn can answer one sender at once and again when it ends.
   answer?: string;
+  files?: OfferedFile[];
+  filesKey?: string;
 }
 
 export interface MessagingOptions {
@@ -115,6 +121,8 @@ export class Messaging {
   /// Lines settled before the sender wrote them: a turn the message joined can end before
   /// `host.send` returns to the sender.
   #early = new Map<string, Settled>();
+  /// Files offered to other machines while they fetch them.
+  readonly offers = new Offers();
 
   constructor(host: HostApi, options: MessagingOptions) {
     this.#host = host;
@@ -125,7 +133,7 @@ export class Messaging {
   /// asks for no answer. `compact`: the target's context is compacted first, keeping what it says,
   /// and the message goes after that. Returns the conversation reached, how the message went in,
   /// and why the target was not compacted when it was asked to be and could not be.
-  async send(self: Conversation, target: Conversation | null, text: string, options: { kind?: 'message' | 'notice'; create?: NewConversation; title?: string | null; role?: string | null; meant?: string; note?: string; compact?: { keep: string | null } } = {}) {
+  async send(self: Conversation, target: Conversation | null, text: string, options: { kind?: 'message' | 'notice'; create?: NewConversation; title?: string | null; role?: string | null; meant?: string; note?: string; compact?: { keep: string | null }; attachmentIds?: string[] } = {}) {
     const host = this.#host;
     const kind = options.kind ?? 'message';
     const count = target ? (host.state.get<number>(pairKey(self.id, target.id)) ?? 0) + 1 : 1;
@@ -141,7 +149,7 @@ export class Messaging {
     const key = randomUUID();
     const sent = await host.send({
       ...(compacted === true ? { delivery: 'queue' as const } : {}),
-      requestId: `relay:${randomUUID()}`, text, asAgent: self.id,
+      requestId: `relay:${randomUUID()}`, text, asAgent: self.id, ...(options.attachmentIds?.length ? { attachmentIds: options.attachmentIds } : {}),
       context: [kind === 'notice' ? noticeNote(party(self)) : messageNote(party(self)), ...(options.meant ? [redirectNote(options.meant)] : []), ...(options.note ? [options.note] : [])],
       meta: { kind, from: self.id, key, ...(options.meant ? { meant: options.meant } : {}) } satisfies Relayed,
       ...(this.member(target, target?.cwd ?? (options.create?.kind === 'project' ? options.create.cwd ?? null : null)) ? { answersSender: true } : {}),
@@ -177,6 +185,12 @@ export class Messaging {
     const text = String(args.text ?? '').trim();
     if (!text) return { text: 'The message is empty.', isError: true };
     const self = host.read.requireConversation(conversationId);
+    let files: File[];
+    try {
+      files = await named(self.cwd, args.files);
+    } catch (error) {
+      return { text: errorText(error), isError: true };
+    }
     const wanted = optional(args.machine);
     if (wanted && wanted !== host.info.id && wanted.toLowerCase() !== host.info.name.toLowerCase()) {
       const machine = host.machines.find(wanted);
@@ -184,11 +198,16 @@ export class Messaging {
         const known = host.machines.list().map(entry => entry.name);
         return { text: `There is no machine named ${wanted}.${known.length ? ` The machines: ${known.join(', ')}.` : ''}`, isError: true };
       }
-      return this.#sendAway(machine, self, args, text);
+      return this.#sendAway(machine, self, args, text, files);
     }
     const name = optional(args.to) ?? optional(args.conversationId);
     const found = name ? find(host, this.#options.names, self.cwd, name) : null;
-    if (found && 'error' in found) return { text: found.error, isError: true };
+    if (found && 'error' in found) {
+      if (!found.missing) return { text: found.error, isError: true };
+      const away = await findAway(host, name!);
+      if ('error' in away) return { text: away.error, isError: true };
+      return this.#sendAway(away.machine, self, { ...args, to: away.id, conversationId: undefined }, text, files);
+    }
     let target = found?.conversation ?? null;
     if (!target && !optional(args.project)) return { text: 'Give `to`, the name or id of a conversation, or a project to start one in. project_conversations lists them.', isError: true };
     if (target?.id === self.id) return { text: 'That is this conversation.', isError: true };
@@ -197,21 +216,24 @@ export class Messaging {
     if (meant) target = meant.coordinator;
 
     let project: Awaited<ReturnType<typeof projectFolder>> | null = null;
+    let attachmentIds: string[] = [];
     try {
+      attachmentIds = await keepHere(host, files);
       project = target ? null : await projectFolder(host, String(args.project));
       const settings = project ? await inherited(host, self, args) : null;
       const compact = compactAsked(args.compact);
       if (compact && !this.#leads(self, target)) return { text: COMPACT_REFUSED, isError: true };
       const { reached, delivery, notCompacted } = await this.send(self, target, text, {
         title: optional(args.title), role: optional(args.role), ...(meant ? { meant: meant.what } : {}),
-        ...(project && settings ? { create: { ...settings, kind: 'project' as const, cwd: project.path } } : {}), ...(compact ? { compact } : {})
+        ...(project && settings ? { create: { ...settings, kind: 'project' as const, cwd: project.path } } : {}), ...(compact ? { compact } : {}), attachmentIds
       });
       const renamed = found?.former ? ` It is called "${reached.title}" now, no longer "${found.former}".` : '';
       const redirected = meant ? ` That project has a coordinator, so it went to it instead of ${meant.what}; it decides who does it.` : '';
       const uncompacted = notCompacted ? ` It was not compacted: ${notCompacted}.` : '';
-      return `Sent to conversation ${reached.id} ("${reached.title}") in ${reached.cwd}.${renamed}${redirected}${uncompacted} ${deliveryText(delivery)} Its answer will come to you as a message; do not wait for it.`;
+      return `Sent to conversation ${reached.id} ("${reached.title}") in ${reached.cwd}${withFiles(files)}.${renamed}${redirected}${uncompacted} ${deliveryText(delivery)} Its answer will come to you as a message; do not wait for it.`;
     } catch (error) {
       await project?.undo();
+      await discard(host, attachmentIds);
       return { text: errorText(error), isError: true };
     }
   }
@@ -250,22 +272,41 @@ export class Messaging {
     const sender = chosen[0]!;
     const keys = asks.filter(ask => ask.from === sender.from && ask.machine === sender.machine);
     const here = party(self);
+    let files: File[];
+    try {
+      files = await named(self.cwd, args.files);
+    } catch (error) {
+      return { text: errorText(error), isError: true };
+    }
     if (sender.machine) {
       const answer = randomUUID();
-      keys.forEach((ask, index) => reply(host, sender.machine!, {
+      const answers: Reply[] = keys.map((ask, index) => ({
         to: ask.from, key: ask.key, text: index === 0 ? limited(text) : null, status: 'completed', state: '已收到回答', from: here, ...(index === 0 ? { answer } : {})
       }));
+      // An answer with files goes now or not at all, so its sender is not told of files that never came.
+      if (files.length) {
+        const failed = await this.#replyAway(sender.machine, answers[0]!, files);
+        if (failed) return { text: failed, isError: true };
+      }
+      answers.slice(files.length ? 1 : 0).forEach(answer => reply(host, sender.machine!, answer));
     } else if (host.read.conversation(sender.from)) {
+      let attachmentIds: string[] = [];
+      try {
+        attachmentIds = await keepHere(host, files);
+        await host.send({
+          requestId: `relay:${randomUUID()}`, conversationId: sender.from, asAgent: self.id, text: limited(text), attachmentIds,
+          context: [replyNote(here)], meta: { kind: 'reply', from: self.id } satisfies Relayed
+        });
+      } catch (error) {
+        await discard(host, attachmentIds);
+        return { text: errorText(error), isError: true };
+      }
       for (const ask of keys) this.#settle(sender.from, ask.key, { status: 'completed', display: sentDisplay(here, 'done', '已收到回答') });
-      await host.send({
-        requestId: `relay:${randomUUID()}`, conversationId: sender.from, asAgent: self.id, text: limited(text),
-        context: [replyNote(here)], meta: { kind: 'reply', from: self.id } satisfies Relayed
-      });
     }
     // Where the conversation was when it answered: work after it means the final answer goes too.
     const at = host.read.recentItems(self.id, 1)[0]?.position ?? -1;
     recordAnswered(host, self.id, turn.id, keys, at);
-    return `Answered ${this.#describeSender(sender)}. If this turn goes on with what it asked, it also gets the turn's final answer; if this answer is all it needs, end the turn.`;
+    return `Answered ${this.#describeSender(sender)}${withFiles(files)}.${cutNote(text)} If this turn goes on with what it asked, it also gets the turn's final answer; if this answer is all it needs, end the turn.`;
   }
 
   #senderName(ask: Ask): string | null {
@@ -346,8 +387,26 @@ export class Messaging {
     return asksOf(this.#host, conversationId, turn).asks;
   }
 
-  /// Sends to a conversation on another machine, which delivers it as a message from this one.
-  async #sendAway(machine: MachineInfo, self: Conversation, args: Record<string, unknown>, text: string) {
+  /// An answer with files for a sender on another machine, which fetches them before it delivers
+  /// it: why it did not go, or null once it is there.
+  async #replyAway(machine: string, answer: Reply, files: File[]): Promise<string | null> {
+    const host = this.#host;
+    const name = host.machines.find(machine)?.name ?? machine;
+    if (!await host.machines.ready(machine, READY_MS)) return `${name} cannot be reached now, so the answer and its files were not sent.`;
+    const offered = await this.offers.offer(files);
+    try {
+      await host.machines.call(machine, 'replyFiles', { ...answer, files: offered.files, filesKey: offered.key } satisfies Reply);
+      return null;
+    } catch (error) {
+      return olderHost(error, 'replyFiles') ? olderText(name) : `The answer was not sent: ${errorText(error)}`;
+    } finally {
+      this.offers.withdraw(offered.key);
+    }
+  }
+
+  /// Sends to a conversation on another machine, which delivers it as a message from this one,
+  /// once it has the files the message carries.
+  async #sendAway(machine: MachineInfo, self: Conversation, args: Record<string, unknown>, text: string, files: File[]) {
     const host = this.#host;
     const to = optional(args.to) ?? optional(args.conversationId);
     if (!to && !optional(args.project)) return { text: 'Give `to`, the name or id of a conversation, or a project to start one in. project_conversations lists them.', isError: true };
@@ -361,17 +420,21 @@ export class Messaging {
       from: { ...party(self), agent: self.agent, model: self.model, effort: self.effort, permissionMode: self.permissionMode }
     };
     let reached: Party & { delivery: string; turnId: string; former?: string | null; meant?: string | null };
+    const offered = files.length ? await this.offers.offer(files) : null;
     try {
-      reached = await host.machines.call(machine.id, 'deliver', delivery);
+      reached = await host.machines.call(machine.id, offered ? 'deliverFiles' : 'deliver', offered ? { ...delivery, files: offered.files, filesKey: offered.key } : delivery);
     } catch (error) {
-      return { text: errorText(error), isError: true };
+      if (offered && olderHost(error, 'deliverFiles')) return { text: olderText(machine.name), isError: true };
+      return { text: `${offered ? 'Nothing was sent: ' : ''}${errorText(error)}`, isError: true };
+    } finally {
+      if (offered) this.offers.withdraw(offered.key);
     }
     host.state.set(pairKey(self.id, `${machine.id}:${reached.id}`), counted(reached.id) + 1);
     const target: Party = { id: reached.id, title: reached.title, cwd: reached.cwd, kind: reached.kind, machine: machine.id, machineName: machine.name };
     this.#writeLine(self, key, { conversationId: reached.id, machine: machine.id }, null, target);
     const renamed = reached.former ? ` It is called "${reached.title}" now, no longer "${reached.former}".` : '';
     const redirected = reached.meant ? ` That project has a coordinator, so it went to it instead of ${reached.meant}; it decides who does it.` : '';
-    return `Sent to conversation ${reached.id} ("${reached.title}") in ${reached.cwd} on ${machine.name}.${renamed}${redirected} ${deliveryText(reached.delivery)} Its answer will come to you as a message; do not wait for it.`;
+    return `Sent to conversation ${reached.id} ("${reached.title}") in ${reached.cwd} on ${machine.name}${withFiles(files)}.${renamed}${redirected} ${deliveryText(reached.delivery)} Its answer will come to you as a message; do not wait for it.`;
   }
 
   /// A message from a conversation on another machine, delivered here as one from its agent.
@@ -382,16 +445,22 @@ export class Messaging {
     // From another machine, always another project: one with a coordinator takes it through it.
     const meant = this.#meant(null, found?.conversation ?? null, params);
     const target = meant?.coordinator ?? found?.conversation ?? null;
-    const project = target ? null : await projectFolder(host, String(params.project ?? ''));
+    // Its files come first: a message whose files did not come whole is not delivered.
+    const attachmentIds = params.files?.length ? await fetchFiles(host, from.id, params.filesKey ?? '', params.files) : [];
+    const project = target ? null : await projectFolder(host, String(params.project ?? '')).catch(async (error: unknown) => {
+      await discard(host, attachmentIds);
+      throw error;
+    });
     const sender: Party = { id: params.from.id, title: params.from.title, cwd: params.from.cwd, kind: params.from.kind, machine: from.id, machineName: from.name };
     const sent = await host.send({
-      requestId: `relay:${params.key}`, text: params.text, asAgent: { machine: from.id, conversationId: params.from.id },
+      requestId: `relay:${params.key}`, text: params.text, asAgent: { machine: from.id, conversationId: params.from.id }, attachmentIds,
       context: [messageNote(sender), ...(meant ? [redirectNote(meant.what)] : [])],
       meta: { kind: 'message', from: params.from.id, machine: from.id, party: sender, key: params.key, ...(meant ? { meant: meant.what } : {}) } satisfies Relayed,
       ...(this.member(target, target?.cwd ?? project?.path ?? null) ? { answersSender: true } : {}),
       ...(target ? { conversationId: target.id } : { create: { ...await inherited(host, params.from, params), kind: 'project' as const, cwd: project!.path } })
     }).catch(async (error: unknown) => {
       await project?.undo();
+      await discard(host, attachmentIds);
       throw error;
     });
     if (!target && optional(params.title) && !optional(params.role)) host.setTitle(sent.conversationId, params.title!);
@@ -407,9 +476,13 @@ export class Messaging {
     const other: Party = { ...params.from, machine: from.id, machineName: from.name };
     this.#settle(params.to, params.key, { status: params.status, display: sentDisplay(other, params.status === 'completed' ? 'done' : 'failed', params.state) });
     if (params.text === null) return null;
+    const attachmentIds = params.files?.length ? await fetchFiles(host, from.id, params.filesKey ?? '', params.files) : [];
     await host.send({
-      requestId: `relay:reply:${params.answer ?? params.key}`, conversationId: params.to, asAgent: { machine: from.id, conversationId: params.from.id }, text: params.text,
+      requestId: `relay:reply:${params.answer ?? params.key}`, conversationId: params.to, asAgent: { machine: from.id, conversationId: params.from.id }, text: params.text, attachmentIds,
       context: [replyNote(other)], meta: { kind: 'reply', from: params.from.id, machine: from.id, party: other } satisfies Relayed
+    }).catch(async (error: unknown) => {
+      await discard(host, attachmentIds);
+      throw error;
     });
     return null;
   }
@@ -467,6 +540,14 @@ export function compactAsked(value: unknown): { keep: string | null } | null {
   if (value === true) return { keep: null };
   if (typeof value !== 'string' || !value.trim() || /^(false|no)$/i.test(value.trim())) return null;
   return { keep: /^(true|yes)$/i.test(value.trim()) ? null : value.trim() };
+}
+
+function withFiles(files: File[]): string {
+  return files.length ? `, with ${files.length === 1 ? 'the file' : `${files.length} files`} kept there as attachments` : '';
+}
+
+function olderText(machine: string): string {
+  return `The Host on ${machine} is older than files between conversations, so nothing was sent. Send it without files, or once that Host is updated.`;
 }
 
 function deliveryText(delivery: string): string {

@@ -109,7 +109,9 @@ export class HostServer {
         resolve();
       });
     });
-    this.#ping = setInterval(() => this.#checkAlive(), PING_INTERVAL_MS);
+    // Judged once what has arrived is read: after the Host was stalled, the timer ran before the
+    // pongs waiting on the sockets, and every client looked gone (2026-12-10).
+    this.#ping = setInterval(() => setImmediate(() => this.#checkAlive()), PING_INTERVAL_MS);
     this.#ping.unref();
   }
 

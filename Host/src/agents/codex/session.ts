@@ -71,6 +71,13 @@ export class CodexSession implements AgentSession {
   /// answered in the turn they joined.
   #steering = new Set<Promise<void>>();
   #late: AgentTurnInput[] = [];
+  /// The turn's items started and not completed. With none, the model is at work unseen: Codex
+  /// shows a tool call only once it is written, and a message sent then ends the model's response
+  /// there, the call half written dropped without a word to the model, which writes it again
+  /// (0.174.0, 2026-12-09: a 200-line file, 283 tokens in, written over from the start). Such
+  /// messages wait for the next item, whatever it is.
+  #open = new Set<string>();
+  #unseen: AgentTurnInput[] = [];
 
   constructor(state: CodexSessionState) {
     this.nativeId = state.threadId;
@@ -122,6 +129,11 @@ export class CodexSession implements AgentSession {
 
   async steer(input: AgentTurnInput): Promise<void> {
     if (!this.#turnId) throw new Error('当前没有正在运行的一轮');
+    if (this.#open.size) await this.#steer(input);
+    else this.#unseen.push(input);
+  }
+
+  async #steer(input: AgentTurnInput): Promise<void> {
     const sent = this.#state.server.request('turn/steer', {
       threadId: this.nativeId, expectedTurnId: this.#turnId, input: userInput(input), clientUserMessageId: input.messageId
     }).then(() => undefined, (error: unknown) => {
@@ -163,10 +175,17 @@ export class CodexSession implements AgentSession {
     switch (method) {
       case 'turn/started':
         this.#turnId = String(params.turn?.id ?? this.#turnId);
+        this.#open.clear();
         return;
       case 'item/started':
       case 'item/completed': {
         const item = params.item ?? {};
+        if (method === 'item/started' && item.type !== 'userMessage') {
+          this.#open.add(String(item.id));
+          for (const input of this.#unseen.splice(0)) {
+            void this.#steer(input).catch(error => this.#state.log('codex.steer.failed', { threadId: this.nativeId, error: errorText(error) }));
+          }
+        } else this.#open.delete(String(item.id));
         if (item.type === 'mcpToolCall' && method === 'item/started') {
           this.#calls.set(String(item.id), { itemId: String(item.id), server: String(item.server), tool: String(item.tool), arguments: item.arguments });
         } else if (item.type === 'mcpToolCall') {
@@ -211,6 +230,8 @@ export class CodexSession implements AgentSession {
         return;
       case 'turn/completed':
         this.#calls.clear();
+        this.#open.clear();
+        this.#late.push(...this.#unseen.splice(0));
         void this.#turnCompleted(params.turn ?? {});
         return;
       default:

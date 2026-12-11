@@ -1,6 +1,6 @@
 import type { Extension, HostApi } from '../../contracts/extensions.ts';
 import type { Conversation, Turn } from '../../contracts/records.ts';
-import { agentChoices, Names, projects, standing } from './directory.ts';
+import { agentChoices, ASK_MS, lookup, Names, projects, standing, within } from './directory.ts';
 import { Messaging, type Delivery, type Reply } from './messaging.ts';
 import { registerOverview } from './overview.ts';
 import { messageNote, noticeNote, party, redirectNote, replyNote, type Relayed } from './parties.ts';
@@ -9,15 +9,15 @@ import { registerSettings } from './settings.ts';
 import { COORDINATING, Team } from './team.ts';
 import { registerWorktrees } from './worktrees.ts';
 
-/// How long another machine has to list its projects.
-const LIST_MS = 10_000;
-
 /// Conversations working together, on any agent, on this machine or another of the owner's, as
 /// equals: each stays in its project's list, open to the user as any other. One sends another a
 /// message, found by its name or id; the answer comes back as a message, at once when the other
 /// answers while it works, else when its turn ends; only `conversation_send` starts another
 /// exchange, so the two do not go on by themselves. A project's conversations are its team: each
 /// may have a role, one coordinates, they share a task board, and one at a time releases.
+/// Files a message or an answer carries, by their paths here; up to 1 GB each.
+const FILES = { type: 'array', items: { type: 'string' }, description: 'Paths of files on this machine, up to 1 GB each; the other gets them as attachments.' };
+
 export function relay(): Extension {
   return {
     name: 'relay',
@@ -84,8 +84,10 @@ export function relay(): Extension {
       host.machines.handle({
         call: (from, method, params) => {
           if (method === 'projects') return projects(host, names, null, String(params?.query ?? ''), cwd => own.releaseEntry(cwd));
-          if (method === 'deliver') return messaging.deliver(from, params as Delivery);
-          if (method === 'reply') return messaging.received(from, params as Reply);
+          if (method === 'find') return lookup(host, names, String(params?.wanted ?? ''));
+          if (method === 'deliver' || method === 'deliverFiles') return messaging.deliver(from, params as Delivery);
+          if (method === 'reply' || method === 'replyFiles') return messaging.received(from, params as Reply);
+          if (method === 'piece') return messaging.offers.piece(params);
           throw new Error(`不支持 relay.${method}`);
         }
       });
@@ -104,7 +106,7 @@ export function relay(): Extension {
           const query = String(args.query ?? '');
           const self = host.read.requireConversation(context.conversationId);
           const others = await Promise.all(host.machines.list().filter(machine => machine.online).map(machine =>
-            within(host.machines.call<unknown[]>(machine.id, 'projects', { query }), LIST_MS).catch(() => [])));
+            within(host.machines.call<unknown[]>(machine.id, 'projects', { query }), ASK_MS).catch(() => [])));
           const role = standing(self);
           return JSON.stringify({
             this: {
@@ -125,6 +127,7 @@ export function relay(): Extension {
           'Sends a message to another conversation of the user, on any agent or machine: work its role covers, a question, or what it needs to know.',
           'Name it with `to`, or give `project` with `title` and `role` to start a new one there.',
           'It sees nothing of this conversation, so say all it needs and how it fits with your work.',
+          'Send scripts, saves and other files with `files`, never their content written into the text.',
           'Returns at once; a running one gets it in its turn. Its answer comes back to you as a message.'
         ].join(' '),
         inputSchema: {
@@ -139,7 +142,8 @@ export function relay(): Extension {
             agent: { type: 'string', description: "With model and effort, for a new one; this one's when omitted." },
             model: { type: 'string' },
             effort: { type: 'string' },
-            compact: { type: 'string', description: 'A new question for it: compact it first, keeping what this says.' }
+            compact: { type: 'string', description: 'A new question for it: compact it first, keeping what this says.' },
+            files: FILES
           },
           required: ['text']
         },
@@ -149,8 +153,8 @@ export function relay(): Extension {
       host.tool({
         name: 'conversation_reply',
         alwaysLoad: true,
-        description: 'Answers a message another conversation sent this turn, at once: the answer joins its running turn. Use it when you have what it asked for while other work of yours goes on. Only for a message that waits for an answer: an answer to what you sent, or a notice, waits for none. Not to say the message came: the turn\'s final answer goes to it anyway, also after an answer here when the turn works on. `to` (its name or id) when messages came from more than one.',
-        inputSchema: { type: 'object', properties: { text: { type: 'string' }, to: { type: 'string' } }, required: ['text'] },
+        description: 'Answers a message another conversation sent this turn, at once: the answer joins its running turn. Use it when you have what it asked for while other work of yours goes on. Only for a message that waits for an answer: an answer to what you sent, or a notice, waits for none. Not to say the message came: the turn\'s final answer goes to it anyway, also after an answer here when the turn works on. `to` (its name or id) when messages came from more than one. Files go with `files`, never written into the text.',
+        inputSchema: { type: 'object', properties: { text: { type: 'string' }, to: { type: 'string' }, files: FILES }, required: ['text'] },
         call: (args, context) => messaging.replyTool(args, context.conversationId)
       });
 
@@ -241,10 +245,6 @@ function relayedNote(host: HostApi, turn: Turn): string | null {
   if (relayed.kind === 'reply') return replyNote(from, relayed.going);
   if (relayed.kind === 'notice') return noticeNote(from);
   return relayed.meant ? `${messageNote(from)} ${redirectNote(relayed.meant)}` : messageNote(from);
-}
-
-function within<T>(promise: Promise<T>, ms: number): Promise<T> {
-  return Promise.race([promise, new Promise<T>((_, reject) => setTimeout(() => reject(new Error('没有回应')), ms).unref())]);
 }
 
 export default relay;

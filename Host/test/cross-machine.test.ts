@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { randomBytes } from 'node:crypto';
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { afterEach, beforeEach, test } from 'node:test';
 import { startHost, type Host } from '../src/app.ts';
@@ -197,6 +198,96 @@ test('a conversation talks to one on another machine, and an answer for a machin
   await waitFor(() => !b.host.machines.find(a.host.info.id)?.online, 10_000);
   const back = await machine('A', a.config);
   await waitFor(() => back.claude.sessions.some(session => session.sent.some(input => input.text === '第二处也好了')), 15_000);
+});
+
+test('a conversation on another machine is found by its id or its name without naming the machine', async () => {
+  const { a, b } = await pair();
+  const there = await b.host.service.send({ requestId: 'b1', from: user, create: { agent: 'claude', kind: 'project', cwd: folder('server') }, text: '甲乙丙丁' });
+  b.claude.latest.end();
+  await a.host.service.send({ requestId: 'a1', from: user, create: { agent: 'claude', kind: 'project', cwd: folder('app') }, text: '戊己庚' });
+  const sender = a.claude.latest;
+  const title = b.host.store.conversation(there.conversationId)!.title;
+
+  const byId = await callTool(sender, 'conversation_send', { text: '按编号', conversationId: there.conversationId });
+  assert.equal(byId.isError, false, byId.text);
+  assert.match(byId.text, /on B\./);
+  await waitFor(() => b.claude.latest.sent.some(input => input.text === '按编号'));
+  const byName = await callTool(sender, 'conversation_send', { text: '按名字', to: title });
+  assert.equal(byName.isError, false, byName.text);
+  await waitFor(() => b.claude.sessions.some(session => [...session.sent, ...session.steered].some(input => input.text === '按名字')));
+
+  // Two there with that name: the agent is told which machine each is on, to choose by id.
+  await b.host.service.send({ requestId: 'b2', from: user, create: { agent: 'claude', kind: 'project', cwd: folder('other') }, text: '甲乙丙丁' });
+  const twice = await callTool(sender, 'conversation_send', { text: '哪一个', to: title });
+  assert.equal(twice.isError, true);
+  assert.match(twice.text, /More than one/);
+  assert.match(twice.text, /on B/);
+  const none = await callTool(sender, 'conversation_send', { text: '没有', to: '不存在的名字' });
+  assert.equal(none.isError, true);
+  assert.match(none.text, /here or on B/);
+});
+
+test('a file goes with a message to another machine whole, or the message does not go and the sender hears why', async () => {
+  const { a, b } = await pair();
+  const there = await b.host.service.send({ requestId: 'b1', from: user, create: { agent: 'claude', kind: 'project', cwd: folder('server') }, text: '甲乙' });
+  b.claude.latest.end();
+  await a.host.service.send({ requestId: 'a1', from: user, create: { agent: 'claude', kind: 'project', cwd: folder('app') }, text: '丙丁' });
+  const sender = a.claude.latest;
+  // Over two pieces, so it is fetched in more than one.
+  const bytes = randomBytes(2.5 * 1024 * 1024);
+  const path = join(folder('app'), 'save.bin');
+  writeFileSync(path, bytes);
+  const delivered = (text: string) => b.host.store.recentItems(there.conversationId, 50).filter(item => item.kind === 'user' && item.data.text === text);
+  const kept = () => readdirSync(join(b.config.dataDirectory, 'attachments'));
+  const call = b.host.machines.call.bind(b.host.machines);
+  let pieces = 0;
+
+  // The connection breaks after the first piece.
+  b.host.machines.call = (async (id: string, method: string, params?: unknown) => {
+    if (method === 'relay.piece' && ++pieces === 2) throw new Error('连接断开');
+    return call(id, method, params);
+  }) as typeof b.host.machines.call;
+  const cut = await callTool(sender, 'conversation_send', { text: '存档', conversationId: there.conversationId, machine: 'B', files: [path] });
+  assert.equal(cut.isError, true);
+  assert.match(cut.text, /Nothing was sent: save\.bin did not come over whole: 连接断开/);
+  assert.deepEqual(delivered('存档'), []);
+  assert.deepEqual(kept(), [], '没传完的不留');
+
+  // The file changes on its way: what came is not what was offered.
+  pieces = 0;
+  b.host.machines.call = (async (id: string, method: string, params?: unknown) => {
+    if (method === 'relay.piece' && ++pieces === 2) writeFileSync(path, randomBytes(bytes.length));
+    return call(id, method, params);
+  }) as typeof b.host.machines.call;
+  const changed = await callTool(sender, 'conversation_send', { text: '存档', conversationId: there.conversationId, machine: 'B', files: [path] });
+  assert.equal(changed.isError, true);
+  assert.match(changed.text, /对不上/);
+  assert.deepEqual(delivered('存档'), []);
+  assert.deepEqual(kept(), []);
+
+  b.host.machines.call = call;
+  writeFileSync(path, bytes);
+  const sent = await callTool(sender, 'conversation_send', { text: '存档', conversationId: there.conversationId, machine: 'B', files: [path] });
+  assert.equal(sent.isError, false, sent.text);
+  assert.match(sent.text, /on B, with the file/);
+  const input = await waitFor(() => b.claude.sessions.flatMap(session => session.sent).find(entry => entry.text === '存档'));
+  assert.equal(input.attachments[0]!.name, 'save.bin');
+  assert.equal(Buffer.compare(readFileSync(input.attachments[0]!.path), bytes), 0);
+
+  // The answer carries a file back.
+  const receiver = b.claude.sessions.find(session => session.sent.includes(input))!;
+  const back = join(folder('server'), 'fixed.ps1');
+  writeFileSync(back, '戊己庚辛');
+  const replied = await callTool(receiver, 'conversation_reply', { text: '改好了', files: [back] });
+  assert.equal(replied.isError, false, replied.text);
+  const answer = await waitFor(() => sender.steered.find(entry => entry.text === '改好了'), 10_000);
+  assert.equal(readFileSync(answer.attachments[0]!.path, 'utf8'), '戊己庚辛');
+
+  // A Host that takes no files says so, and gets nothing.
+  await b.host.extensions.setEnabled('relay', false);
+  const older = await callTool(sender, 'conversation_send', { text: '再一个', conversationId: there.conversationId, machine: 'B', files: [path] });
+  assert.equal(older.isError, true);
+  assert.match(older.text, /older than files between conversations/);
 });
 
 test('a conversation starts a new project on another machine, its folder made there, and hears its answer', async () => {

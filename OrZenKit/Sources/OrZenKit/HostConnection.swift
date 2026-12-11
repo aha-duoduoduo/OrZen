@@ -58,14 +58,24 @@ public final class HostConnection {
     private var probing: Task<Void, Never>?
     /// Asking the route whose machine it is, before handing it the token.
     private var vetting: Task<Void, Never>?
+    /// A connection that stayed silent when checked: its routes asked meanwhile (`recheck`).
+    private var rescue: Task<Void, Never>?
+    /// The machine said it was going away (a restart, an update): until then, trying again shows
+    /// as connecting, not as a failure.
+    private var restartingUntil: ContinuousClock.Instant?
 
     /// The Host protocol versions this app speaks: the current one and the one before it.
     public static let protocols = 1...1
 
-    /// A route that does not answer `hello` within this long is passed over.
+    /// A route of a machine not known yet that does not answer `hello` within this long is passed
+    /// over for the next.
     private static let routeTimeout: Duration = .seconds(3)
-    /// A tunnel may still be finding its way to the machine.
-    private static let tunnelTimeout: Duration = .seconds(20)
+    /// How long a route, and the machine behind it, is given to answer: a tunnel may still be finding
+    /// its way, and a machine whose processor is taken answered in 4 to 20 seconds what it answers in
+    /// a few milliseconds otherwise (2026-12-10; 3 seconds made both apps lose it).
+    private nonisolated static let answerTimeout: Duration = .seconds(20)
+    /// A restart takes 4 to 8 seconds (the Host's log, 2026-12-10).
+    private static let restartGrace: Duration = .seconds(30)
 
     /// Opens a route of the `tailcat` scheme and returns the local address that carries it. The
     /// app sets this; the connection does not know how tunnels work.
@@ -138,8 +148,8 @@ public final class HostConnection {
         probing?.cancel()
         probing = nil
         // Every route at once, the tunnel's too, and the first that answers as this machine is used:
-        // the local ones each wait 3 seconds, the tunnel 20 (2026-12-07, a phone away from where it
-        // was paired waited out each address it had kept before the tunnel). The token goes only to
+        // asked one after another, a phone away from where it was paired waited out each address it
+        // had kept before the tunnel (2026-12-07). The token goes only to
         // the machine it belongs to: on another network the same address may be someone else's,
         // which `hello` would tell only after being handed it.
         let routes = self.routes
@@ -223,25 +233,24 @@ public final class HostConnection {
     }
 
     private nonisolated static func probe(_ route: URL, hostId: String) async throws -> URL {
-        let tunneled = isTunnel(route)
         var local = route
-        if tunneled {
+        if isTunnel(route) {
             guard let open = openTunnel else { throw URLError(.unsupportedURL) }
             local = try await open(route)
         }
-        if let refusal = await refusal(of: local, for: hostId, tunneled: tunneled) { throw refusal }
+        if let refusal = await refusal(of: local, for: hostId) { throw refusal }
         return local
     }
 
     /// Why a route is not this machine's, asked without the token; nil when it is.
-    private nonisolated static func refusal(of route: URL, for hostId: String, tunneled: Bool) async -> Error? {
+    private nonisolated static func refusal(of route: URL, for hostId: String) async -> Error? {
         guard var parts = URLComponents(url: route, resolvingAgainstBaseURL: false) else { return URLError(.badURL) }
         parts.scheme = parts.scheme == "wss" ? "https" : "http"
         parts.path = "/healthz"
         parts.query = nil
         guard let health = parts.url else { return URLError(.badURL) }
         var request = URLRequest(url: health)
-        request.timeoutInterval = tunneled ? 20 : 3
+        request.timeoutInterval = TimeInterval(answerTimeout.components.seconds)
         do {
             let (data, _) = try await URLSession.shared.data(for: request)
             struct Health: Decodable { var id: String }
@@ -262,6 +271,8 @@ public final class HostConnection {
         }
         routeIndex = 0
         failures += 1
+        if let until = restartingUntil, until > .now { return scheduleReconnect() }
+        restartingUntil = nil
         state = .failed(Self.describe(error, response: response))
         scheduleReconnect()
     }
@@ -278,7 +289,7 @@ public final class HostConnection {
         receive(on: socket)
         Task {
             do {
-                let data = try await self.call("hello", ["client": .string(clientName), "language": .string(Self.language)], timeout: Self.isTunnel(self.url) ? Self.tunnelTimeout : Self.routeTimeout)
+                let data = try await self.call("hello", ["client": .string(clientName), "language": .string(Self.language)], timeout: self.hostId == nil && !Self.isTunnel(self.url) ? Self.routeTimeout : Self.answerTimeout)
                 let hello = try await Task.detached { try JSONDecoder().decode(ResultEnvelope<HelloResult>.self, from: data).result }.value
                 guard self.socket === socket else { return }
                 if let expected = self.hostId, expected != hello.host.id {
@@ -293,6 +304,7 @@ public final class HostConnection {
                 self.hello = hello
                 self.attempt = 0
                 self.routeIndex = 0
+                self.restartingUntil = nil
                 self.state = .connected
                 self.startPing(socket)
                 self.onConnected?()
@@ -304,6 +316,7 @@ public final class HostConnection {
 
     public func disconnect() {
         reconnectTask?.cancel()
+        restartingUntil = nil
         probing?.cancel()
         probing = nil
         vetting?.cancel()
@@ -315,7 +328,9 @@ public final class HostConnection {
     /// After the Mac wakes, the network changes or the app comes to the front, a connection that
     /// looks open may be dead, and a route tried first may answer again (home Wi-Fi after
     /// Tailscale): checked now, not at the next ping. One not connected tries again now, an attempt
-    /// under way starting over: its routes were asked before the change.
+    /// under way starting over: its routes were asked before the change. One silent for 2 seconds
+    /// may be dead or its machine busy: its routes are asked while its answer is still awaited, and
+    /// whichever comes first decides.
     public func recheck() {
         guard let socket else {
             guard state != .idle else { return }
@@ -331,14 +346,41 @@ public final class HostConnection {
         let silent = Task { [weak self] in
             try? await Task.sleep(for: .seconds(2))
             guard !Task.isCancelled else { return }
-            self?.drop(socket, URLError(.timedOut))
+            self?.askRoutes(silent: socket)
         }
         socket.sendPing { [weak self] error in
             silent.cancel()
-            guard let error else { return }
-            Task { @MainActor in self?.drop(socket, error) }
+            Task { @MainActor in
+                guard let self, self.socket === socket else { return }
+                self.rescue?.cancel()
+                self.rescue = nil
+                if let error { self.drop(socket, error) }
+            }
         }
         tryEarlierRoutes()
+    }
+
+    /// The connection in use stayed silent when checked: every route is asked, and the first that
+    /// answers as this machine takes over quietly; none answering, it is dropped.
+    private func askRoutes(silent socket: URLSessionWebSocketTask) {
+        guard self.socket === socket, rescue == nil else { return }
+        guard let hostId else { return drop(socket, URLError(.timedOut)) }
+        let routes = self.routes
+        rescue = Task { [weak self] in
+            let answers = Self.answers(routes, hostId: hostId)
+            for await answer in answers.stream {
+                guard let local = answer.local else { continue }
+                answers.cancel()
+                guard let self, !Task.isCancelled, self.socket === socket else { return }
+                self.rescue = nil
+                self.takeOver(answer.route, local)
+                return
+            }
+            answers.cancel()
+            guard let self, !Task.isCancelled, self.socket === socket else { return }
+            self.rescue = nil
+            self.drop(socket, URLError(.timedOut))
+        }
     }
 
     /// Connected by a later route: the earlier ones are asked quietly, all at once, and the first
@@ -508,9 +550,13 @@ public final class HostConnection {
         guard self.socket === socket else { return }
         let neverAnswered = state == .connecting
         let wasConnected = state == .connected
+        // The Host closes every connection with 1001 when it stops (`HostServer.close`).
+        if wasConnected, socket.closeCode == .goingAway { restartingUntil = .now + Self.restartGrace }
         socket.cancel(with: .goingAway, reason: nil)
         self.socket = nil
         pingTask?.cancel()
+        rescue?.cancel()
+        rescue = nil
         let failure = HostErrorBody(code: "offline", message: String(localized: "连接断开了", bundle: .module))
         for continuation in pending.values { continuation.resume(throwing: failure) }
         pending.removeAll()
@@ -544,7 +590,7 @@ public final class HostConnection {
 
     private func scheduleReconnect() {
         let delays: [Double] = [0.5, 1, 2, 5, 10]
-        let delay = delays[min(attempt, delays.count - 1)]
+        let delay = restartingUntil == nil ? delays[min(attempt, delays.count - 1)] : 1
         attempt += 1
         reconnectTask?.cancel()
         reconnectTask = Task { [weak self] in

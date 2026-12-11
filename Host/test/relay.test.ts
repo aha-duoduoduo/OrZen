@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, test } from 'node:test';
 import type { Host } from '../src/app.ts';
@@ -199,4 +199,53 @@ test('a conversation starts a new project with what it needs to know, its folder
   assert.deepEqual([created.kind, created.cwd, created.agent], ['project', folder, 'codex']);
   assert.equal(codex.latest.sent[0]?.text, '写一个接口服务，要求如下……');
   assert.equal(sentItems(a.conversationId).length, 1);
+});
+
+test('an answer over the limit says where it was cut, to the one who gets it and the one who sent it', async () => {
+  const a = await open('claude', 'a', '开始');
+  const sender = claude.latest;
+  const b = await open('codex', 'b', '在运行');
+  const receiver = codex.latest;
+  await callTool(sender, 'conversation_send', { text: '要一段长文字', conversationId: b.conversationId });
+  const long = '甲'.repeat(30_010);
+  const replied = await callTool(receiver, 'conversation_reply', { text: long });
+  assert.match(replied.text, /30,?010/);
+  assert.match(replied.text, /30,?000/);
+  const steered = await waitFor(() => sender.steered.find(input => input.text.startsWith('甲')));
+  assert.match(steered.text, /30010 字/);
+  assert.equal(steered.text.startsWith('甲'.repeat(30_000)), true);
+
+  sender.end();
+  // Work after that answer: the final answer goes too.
+  receiver.emit({ type: 'item', nativeId: 'w', kind: 'command', status: 'completed', data: { command: 'make' } });
+  receiver.emit({ type: 'item', nativeId: 'r', kind: 'assistant', status: 'completed', data: { text: '乙'.repeat(30_005) } });
+  receiver.end();
+  const final = await waitFor(() => sender.sent.find(input => input.text.startsWith('乙')));
+  assert.match(final.text, /30005 字/);
+  assert.equal(sentItems(a.conversationId)[0]?.status, 'completed');
+});
+
+test('a message and an answer carry files as attachments, and a file that cannot be read stops the message', async () => {
+  await open('claude', 'a', '开始');
+  const sender = claude.latest;
+  const b = await open('codex', 'b', '在运行');
+  const receiver = codex.latest;
+  writeFileSync(join(project('a'), 'tool.ps1'), '甲乙丙丁的脚本');
+  const missing = await callTool(sender, 'conversation_send', { text: '看附件', conversationId: b.conversationId, files: ['tool.ps1', 'nothing.bin'] });
+  assert.equal(missing.isError, true);
+  assert.match(missing.text, /nothing\.bin.*Nothing was sent/);
+  assert.equal(receiver.steered.length, 0);
+
+  const sent = await callTool(sender, 'conversation_send', { text: '看附件', conversationId: b.conversationId, files: ['tool.ps1'] });
+  assert.equal(sent.isError, false, sent.text);
+  const got = receiver.steered.at(-1)!;
+  assert.deepEqual(got.attachments.map(file => file.name), ['tool.ps1']);
+  assert.notEqual(got.attachments[0]!.path, join(project('a'), 'tool.ps1'), '复制进附件库');
+  assert.equal(readFileSync(got.attachments[0]!.path, 'utf8'), '甲乙丙丁的脚本');
+
+  writeFileSync(join(project('b'), 'out.sav'), Buffer.from([1, 2, 3]));
+  const replied = await callTool(receiver, 'conversation_reply', { text: '存档在附件里', files: [join(project('b'), 'out.sav')] });
+  assert.equal(replied.isError, false, replied.text);
+  const answer = await waitFor(() => sender.steered.find(input => input.text === '存档在附件里'));
+  assert.deepEqual([...readFileSync(answer.attachments[0]!.path)], [1, 2, 3]);
 });

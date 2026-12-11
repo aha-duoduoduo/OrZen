@@ -9,7 +9,7 @@ import {
 } from '../../contracts/agents.ts';
 import type { Log } from '../../contracts/extensions.ts';
 import { ClaudeMessageMapper } from './mapping.ts';
-import { turnEnd, turnUsage, type UsageTotals } from './turn-end.ts';
+import { sessionGone, turnEnd, turnUsage, type UsageTotals } from './turn-end.ts';
 import { aiTitle, claudeHome, sessionFile, subagentCall } from './session-files.ts';
 import { recordedUsage } from './transcript.ts';
 import { describeRequest, permissionResult, refusedWhenBypassed } from './permissions.ts';
@@ -79,6 +79,11 @@ export class ClaudeSession implements AgentSession {
   /// compaction, which then starts over (2026-11-27: 4 of 25 since 11-21, up to 880,000 tokens
   /// read again). They go in once it is done.
   #held: SDKUserMessage[] = [];
+  /// Messages that joined while the model wrote a tool call. Priority "now" aborts the stream, and
+  /// the call half written is dropped without a word to the model, which writes it again, a long
+  /// one for minutes (2026-12-08: three times over). Once the call's block ends it is kept and runs
+  /// even if the stream is aborted (2.1.337), so they go in then.
+  #afterTool: SDKUserMessage[] = [];
   /// Messages that joined the open turn and Claude Code has not begun on, by ID. One that comes as
   /// the turn's last answer is written is taken after its result, as a run of its own; the turn
   /// goes on until it is answered, so it is answered in the turn it joined, to its sender
@@ -212,15 +217,23 @@ export class ClaudeSession implements AgentSession {
     if (!this.#turnOpen) throw new Error('当前没有正在运行的一轮');
     this.#steered = true;
     this.#joined.add(input.messageId);
+    if (this.#mapper.writingTool) this.#afterTool.push(message);
+    else await this.#join([message]);
+  }
+
+  async #join(messages: SDKUserMessage[]): Promise<void> {
     await this.#background();
-    if (this.#compactTurn || this.#mapper.compacting) this.#held.push(message);
-    else this.#push({ ...message, priority: 'now' });
+    for (const message of messages) {
+      if (this.#compactTurn || this.#mapper.compacting) this.#held.push(message);
+      else this.#push({ ...message, priority: 'now' });
+    }
   }
 
   async interrupt(): Promise<void> {
     if (!this.#turnOpen) return;
     this.#interrupted = true;
     this.#held = [];
+    this.#afterTool = [];
     this.#joined.clear();
     await this.#query.interrupt();
   }
@@ -334,7 +347,13 @@ export class ClaudeSession implements AgentSession {
         }
         if (message.type === 'assistant') this.#counted(message.message);
         if (message.type === 'rate_limit_event' && message.rate_limit_info) this.#rateLimit?.(message.rate_limit_info);
-        for (const mapped of this.#mapper.map(message)) {
+        const events = this.#mapper.map(message);
+        if (this.#afterTool.length && !this.#mapper.writingTool) {
+          const written = this.#afterTool;
+          this.#afterTool = [];
+          void this.#join(written).catch(error => this.#log('claude.join.failed', { nativeId: this.nativeId, error: errorText(error) }));
+        }
+        for (const mapped of events) {
           const event = this.#modeChange(mapped);
           if (event.type !== 'result') {
             this.#emit(event);
@@ -385,7 +404,7 @@ export class ClaudeSession implements AgentSession {
       this.#emit({
         type: 'turnEnded',
         status: this.#interrupted ? 'interrupted' : 'failed',
-        failure: this.#interrupted ? null : { class: 'transport', message: failure ?? 'Claude Code 已退出' },
+        failure: this.#interrupted ? null : { class: failure && sessionGone(failure) ? 'session' : 'transport', message: failure ?? 'Claude Code 已退出' },
         usage: null,
         durationMs: null
       });

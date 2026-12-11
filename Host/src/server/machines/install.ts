@@ -160,8 +160,12 @@ fi
 echo "下载 OrZen Host…"
 mkdir -p "$BOOT/host"
 # To a file first: through the tunnel a download can break off, and is tried again.
-curl -fsS --retry 3 --retry-all-errors -H "Authorization: Bearer $TICKET" -o "$BOOT/host.tgz" "$MAC/v2/update-bundle?platform=linux&arch=$ARCH"
+curl -fsS --retry 3 --retry-all-errors -H "Authorization: Bearer $TICKET" -D "$BOOT/headers" -o "$BOOT/host.tgz" "$MAC/v2/update-bundle?platform=linux&arch=$ARCH"
 tar -xzf "$BOOT/host.tgz" -C "$BOOT/host"
+# The commit the bundle is at comes in a header, as it does to a Host that updates; the staged
+# version is named and reported by it.
+BUILD="$( (grep -i '^x-orzen-build:' "$BOOT/headers" || true) | tail -n 1 | cut -d ' ' -f 2- | tr -d '\\r')"
+[ -z "$BUILD" ] || printf '%s\\n' "$BUILD" > "$BOOT/host/build.json"
 mkdir -p "$CONFIG_DIR"
 if [ ! -f "$CONFIG_DIR/env" ]; then
   (umask 077 && {
@@ -174,7 +178,7 @@ if [ ! -f "$CONFIG_DIR/env" ]; then
 fi
 ORZEN_SERVICE="$SERVICE" bash "$BOOT/host/scripts/install-systemd.sh"
 echo "等新的 Host 启动，再告诉这台 Mac…"
-node --disable-warning=ExperimentalWarning "$BOOT/host/scripts/install-join.ts" --port "$LISTEN" --token-file "$CONFIG_DIR/token" --to "$MAC" --ticket "$TICKET" --relay '${relay}'
+node --disable-warning=ExperimentalWarning "$BOOT/host/scripts/install-join.ts" --port="$LISTEN" --token-file="$CONFIG_DIR/token" --to="$MAC" --ticket="$TICKET" --relay='${relay}'
 echo "已装好：$NAME。回到 Mac 的设置，它会自动添加这台主机。"
 `;
 }

@@ -328,22 +328,39 @@ test('Claude Code’s commands it does not mark as its own are Skills', () => {
   ]);
 });
 
-test('a model the account cannot switch to leaves Claude Code and its other models usable', async () => {
+// 2026-12-11: a team account's extra usage grew about every half hour with nobody using Fable: to
+// read each model's default effort the Host switched its idle Claude Code to every model in turn,
+// every five minutes, and switching to one that needs usage credits (Fable 5, Fable 5.1) sends a
+// request to the model (Claude Code 2.1.345's debug log: a side query to /v1/messages), billed as
+// extra usage: 782 requests each. The defaults are read from the settings alone.
+test('default efforts come from Claude Code\'s settings, never from switching models', async () => {
+  // As Claude Code 2.1.345 answered initialize and get_settings (2026-12-11), cut short.
   const models = [
-    { value: 'opus', displayName: 'Opus', description: '', supportsEffort: true, supportedEffortLevels: ['low', 'high'] },
-    { value: 'lorem', displayName: 'Lorem', description: '', supportsEffort: true, supportedEffortLevels: ['low', 'high'] },
-    { value: 'haiku', displayName: 'Haiku', description: '', supportsEffort: false }
+    { value: 'default', resolvedModel: 'claude-opus-5-5', displayName: 'Default (recommended)', description: 'Opus 5.5 · Best for everyday, complex tasks', supportsEffort: true, supportedEffortLevels: ['low', 'medium', 'high', 'xhigh', 'max'] },
+    { value: 'sonnet', resolvedModel: 'claude-sonnet-5-5', displayName: 'Sonnet 5.5', description: '', supportsEffort: true, supportedEffortLevels: ['low', 'medium', 'high', 'xhigh', 'max'] },
+    { value: 'claude-fable-5-1', resolvedModel: 'claude-fable-5-1', displayName: 'Fable 5.1', description: '', overflow: true, supportsEffort: true, supportedEffortLevels: ['low', 'medium', 'high', 'xhigh', 'max'] },
+    { value: 'claude-fable-5', resolvedModel: 'claude-fable-5', displayName: 'Fable 5', description: '', overflow: true, supportsEffort: true, supportedEffortLevels: ['low', 'medium', 'high', 'xhigh', 'max'] },
+    { value: 'claude-haiku-4-5-20251001', resolvedModel: 'claude-haiku-4-5-20251001', displayName: 'Haiku 4.5', description: '', overflow: true }
   ];
-  let current = '';
+  const settings = {
+    effective: { model: 'opus[1m]', modelSettings: { 'claude-fable-5': { effortLevel: 'max' } } },
+    applied: { model: 'claude-opus-5-5', effort: 'xhigh' }
+  };
+  const switched: unknown[] = [];
   const query = {
     initializationResult: async () => ({ models, commands: [] }) as never,
-    setModel: async (model?: string) => {
-      if (model === 'lorem') throw new Error('API error: 429 Usage credits are required for this model · model not changed');
-      current = model ?? '';
-    },
-    getSettings: async () => ({ applied: { effort: current === 'opus' ? 'low' : null } })
+    setModel: async (model?: string) => { switched.push(model); },
+    getSettings: async () => settings
   };
   const { init, efforts } = await defaultEfforts(query);
-  assert.deepEqual([...efforts], [['opus', 'low']]);
-  assert.deepEqual(describe(init, efforts).models.map(model => [model.id, model.defaultEffort ?? null]), [['opus', 'low'], ['lorem', 'high'], ['haiku', null]]);
+  assert.deepEqual(switched, [], 'no model is switched to');
+  assert.deepEqual(describe(init, efforts).models.map(model => [model.id, model.defaultEffort ?? null]), [
+    ['default', 'xhigh'], ['sonnet', null], ['claude-fable-5-1', null], ['claude-fable-5', 'max'], ['claude-haiku-4-5-20251001', null]
+  ]);
+
+  // The user's effort for every model comes before a model's own default, which is not known here.
+  const everywhere = { ...settings, effective: { ...settings.effective, effortLevel: 'medium' } };
+  const withEverywhere = { ...query, getSettings: async () => everywhere };
+  const all = await defaultEfforts(withEverywhere);
+  assert.deepEqual([...all.efforts], [['default', 'xhigh'], ['sonnet', 'medium'], ['claude-fable-5-1', 'medium'], ['claude-fable-5', 'max']]);
 });

@@ -325,14 +325,15 @@ export class Machines implements MachineNetwork {
     let unanswered = false;
     socket.on('pong', () => { alive = true; heard = Date.now(); });
     socket.on('message', () => { heard = Date.now(); });
-    const ping = setInterval(() => {
+    // Judged once what has arrived is read, as the apps' connections are (server/http.ts).
+    const ping = setInterval(() => setImmediate(() => {
       if (!alive) {
         unanswered = true;
         return socket.terminate();
       }
       alive = false;
       socket.ping();
-    }, PING_MS);
+    }), PING_MS);
     ping.unref();
     socket.on('close', (code: number) => {
       clearInterval(ping);

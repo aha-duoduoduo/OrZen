@@ -8779,6 +8779,16 @@
         }
       }
     },
+    "这台 Mac 正经由它连接": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This Mac is connected through it"
+          }
+        }
+      }
+    },
     "这台 Mac 的 Host 没有启动": {
       "extractionState": "manual",
       "localizations": {

@@ -102,6 +102,30 @@ test('each turn names its speed on a model with a faster tier, and none on one w
   assert.equal('serviceTier' in (requests[2]?.params ?? {}), false);
 });
 
+// 0.174.0, 2026-12-09: Codex shows a tool call only once it is written, and a message steered in
+// before then ends the model's response there: the call half written is dropped without a word to
+// the model, which writes it over from the start (a 200-line file, 283 tokens in).
+test('a message joining while Codex works unseen waits for its next item, and goes at once while one runs', async () => {
+  const { server, requests } = fakeServer();
+  const codex = session(server, []);
+  const steers = () => requests.filter(request => request.method === 'turn/steer').map(request => request.params.clientUserMessageId);
+  await codex.send({ messageId: 'u1', text: 'zebra', context: [], attachments: [] });
+  codex.handleNotification('item/started', { item: { type: 'agentMessage', id: 'm1', text: '' } });
+  codex.handleNotification('item/completed', { item: { type: 'agentMessage', id: 'm1', text: 'apple' } });
+  await codex.steer({ messageId: 'u2', text: 'quartz', attachments: [], context: [] });
+  assert.deepEqual(steers(), [], 'not while the model writes unseen');
+  codex.handleNotification('item/started', { item: { type: 'fileChange', id: 'f1', changes: [] } });
+  assert.deepEqual(steers(), ['u2']);
+  await codex.steer({ messageId: 'u3', text: 'kiwi', attachments: [], context: [] });
+  assert.deepEqual(steers(), ['u2', 'u3'], 'at once while a tool runs');
+  codex.handleNotification('item/completed', { item: { type: 'fileChange', id: 'f1', changes: [] } });
+  await codex.steer({ messageId: 'u4', text: 'plum', attachments: [], context: [] });
+  codex.handleNotification('turn/completed', { turn: { id: 'turn-1', status: 'completed' } });
+  await new Promise(resolve => setTimeout(resolve, 10));
+  const started = requests.filter(request => request.method === 'turn/start').map(request => request.params.clientUserMessageId);
+  assert.deepEqual(started, ['u1', 'u4'], 'one still waiting as the turn ends goes on in a turn of its own');
+});
+
 test('a turn carries context first, a steering message names the running turn, and answers go back in Codex terms', async () => {
   const { server, requests, responses } = fakeServer();
   const events: AgentEvent[] = [];
@@ -113,6 +137,7 @@ test('a turn carries context first, a steering message names the running turn, a
     { type: 'text', text: '开始', text_elements: [] }
   ]);
   assert.equal(requests[0]?.params.model, 'gpt-x');
+  codex.handleNotification('item/started', { item: { type: 'agentMessage', id: 'm1', text: '' } });
   await codex.steer({ messageId: 'u2', text: '改一下', attachments: [], context: [] });
   assert.equal(requests[1]?.params.expectedTurnId, 'turn-1');
 

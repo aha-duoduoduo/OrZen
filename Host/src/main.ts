@@ -101,6 +101,16 @@ if (config.parentPid) {
   }, 2_000).unref();
 }
 
+// How long the Host could answer no one, busy or starved of the processor: what tells a busy
+// machine from a network when the apps lose it.
+let beat = performance.now();
+setInterval(() => {
+  const now = performance.now();
+  const stalledMs = Math.round(now - beat - 1_000);
+  if (stalledMs >= 2_000) log('host.stalled', { stalledMs });
+  beat = now;
+}, 1_000).unref();
+
 log('host.listening', {
   address: config.bindAddress,
   port: host.port,

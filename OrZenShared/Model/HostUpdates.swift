@@ -44,10 +44,12 @@ extension HostModel {
         return inside.prefix { $0 != "," && $0 != ")" }.trimmingCharacters(in: .whitespaces)
     }
 
-    /// The Host can update and runs another version than `latest`, the one an update brings.
+    /// The Host can update and runs another version than `latest`, the one an update brings. One
+    /// whose version names no commit is behind too: a server installed by the one-line command
+    /// before 2026-12-09 runs “2.0.0-dev”, and an update is what gives it one.
     func isBehind(_ latest: SourceCommit?) -> Bool {
-        guard canUpdate, let latest, let running = runningCommit else { return false }
-        return running != latest.commit
+        guard canUpdate, let latest else { return false }
+        return runningCommit != latest.commit
     }
 
     /// Asks the Host again where its source is, as someone checks for updates.

@@ -20,6 +20,9 @@ export class ClaudeMessageMapper {
   /// The tool calls being written, by block: what is whole of their input so far.
   #streamTools = new Map<number, { id: string; name: string; input: PartialInput }>();
   #toolKinds = new Map<string, ItemKind>();
+  /// The model is writing a tool call on the main thread: its block has started and not stopped.
+  #writingTool = false;
+  get writingTool(): boolean { return this.#writingTool; }
   #limits = new Map<string, string | null>();
   /// The compaction running, until its boundary comes.
   #compacting: string | null = null;
@@ -90,6 +93,7 @@ export class ClaudeMessageMapper {
         if (!message.parent_tool_use_id && message.uuid) this.lastEntryId = message.uuid;
         return this.#toolResults(message.message.content, message.tool_use_result);
       case 'result':
+        this.#writingTool = false;
         return [{ type: 'result', result: message }];
       case 'system':
         return this.#system(message as SystemMessage);
@@ -107,10 +111,12 @@ export class ClaudeMessageMapper {
         this.#streamMessageId = event.message.id;
         this.#streamBlocks.clear();
         this.#streamTools.clear();
+        this.#writingTool = false;
         return [];
       case 'content_block_start': {
         const block = event.content_block;
         if (isToolUse(block)) {
+          this.#writingTool = true;
           this.#streamBlocks.set(event.index, null);
           this.#streamTools.set(event.index, { id: block.id, name: block.name, input: new PartialInput() });
           return [this.#tool(block.id, block.name, {}, null)];
@@ -138,6 +144,9 @@ export class ClaudeMessageMapper {
           : undefined;
         return block && text ? [{ type: 'delta', nativeId: block.nativeId, kind: block.kind, text }] : [];
       }
+      case 'content_block_stop':
+        this.#writingTool = false;
+        return [];
       default:
         return [];
     }

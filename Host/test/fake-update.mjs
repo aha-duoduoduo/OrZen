@@ -8,8 +8,10 @@
 //            network or shut down while it updates
 //   updated  is on the new version already and says the update was committed, as a host that
 //            comes back after `drop`
+//   nocommit as normal, but its version names no commit (“2.0.0-dev”) until it updates, as a
+//            server installed by the one-line command before 2026-12-09
 // It refuses the agents' updates, which would install them on this Mac.
-//   node fake-update.mjs <listen port> <Host port> <name> normal|drop|updated [staging seconds]
+//   node fake-update.mjs <listen port> <Host port> <name> normal|drop|updated|nocommit [staging seconds]
 import { createServer, request } from 'node:http';
 import { WebSocket, WebSocketServer } from 'ws';
 
@@ -74,7 +76,7 @@ server.on('upgrade', (req, socket, head) => {
           updates: true, latest: LATEST,
           update: updated ? { id, from: '01dc0de1', to: LATEST.commit, result: 'committed' } : null
         });
-        message.result.host.version = updated ? `2.0.0 (${LATEST.commit}, ${LATEST.date})` : '2.0.0 (01dc0de1, 2026-12-01)';
+        message.result.host.version = updated ? `2.0.0 (${LATEST.commit}, ${LATEST.date})` : mode === 'nocommit' ? '2.0.0-dev' : '2.0.0 (01dc0de1, 2026-12-01)';
         for (const method of ['host.update', 'host.updateStatus', 'host.latest']) {
           if (!message.result.methods.includes(method)) message.result.methods.push(method);
         }
@@ -95,7 +97,7 @@ setInterval(() => {
     log('gone');
     goAway();
   }
-  if (mode === 'normal' && Date.now() - updateAt > Number(stagingSeconds) * 1000) {
+  if ((mode === 'normal' || mode === 'nocommit') && Date.now() - updateAt > Number(stagingSeconds) * 1000) {
     log('switching');
     goAway();
     setTimeout(() => { away = false; updated = true; log('back, updated'); }, 6000);

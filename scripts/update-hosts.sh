@@ -2,7 +2,7 @@
 # Two temporary Hosts for trying the Mac's Host updates (设置 › 设备与连接 › 全部更新) with no Host
 # updated: “本机测试” stands for this Mac's and “远端测试” for another host, each behind a stand-in
 # (Host/test/fake-update.mjs) that says it can update and is behind, and plays the update out as its
-# mode says (normal, drop, updated). The Hosts run from this checkout on an empty folder, with the
+# mode says (normal, drop, updated, nocommit). The Hosts run from this checkout on an empty folder, with the
 # agents' updates off, so 全部更新 installs nothing on this Mac. Docs: docs/host-updates.md.
 #   scripts/update-hosts.sh start [remote mode] [staging seconds]   the Hosts and stand-ins, and the
 #                                         test copy opened on them (remote: normal 3 when not given)
@@ -58,7 +58,7 @@ case "${1:-}" in
     echo "设置 › 设备与连接 里点“全部更新”；scripts/update-hosts.sh log 看替身收到了什么，用完 scripts/update-hosts.sh stop" ;;
   remote|local)
     [ -d "$state" ] || { echo "没有在运行的临时主机" >&2; exit 1; }
-    standin "$1" "${2:?模式：normal、drop 或 updated}" "${3:-3}"; sleep 0.5; cat "$state/$1.log" ;;
+    standin "$1" "${2:?模式：normal、drop、updated 或 nocommit}" "${3:-3}"; sleep 0.5; cat "$state/$1.log" ;;
   log) cat "$state"/local.log "$state"/remote.log ;;
   stop) stop ;;
   *) sed -n '2,11p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;

@@ -370,25 +370,30 @@ export class ClaudeDriver implements AgentDriver {
   }
 }
 
-/// The effort Claude Code runs each model at when none is chosen, as it works it out itself: the
-/// user's `modelSettings` for the model, their `effortLevel`, the model's own default, the
-/// environment and the organization's limits. Switching an idle session's model costs no request.
-export async function defaultEfforts(query: Pick<ReturnType<Sdk['query']>, 'initializationResult' | 'setModel'>): Promise<{ init: SDKControlInitializeResponse; efforts: Map<string, string | null> }> {
+interface ClaudeSettings {
+  effective?: { effortLevel?: unknown; modelSettings?: Record<string, { effortLevel?: unknown } | undefined> };
+  applied?: { model?: string | null; effort?: string | null };
+}
+
+/// The effort Claude Code runs each model at when none is chosen, as far as its settings say it
+/// without switching to the model: the model it would run now at the effort it would run it at
+/// (all of Claude Code's own reckoning), the user's `modelSettings` for a model, their
+/// `effortLevel`. A model's own default is known only by switching to it, and switching an idle
+/// session to a model that needs usage credits (Fable 5, Fable 5.1) sends the model a request,
+/// billed as extra usage (2.1.345's debug log, 2026-12-11), so those models show none.
+export async function defaultEfforts(query: Pick<ReturnType<Sdk['query']>, 'initializationResult'>): Promise<{ init: SDKControlInitializeResponse; efforts: Map<string, string | null> }> {
   const init = await query.initializationResult();
   // Not in the SDK's types: the reply to get_settings, whose `applied` is what the next message runs.
-  const settings = (query as unknown as { getSettings(): Promise<{ applied?: { effort?: string | null } }> }).getSettings.bind(query);
+  const settings = await (query as unknown as { getSettings(): Promise<ClaudeSettings> }).getSettings();
+  const named = (value: unknown) => typeof value === 'string' && value ? value : null;
   const efforts = new Map<string, string | null>();
   for (const model of init.models) {
     if (!model.supportsEffort) continue;
-    // A model the account cannot switch to (one that needs usage credits: "429 Usage credits are
-    // required for this model · model not changed") keeps no default of its own; Claude Code and
-    // its other models are still there.
-    try {
-      await query.setModel(model.value);
-    } catch {
-      continue;
-    }
-    efforts.set(model.value, (await settings()).applied?.effort ?? null);
+    const resolved = model.resolvedModel ?? model.value;
+    const effort = (resolved === settings.applied?.model ? named(settings.applied.effort) : null)
+      ?? named(settings.effective?.modelSettings?.[resolved]?.effortLevel)
+      ?? named(settings.effective?.effortLevel);
+    efforts.set(model.value, effort);
   }
   return { init, efforts };
 }
@@ -401,12 +406,12 @@ export function describe(init: SDKControlInitializeResponse, defaults = new Map<
     models: init.models.map(model => {
       const efforts: string[] = model.supportsEffort ? [...(model.supportedEffortLevels ?? [])] : [];
       const preferred = defaults.get(model.value);
-      const fallback = preferred && efforts.includes(preferred) ? preferred : efforts.includes('high') ? 'high' : null;
+      const known = preferred && efforts.includes(preferred) ? preferred : null;
       // The default says which model it runs first: "Opus 5.5 · Best for everyday, complex tasks".
       const named = model.description?.split(' · ')[0];
       const runs = init.models.find(other => other !== model && other.displayName === named)?.value;
       return {
-        id: model.value, name: model.displayName, efforts, ...(fallback ? { defaultEffort: fallback } : {}),
+        id: model.value, name: model.displayName, efforts, ...(known ? { defaultEffort: known } : {}),
         ...(model.value === light ? { light: true } : {}), ...(runs ? { runs } : {})
       };
     }),

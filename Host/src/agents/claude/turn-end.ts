@@ -43,12 +43,22 @@ export function turnEnd(result: SDKResultMessage, context: ResultContext): TurnE
 }
 
 function classify(result: SDKResultMessage, context: ResultContext, message: string): Failure {
+  if ((result as { startup_failure_reason?: string }).startup_failure_reason === 'resume_target_not_found' || sessionGone(message)) {
+    return { class: 'session', message, code: 'resume_target_not_found' };
+  }
   const code = context.assistantError ?? result.terminal_reason ?? result.subtype;
   if (result.terminal_reason === 'prompt_too_long' || result.terminal_reason === 'blocking_limit') {
     return { class: 'context_full', message, code };
   }
   if (context.assistantError || context.usageLimit) return apiFailure(code, message, context.usageLimit);
   return { class: result.terminal_reason ? 'provider' : 'unknown', message, code };
+}
+
+/// Claude Code found no record of the session to resume: it deletes records left untouched for
+/// `cleanupPeriodDays` (30 by default). 2.1.340 says so in the result's `startup_failure_reason`
+/// (not yet in the SDK's types), earlier ones only in these words, as the error the SDK throws.
+export function sessionGone(message: string): boolean {
+  return /No conversation found with session ID/.test(message);
 }
 
 /// A turn an API error ended, from the error Claude Code names (`rate_limit`, `server_error`) and

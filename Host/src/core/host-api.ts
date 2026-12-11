@@ -8,6 +8,7 @@ import type { Store } from '../store/store.ts';
 import { agentStatuses } from './agent-options.ts';
 import type { ExtensionHost, ExtensionHostOptions, Hook } from './extensions.ts';
 import { errorText, HostError } from '../contracts/errors.ts';
+import { mimeType } from '../contracts/media-types.ts';
 
 
 /// The interface extension `name` gets in `setup`: what it reads and does as itself, and what it
@@ -156,6 +157,16 @@ export function hostApi(name: string, extensions: ExtensionHost, options: Extens
     archive: (conversationId, archived) => service.update(conversationId, { archived }),
     setAgentSettings: (conversationId, settings) => service.update(conversationId, settings),
     attachmentPath: id => attachments.get(id)?.path ?? null,
+    saveAttachment: async file => {
+      const saved = await attachments.save({ name: file.name, mimeType: file.mimeType ?? mimeType(file.name), conversationId: null, body: file.body });
+      const short = file.size !== undefined && saved.size !== file.size;
+      if (short || (file.sha256 !== undefined && saved.sha256 !== file.sha256)) {
+        await attachments.remove(saved.id);
+        throw new HostError('conflict', short ? `${file.name} 没有传完整（${saved.size} 字节，应为 ${file.size}）` : `${file.name} 的内容和原文件对不上`);
+      }
+      return visibleRef(saved);
+    },
+    discardAttachment: id => attachments.remove(id),
     exportConversation: conversationId => service.exportConversation(conversationId),
     settleExport: (conversationId, moved) => service.settleExport(conversationId, moved),
     receiveConversation: async (exported, place, readAttachment) => {

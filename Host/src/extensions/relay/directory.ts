@@ -1,4 +1,5 @@
 import type { HostApi } from '../../contracts/extensions.ts';
+import type { MachineInfo } from '../../contracts/machines.ts';
 import type { Conversation } from '../../contracts/records.ts';
 import { isMerged, type Worktree } from '../shared/worktree.ts';
 
@@ -98,13 +99,25 @@ export function reachable(host: HostApi): Conversation[] {
 
 /// A conversation by its id or name, looked for in the project in `near` first (none: ''): the name it has now,
 /// one it had, then a part of its name when only one has it. An archived one counts only when no
-/// other does.
-export function find(host: HostApi, names: Names, near: string, wanted: string): { conversation: Conversation; former: string | null } | { error: string } {
+/// other does. `missing`: none here has that id or name.
+export function find(host: HostApi, names: Names, near: string, wanted: string): { conversation: Conversation; former: string | null } | { error: string; missing?: true } {
+  if (!normalized(wanted)) return { error: 'Give the name or id of a conversation.' };
+  const found = matches(host, names, near, wanted);
+  if (!found) return { error: `No conversation is called "${wanted}". project_conversations lists them.`, missing: true };
+  if (found.conversations.length > 1) {
+    return { error: `More than one conversation is called "${wanted}": ${found.conversations.slice(0, 8).map(entry => described(entry)).join('; ')}. Give its id.` };
+  }
+  return { conversation: found.conversations[0]!, former: found.former ? wanted : null };
+}
+
+/// The conversations with that id, else the best tier of names that has any: those in `near`
+/// when only one there has it. Null when none has it.
+function matches(host: HostApi, names: Names, near: string, wanted: string): { conversations: Conversation[]; former: boolean } | null {
   const all = reachable(host);
   const byId = all.find(entry => entry.id === wanted.trim());
-  if (byId) return { conversation: byId, former: null };
+  if (byId) return { conversations: [byId], former: false };
   const name = normalized(wanted);
-  if (!name) return { error: 'Give the name or id of a conversation.' };
+  if (!name) return null;
   const ordered = [...all.filter(entry => entry.cwd === near), ...all.filter(entry => entry.cwd !== near)];
   const tiers: [Conversation[], boolean][] = [
     [ordered.filter(entry => normalized(entry.title) === name), false],
@@ -116,13 +129,45 @@ export function find(host: HostApi, names: Names, near: string, wanted: string):
     const choice = live.length ? live : found;
     if (!choice.length) continue;
     const here = choice.filter(entry => entry.cwd === near);
-    const pick = here.length === 1 ? here : choice;
-    if (pick.length > 1) {
-      return { error: `More than one conversation is called "${wanted}": ${pick.slice(0, 8).map(entry => `${entry.id} ("${entry.title}", ${entry.agent}, in ${entry.cwd})`).join('; ')}. Give its id.` };
-    }
-    return { conversation: pick[0]!, former: byFormer ? wanted : null };
+    return { conversations: here.length === 1 ? here : choice, former: byFormer };
   }
-  return { error: `No conversation is called "${wanted}". project_conversations lists them.` };
+  return null;
+}
+
+/// What another machine is told of the conversations here with that id or name.
+export type Found = { id: string; title: string; agent: string; cwd: string }[];
+
+export function lookup(host: HostApi, names: Names, wanted: string): Found {
+  return (matches(host, names, '', wanted)?.conversations ?? []).slice(0, 8)
+    .map(entry => ({ id: entry.id, title: entry.title, agent: entry.agent, cwd: entry.cwd }));
+}
+
+/// How long another machine has to answer what it has: a list of its projects, or a conversation.
+export const ASK_MS = 10_000;
+
+/// A conversation not found here, looked for on the other machines connected now: the one that
+/// has it, or what the agent is told instead, naming where each with that name is.
+export async function findAway(host: HostApi, wanted: string): Promise<{ machine: MachineInfo; id: string } | { error: string }> {
+  const online = host.machines.list().filter(machine => machine.online);
+  const asked = await Promise.all(online.map(machine =>
+    within(host.machines.call<Found>(machine.id, 'find', { wanted }), ASK_MS).then(found => ({ machine, found }), () => ({ machine, found: null }))));
+  const found = asked.flatMap(({ machine, found }) => (found ?? []).map(entry => ({ machine, entry })));
+  const silent = asked.filter(entry => !entry.found).map(entry => entry.machine.name);
+  if (found.length === 1) return { machine: found[0]!.machine, id: found[0]!.entry.id };
+  if (found.length > 1) {
+    return { error: `More than one conversation is called "${wanted}": ${found.map(({ machine, entry }) => `${described(entry)} on ${machine.name}`).join('; ')}. Give its id and its machine.` };
+  }
+  const where = ['here', ...online.filter(machine => !silent.includes(machine.name)).map(machine => machine.name)];
+  const unasked = silent.length ? ` ${silent.join(', ')} could not be searched: not answering, or its Host is older than this one.` : '';
+  return { error: `No conversation is called "${wanted}" ${where.length > 1 ? `${where.slice(0, -1).join(', ')} or on ${where.at(-1)}` : 'here'}.${unasked} project_conversations lists them.` };
+}
+
+function described(entry: { id: string; title: string; agent: string; cwd: string }): string {
+  return `${entry.id} ("${entry.title}", ${entry.agent}, in ${entry.cwd})`;
+}
+
+export function within<T>(promise: Promise<T>, ms: number): Promise<T> {
+  return Promise.race([promise, new Promise<T>((_, reject) => setTimeout(() => reject(new Error('没有回应')), ms).unref())]);
 }
 
 function normalized(name: string): string {

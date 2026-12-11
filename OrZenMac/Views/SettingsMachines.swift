@@ -320,6 +320,11 @@ private struct MachineRow: View {
     }
 }
 
+/// Turning the tunnel off, or moving it to another relay (its address changes), while this Mac
+/// reaches the machine through it leaves no way back to it from here: a server installed by the
+/// one-line command listens on itself only, and stayed 正在连接 for good (2026-12-09).
+private let tunnelSettingsCuttingTheWayIn: Set<String> = ["enabled", "relay"]
+
 /// How the machine itself is reached from outside, as its tunnel extension keeps it: whether at
 /// all, by its own relay, by the relay alone. Read from the machine when it is opened.
 private struct TunnelRows<Routes: View>: View {
@@ -336,8 +341,9 @@ private struct TunnelRows<Routes: View>: View {
             if let tunnel {
                 if tunnel.enabled {
                     ForEach(tunnel.settings) { setting in
-                        SettingsRow(title: setting.label, detail: setting.type == "boolean" ? setting.description : nil) {
-                            SettingField(setting: setting) { save(setting.key, $0) }
+                        let held = reachedByTunnel && tunnelSettingsCuttingTheWayIn.contains(setting.key)
+                        SettingsRow(title: setting.label, detail: held && setting.key == "enabled" ? String(localized: "这台 Mac 正经由它连接") : setting.type == "boolean" ? setting.description : nil) {
+                            SettingField(setting: setting) { save(setting.key, $0) }.disabled(held)
                         }
                     }
                 } else {
@@ -349,6 +355,8 @@ private struct TunnelRows<Routes: View>: View {
         }
         .task(id: host.isConnected) { await load() }
     }
+
+    private var reachedByTunnel: Bool { host.isConnected && host.route.map(HostConnection.isTunnel) == true }
 
     private func load() async {
         guard host.isConnected, let list: ExtensionsList = try? await host.request("extensions.list") else { return }

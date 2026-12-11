@@ -1,8 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { createWriteStream } from 'node:fs';
-import { mkdir, open, readdir, rm, rmdir, stat } from 'node:fs/promises';
+import { mkdir, readdir, rm, rmdir, stat } from 'node:fs/promises';
 import { basename, dirname, join, relative } from 'node:path';
-import { Readable } from 'node:stream';
+import type { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import type { ConversationExport, HostApi } from '../../contracts/extensions.ts';
 import type { MachineInfo } from '../../contracts/machines.ts';
@@ -10,15 +10,15 @@ import type { Conversation } from '../../contracts/records.ts';
 import { errorText, HostError } from '../../contracts/errors.ts';
 import { folderPath, freePath, inChats, inside, MOVED_CHATS } from '../shared/files.ts';
 import { spacedName } from '../../contracts/language.ts';
+import { pulled, readPiece } from '../shared/pieces.ts';
 
 const READY_MS = 5_000;
 /// How long the sender waits for the other machine again when the answer to `receive` was lost.
 const RECONNECT_MS = 30_000;
 /// How long the receiver remembers how a move it took ended, for a sender that did not hear.
 const REMEMBER_MS = 10 * 60_000;
-/// Records go a page at a time, and bytes a piece at a time, so no message is too large.
+/// Records go a page at a time, and bytes a piece at a time (`pieces.ts`), so no message is too large.
 const PAGE = 500;
-const PIECE = 1024 * 1024;
 
 /// A conversation on its way to another machine: what it takes from here.
 interface Sending {
@@ -161,7 +161,7 @@ async function receive(host: HostApi, from: MachineInfo, offer: Offer): Promise<
         const target = join(copied, file.path);
         if (!inside(copied, target)) throw new HostError('invalid', `${file.path} 不在聊天文件夹里`);
         await mkdir(dirname(target), { recursive: true });
-        await pipeline(pulled(host, from.id, { token: offer.token, file: file.path }), createWriteStream(target));
+        await pipeline(pulledFrom(host, from.id, { token: offer.token, file: file.path }), createWriteStream(target));
         // The other machine deletes its copy once this answers: one that changed or broke off on
         // the way fails the move instead.
         const size = (await stat(target)).size;
@@ -169,7 +169,7 @@ async function receive(host: HostApi, from: MachineInfo, offer: Offer): Promise<
       }
     }
     const conversation = await host.receiveConversation(exported, { cwd: path, agent: agent.id, from: { machine: from.id, name: from.name } },
-      async ref => pulled(host, from.id, { token: offer.token, attachment: ref.id }));
+      async ref => pulledFrom(host, from.id, { token: offer.token, attachment: ref.id }));
     host.log('received', { conversationId: conversation.id, from: from.name, cwd: path });
     if (offer.next) {
       const place = offer.from.chat ? '' : ` 的项目 ${offer.from.project}`;
@@ -194,28 +194,12 @@ async function piece(host: HostApi, out: Sending, params: Record<string, unknown
   if (typeof params.attachment === 'string' && out.exported.attachments.some(ref => ref.id === params.attachment)) path = host.attachmentPath(params.attachment);
   if (typeof params.file === 'string' && out.folder && out.files.some(file => file.path === params.file)) path = join(out.folder, params.file);
   if (!path) throw new Error('没有这个文件');
-  const offset = Number(params.offset) || 0;
-  const file = await open(path, 'r');
-  try {
-    const buffer = Buffer.alloc(PIECE);
-    const { bytesRead } = await file.read(buffer, 0, PIECE, offset);
-    return { data: buffer.subarray(0, bytesRead).toString('base64'), done: bytesRead < PIECE };
-  } finally {
-    await file.close();
-  }
+  return readPiece(path, Number(params.offset) || 0);
 }
 
-/// The bytes of a file on the other machine, fetched a piece at a time.
-function pulled(host: HostApi, machine: string, which: Record<string, string>): Readable {
-  return Readable.from((async function* () {
-    for (let offset = 0; ;) {
-      const next = await host.machines.call<{ data: string; done: boolean }>(machine, 'piece', { ...which, offset });
-      const bytes = Buffer.from(next.data, 'base64');
-      offset += bytes.length;
-      if (bytes.length) yield bytes;
-      if (next.done) return;
-    }
-  })());
+/// The bytes of a file of the conversation on its way, from the other machine.
+function pulledFrom(host: HostApi, machine: string, which: Record<string, string>): Readable {
+  return pulled(offset => host.machines.call<{ data: string; done: boolean }>(machine, 'piece', { ...which, offset }));
 }
 
 /// How the move the other machine was offered with `token` ended there, asked once it can be
