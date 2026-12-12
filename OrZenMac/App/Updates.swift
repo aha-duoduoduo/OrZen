@@ -108,10 +108,10 @@ extension AppModel {
         hosts.first { $0.id == LocalHost.key }?.latestSource ?? hosts.lazy.compactMap(\.latestSource).first
     }
 
-    /// The hosts whose Host runs another version than the one an update brings.
+    /// The hosts an update brings to the latest version from here.
     var hostsBehind: [HostModel] {
         let latest = latestHost
-        return hosts.filter { $0.isBehind(latest) }
+        return hosts.filter { $0.isBehind(latest) && !$0.waitsForItsApp(latest) }
     }
 
     /// The app or a Host has a new version to put in place: the sidebar's gear says so.

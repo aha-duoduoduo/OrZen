@@ -97,7 +97,8 @@ export class PiEventMapper {
       : null;
     this.#truncated = message.stopReason === 'length';
     const content = Array.isArray(message.content) ? message.content as PiRecord[] : [];
-    return content.flatMap((block, index): AgentEvent[] => {
+    const used: AgentEvent[] = message.usage ? [{ type: 'info', usage: [...this.#usage.values()] }] : [];
+    return used.concat(content.flatMap((block, index): AgentEvent[] => {
       if (block.type === 'text') {
         return [{ type: 'item', nativeId: `${key}:${index}`, kind: 'assistant', status: 'completed', data: { text: String(block.text ?? ''), model: message.model } }];
       }
@@ -105,7 +106,7 @@ export class PiEventMapper {
         return [{ type: 'item', nativeId: `${key}:${index}`, kind: 'reasoning', status: 'completed', data: { text: String(block.thinking ?? '') } }];
       }
       return [];
-    });
+    }));
   }
 
   #count(message: PiRecord): void {

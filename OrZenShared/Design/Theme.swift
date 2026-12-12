@@ -226,7 +226,8 @@ enum Theme {
     /// A settings row's least height, one line, and a card's inner edge, its corner's radius.
     static let settingsRow: CGFloat = 40
     static let rowPad: CGFloat = 16
-    /// The sidebar floats this far inside the window. In full screen it keeps its own corners.
+    /// The sidebar and the settings window's list float this far inside the window (`WindowPanel`). In
+    /// full screen the sidebar keeps its own corners.
     static let sidebarInset: CGFloat = 8
     static let sidebarCorner: CGFloat = 8
     /// One corner for every container of content: your messages, the composer, request cards,

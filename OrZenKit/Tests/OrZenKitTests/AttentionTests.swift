@@ -5,11 +5,11 @@ import Testing
 /// The words, as `swift test` reads them in English: a package's strings
 /// follow the language of the program that runs it, which here has only English.
 struct AttentionTests {
-    private func conversation(_ status: ConversationStatus, last: String? = nil, continues: String? = nil, parent: String? = nil, preview: String = "") -> Conversation {
+    private func conversation(_ status: ConversationStatus, last: String? = nil, continues: String? = nil, parent: String? = nil, preview: String = "", active: String = "2026-10-26T00:00:00Z") -> Conversation {
         Conversation(
             id: "c1", parentId: parent, title: "整理推送服务", kind: "chat", cwd: "", agent: "claude-code", model: nil, effort: nil,
             permissionMode: nil, status: status, lastTurnStatus: last, continues: continues, preview: preview, queueHeld: false, pinnedAt: nil, archivedAt: nil,
-            readAt: nil, deletedAt: nil, context: nil, createdAt: "2026-10-26T00:00:00Z", activityAt: "2026-10-26T00:00:00Z", seq: 1)
+            readAt: nil, deletedAt: nil, context: nil, createdAt: "2026-10-26T00:00:00Z", activityAt: active, seq: 1)
     }
 
     private func request(_ data: JSONValue) -> Item {
@@ -21,7 +21,8 @@ struct AttentionTests {
         #expect(Attention.of(old: running, new: conversation(.idle, last: "completed")) == .ended(failed: false))
         #expect(Attention.of(old: running, new: conversation(.idle, last: "failed")) == .ended(failed: true))
         #expect(Attention.of(old: running, new: conversation(.waiting)) == .waiting)
-        #expect(Attention.of(old: conversation(.waiting), new: conversation(.idle, last: "completed")) == .ended(failed: false))
+        #expect(Attention.of(old: conversation(.waiting), new: conversation(.idle, last: "completed", active: "2026-10-26T00:01:00Z")) == .ended(failed: false))
+        #expect(Attention.of(old: conversation(.waiting, last: "completed"), new: conversation(.idle, last: "completed")) == nil, "没有一轮结束，只是请求撤回了或答过了")
         #expect(Attention.of(old: running, new: conversation(.idle, last: "interrupted")) == nil, "你自己停止的一轮")
         #expect(Attention.of(old: running, new: conversation(.idle, last: "completed", continues: "background")) == nil, "Agent 在等后台的工作")
         #expect(Attention.of(old: conversation(.idle), new: running) == nil)

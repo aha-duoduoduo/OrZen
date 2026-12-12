@@ -519,13 +519,19 @@ struct TableLayout: @unchecked Sendable {
     static func make(alignments: [TableAlignment], header: [[InlineRun]], rows: [[[InlineRun]]], width: CGFloat, measurer: TextMeasurer) -> TableLayout {
         let filled = cells(header: header, rows: rows)
         let columns = filled.first?.count ?? 0
-        var natural = Array(repeating: CGFloat(0), count: columns)
-        for row in filled { for (index, text) in row.enumerated() { natural[index] = max(natural[index], measurer.size(text, width: 10_000).width) } }
+        let unwrapped = filled.map { $0.map { measurer.size($0, width: 10_000).width } }
+        let natural = (0..<columns).map { column in unwrapped.map { $0[column] }.max() ?? 0 }
         // As wide as what it holds, its lines ending a gutter past the last column.
         var widths = natural.map { $0 + gutter }
         if widths.reduce(0, +) > width {
             #if os(macOS)
-            widths = shared(widths, in: width, keep: 160 * Theme.fontScale)
+            widths = shared(widths, in: width, keep: 160 * Theme.fontScale) {
+                (0..<columns).map { column in
+                    zip(filled, unwrapped).reduce(CGFloat(0)) { widest, row in
+                        row.1[column] > widest ? max(widest, measurer.longestWord(row.0[column])) : widest
+                    } + gutter
+                }
+            }
             #else
             // A column wraps past most of the text column's width; if that makes it all fit, the
             // room left goes back to the columns that wrap.
@@ -556,21 +562,27 @@ struct TableLayout: @unchecked Sendable {
     #if os(macOS)
     /// Columns that do not all fit in `room`: each keeps the width of what it holds (`full`), up to
     /// `keep`, about ten Chinese characters (the user's choice, 2026-12-12); what is left is shared
-    /// by how much each still lacks. Too many columns for that, `keep` comes down until they fit.
-    private static func shared(_ full: [CGFloat], in room: CGFloat, keep: CGFloat) -> [CGFloat] {
-        var keep = keep
-        if full.reduce(0, { $0 + min($1, keep) }) > room {
-            var left = room, open = CGFloat(full.count)
-            for width in full.sorted() {
-                if width * open >= left { break }
-                left -= width
-                open -= 1
-            }
-            keep = left / open
-        }
+    /// by how much each still lacks. Too many columns for that, the widest give way first, each down
+    /// to its longest word (`words`), and only when those do not fit either are words cut.
+    private static func shared(_ full: [CGFloat], in room: CGFloat, keep: CGFloat, words: () -> [CGFloat]) -> [CGFloat] {
         let kept = full.map { min($0, keep) }
-        let part = max(0, room - kept.reduce(0, +)) / (full.reduce(0, +) - kept.reduce(0, +))
-        return zip(full, kept).map { $1 + ($0 - $1) * part }
+        let spare = room - kept.reduce(0, +)
+        if spare >= 0 {
+            let part = spare / (full.reduce(0, +) - kept.reduce(0, +))
+            return zip(full, kept).map { $1 + ($0 - $1) * part }
+        }
+        let least = zip(kept, words()).map { min($0, $1) }
+        let whole = least.reduce(0, +) <= room
+        func widths(_ most: CGFloat) -> [CGFloat] {
+            whole ? zip(kept, least).map { max($1, min($0, most)) } : least.map { min($0, most) }
+        }
+        // The most a column may have for all of them to fit, halved down to.
+        var low: CGFloat = 0, high = keep
+        for _ in 0..<24 {
+            let most = (low + high) / 2
+            if widths(most).reduce(0, +) <= room { low = most } else { high = most }
+        }
+        return widths(low)
     }
     #endif
 }

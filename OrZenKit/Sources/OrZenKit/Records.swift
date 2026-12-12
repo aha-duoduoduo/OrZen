@@ -191,6 +191,12 @@ public struct Turn: Codable, Sendable, Equatable, Identifiable, Hashable {
     public var alert: String?
     /// The copies the Host kept of what `alert` shows, as an answer's `media`.
     public var alertMedia: JSONValue?
+    /// The conversations the turn answered (`conversationId`, and `machine` for one on another
+    /// machine), none when it answered no one; nil on one no other conversation wrote to, that did
+    /// not complete, or from before the Host kept it (2026-12-13).
+    public var answeredTo: JSONValue?
+    /// Its agent had nothing to say to a message it read (`nothing_new`).
+    public var noAnswer: JSONValue?
 
     public var isRunning: Bool { status == "running" }
     /// Why the automation sent this turn's message: `host_restart`, `usage_limit`, `background`
@@ -227,7 +233,7 @@ public struct Turn: Codable, Sendable, Equatable, Identifiable, Hashable {
 
     enum CodingKeys: String, CodingKey {
         case id, conversationId, position, status, reverted, agent, model, failure, durationMs, createdAt,
-             imported, startedAt, completedAt, userItemId, input, from, copiedFrom, seq, ext, alert, alertMedia
+             imported, startedAt, completedAt, userItemId, input, from, copiedFrom, seq, ext, alert, alertMedia, answeredTo, noAnswer
     }
 
     public init(from decoder: Decoder) throws {
@@ -257,6 +263,8 @@ public struct Turn: Codable, Sendable, Equatable, Identifiable, Hashable {
         self.ext = kept.isEmpty ? nil : .object(kept)
         alert = try c.decodeIfPresent(String.self, forKey: .alert)
         alertMedia = try? c.decodeIfPresent(JSONValue.self, forKey: .alertMedia)
+        answeredTo = try? c.decodeIfPresent(JSONValue.self, forKey: .answeredTo)
+        noAnswer = try? c.decodeIfPresent(JSONValue.self, forKey: .noAnswer)
     }
 }
 

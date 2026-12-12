@@ -1,7 +1,7 @@
 import { realpath, stat } from 'node:fs/promises';
 import { basename } from 'node:path';
 import { tmpdir } from 'node:os';
-import type { ChildProcessWithoutNullStreams } from 'node:child_process';
+import type { ChildProcess, ChildProcessWithoutNullStreams } from 'node:child_process';
 import type { ClientSideConnection, ContentBlock, InitializeResponse, ListSessionsResponse, SessionInfo, SessionNotification, SessionUpdate } from '@agentclientprotocol/sdk';
 import type { AgentItemEvent, HistoryAttachment, HistoryReadOptions, HistoryTurn, NativeHistory, NativeSessionSummary, SessionListing } from '../../contracts/agents.ts';
 import { mimeType } from '../../contracts/media-types.ts';
@@ -21,6 +21,7 @@ interface AcpHistoryOptions {
   environment: () => Promise<NodeJS.ProcessEnv>;
   hostVersion: string;
   log: Log;
+  onProcess?: (child: ChildProcess) => void;
 }
 
 interface ActiveConnection {

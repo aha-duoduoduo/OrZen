@@ -88,9 +88,9 @@ export function registerSettings(host: HostApi, names: Names): void {
   host.tool({
     name: 'team_set_agent',
     description: [
-      'For the coordinator: changes the agent (Harness), model or reasoning effort a conversation of this project runs on, any of the three, as project_conversations lists them under agents.',
-      'Use it when the user asks for a role to run on another one, or when a role keeps failing at something a stronger model or more effort would do.',
-      'It holds from the conversation\'s next turn: a turn it is running goes on as it was. Another agent gets the conversation\'s history. That conversation shows a line saying you changed it, from what to what.',
+      'For the coordinator: changes the agent (Harness), model or reasoning effort a conversation of this project runs on, any of the three, as project_conversations with agents: true lists them.',
+      'Use it when the user asks for a role to run on another one, when a role keeps failing at something a stronger model or more effort would do, and to go down again once the hard part is done and what is left is clear.',
+      'It holds from the conversation\'s next turn: a turn it is running goes on as it was. Another agent gets the conversation\'s history. Another model or agent reads the whole context anew; the result says how large it is. That conversation shows a line saying you changed it, from what to what.',
       'Not for your own conversation, which the user changes.'
     ].join(' '),
     inputSchema: {
@@ -128,9 +128,27 @@ export function registerSettings(host: HostApi, names: Names): void {
       });
       const running = host.read.latestTurn(target.id)?.status === 'running';
       return `"${target.title}" runs on ${runName(agents, after)} ${running ? 'once the turn it is running ends' : 'from its next turn'}; it ran on ${runName(agents, before)}.` +
-        `${switching ? ' The new agent gets the conversation\'s history.' : ''} A line in that conversation says you changed it.`;
+        `${rereads(agents, before, after) ? ` ${rereadText(target, switching)}` : ''} A line in that conversation says you changed it.`;
     }
   });
+}
+
+/// Whether the run takes another model, which has none of the context cached. A default chosen by
+/// name is the model it ran already.
+function rereads(agents: AgentStatus[], before: Run, after: Run): boolean {
+  const runs = (run: Run) => {
+    const entry = modelOf(agents.find(agent => agent.id === run.agent), run.model);
+    return entry?.runs ?? entry?.id ?? run.model;
+  };
+  return before.agent !== after.agent || runs(before) !== runs(after);
+}
+
+function rereadText(target: Conversation, switching: boolean): string {
+  const context = target.context;
+  const size = context?.usedTokens ? `Its context holds about ${context.usedTokens.toLocaleString('en-US')} tokens now` : 'How large its context is is not known';
+  return switching
+    ? `The new agent gets the conversation's history, which it reads anew on its first turn. ${size}.`
+    : `The new model reads the whole context anew on its first turn, nothing of it cached. ${size}.`;
 }
 
 /// The model a conversation runs: the one named, else the agent's default.

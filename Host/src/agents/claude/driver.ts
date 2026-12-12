@@ -1,12 +1,13 @@
+import type { ChildProcess } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { SDKControlInitializeResponse, SDKRateLimitInfo, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
+import type { SDKControlInitializeResponse, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
 import type {
   AgentCapabilities, AgentCommand, AgentDriver, AgentLogin, AgentProgram, AgentEvent, AgentSession, AgentStatus, AgentTrace, BranchInput, BranchResult,
   ContextLimit, GenerateInput, LimitsRead, LoginFlow, NativeConfig, NativeHistory, NativeSessionSummary, OpenSessionOptions, ResetOutcome, SessionListing, UsageLimits
 } from '../../contracts/agents.ts';
-import { ClaudeAccount, planLimits, updateWindow, type PlanUsage } from './limits.ts';
+import { ClaudeAccount, planLimits, withReport, type PlanUsage, type RateLimitReport } from './limits.ts';
 import type { Log, SettingSpec } from '../../contracts/extensions.ts';
 import { withTimeout } from '../process.ts';
 import { rulesFile } from '../rules-file.ts';
@@ -58,6 +59,8 @@ interface ClaudeDriverOptions {
   environment: () => Promise<NodeJS.ProcessEnv>;
   log: Log;
   trace?: AgentTrace;
+  /// Given each process it starts for conversations, as it starts.
+  onProcess?: (child: ChildProcess) => void;
 }
 
 /// Claude Code running the user's own `claude`: their login, settings, CLAUDE.md, skills, plugins,
@@ -65,7 +68,7 @@ interface ClaudeDriverOptions {
 export class ClaudeDriver implements AgentDriver {
   readonly id = 'claude-code';
   readonly name = 'Claude Code';
-  readonly capabilities: AgentCapabilities = { history: true, declineReason: true, compactAt: true, idleCompaction: CLAUDE_IDLE_COMPACTION, titles: true };
+  readonly capabilities: AgentCapabilities = { history: true, declineReason: true, compactAt: true, idleCompaction: CLAUDE_IDLE_COMPACTION, titles: true, tellsRead: true };
   readonly options = OPTIONS;
   readonly nativeConfig: NativeConfig;
   #entrypoint = true;
@@ -79,6 +82,9 @@ export class ClaudeDriver implements AgentDriver {
   #account: ClaudeAccount;
   /// The plan's windows as last read, the read itself while it runs.
   #plan: { at: number; value: Promise<UsageLimits | null> } | null = null;
+  /// What that read gave, with what the sessions reported since.
+  #known: UsageLimits | null = null;
+  #limitsListeners: ((limits: UsageLimits) => void)[] = [];
 
   constructor(options: ClaudeDriverOptions) {
     this.#options = options;
@@ -133,7 +139,8 @@ export class ClaudeDriver implements AgentDriver {
       environment: () => this.#sdkEnvironment(),
       log: this.#options.log,
       rateLimit: info => void this.#reported(info),
-      ...(this.#options.trace ? { trace: this.#options.trace } : {})
+      ...(this.#options.trace ? { trace: this.#options.trace } : {}),
+      ...(this.#options.onProcess ? { onProcess: this.#options.onProcess } : {})
     });
   }
 
@@ -148,17 +155,22 @@ export class ClaudeDriver implements AgentDriver {
   /// the account was given as last asked (`queryResets`); null for API keys and cloud providers.
   /// `/usage` asks claude.ai's usage endpoint, which limits how often an account asks it, and
   /// the reset query asks the same one: a read is kept for this Mac's Host and the others that
-  /// run Claude Code here, and the sessions' own reports keep it current between reads.
+  /// run Claude Code here, and the sessions' own reports keep its windows current in between
+  /// (`onLimits`) without putting off the next.
   async limits(options?: LimitsRead): Promise<UsageLimits | null> {
     if (!this.#plan || Date.now() - this.#plan.at >= (options?.fresh ? PLAN_FRESH_ASKED_MS : PLAN_FRESH_MS)) {
-      const read = this.#readPlan();
+      const read = this.#readPlan().then(plan => this.#known = plan);
       this.#plan = { at: Date.now(), value: read };
       read.catch(() => { if (this.#plan?.value === read) this.#plan = null; });
     }
     const plan = await this.#plan.value;
     if (!plan) return null;
     const { resets, checkedAt } = await this.#account.resets(plan.windows);
-    return { ...plan, resets, resetsQuery: { checkedAt } };
+    return { ...this.#known ?? plan, resets, resetsQuery: { checkedAt } };
+  }
+
+  onLimits(listener: (limits: UsageLimits) => void): void {
+    this.#limitsListeners.push(listener);
   }
 
   async #readPlan(): Promise<UsageLimits | null> {
@@ -174,10 +186,13 @@ export class ClaudeDriver implements AgentDriver {
     });
   }
 
-  /// A window as a running session reports it, into the read kept.
-  async #reported(info: SDKRateLimitInfo): Promise<void> {
-    const plan = await this.#plan?.value.catch(() => null);
-    if (plan) updateWindow(plan, info);
+  /// The windows as a running session reports them, into what was read.
+  async #reported(report: RateLimitReport): Promise<void> {
+    const next = this.#known && withReport(this.#known, report);
+    if (!next) return;
+    this.#known = next;
+    const { resets, checkedAt } = await this.#account.resets(next.windows, { ask: false });
+    for (const listener of this.#limitsListeners) listener({ ...next, resets, resetsQuery: { checkedAt } });
   }
 
   queryResets(): Promise<void> {

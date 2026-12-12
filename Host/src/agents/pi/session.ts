@@ -1,3 +1,4 @@
+import type { ChildProcess } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
@@ -23,6 +24,7 @@ interface PiSessionDependencies {
   environment: () => Promise<NodeJS.ProcessEnv>;
   log: Log;
   trace?: AgentTrace;
+  onProcess?: (child: ChildProcess) => void;
 }
 
 /// One conversation as a Pi session in RPC mode. The Host names the session, so a later process
@@ -78,6 +80,7 @@ export class PiSession implements AgentSession {
     const rpc = await PiRpc.start({
       executable: dependencies.executable, args, cwd: options.cwd, log: dependencies.log,
       ...(dependencies.trace ? { trace: dependencies.trace } : {}),
+      ...(dependencies.onProcess ? { onProcess: dependencies.onProcess } : {}),
       env: {
         ...(await dependencies.environment()),
         [CONVERSATION_VARIABLE]: options.conversationId,

@@ -2,6 +2,7 @@ import type { AgentModel } from '../../contracts/agents.ts';
 import type { Extension, HostApi, HostReader } from '../../contracts/extensions.ts';
 import type { Turn } from '../../contracts/records.ts';
 import { dayFormat, zoneOf } from '../shared/time.ts';
+import { TeamUsage } from './team-usage.ts';
 import { emptyTally, Ledger, merge, ranHere, used, type LedgerEntry, type Tally } from './ledger.ts';
 
 const PAGE = 1_000;
@@ -35,7 +36,8 @@ export interface UsageSummary {
 
 /// Usage across every agent and model: totals, each day, each model, agent and device, from the
 /// ledger each ended turn adds to. Clients draw the usage page, and the new-conversation page's
-/// calendar, from `usage.summary`.
+/// calendar, from `usage.summary`. Agents read how their project's conversations stand from
+/// `team_usage` (`team-usage.ts`).
 export function usage(): Extension {
   return {
     name: 'usage',
@@ -49,10 +51,15 @@ export function usage(): Extension {
       // each turn, so a turn's count never waits for an agent's answer.
       // An agent that does not start now keeps the list it had.
       const lists = new Map<string, AgentModel[]>();
+      const agentNames = new Map<string, string>();
       const readLists = () => void host.agents().then(statuses => {
-        for (const agent of statuses) if (agent.models.length) lists.set(agent.id, agent.models);
+        for (const agent of statuses) {
+          agentNames.set(agent.id, agent.name);
+          if (agent.models.length) lists.set(agent.id, agent.models);
+        }
       }, () => undefined);
       readLists();
+      new TeamUsage(host, ledger, agent => agentNames.get(agent) ?? agent).register();
 
       host.on('turnEnded', (_conversation, turn) => {
         ledger.add(turn, (agent, model) => listedName(lists.get(agent) ?? [], model));
@@ -214,7 +221,7 @@ function conversationUsage(read: Pick<HostReader, 'conversation'>, source: Itera
   return [...totals.values()].sort((a, b) => b.tokens - a.tokens || a.conversationId.localeCompare(b.conversationId));
 }
 
-function periodRange(day: (date: Date) => string, now: Date, period: UsagePeriod): { from: string | null; to: string } {
+export function periodRange(day: (date: Date) => string, now: Date, period: UsagePeriod): { from: string | null; to: string } {
   const to = day(now);
   const from = period === 'all' ? null : period === 'today' ? to : dateBefore(to, WEEK - 1);
   return { from, to };

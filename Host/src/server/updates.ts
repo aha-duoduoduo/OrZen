@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { errorText, HostError } from '../contracts/errors.ts';
 import type { Log } from '../contracts/extensions.ts';
 import { IDENTITY_FILE, identityFile } from '../identity.ts';
-import { type Commit, sourceCommit } from './version.ts';
+import { type Commit, recordedCommit, sourceCommit } from './version.ts';
 
 /// This copy of the Host: `<root>/versions/<version>` when the launcher runs it.
 const RUNTIME = fileURLToPath(new URL('../..', import.meta.url));
@@ -267,8 +267,11 @@ export class Updates {
 
   /// The commit this Host's own source is at, the version an update would bring: clients compare
   /// it with the version each Host runs. Null for a Host that fetches its versions from another.
-  latest(): Commit | null {
-    return this.#source ? sourceCommit(this.#source) : null;
+  /// `checkout` when the source is one: the copy a Mac app carries changes with that app alone,
+  /// and clients then say to update it there.
+  latest(): (Commit & { checkout?: true }) | null {
+    const found = this.#source ? sourceCommit(this.#source) : null;
+    return found && !recordedCommit(this.#source!) ? { ...found, checkout: true } : found;
   }
 
   last(): UpdateOutcome | null {

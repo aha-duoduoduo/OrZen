@@ -1,9 +1,10 @@
-import type { Continuation, Conversation, Failure, Item, ItemStatus, MediaRef, ModelUsage, Sender, Turn, TurnInput, TurnStatus } from '../../contracts/records.ts';
+import type { AnsweredTo, Continuation, Conversation, Failure, Item, ItemStatus, MediaRef, ModelUsage, Sender, Turn, TurnInput, TurnStatus } from '../../contracts/records.ts';
 import type { Writer } from '../../store/writer.ts';
 import { conversation, newTurn, now, queued, turn } from './common.ts';
 import { refreshStatus } from './conversations.ts';
-import { appendItem } from './items.ts';
+import { appendItem, withdrawItem } from './items.ts';
 import { resolveRequest } from './requests.ts';
+import { turnSeen } from './threads.ts';
 
 // Turns: queued, run and ended, and what a conversation goes on with after one.
 
@@ -46,6 +47,13 @@ export function startTurn(tx: Writer, turnId: string, delivery: 'started' | 'que
   return { turn, userItem };
 }
 
+/// A turn that started but whose message never went to the agent waits again, first in the queue.
+export function requeueTurn(tx: Writer, running: Turn): void {
+  if (running.userItemId) withdrawItem(tx, running.userItemId);
+  tx.putTurn({ ...running, status: 'queued', threadId: null, userItemId: null, startedAt: null });
+  refreshStatus(tx, running.conversationId);
+}
+
 /// What the running turn runs on, known once its agent session is open.
 export function recordTurnRun(
   tx: Writer, turnId: string,
@@ -86,6 +94,25 @@ export function quietTurn(tx: Writer, turnId: string, extension: string, meta: u
   return tx.putTurn({ ...current, quiet: true, ext: { ...current.ext, [extension]: meta } });
 }
 
+/// Its agent has nothing for those whose messages it read: up to the first that joined the turn and
+/// it had not read by then. An agent takes those between two steps, so one that does not tell
+/// (`tellsRead`) read what came before a tool call ended; one that came since, as while it thought
+/// (2026-12-13: Pi, 0.8 seconds after the first), may be unread.
+export function noAnswer(tx: Writer, turnId: string, tellsRead: boolean): Turn {
+  const current = turn(tx, turnId);
+  const waiting = new Set(current.threadId ? tx.read.thread(current.threadId)?.unread : []);
+  const ended = tellsRead ? '' : lastStepEnded(tx, current);
+  const unread = tx.read.turnItems(turnId, 'user').filter(item => item.id !== current.userItemId && (waiting.has(item.id) || (!tellsRead && item.createdAt >= ended)));
+  const last = tx.read.recentItems(current.conversationId, 1)[0]?.position ?? 0;
+  return tx.putTurn({ ...current, noAnswer: unread.length ? Math.min(...unread.map(item => item.position)) - 1 : last });
+}
+
+const STEPS = ['command', 'file_change', 'search', 'web', 'subagent', 'tool', 'plan', 'todo', 'compaction'];
+
+function lastStepEnded(tx: Writer, current: Turn): string {
+  return STEPS.flatMap(kind => tx.read.turnItems(current.id, kind)).reduce((last, item) => (item.completedAt && item.completedAt > last ? item.completedAt : last), '');
+}
+
 /// The turn's models under the ids they are known by now (`names`, old id to new).
 export function renameTurnModels(tx: Writer, turnId: string, names: Record<string, string>): Turn {
   const current = turn(tx, turnId);
@@ -96,6 +123,11 @@ export function renameTurnModels(tx: Writer, turnId: string, names: Record<strin
 /// The copies of what the turn's word to the user shows, in place of those it had.
 export function setAlertMedia(tx: Writer, turnId: string, media: MediaRef[]): Turn {
   return tx.putTurn({ ...turn(tx, turnId), alertMedia: media });
+}
+
+/// Whom the ended turn answered.
+export function setAnsweredTo(tx: Writer, turnId: string, to: AnsweredTo[]): Turn {
+  return tx.putTurn({ ...turn(tx, turnId), answeredTo: to });
 }
 
 /// A message joins the running turn; what extensions keep with it (`ext`) is kept on its item, as
@@ -120,6 +152,9 @@ export interface TurnOutcome {
   stoppedBy?: Sender | null;
   /// The agent went on with work in the background, and starts a turn by itself once it is done.
   background?: BackgroundWork;
+  /// The agent never had the turn's message: its session has not seen it, and is told of it as it
+  /// is of what another agent did.
+  unsent?: boolean;
 }
 
 /// How long a turn worked: its wall time less the time it stood waiting for an answer (a
@@ -176,7 +211,7 @@ export function endTurn(tx: Writer, turnId: string, outcome: TurnOutcome): Turn 
     context: owner.context,
     completedAt: time
   });
-  if (thread) tx.putThread({ ...thread, seenPosition: tx.read.nextItemPosition(current.conversationId) - 1 });
+  if (thread && !outcome.unsent) turnSeen(tx, thread, current);
   const continues = outcome.status === 'completed' ? continuation(tx, owner, outcome.background ?? null) : null;
   tx.putConversation({ ...owner, activityAt: time, lastTurnStatus: outcome.status, continues, ...told(tx, ended, owner, time) });
   refreshStatus(tx, current.conversationId);

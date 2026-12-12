@@ -1,6 +1,9 @@
+import { isCompactCommand } from '../../contracts/agents.ts';
 import type { Extension, HostApi, TurnAddition, TurnStartContext } from '../../contracts/extensions.ts';
-import { ATTACHMENT_LIMIT, attachedTo, describe, newestLines, turnAgents, unseen } from './items.ts';
-import { historyFor, redacted, type Replayed } from './replay.ts';
+import type { Item, Sender } from '../../contracts/records.ts';
+import { ATTACHMENT_LIMIT, attachedTo, describe, missedBy, newestLines, onlyMessages, turnAgents, unseen } from './items.ts';
+import { withContinued } from '../shared/conversations.ts';
+import { headAndTail, historyFor, redacted, type Replayed } from './replay.ts';
 
 /// How much of a tool's output `conversation_history` gives when asked for it in full.
 const FULL_OUTPUT_LIMIT = 100_000;
@@ -68,8 +71,10 @@ export function handoff(): Extension {
 function hand(host: HostApi, { conversation, turn, thread }: TurnStartContext, budget: number): TurnAddition | null {
   const userItem = turn.userItemId ? host.read.item(turn.userItemId) : null;
   const before = userItem?.position ?? Number.MAX_SAFE_INTEGER;
-  const missed = unseen(host, conversation.id, thread.seenPosition, before);
-  if (!missed.length) return null;
+  const missed = missedBy(host, conversation.id, thread, before);
+  // A compaction command goes alone; the message after it takes them along.
+  if (!missed.length || isCompactCommand(turn.input.text)) return null;
+  if (onlyMessages(thread, missed)) return late(host, { conversation, turn, thread }, missed.filter(item => item.kind === 'user'), budget);
   const agentOf = turnAgents(host);
   const { lines, told, omitted } = newestLines(missed, agentOf, budget);
   if (!lines.length) return null;
@@ -94,6 +99,39 @@ function hand(host: HostApi, { conversation, turn, thread }: TurnStartContext, b
     '',
     ...lines.map(redacted),
     '</conversation-history>'
+  ].join('\n');
+  return { text, attachments };
+}
+
+/// Messages the agent was given and never began on, whole, with who sent each.
+function late(host: HostApi, { conversation, turn, thread }: Pick<TurnStartContext, 'conversation' | 'turn' | 'thread'>, messages: Item[], budget: number): TurnAddition {
+  const attachments = messages.flatMap(attachedTo).slice(-ATTACHMENT_LIMIT);
+  host.putItem({
+    conversationId: conversation.id, key: turn.id, kind: 'x.handoff.context', status: 'completed', turnId: turn.id,
+    data: {
+      toAgent: thread.agent, fromAgents: [], items: messages.length, omitted: 0, attachments: attachments.length,
+      display: { title: `补交给 ${thread.agent}`, status: 'info', text: `${messages.length} 条停止前没送到的消息` }
+    }
+  });
+  const parts = messages.map(item => {
+    const from = item.data.from as Sender | undefined;
+    const title = from?.kind === 'agent' && !from.machine ? host.read.conversation(from.conversationId)?.title : null;
+    const sender = from?.kind === 'agent' ? `the agent of conversation ${from.conversationId}${title ? ` ("${title}")` : ''}${from.machine ? ' on another machine' : ''}, not the user`
+      : from?.kind === 'extension' ? 'the Host' : 'the user';
+    const files = attachedTo(item).map(file => file.name);
+    return `From ${sender}:\n${redacted(headAndTail(String(item.data.text ?? '').trim(), budget))}${files.length ? `\n(attached: ${files.join(', ')})` : ''}`;
+  });
+  // A turn that goes on from the one they joined answers them as it ends.
+  const cut = new Set(withContinued(host, turn).map(entry => entry.id));
+  const answered = messages.some(item => item.turnId !== null && cut.has(item.turnId));
+  const text = [
+    '<undelivered-messages>',
+    'These messages were sent to you before the one that follows, and the turn was stopped before they reached you: you have not seen or answered them.',
+    `Take them into account now, with what the message that follows asks. ${answered
+      ? 'The final answer of this turn goes back to the agents that wait for one: answer them in it.'
+      : 'Nobody waits for an answer to them by itself: an agent that needs one gets it with conversation_send.'}`,
+    ...parts.map(part => `\n${part}`),
+    '</undelivered-messages>'
   ].join('\n');
   return { text, attachments };
 }

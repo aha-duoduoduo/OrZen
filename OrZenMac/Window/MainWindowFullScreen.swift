@@ -200,19 +200,3 @@ extension MainWindowController {
         return holder
     }
 }
-
-
-extension NSWindow {
-    /// The system gives the content root the window's shape. On macOS 26 the bottom edge of the
-    /// safe area can be inset for the same corner, clear of the titlebar controls.
-    var windowFrameCornerRadius: CGFloat? {
-        guard let contentView else { return nil }
-        if #available(macOS 27.0, *), let radius = contentView.effectiveCornerRadii?.bottomLeft, radius > 0 {
-            return radius
-        }
-        let adapted = contentView.edgeInsets(for: .safeArea(cornerAdaptation: .vertical))
-        let ordinary = contentView.edgeInsets(for: .safeArea(cornerAdaptation: nil))
-        let radius = adapted.bottom - ordinary.bottom
-        return radius > 0 ? radius : nil
-    }
-}

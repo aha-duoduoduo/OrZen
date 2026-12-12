@@ -2,6 +2,7 @@ import type { SDKMessage, SDKRateLimitInfo, SDKResultMessage } from '@anthropic-
 import type { AgentEvent, AgentInfoEvent } from '../../contracts/agents.ts';
 import type { ItemKind, ItemStatus } from '../../contracts/records.ts';
 import { classifyTool, inlineMedia, textParts, withoutInlineData } from '../tools.ts';
+import type { OpenCall } from './joined.ts';
 import { PartialInput } from './partial-input.ts';
 
 type BlockKind = 'assistant' | 'reasoning';
@@ -20,9 +21,6 @@ export class ClaudeMessageMapper {
   /// The tool calls being written, by block: what is whole of their input so far.
   #streamTools = new Map<number, { id: string; name: string; input: PartialInput }>();
   #toolKinds = new Map<string, ItemKind>();
-  /// The model is writing a tool call on the main thread: its block has started and not stopped.
-  #writingTool = false;
-  get writingTool(): boolean { return this.#writingTool; }
   #limits = new Map<string, string | null>();
   /// The compaction running, until its boundary comes.
   #compacting: string | null = null;
@@ -32,10 +30,8 @@ export class ClaudeMessageMapper {
   /// Subagents that have not reported yet, wherever they work: what Claude Code says they are
   /// doing is for them alone.
   #working = new Set<string>();
-  /// Subagents the turn waits on: the main thread started them and their results have not come.
-  readonly waiting = new Set<string>();
-  /// Commands the main thread runs in the foreground, with when each started.
-  readonly commands = new Map<string, number>();
+  /// The main thread's tool calls whose results have not come, from when each began to be written.
+  readonly calls = new Map<string, OpenCall>();
   /// The call that started each subagent, by Claude Code's task id. A message sent to one that
   /// finished (SendMessage) starts it again under that call's id, and it works on as before.
   #tasks = new Map<string, string>();
@@ -61,8 +57,7 @@ export class ClaudeMessageMapper {
     this.lastError = null;
     this.lastErrorText = null;
     this.compactionError = null;
-    this.waiting.clear();
-    this.commands.clear();
+    this.calls.clear();
   }
 
   /// When a plan limit that blocks requests lifts, if one does: the latest of the blocked windows.
@@ -93,7 +88,7 @@ export class ClaudeMessageMapper {
         if (!message.parent_tool_use_id && message.uuid) this.lastEntryId = message.uuid;
         return this.#toolResults(message.message.content, message.tool_use_result);
       case 'result':
-        this.#writingTool = false;
+        this.calls.clear();
         return [{ type: 'result', result: message }];
       case 'system':
         return this.#system(message as SystemMessage);
@@ -111,12 +106,12 @@ export class ClaudeMessageMapper {
         this.#streamMessageId = event.message.id;
         this.#streamBlocks.clear();
         this.#streamTools.clear();
-        this.#writingTool = false;
+        // A call cut off half written never gets a result.
+        this.calls.clear();
         return [];
       case 'content_block_start': {
         const block = event.content_block;
         if (isToolUse(block)) {
-          this.#writingTool = true;
           this.#streamBlocks.set(event.index, null);
           this.#streamTools.set(event.index, { id: block.id, name: block.name, input: new PartialInput() });
           return [this.#tool(block.id, block.name, {}, null)];
@@ -144,9 +139,6 @@ export class ClaudeMessageMapper {
           : undefined;
         return block && text ? [{ type: 'delta', nativeId: block.nativeId, kind: block.kind, text }] : [];
       }
-      case 'content_block_stop':
-        this.#writingTool = false;
-        return [];
       default:
         return [];
     }
@@ -177,8 +169,7 @@ export class ClaudeMessageMapper {
     const { kind, data } = classifyTool(name, input);
     this.#toolKinds.set(id, kind);
     if (kind === 'subagent') this.#working.add(id);
-    if (kind === 'subagent' && !parentToolUseId) this.waiting.add(id);
-    if (kind === 'command' && !parentToolUseId) this.commands.set(id, Date.now());
+    if (!parentToolUseId) this.calls.set(id, { kind, since: Date.now() });
     return { type: 'item', nativeId: id, parentNativeId: parentToolUseId, kind, status: 'running', data };
   }
 
@@ -201,8 +192,7 @@ export class ClaudeMessageMapper {
     if (!Array.isArray(content)) return [];
     return content.flatMap((block: ToolResultBlock): MappedEvent[] => {
       if (block?.type !== 'tool_result' || !block.tool_use_id) return [];
-      this.waiting.delete(block.tool_use_id);
-      this.commands.delete(block.tool_use_id);
+      this.calls.delete(block.tool_use_id);
       const kind = this.#toolKinds.get(block.tool_use_id) ?? 'tool';
       const output = withoutInlineData(textParts(block.content));
       // A subagent that went to the background answers at once that it did; it goes on working.
@@ -347,7 +337,8 @@ function blockKind(type: string): BlockKind | null {
 const NOTIFIED: Record<string, ItemStatus> = { completed: 'completed', failed: 'failed', stopped: 'interrupted', killed: 'interrupted' };
 /// What Claude Code answers for a command that goes on in the background (2.1.318): started there
 /// (`run_in_background`), or moved there while it ran.
-const BACKGROUNDED = /^Command (?:running in background|was manually backgrounded by user) with ID:/;
+/// With why it went there before it, when the Host moved it (`joined.ts`).
+const BACKGROUNDED = /^(?:\[OrZen moved [^\]]*\]\n)?Command (?:running in background|was manually backgrounded by user) with ID:/;
 
 /// Claude Code's answer to a subagent call that went to the background: the agent was launched.
 function launched(structured: unknown, output: string): boolean {

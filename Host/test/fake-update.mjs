@@ -10,13 +10,22 @@
 //            comes back after `drop`
 //   nocommit as normal, but its version names no commit (“2.0.0-dev”) until it updates, as a
 //            server installed by the one-line command before 2026-12-09
+//   same     another Mac still on OrZen 0.1: does not say where its source is (no host.latest, so
+//            the apps find it short of methods too), and comes back on the version it had, its
+//            hello saying an update to it was committed
+//   carried  another Mac whose OrZen is older than this one's: says its source is at the version
+//            it runs
 // It refuses the agents' updates, which would install them on this Mac.
-//   node fake-update.mjs <listen port> <Host port> <name> normal|drop|updated|nocommit [staging seconds]
+//   node fake-update.mjs <listen port> <Host port> <name> normal|drop|updated|nocommit|same|carried [staging seconds]
 import { createServer, request } from 'node:http';
 import { WebSocket, WebSocketServer } from 'ws';
 
 const [listen, target, name, mode, stagingSeconds = '3'] = process.argv.slice(2);
 const LATEST = { commit: 'feedbee1', date: '2026-12-04' };
+const OLD = { commit: '01dc0de1', date: '2026-12-01' };
+/// Where the Host says its own source is; null for a Host that does not say.
+const source = mode === 'same' ? null : mode === 'carried' ? OLD : LATEST;
+const after = mode === 'same' ? OLD : LATEST;
 const id = `update-${name}`;
 const log = (...words) => console.log(new Date().toISOString().slice(11, 19), name, ...words);
 let updateAt = null;
@@ -61,7 +70,7 @@ server.on('upgrade', (req, socket, head) => {
         const staging = updateAt !== null && !updated;
         return answer(staging ? { id, status: 'staging', step: '下载新版本' } : { id: null, status: 'idle' });
       }
-      if (message.method === 'host.latest') return answer({ latest: LATEST });
+      if (message.method === 'host.latest') return answer({ latest: source });
       if (message.method?.startsWith('agent-updates.')) {
         return client.send(JSON.stringify({ id: message.id, error: { code: 'not_found', message: '测试里不更新 Agent' } }));
       }
@@ -73,13 +82,14 @@ server.on('upgrade', (req, socket, head) => {
       const message = JSON.parse(String(raw));
       if (hellos.delete(message.id) && message.result) {
         Object.assign(message.result, {
-          updates: true, latest: LATEST,
-          update: updated ? { id, from: '01dc0de1', to: LATEST.commit, result: 'committed' } : null
+          updates: true, latest: source,
+          update: updated ? { id, from: `20261201-120000-${OLD.commit}`, to: `20261204-120000-${after.commit}`, result: 'committed' } : null
         });
-        message.result.host.version = updated ? `2.0.0 (${LATEST.commit}, ${LATEST.date})` : mode === 'nocommit' ? '2.0.0-dev' : '2.0.0 (01dc0de1, 2026-12-01)';
+        message.result.host.version = updated ? `2.0.0 (${after.commit}, ${after.date})` : mode === 'nocommit' ? '2.0.0-dev' : `2.0.0 (${OLD.commit}, ${OLD.date})`;
         for (const method of ['host.update', 'host.updateStatus', 'host.latest']) {
           if (!message.result.methods.includes(method)) message.result.methods.push(method);
         }
+        if (mode === 'same') message.result.methods = message.result.methods.filter(method => method !== 'host.latest');
       }
       client.send(JSON.stringify(message));
     });
@@ -97,7 +107,7 @@ setInterval(() => {
     log('gone');
     goAway();
   }
-  if ((mode === 'normal' || mode === 'nocommit') && Date.now() - updateAt > Number(stagingSeconds) * 1000) {
+  if (['normal', 'nocommit', 'same'].includes(mode) && Date.now() - updateAt > Number(stagingSeconds) * 1000) {
     log('switching');
     goAway();
     setTimeout(() => { away = false; updated = true; log('back, updated'); }, 6000);

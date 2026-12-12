@@ -124,6 +124,7 @@ export const ENGLISH: Record<string, string> = {
   'UCU 没有接受这个回答，请再试一次': 'UCU didn’t take that answer. Try again.',
   '较早的内容用了压缩摘要': 'older content as a compaction summary',
   '已通知': 'Notified',
+  '已读': 'Read',
   '已发给': 'Sent to',
   '已收到回答': 'Answered',
   '没有完成': 'Didn’t finish',
@@ -371,6 +372,8 @@ export const ENGLISH: Record<string, string> = {
   '推送密钥无效': 'The notification key isn’t valid',
   '安装命令已失效，在 Mac 的设置里重新生成': 'The install command is no longer valid. Generate a new one in the Mac’s settings.',
   'Host 正在启动': 'The Host is starting',
+  '主机正在关闭': 'The host is shutting down',
+  '运行 Agent 的主机没有回应，这条消息没有发出': 'The host that runs the agent did not answer, so this message was not sent',
   '未授权': 'Not authorized',
   '附件不存在': 'The attachment doesn’t exist',
   '请求太大': 'The request is too large',
@@ -413,6 +416,8 @@ export const ENGLISH_PATTERNS: [string, string, true?][] = [
   ['{} 等', '{} and more'],
   ['子代理：{}', 'Subagent: {}'],
   ['交接给 {}', 'Handed off to {}'],
+  ['补交给 {}', 'Passed on to {}'],
+  ['{} 条停止前没送到的消息', '{} messages that had not arrived before the stop'],
   ['写入 {} 条记录', 'wrote {} records'],
   ['{} 条记录、{} 个附件，{} 条较早的省略', '{} records, {} attachments; {} older left out'],
   ['{} 条记录、{} 个附件', '{} records, {} attachments'],
@@ -461,6 +466,7 @@ export const ENGLISH_PATTERNS: [string, string, true?][] = [
   ['{} 额度修复', '{} Usage Fix'],
   ['SDK 请求以 {} 的名字发出，5 小时额度按终端界面的倍率计入', 'SDK requests go out as {}, so the 5-hour limit counts them as the terminal does'],
   ['这一轮没有完成：{}', 'This turn didn’t finish: {}'],
+  ['留在后台的工作已经结束，之后没有单独的回答。{?}', 'The work left in the background has ended, with no answer of its own after it. {?}'],
 
   // Updates.
   ['下载新版本（{}）', 'Downloading the new version ({})'],

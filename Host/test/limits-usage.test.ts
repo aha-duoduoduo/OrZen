@@ -1,15 +1,17 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, test } from 'node:test';
 import type { Host } from '../src/app.ts';
+import type { UsageLimits } from '../src/contracts/agents.ts';
 import type { Turn } from '../src/contracts/records.ts';
-import { ClaudeAccount, claudeResets, planLimits, updateWindow } from '../src/agents/claude/limits.ts';
-import { codexResets, credits } from '../src/agents/codex/limits.ts';
+import { ClaudeAccount, claudeResets, planLimits, withReport } from '../src/agents/claude/limits.ts';
+import { codexResets, credits, withUpdate } from '../src/agents/codex/limits.ts';
 import { limits } from '../src/extensions/limits/index.ts';
 import { listedName, summarize, usage } from '../src/extensions/usage/index.ts';
 import { Ledger } from '../src/extensions/usage/ledger.ts';
 import type { Conversation } from '../src/contracts/records.ts';
-import { connect, FakeDriver, temporaryDirectory, testHost } from './helpers.ts';
+import { connect, FakeDriver, temporaryDirectory, testHost, waitFor } from './helpers.ts';
 
 let directory: ReturnType<typeof temporaryDirectory>;
 let claude: FakeDriver;
@@ -119,19 +121,73 @@ test("Claude's resets are asked for once a day and again after one is used, kept
   }
 });
 
-test("a running session's report of a window updates the limits kept, Fable's by the window it is counted in", () => {
-  const limits = {
-    checkedAt: '2026-11-11T00:00:00.000Z',
+// Claude Code's reports were dropped: they were looked for where they come only near a limit.
+test("a Claude reply's report updates the windows it tells of, and nothing else; a model's own by the window it is counted in", () => {
+  const read: UsageLimits = {
+    plan: 'max', checkedAt: '2026-10-19T09:00:00.000Z', extraUsage: { used: 3, limit: 50, currency: 'USD' },
     windows: [
-      { id: 'seven_day', label: '每周', usedPercent: 41, resetsAt: null, windowMinutes: 10_080 },
-      { id: 'model:fable', label: 'Fable 每周', usedPercent: 0, resetsAt: null, windowMinutes: 10_080, model: 'Fable' }
-    ]
+      { id: 'seven_day', label: '每周', usedPercent: 29, resetsAt: '2026-10-21T21:59:59.998Z', windowMinutes: 10_080 },
+      { id: 'model:fable', label: 'Fable 每周', usedPercent: 7, resetsAt: '2026-10-21T21:59:59.998Z', windowMinutes: 10_080, model: 'Fable' }
+    ],
+    resets: [{ id: 'r', label: 'Fable 重置', count: 1, clears: ['model:fable'], expiresAt: null }]
   };
-  updateWindow(limits, { rateLimitType: 'seven_day', utilization: 0.5, resetsAt: 1794434400 });
-  updateWindow(limits, { rateLimitType: 'seven_day_overage_included', utilization: 0.123 });
-  updateWindow(limits, { rateLimitType: 'five_hour', utilization: 0.9 });
-  assert.deepEqual(limits.windows.map(window => [window.id, window.usedPercent]), [['seven_day', 50], ['model:fable', 12.3]]);
-  assert.equal(limits.windows[0]!.resetsAt, '2026-11-11T22:00:00.000Z');
+  // As Claude Code sent it (recorded).
+  const recorded = readFileSync(join(import.meta.dirname, 'fixtures', 'claude-turn.jsonl'), 'utf8').split('\n')
+    .map(line => line ? JSON.parse(line).record : null).find(record => record?.type === 'rate_limit_event').rate_limit_info;
+  const now = new Date('2026-10-19T10:00:00.000Z');
+  const { windows, ...rest } = withReport(read, recorded, now)!;
+  const { windows: before, ...kept } = read;
+  assert.deepEqual(windows, [
+    // Not in use when the limits were read.
+    { id: 'five_hour', label: '5 小时', usedPercent: 40, resetsAt: '2026-10-19T11:10:00.000Z', windowMinutes: 300, checkedAt: now.toISOString() },
+    { ...before[0], usedPercent: 30, checkedAt: now.toISOString() },
+    before[1]
+  ]);
+  assert.deepEqual(rest, kept, '没带的几项和查询的时间不变');
+  assert.equal(withReport({ ...read, windows }, recorded), null, '同样的数字不算新的');
+  const rounded = { rateLimitType: 'five_hour', unifiedWindows: { seven_day: { utilization: 0.28, resetsAt: 1792620000 } } };
+  assert.equal(withReport(read, rounded, now), null, '同一个窗口里低一个百分点是取整不同，不来回跳');
+  const near = withReport(read, { rateLimitType: 'seven_day_overage_included', utilization: 0.923 }, now)!;
+  assert.deepEqual(near.windows.map(window => window.usedPercent), [29, 92.3]);
+});
+
+test("a Codex reply's update changes its windows and credits, and keeps what it leaves out", () => {
+  const read: UsageLimits = {
+    account: { id: 'a', label: null }, plan: 'plus', checkedAt: '2026-12-12T17:00:00.000Z', credits: { balance: 33800, unlimited: false },
+    windows: [
+      { id: 'primary', label: '5小时', usedPercent: 98, resetsAt: '2026-12-12T19:20:27.000Z', windowMinutes: 300 },
+      { id: 'secondary', label: '每周', usedPercent: 34, resetsAt: '2026-12-19T04:08:41.000Z', windowMinutes: 10_080 }
+    ],
+    resets: [{ id: 'r', label: '全量重置', count: 1, clears: ['primary', 'secondary'], expiresAt: null }]
+  };
+  // As codex 0.177.3 sent it on 2026-12-13.
+  const update = {
+    limitId: 'codex', limitName: null, normalModelSlug: null,
+    primary: { usedPercent: 100, windowDurationMins: 300, resetsAt: 1797103226 }, secondary: { usedPercent: 34, windowDurationMins: 10080, resetsAt: 1797653320 },
+    credits: { hasCredits: true, unlimited: false, balance: '33770.4939075000' }, individualLimit: null, spendControlReached: null, planType: 'plus', rateLimitReachedType: null
+  };
+  const now = new Date('2026-12-12T17:58:57.000Z');
+  const next = withUpdate(read, update, now)!;
+  assert.deepEqual(next, {
+    ...read, credits: { balance: 33770.4939075, unlimited: false }, windows: [{ ...read.windows[0], usedPercent: 100, checkedAt: now.toISOString() }, read.windows[1]]
+  });
+  assert.equal(withUpdate(next, { ...update, credits: null }, now), null);
+});
+
+test("what a reply tells reaches the apps at once and does not put off the next read", async () => {
+  const limits = (usedPercent: number): UsageLimits => ({
+    plan: 'plus', checkedAt: new Date().toISOString(), windows: [{ id: 'primary', label: '5小时', usedPercent, resetsAt: null, windowMinutes: 300 }]
+  });
+  codex.usageLimits = limits(20);
+  const client = await connect(host.port);
+  codex.replied(limits(10));
+  await waitFor(() => client.pushed.some(message => message.name === 'limits' && message.event === 'changed' && message.data.limits.windows[0].usedPercent === 10));
+  assert.equal(codex.limitsRead, 0);
+  assert.equal((await client.call('limits.get', { agent: 'codex' })).agents[0].limits.windows[0].usedPercent, 20, '回复带回的不算查过');
+  codex.replied(limits(30));
+  assert.equal((await client.call('limits.get', { agent: 'codex' })).agents[0].limits.windows[0].usedPercent, 30, '刚查过，给更新的那个');
+  assert.equal(codex.limitsRead, 1);
+  client.socket.close();
 });
 
 test("Codex's credits, and its reset credits soonest to expire first, the unlisted as one it picks", () => {

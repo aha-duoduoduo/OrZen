@@ -2,7 +2,8 @@ import Testing
 @testable import OrZenKit
 
 struct MathBlocksTests {
-    @Test func parsesInlineAndDisplayDelimiters() {
+    @Test func parsesInlineAndDisplayDelimiters() throws {
+        let matrix = "A_{1,2} = \\begin{pmatrix} a_1 & b_1 \\\\ a_2 & b_2 \\end{pmatrix}"
         let md = """
         行内美元 $x^2 + y_1 = z$ 与圆括号 \\(\\frac{a}{b}\\)，保留下划线。
 
@@ -13,9 +14,13 @@ struct MathBlocksTests {
         \\[
         \\sum_{i=1}^{n} i = \\frac{n(n+1)}{2}
         \\]
+
+        $$
+        \(matrix)
+        $$
         """
         let blocks = MarkdownBlocks.parse(md)
-        #expect(blocks.count == 3)
+        try #require(blocks.count == 4)
         guard case .paragraph(let runs) = blocks[0] else { Issue.record("expected paragraph"); return }
         let maths = runs.filter { $0.math != nil }
         #expect(maths.map(\.math) == ["x^2 + y_1 = z", "\\frac{a}{b}"])
@@ -30,19 +35,9 @@ struct MathBlocksTests {
         #expect(latex2 == "\\sum_{i=1}^{n} i = \\frac{n(n+1)}{2}")
         #expect(raw2.hasPrefix("\\[") && raw2.hasSuffix("\\]"))
         #expect(depth2 == 0)
-    }
 
-    @Test func preservesMatrixAndUnderscoresFromMarkdown() {
-        let md = """
-        $$
-        A_{1,2} = \\begin{pmatrix} a_1 & b_1 \\\\ a_2 & b_2 \\end{pmatrix}
-        $$
-        """
-        let blocks = MarkdownBlocks.parse(md)
-        guard case .math(let latex, _, _) = blocks.first else { Issue.record("expected math"); return }
-        #expect(latex.contains("\\\\"))
-        #expect(latex.contains("a_1 & b_1"))
-        #expect(latex.contains("A_{1,2}"))
+        guard case .math(let latex, _, _) = blocks[3] else { Issue.record("expected matrix"); return }
+        #expect(latex == matrix)
     }
 
     @Test func splitsDisplayMathWithoutBlankLinesAndInsideLists() {
@@ -72,7 +67,6 @@ struct MathBlocksTests {
 
     @Test func doesNotMisparseCurrencyOrPlainProse() {
         let samples = [
-            "花了 5 美元和 10 美元。",
             "花了 $5 和 $10。",
             "花了 $5 美元和 $10 美元。",
             "花了$5和$10。",

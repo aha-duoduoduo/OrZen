@@ -7,6 +7,10 @@ import type { Reply } from './messaging.ts';
 /// Answers for senders on machines that could not be reached, sent when they come back.
 const OUTBOX = 'outbox';
 
+/// Whether an answer that failed is to be sent again: that machine restarted while it went, or,
+/// one older than 2026-12-12, refused it as it closed.
+const toKeep = (error: unknown) => ['gone', 'busy'].includes(String((error as { code?: unknown }).code));
+
 /// Sends an answer to its sender's machine, or keeps it until that machine is back: away now, or
 /// restarted while it went, when the answer did not reach the Host that is there now.
 export function reply(host: HostApi, machine: string, answer: Reply): void {
@@ -14,8 +18,9 @@ export function reply(host: HostApi, machine: string, answer: Reply): void {
   if (!host.machines.find(machine)?.online) return keep();
   host.machines.call(machine, 'reply', answer).catch((error: Error & { code?: string }) => {
     host.log('reply.failed', { machine, error: errorText(error) });
-    if (error.code !== 'gone') return;
+    if (!toKeep(error)) return;
     keep();
+    if (error.code !== 'gone') return;
     // Back already: it came online before this failed.
     if (host.machines.find(machine)?.online) flush(host, machine);
   });
@@ -45,7 +50,7 @@ export function flush(host: HostApi, machine: string): void {
       } catch (error) {
         host.log('reply.failed', { machine, error: errorText(error) });
         // Gone again: what is left waits for it to be back.
-        if ((error as { code?: string }).code === 'gone') return;
+        if (toKeep(error)) return;
       }
       const kept = host.state.get<{ machine: string; reply: Reply }[]>(OUTBOX) ?? [];
       const at = kept.findIndex(entry => same(entry, next));

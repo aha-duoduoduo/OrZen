@@ -95,22 +95,56 @@ extension TranscriptBuilder {
         return turn.foundNothingNew && !items.contains { $0.kind == "user" && Self.shows($0) && RelaySource.of($0, turn: turn, senders: senders) == nil }
     }
 
-    /// For a turn folded into its message's line: whether the line is open, and whom its answer
-    /// went back to, when another conversation started it.
-    func exchangeSource(_ parts: TurnParts) -> (replyTo: String?, opened: Bool)? {
+    /// For a turn folded into its message's line: whether the line is open, and what became of its
+    /// answer (`answerLine`).
+    func exchangeSource(_ parts: TurnParts) -> (answered: Notice?, opened: Bool)? {
         guard foldsAway(parts.turn, parts.users),
               let message = parts.users.first(where: { $0.position < parts.started }),
-              let source = RelaySource.of(message, turn: parts.turn, senders: senders) else { return nil }
-        return (parts.turn?.isExchange == true ? source.name : nil, opensAll || openedSteps.contains(message.id))
+              RelaySource.of(message, turn: parts.turn, senders: senders) != nil else { return nil }
+        return (answerLine(parts), opensAll || openedSteps.contains(message.id))
     }
 
-    /// The answer of an exchange says, quietly, whom it went back to.
-    func appendAnswer(_ answer: Item, turnId: String, replyTo: String?, into rows: inout [TranscriptRow]) {
-        if let replyTo, answer.kind == "assistant" {
-            push(&rows, TranscriptRow(id: "reply:\(turnId)", gap: .item,
-                                      content: .notice(Notice(tone: .info, text: String(localized: "回复", bundle: .module), detail: replyTo)), turnId: turnId))
+    /// Over the answer of a turn that completed: “回复” and whom it answered, or “已读” and whose
+    /// message it was when it answered no one. None where that is not known.
+    func answerLine(_ parts: TurnParts) -> Notice? {
+        guard let turn = parts.turn, turn.status == "completed", let answered = turn.answeredTo?.array ?? answeredBefore(parts) else { return nil }
+        func names(_ froms: [JSONValue]) -> String? {
+            let found = froms.compactMap { from in
+                RelaySource.of(from: ["kind": "agent", "conversationId": from["conversationId"] ?? .null, "machine": from["machine"] ?? .null], turn: nil, senders: senders)?.name
+            }
+            let distinct = found.enumerated().filter { found.firstIndex(of: $0.element) == $0.offset }.map(\.element)
+            return distinct.isEmpty ? nil : distinct.joined(separator: String(localized: "、", bundle: .module))
         }
+        if let names = names(answered) { return Notice(tone: .info, text: String(localized: "回复", bundle: .module), detail: names) }
+        return names(parts.users.compactMap { $0.data["from"] }.filter { $0["kind"]?.string == "agent" })
+            .map { Notice(tone: .info, text: String(localized: "已读", bundle: .module), detail: $0) }
+    }
+
+    /// Whom a turn from before the Host kept that (`Turn.answeredTo`) answered; nil when it cannot be
+    /// told: more than one conversation wrote into it, or more than one message when one of them
+    /// was not answered.
+    private func answeredBefore(_ parts: TurnParts) -> [JSONValue]? {
+        guard let turn = parts.turn, let from = parts.users.first?.data["from"], from["kind"]?.string == "agent",
+              parts.users.allSatisfy({ $0.data["from"] == from }) else { return nil }
+        let atOnce = parts.rest.contains { item in
+            item.status == "completed" && ["tool", "name"].contains { item.data[$0]?.string?.hasSuffix("conversation_reply") == true }
+        }
+        switch turn.ext?["relay"]?["kind"]?.string {
+        case "message" where atOnce || turn.noAnswer == nil: return [from]
+        case "message" where parts.users.count == 1, "reply" where parts.users.count == 1, "notice" where parts.users.count == 1: return []
+        default: return nil
+        }
+    }
+
+    /// The answer of an exchange, under what became of it.
+    func appendAnswer(_ answer: Item, turnId: String, answered: Notice?, into rows: inout [TranscriptRow]) {
+        if answer.kind == "assistant" { appendAnswerLine(answered, turnId: turnId, into: &rows) }
         appendText(answer, turnId: turnId, into: &rows)
+    }
+
+    func appendAnswerLine(_ answered: Notice?, turnId: String, into rows: inout [TranscriptRow]) {
+        guard let answered else { return }
+        push(&rows, TranscriptRow(id: "reply:\(turnId)", gap: .item, content: .notice(answered), turnId: turnId))
     }
 
     /// What the agent told the user in a turn the user did not start (another conversation's, a

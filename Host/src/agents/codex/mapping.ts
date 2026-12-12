@@ -221,10 +221,15 @@ export class TurnUsageCounter {
     };
   }
 
+  /// What the turn has used so far.
+  get(): ModelUsage[] | null {
+    return this.#usage ? [this.#usage] : null;
+  }
+
   take(): ModelUsage[] | null {
-    const usage = this.#usage;
+    const usage = this.get();
     this.#usage = null;
-    return usage ? [usage] : null;
+    return usage;
   }
 }
 

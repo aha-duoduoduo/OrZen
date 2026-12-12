@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import * as transitions from './transitions/index.ts';
 import { mkdirSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, join } from 'node:path';
@@ -61,7 +62,11 @@ export function hostApi(name: string, extensions: ExtensionHost, options: Extens
     log: (event, details) => log(`${name}.${event}`, details),
     read,
     agents: () => agentStatuses(agents),
-    limits: async (agent, options) => (await agents.get(agent)?.limits?.(options)) ?? null,
+    limits: async (agent, options) => {
+      const limits = (await agents.get(agent)?.limits?.(options)) ?? null;
+      if (limits) events.emit('limits', agent, limits);
+      return limits;
+    },
     resetLimits: (agent, reset) => {
       const driver = agents.get(agent);
       if (!driver?.resetLimits) throw new HostError('unsupported', `${driver?.name ?? agent} 没有可用的额度重置`);
@@ -113,7 +118,10 @@ export function hostApi(name: string, extensions: ExtensionHost, options: Extens
       return await agents.get(imported.agent)?.sessionMetadata?.(imported.nativeId).catch(() => null) ?? null;
     },
     alertTurn: (conversationId, reason) => service.alertTurn(conversationId, reason),
-    quietTurn: (conversationId, meta) => service.quietTurn(conversationId, name, meta),
+    quietTurn: (conversationId, meta) => service.changeRunningTurn(conversationId, (tx, turnId) => transitions.quietTurn(tx, turnId, name, meta)),
+    noAnswer: conversationId => service.changeRunningTurn(conversationId, (tx, turnId) =>
+      transitions.noAnswer(tx, turnId, Boolean(agents.get(read.turn(turnId)?.agent ?? '')?.capabilities.tellsRead))),
+    answeredTo: (turnId, to) => service.changeTurn(tx => transitions.setAnsweredTo(tx, turnId, to)),
     nativeSessions: async (agent, options) => {
       const driver = agents.get(agent);
       if (!driver) throw new HostError('not_found', `没有 ${agent} 这个 Agent`);
@@ -210,7 +218,7 @@ export function hostApi(name: string, extensions: ExtensionHost, options: Extens
       keepFile: async (conversationId, path) => visibleRef(await attachments.keepFile(conversationId, path)),
       keepBytes: async (conversationId, file, mimeType, bytes) => visibleRef(await attachments.keepBytes(conversationId, file, mimeType, bytes)),
       setItemMedia: (itemId, media) => service.setItemMedia(itemId, media),
-      setAlertMedia: (turnId, media) => service.setAlertMedia(turnId, media)
+      setAlertMedia: (turnId, media) => service.changeTurn(tx => transitions.setAlertMedia(tx, turnId, media))
     },
     on: (event, listener) => {
       const guarded = ((...args: HostEvents[typeof event]) => {

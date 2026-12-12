@@ -12,7 +12,7 @@ struct ConversationListTests {
         agentStatus: ["jb": "⚡ jb · default", "mcp": "rea"], ext: ConversationExt(relay: RelayStanding(role: "巡检", duty: "看日志、报异常", coordinator: true)), createdAt: "2026-09-01T00:00:00Z",
         activityAt: "2026-10-05T00:00:00Z", seq: 42)
     private let bare = Conversation(
-        id: "c2", parentId: nil, title: "", kind: "chat", cwd: "", agent: "claude-code", model: nil, effort: nil,
+        id: "c2", parentId: nil, title: "", kind: "chat", cwd: "/Users/me/chats/c2", agent: "claude-code", model: nil, effort: nil,
         permissionMode: nil, status: .idle, queueHeld: false, pinnedAt: nil, archivedAt: nil, readAt: nil, deletedAt: nil,
         context: nil, createdAt: "2026-09-01T00:00:00Z", activityAt: "2026-09-01T00:00:00Z", seq: 7)
 
@@ -20,6 +20,7 @@ struct ConversationListTests {
         let decoded = try #require(ConversationList.decode(ConversationList.encode(seq: 99, [full, bare])))
         #expect(decoded.seq == 99)
         #expect(decoded.conversations == [full, bare])
+        #expect(decoded.conversations.map(\.projectPath) == ["/Users/me/Documents/播放器", bare.cwd])
     }
 
     /// A field added to `Conversation` has to be in the cache's list too (`Conversation.fields`),
@@ -43,12 +44,6 @@ struct ConversationListTests {
             }
         }
         empty(full, at: "conversation")
-    }
-
-    /// One in a worktree is listed under its repository's project; one without is under its own folder.
-    @Test func projectPath() {
-        #expect(full.projectPath == "/Users/me/Documents/播放器")
-        #expect(bare.projectPath == bare.cwd)
     }
 
     @Test func cutShortReadsAsNothing() {

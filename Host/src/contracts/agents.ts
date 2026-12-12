@@ -48,6 +48,8 @@ export interface AgentCapabilities {
   /// It names a new session from its first message by itself, with the model its own settings
   /// give that, and reports the name in an `info` event (`title`).
   titles?: boolean;
+  /// It says when the agent begins on each message given to it (`messageRead`).
+  tellsRead?: boolean;
 }
 
 /// A branch of a native session: it keeps the first `keep` of the turns the session ran.
@@ -86,6 +88,10 @@ export interface UsageLimits {
   /// For an agent whose resets are asked for only when the user asks (`queryResets`, Claude's):
   /// when they last were, null when never.
   resetsQuery?: { checkedAt: string | null };
+  /// The account is another machine's, which runs the agent for this one: what this machine used is
+  /// only part of it.
+  elsewhere?: true;
+  /// When the account was asked. A window a reply told of since has a time of its own.
   checkedAt: string;
 }
 
@@ -110,6 +116,8 @@ export interface UsageWindow {
   windowMinutes: number | null;
   /// The model whose own window this is (Claude's Fable), beside the account's windows.
   model?: string | null;
+  /// When a reply told of it, later than `UsageLimits.checkedAt`.
+  checkedAt?: string;
 }
 
 export interface UsageReset {
@@ -344,6 +352,9 @@ export interface OpenSessionOptions {
   /// `history`. Written, the adapter sends `historyWritten`; not written, it logs why and opens
   /// the session all the same.
   history?: HistoryEntry[];
+  /// Aborted when the user stops the turn it opens for, or it took too long: an agent on another
+  /// machine, which may be away, is waited for no more.
+  signal?: AbortSignal;
 }
 
 export interface AgentTurnInput {
@@ -353,6 +364,8 @@ export interface AgentTurnInput {
   attachments: StoredAttachment[];
   /// Context extensions add before the message, such as what another agent did earlier.
   context: string[];
+  /// The user wrote it, not another conversation or the Host.
+  fromUser?: boolean;
 }
 
 export interface AgentSettings {
@@ -373,9 +386,11 @@ export interface AgentSession {
   readonly backgroundWork?: boolean;
   /// That work is nothing but wake-ups: nothing is running that will finish by itself.
   readonly wakeupsOnly?: boolean;
-  send(input: AgentTurnInput): Promise<void>;
+  /// Fails with the code `gone` when the machine running the agent restarted before it had the message.
+  /// `signal` aborts as the message is waited for no more: one that did not go must not go later.
+  send(input: AgentTurnInput, signal?: AbortSignal): Promise<void>;
   /// Adds a message to the running turn. Only when `canSteer`.
-  steer(input: AgentTurnInput): Promise<void>;
+  steer(input: AgentTurnInput, signal?: AbortSignal): Promise<void>;
   interrupt(): Promise<void>;
   /// Applies new settings; `restart` means they take effect with the next session.
   update(settings: AgentSettings): Promise<'applied' | 'restart'>;
@@ -438,6 +453,9 @@ export interface AgentInfoEvent {
   model?: string;
   permissionMode?: string;
   context?: ContextUsage;
+  /// What the running turn has used so far, for an agent that tells as it goes: the turn's end says
+  /// what it was in all.
+  usage?: ModelUsage[];
   /// A line the agent's extensions show about the session, by key; `text` null takes it away.
   status?: { key: string; text: string | null };
   /// Whether the agent has work going on in the background (`AgentSession.backgroundWork`), when
@@ -449,6 +467,15 @@ export interface AgentInfoEvent {
   title?: string;
 }
 
+/// Where a message given to the session stands: not read while it waits in the agent's queue. One the
+/// agent never begins on, whatever ends the turn or the session, goes to it with a later message.
+/// Agents that do not say are taken to have read what they were given.
+export interface AgentMessageReadEvent {
+  type: 'messageRead';
+  messageId: string;
+  read: boolean;
+}
+
 /// State to keep with the native session, handed back in `OpenSessionOptions.state`.
 export interface AgentStateEvent {
   type: 'state';
@@ -458,6 +485,9 @@ export interface AgentStateEvent {
 export interface AgentEndedEvent {
   type: 'ended';
   error: string | null;
+  /// The machine running the agent restarted: what went on here was cut as by this Host's own
+  /// restart, and is ended and taken up again the same way. No `turnEnded` comes before it.
+  restarted?: true;
 }
 
 /// The agent began a turn by itself, with no message from the Host, such as when a background task
@@ -481,6 +511,7 @@ export type AgentEvent =
   | AgentTurnEndedEvent
   | AgentInfoEvent
   | AgentStateEvent
+  | AgentMessageReadEvent
   | AgentEndedEvent;
 
 /// Records an adapter's raw protocol traffic, for debugging and for recording test fixtures.
@@ -547,6 +578,9 @@ export interface AgentDriver {
   /// The account's usage limits, for agents that can read them. `fresh` reads them now, where the
   /// agent would otherwise answer with a recent read it keeps.
   limits?(options?: LimitsRead): Promise<UsageLimits | null>;
+  /// Tells `listener` the limits last read each time a model's reply brought new numbers for some
+  /// of them: only those change, and nothing is asked for it.
+  onLimits?(listener: (limits: UsageLimits) => void): void;
   /// The global rules file the agent reads on this machine, written or not; null for an agent run
   /// from another machine, which has none here.
   rulesFile?(): Promise<string | null>;

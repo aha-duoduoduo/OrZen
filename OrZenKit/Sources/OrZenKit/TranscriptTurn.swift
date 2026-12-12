@@ -151,7 +151,7 @@ extension TranscriptBuilder {
     /// message after the last of the work came too late for it, and follows a stop.
     /// `ends`: false for the part of an exchange before a message the user typed into it, which
     /// the turn goes on from.
-    func appendWork(_ parts: TurnParts, turnId: String, children: [String: [Item]], replyTo: String? = nil, ends: Bool = true,
+    func appendWork(_ parts: TurnParts, turnId: String, children: [String: [Item]], answered: Notice? = nil, ends: Bool = true,
                             into rows: inout [TranscriptRow]) {
         let note = parts.answer.map { $0.kind == "assistant" ? [] : [$0] } ?? []
         let flow = (parts.said + parts.steps + parts.joined + note).sorted { $0.position < $1.position }
@@ -167,7 +167,7 @@ extension TranscriptBuilder {
                 appendUser(item, parts, turnId: turnId, into: &rows)
             } else if item.kind == "assistant" || item.id == parts.answer?.id {
                 flush(live: false)
-                if item.id == parts.answer?.id { appendAnswer(item, turnId: turnId, replyTo: replyTo, into: &rows) } else { appendText(item, turnId: turnId, into: &rows) }
+                if item.id == parts.answer?.id { appendAnswer(item, turnId: turnId, answered: answered, into: &rows) } else { appendText(item, turnId: turnId, into: &rows) }
                 // What it said in English on its way: a translate button at its end.
                 // On its last block of words: a code block or a table has no last word to follow.
                 if item.id != parts.answer?.id, item.kind == "assistant", Self.mostlyEnglish(item.text),
@@ -191,6 +191,8 @@ extension TranscriptBuilder {
         // While the turn runs, its last steps follow what it does now.
         flush(live: parts.running && ends)
         guard ends else { return }
+        // It ended without a word, as after `nothing_new`: what became of it stands at the end.
+        if parts.answer?.kind != "assistant" { appendAnswerLine(answered, turnId: turnId, into: &rows) }
         appendPlan(parts, turnId: turnId, into: &rows)
         appendStop(parts, turnId: turnId, into: &rows)
         for user in parts.joined where user.position > lastWork { appendUser(user, parts, turnId: turnId, into: &rows) }

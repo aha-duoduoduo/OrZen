@@ -105,8 +105,8 @@ struct SettingsView: View {
         // The first group's name sits under the window's buttons, as the sidebar's rows do.
         .padding(EdgeInsets(top: max(24, Theme.topBar - Theme.label), leading: 8, bottom: 8, trailing: 8))
         .frame(width: Self.navigationWidth)
-        .background(Color(Theme.raise), in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
-        .padding(EdgeInsets(top: 8, leading: 8, bottom: 8, trailing: 0))
+        .background(SettingsListPanel())
+        .padding(EdgeInsets(top: Theme.sidebarInset, leading: Theme.sidebarInset, bottom: Theme.sidebarInset, trailing: 0))
     }
 
     /// Narrower than the main window's sidebar, as the pages want the width.

@@ -282,6 +282,12 @@ export class FakeDriver implements AgentDriver {
     return this.usageLimits ?? null;
   }
 
+  /// A model's reply brought new numbers: what the driver tells the Host of them.
+  replied: (limits: UsageLimits) => void = () => undefined;
+  onLimits(listener: (limits: UsageLimits) => void): void {
+    this.replied = listener;
+  }
+
   /// Resets used, by id; a reset empties the windows it clears and is gone.
   readonly resetsUsed: string[] = [];
   async resetLimits(reset: string): Promise<ResetOutcome> {

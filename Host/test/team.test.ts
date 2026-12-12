@@ -156,13 +156,13 @@ test('roles, a task board with notices, a release others are told of, and a role
   assert.ok(appTurn);
   const appSession = codex.latest;
   await call(appSession, 'team_task_update', { id: second.id, status: 'done', note: '也合并了' });
+  answer(appSession, '好了');
   await waitFor(() => [...lead.session.steered, ...lead.session.sent].some(input => input.text.includes('版本 1.0.21 的 2 个任务都已完成')));
   assert.ok([...lead.session.steered, ...lead.session.sent].some(input => input.text.includes(`任务 ${second.id}「安卓也换」已完成：也合并了`)));
 
   // A release: the others are told when their turns start.
   await call(lead.session, 'release_begin', { note: '1.0.21' });
   assert.equal((await callTool(appSession, 'release_begin', {})).isError, true);
-  answer(appSession, '好了');
   await host.service.send({ requestId: 'app-next', from: { kind: 'user' }, conversationId: app.id, text: '下一件' });
   assert.ok(codex.latest.sent.at(-1)?.context.some(text => /is releasing this project/.test(text)));
   await call(lead.session, 'release_end');
@@ -280,4 +280,22 @@ test('a task that could not be handed to a conversation is not shown as its, and
   const sent = codex.sessions.flatMap(session => [...session.sent, ...session.steered]).length;
   await call(lead.session, 'team_task_update', { id: task.id, for: '网页' });
   assert.equal(codex.sessions.flatMap(session => [...session.sent, ...session.steered]).length, sent);
+});
+
+// One board came to over 50,000 characters, the finished tasks and all details with it, each time
+// it was listed (2026-12-12).
+test('the board lists what is not done and how it begins; one task is whole by its id', async () => {
+  const lead = await open('claude', 'long-board', '协调');
+  const details = `${'说明'.repeat(400)}结尾`;
+  const add = (title: string) => call(lead.session, 'team_task_add', { title, details });
+  const [first, second] = [JSON.parse(await add('甲')), JSON.parse(await add('乙'))];
+  const updated = await call(lead.session, 'team_task_update', { id: first.id, status: 'done', note: '做完'.repeat(200) });
+  assert.deepEqual(JSON.parse(updated), { id: first.id, title: '甲', status: 'done', for: null });
+
+  const listed = await call(lead.session, 'team_tasks');
+  assert.deepEqual(JSON.parse(listed).tasks.map((task: { id: string }) => task.id), [second.id]);
+  assert.match(JSON.parse(listed).done, /^1 done/);
+  assert.equal(listed.includes('结尾'), false);
+  assert.equal(JSON.parse(await call(lead.session, 'team_tasks', { id: second.id })).details, details);
+  assert.deepEqual(JSON.parse(await call(lead.session, 'team_tasks', { done: true })).done.map((task: { title: string }) => task.title), ['甲']);
 });

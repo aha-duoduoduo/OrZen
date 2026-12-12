@@ -32,6 +32,8 @@ export interface PlacesDependencies {
   busy(id: string): boolean;
   /// Requests extensions put to the user in these conversations go away unanswered.
   dropAsks(ids: string[]): void;
+  /// These conversations are about to be deleted.
+  leaving(ids: string[]): void;
 }
 
 /// Deleting conversations and moving them to other folders, with their native sessions.
@@ -57,6 +59,7 @@ export class ConversationPlaces {
     if (!store.conversation(conversationId)) throw new HostError('not_found', '对话不存在');
     const ids = this.#family(conversationId);
     await this.#deps.release(ids);
+    this.#deps.leaving(ids);
     const threads = ids.flatMap(id => store.conversationThreads(id));
     const cwds = new Map(ids.map(id => [id, store.conversation(id)!.cwd]));
     this.#deps.dropAsks(ids);

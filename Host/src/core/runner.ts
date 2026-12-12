@@ -3,12 +3,13 @@ import type {
   AgentDriver, AgentEvent, AgentSession, AgentSettings, AgentTurnInput, StoredAttachment
 } from '../contracts/agents.ts';
 import type { Log, SessionAdditions, SessionOpenContext, TurnStartContext } from '../contracts/extensions.ts';
-import type { AttachmentRef, Conversation, Item, RequestAnswer, Sender, Thread, Turn, TurnInput } from '../contracts/records.ts';
+import type { AttachmentRef, Conversation, Item, ModelUsage, RequestAnswer, Sender, Thread, Turn, TurnInput } from '../contracts/records.ts';
 import type { Store } from '../store/store.ts';
 import type { Writer } from '../store/writer.ts';
 import * as transitions from './transitions/index.ts';
-import type { BackgroundWork } from './transitions/index.ts';
-import { errorText, HostError } from '../contracts/errors.ts';
+import type { BackgroundWork, CutConversation, CutState } from './transitions/index.ts';
+import { errorText, HostError, unlessGivenUp } from '../contracts/errors.ts';
+import { shortened } from './sent-files.ts';
 import { isCompactCommand } from '../contracts/agents.ts';
 
 const FLUSH_INTERVAL_MS = 400;
@@ -43,7 +44,10 @@ export interface RunnerDependencies {
   onDelta(delta: TextDelta): void;
   onTurnEnded(turn: Turn): void;
   onBackgroundEnded(conversation: Conversation): void;
+  /// The machine running the agent restarted: ends what went on here as this Host's restart does.
+  onCut(cut: CutConversation): void;
   onAgentTitled(conversation: Conversation, title: string): void;
+  onUsage(conversationId: string, turnId: string, usage: ModelUsage[]): void;
   onRequestOpened(item: Item): void;
   onInlineMedia(item: Item, media: InlineMedia[]): void;
   log: Log;
@@ -75,6 +79,11 @@ export class ConversationRunner {
   #lastTurnId: string | null = null;
   #outputSeen = false;
   #stoppedBy: Sender | null = null;
+  /// The turn's message is on its way to the agent; aborted when the turn is stopped meanwhile.
+  #starting: AbortController | null = null;
+  #steering = new Set<AbortController>();
+  /// The message was given to the session, which has yet to say it took it.
+  #handed = false;
   /// A stop that also ends what the agent has in the background, by closing it once the turn ends.
   #closeAfterTurn = false;
   /// This turn already moved to a new native session, after its own could not go on.
@@ -84,6 +93,11 @@ export class ConversationRunner {
   #buffers = new Map<string, StreamBuffer>();
   #idleTimer: NodeJS.Timeout | null = null;
   #settleTimer: NodeJS.Timeout | null = null;
+  /// The turn began while the agent had work in the background: another question in between.
+  #amid = false;
+  /// Such a turn ended and the work had ended with it. The agent heard of that in the turn, or is
+  /// about to begin one of its own for it: until then extensions are not told that it ended.
+  #untold = false;
   /// Settings changed while a turn runs, for the next turn.
   #pendingSettings: AgentSettings | null = null;
 
@@ -94,6 +108,21 @@ export class ConversationRunner {
 
   get busy(): boolean {
     return this.#turnId !== null || this.#responders.size > 0;
+  }
+
+  /// A message is on its way to the agent, which may be on a machine that is away: what the user
+  /// does meanwhile does not wait for it.
+  get sending(): boolean {
+    return this.#turnId !== null && (this.#starting !== null || this.#steering.size > 0);
+  }
+
+  /// How its turn stands, should it be cut now.
+  get cutState(): CutState {
+    return { stoppedBy: this.#stoppedBy, ...(this.#unsent ? { unsent: true } : {}), ...(this.#unsent && !this.#handed ? { waiting: true } : {}) };
+  }
+
+  get #unsent(): boolean {
+    return this.#starting !== null && !this.#outputSeen;
   }
 
   get backgroundWork(): boolean {
@@ -115,19 +144,43 @@ export class ConversationRunner {
     return this.#turnId !== null && Boolean(this.#session?.canSteer);
   }
 
-  /// Opens or resumes the agent's session and sends the turn's message.
-  async start(turn: Turn, userItem: Item): Promise<void> {
+  /// Opens or resumes the agent's session and sends the turn's message; again, as it is, when the
+  /// machine running the agent restarted before it had the message. One that cannot be given by
+  /// `deadline` is given up, and not sent later.
+  async start(turn: Turn, userItem: Item, deadline: number): Promise<void> {
     this.#clearIdle();
+    this.#amid = this.backgroundTasks || this.#settleTimer !== null;
+    this.#untold = false;
     this.#clearSettle();
     this.#turnId = turn.id;
     this.#outputSeen = false;
     this.#stoppedBy = null;
     this.#rebuilt = false;
+    const starting = this.#starting = new AbortController();
+    const late = setTimeout(() => starting.abort(), Math.max(0, deadline - Date.now()));
     try {
-      await this.#run(turn, userItem);
-    } catch (error) {
-      this.#turnId = null;
-      throw error;
+      for (;;) {
+        try {
+          return await this.#run(turn, userItem);
+        } catch (error) {
+          // Cut meanwhile, as the Host closed.
+          if (this.#turnId !== turn.id) throw error;
+          if (this.#stoppedBy) {
+            this.#turnEnded({ type: 'turnEnded', status: 'interrupted', failure: null, usage: null, durationMs: null });
+            // What went may still reach its session, which must not do it beside the next turn.
+            void this.close().catch(() => undefined);
+            return;
+          }
+          if (starting.signal.aborted || (error as { code?: unknown }).code !== 'gone') {
+            this.#turnId = null;
+            if (starting.signal.aborted) void this.close().catch(() => undefined);
+            throw error;
+          }
+        }
+      }
+    } finally {
+      clearTimeout(late);
+      this.#starting = null;
     }
   }
 
@@ -139,7 +192,9 @@ export class ConversationRunner {
     // So does one told to compact elsewhere than the conversation now says: the agents take it
     // only as a session opens.
     if (this.#session && this.#deps.compactAt(this.#conversation()) !== this.#compactAt && !this.backgroundTasks) await this.close();
+    this.#handed = false;
     await this.#ensureSession(userItem.position);
+    await this.#takeSettings(userItem.position);
     const session = this.#session!;
     // The stored thread knows what earlier turns of this session have seen.
     const thread = this.#deps.store.thread(this.#thread!.id) ?? this.#thread!;
@@ -153,12 +208,32 @@ export class ConversationRunner {
     const added = await this.#deps.turnContext({ conversation, turn: running, thread, newThread: this.#threadIsNew });
     // The compaction command goes alone: words ahead of it would make it a message.
     const context = isCompactCommand(turn.input.text) ? { text: [], attachments: [] } : added;
+    // Changed while the extensions were asked: another session, perhaps, which starts again.
+    if (this.#pendingSettings && !this.#stoppedBy) return this.#run(turn, userItem);
     this.#threadIsNew = false;
     // Stopped while its session opened, or while it was opened again: the message does not go.
     if (this.#stoppedBy) return this.#turnEnded({ type: 'turnEnded', status: 'interrupted', failure: null, usage: null, durationMs: null });
-    await session.send(this.#input(userItem, turn.input, context));
+    // The Host closed meanwhile: the turn is over, or waits for the next one.
+    if (this.#deps.store.turn(turn.id)?.status !== 'running') {
+      await this.close();
+      throw new HostError('busy', '主机正在关闭');
+    }
+    this.#handed = true;
+    await session.send(this.#input(userItem, turn.input, context), this.#starting?.signal);
     // Stopped while it went: the session had nothing to stop when asked.
     if (this.#stoppedBy && this.#turnId === turn.id) void this.interrupt(this.#stoppedBy, this.#closeAfterTurn);
+  }
+
+  /// Settings changed while the session opened, which it opened without: they hold for the message
+  /// it is about to be given, or it would work in a mode the user had just taken from it.
+  async #takeSettings(before: number): Promise<void> {
+    while (this.#pendingSettings && !this.#stoppedBy) {
+      const settings = this.#pendingSettings;
+      this.#pendingSettings = null;
+      if (await this.#session!.update(settings) !== 'restart') continue;
+      await this.close();
+      await this.#ensureSession(before);
+    }
   }
 
   /// The native session cannot go on, whatever is sent: the conversation's records stand, so the
@@ -195,9 +270,17 @@ export class ConversationRunner {
     }
   }
 
-  async steer(input: TurnInput, userItem: Item, context: string[] = []): Promise<void> {
+  async steer(input: TurnInput, userItem: Item, context: string[] = [], deadline = Infinity): Promise<void> {
     if (!this.#session || this.#turnId === null) throw new HostError('invalid', '当前没有正在运行的一轮');
-    await this.#session.steer(this.#input(userItem, input, { text: context, attachments: [] }));
+    const steering = new AbortController();
+    const late = Number.isFinite(deadline) ? setTimeout(() => steering.abort(), Math.max(0, deadline - Date.now())) : undefined;
+    this.#steering.add(steering);
+    try {
+      await this.#session.steer(this.#input(userItem, input, { text: context, attachments: [] }), steering.signal);
+    } finally {
+      clearTimeout(late);
+      this.#steering.delete(steering);
+    }
   }
 
   /// Asks the agent to stop. One that does not end the turn in time is closed: the turn ends as
@@ -205,6 +288,7 @@ export class ConversationRunner {
   async interrupt(by: Sender, closeAfter = false): Promise<void> {
     this.#stoppedBy = by;
     this.#closeAfterTurn = closeAfter && this.#turnId !== null;
+    for (const waiting of [this.#starting, ...this.#steering]) waiting?.abort();
     const session = this.#session;
     const turnId = this.#turnId;
     // None open, as while it opens again: the turn ends before its message goes (`#run`).
@@ -228,12 +312,12 @@ export class ConversationRunner {
   /// session, at once or when the running turn ends, and the next turn resumes with them.
   /// A change while a turn runs is for the next turn: it applies once this one ends.
   async update(settings: AgentSettings): Promise<void> {
-    if (!this.#session) return;
     if (this.#turnId !== null) {
       this.#pendingSettings = { ...this.#pendingSettings, ...settings };
-      if (settings.permissionMode !== undefined) this.#session.permissionNow?.(settings.permissionMode);
+      if (settings.permissionMode !== undefined) this.#session?.permissionNow?.(settings.permissionMode);
       return;
     }
+    if (!this.#session) return;
     if (await this.#session.update(settings) === 'restart') await this.close();
   }
 
@@ -270,27 +354,34 @@ export class ConversationRunner {
     const driver = this.#deps.driver(agent);
     const previous = this.#deps.store.latestThread(this.conversationId, agent);
     this.#revision = this.#deps.extensionsRevision();
-    const additions = await this.#deps.sessionAdditions({
+    const additions = await unlessGivenUp(this.#deps.sessionAdditions({
       conversation, agent, thread: previous, before: driver.capabilities.history ? before : null
-    });
+    }), this.#starting?.signal);
     const history = additions.history ?? null;
     const compactAt = this.#deps.compactAt(conversation);
+    // A session that never had a message has no record to go on from.
+    const resumed = previous && previous.seenPosition >= 0 ? previous : null;
     let written = false as boolean;
     const seen = (threadId: string) => this.#write(tx => transitions.historySeen(tx, threadId, history!.through));
+    // As they are by now: they may have changed while the extensions were asked.
+    const current = this.#conversation();
+    if (current.agent === agent) this.#pendingSettings = null;
+    const settings = current.agent === agent ? current : conversation;
     const opening = driver.open({
       conversationId: this.conversationId,
       // A fresh session a rewind or fork left has no native session yet.
-      nativeId: previous?.nativeId ?? null,
-      state: previous?.state ?? null,
+      nativeId: resumed?.nativeId ?? null,
+      state: resumed?.state ?? null,
       cwd: conversation.cwd,
-      model: conversation.model,
-      effort: conversation.effort,
-      fast: conversation.fast === true,
-      permissionMode: conversation.permissionMode,
+      model: settings.model,
+      effort: settings.effort,
+      fast: settings.fast === true,
+      permissionMode: settings.permissionMode,
       ...(compactAt ? { compactAt } : {}),
       instructions: additions.instructions ?? null,
       mcpServers: additions.mcpServers ?? [],
       attachmentDirectory: this.#deps.attachmentDirectory,
+      ...(this.#starting ? { signal: this.#starting.signal } : {}),
       ...(history ? { history: history.entries } : {})
     }, event => {
       if (event.type === 'historyWritten') written = true;
@@ -347,10 +438,16 @@ export class ConversationRunner {
         case 'turnStarted': return this.#agentStarted();
         case 'info': return this.#info(event);
         case 'state': return this.#saveThread({ state: event.state });
+        case 'messageRead': {
+          const thread = this.#thread;
+          if (thread) this.#write(tx => transitions.messageRead(tx, thread.id, event.messageId, event.read));
+          return;
+        }
         case 'ended':
           this.#session = null;
           this.#agent = null;
           this.#clearSettle();
+          if (event.restarted && !this.#unsent) this.#cut(event.error ?? '');
           this.#write(tx => {
             transitions.endLeftRunning(tx, this.conversationId);
             transitions.recordAgentStatus(tx, this.conversationId, null, null);
@@ -365,6 +462,18 @@ export class ConversationRunner {
         conversationId: this.conversationId, event: event.type, error: errorText(error)
       });
     }
+  }
+
+  /// The machine running the agent restarted, and its turn and background work went with it.
+  #cut(message: string): void {
+    this.#flushBuffers();
+    this.#deps.onCut({ conversationId: this.conversationId, message, requests: [...this.#responders.keys()] });
+    if (this.#turnId !== null) this.#lastTurnId = this.#turnId;
+    this.#turnId = null;
+    this.#pendingSettings = null;
+    this.#closeAfterTurn = false;
+    this.#responders.clear();
+    this.#requestItems.clear();
   }
 
   #output(): void {
@@ -404,6 +513,8 @@ export class ConversationRunner {
   #agentStarted(): void {
     if (this.#turnId !== null || !this.#thread) return;
     this.#clearIdle();
+    this.#amid = false;
+    this.#untold = false;
     this.#clearSettle();
     const thread = this.#thread;
     const turn = this.#write(tx => transitions.beginAgentTurn(tx, this.conversationId, {
@@ -414,11 +525,15 @@ export class ConversationRunner {
     this.#stoppedBy = null;
   }
 
-  #turnEnded(event: Extract<AgentEvent, { type: 'turnEnded' }>): void {
+  #flushBuffers(): void {
     for (const nativeId of [...this.#buffers.keys()]) {
       this.#flush(nativeId);
       this.#dropBuffer(nativeId);
     }
+  }
+
+  #turnEnded(event: Extract<AgentEvent, { type: 'turnEnded' }>): void {
+    this.#flushBuffers();
     if (event.failure?.class === 'session' && !this.#rebuilt && this.#turnId !== null) {
       this.#rebuilt = true;
       void this.#rebuild(event);
@@ -433,7 +548,7 @@ export class ConversationRunner {
     const turn = this.#write(tx => transitions.endTurn(tx, turnId, {
       status: event.status, failure: event.failure, usage: event.usage, durationMs: event.durationMs,
       nativeTurnId: event.nativeTurnId ?? null, stoppedBy: event.status === 'interrupted' ? this.#stoppedBy : null,
-      background: this.#background
+      background: this.#background, unsent: event.status !== 'completed' && this.#unsent
     }));
     this.#lastTurnId = turnId;
     const pending = this.#pendingSettings;
@@ -442,6 +557,10 @@ export class ConversationRunner {
       void this.update(pending).catch(error => this.#deps.log('runner.settings.failed', { conversationId: this.conversationId, settings: pending, error: errorText(error) }));
     }
     this.#scheduleIdleClose();
+    if (this.#amid && !this.backgroundTasks) {
+      this.#untold = true;
+      this.#settle();
+    }
     this.#deps.onTurnEnded(turn);
     if (this.#closeAfterTurn) {
       this.#closeAfterTurn = false;
@@ -455,7 +574,9 @@ export class ConversationRunner {
     const before = this.#deps.store.conversation(this.conversationId)?.continues;
     this.#write(tx => transitions.refreshContinuation(tx, this.conversationId, background));
     const after = this.#deps.store.conversation(this.conversationId);
-    if (before === 'background' && after && after.continues !== 'background') this.#deps.onBackgroundEnded(after);
+    const untold = this.#untold;
+    this.#untold = false;
+    if ((before === 'background' || untold) && after && after.continues !== 'background') this.#deps.onBackgroundEnded(after);
   }
 
   #info(event: Extract<AgentEvent, { type: 'info' }>): void {
@@ -466,6 +587,7 @@ export class ConversationRunner {
     }
     // The model an agent reports once a turn runs is the one that ran it.
     const turnId = this.#turnId;
+    if (turnId && event.usage) this.#deps.onUsage(this.conversationId, turnId, event.usage);
     if (turnId && (event.model || event.version)) {
       this.#write(tx => transitions.recordTurnRun(tx, turnId, {
         ...(event.model ? { model: event.model } : {}), ...(event.version ? { agentVersion: event.version } : {})
@@ -478,13 +600,7 @@ export class ConversationRunner {
     if (status) this.#write(tx => transitions.recordAgentStatus(tx, this.conversationId, status.key, status.text));
     // The work the agent left in the background is done: it goes on no more if no turn of its own
     // begins for it.
-    if (event.background === false && this.#turnId === null && !this.#settleTimer) {
-      this.#settleTimer = setTimeout(() => {
-        this.#settleTimer = null;
-        if (this.#turnId === null) this.#refreshBackground(this.#background);
-      }, BACKGROUND_SETTLE_MS);
-      this.#settleTimer.unref();
-    }
+    if (event.background === false && this.#turnId === null && !this.#settleTimer) this.#settle();
     // The agent changed its own mode (Claude Code entering plan mode): the conversation shows it.
     // Adapters report a mode only when it changes.
     const conversation = this.#conversation();
@@ -506,8 +622,12 @@ export class ConversationRunner {
   /// The message for the agent, after what extensions add: their text, and earlier attachments
   /// they hand over, which come before the message's own.
   #input(userItem: Item, input: TurnInput, added: { text: string[]; attachments: AttachmentRef[] } = { text: [], attachments: [] }): AgentTurnInput {
-    const attachments = this.#deps.attachmentsFor({ ...input, attachments: [...added.attachments, ...input.attachments] });
-    return { messageId: userItem.id, text: input.text, attachments, context: added.text };
+    const from = (userItem.data.from as Sender | undefined)?.kind;
+    const sent = from === 'agent';
+    const all = [...added.attachments, ...(sent ? input.attachments.map(file => ({ ...file, sent: true as const })) : input.attachments)];
+    const { files, note } = shortened(all.filter(file => file.sent), file => this.#deps.attachmentsFor({ text: '', attachments: [file] })[0]?.path ?? null);
+    const attachments = this.#deps.attachmentsFor({ ...input, attachments: all.filter(file => !file.sent || files.includes(file)) });
+    return { messageId: userItem.id, text: input.text, attachments, context: note ? [...added.text, note] : added.text, fromUser: from === 'user' };
   }
 
   #conversation(): Conversation {
@@ -534,6 +654,15 @@ export class ConversationRunner {
   #clearIdle(): void {
     if (this.#idleTimer) clearTimeout(this.#idleTimer);
     this.#idleTimer = null;
+  }
+
+  #settle(): void {
+    this.#clearSettle();
+    this.#settleTimer = setTimeout(() => {
+      this.#settleTimer = null;
+      if (this.#turnId === null) this.#refreshBackground(this.#background);
+    }, BACKGROUND_SETTLE_MS);
+    this.#settleTimer.unref();
   }
 
   #clearSettle(): void {

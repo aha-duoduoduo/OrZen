@@ -154,6 +154,7 @@ async function branchThreads(
       branches.push({
         agent, nativeId: branched.nativeId, model: source.model,
         seenPosition: cut ? store.lastItemPosition(cut.id) : -1,
+        ...(source.unread && cut ? { unread: source.unread.filter(id => (store.item(id)?.position ?? Infinity) <= store.lastItemPosition(cut.id)) } : {}),
         branchedFrom: cut ? { threadId: source.id, turnId: cut.id } : null
       });
     } catch (error) {

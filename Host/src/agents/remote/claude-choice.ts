@@ -140,6 +140,10 @@ export class ClaudeChoice implements AgentDriver {
   }
 
   limits(options?: LimitsRead): Promise<UsageLimits | null> { return this.#used().limits!(options); }
+  /// The used one's alone: sessions of the other may still run, on the other account.
+  onLimits(listener: (limits: UsageLimits) => void): void {
+    for (const driver of [this.local, this.#remote]) driver.onLimits?.(limits => { if (driver === this.#used()) listener(limits); });
+  }
   resetLimits(reset: string): Promise<ResetOutcome> { return this.#used().resetLimits!(reset); }
   queryResets(): Promise<void> { return this.#used().queryResets!(); }
   branch(input: BranchInput): Promise<BranchResult> { return this.#used().branch!(input); }

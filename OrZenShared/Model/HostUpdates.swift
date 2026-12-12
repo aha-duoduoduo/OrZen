@@ -33,6 +33,9 @@ extension HostModel {
     /// means it lost its network, was shut down, or came back with no word of this update.
     static let updateSilence: Duration = .seconds(180)
 
+    /// Connected to a Host older than the app: some of what the app asks of it is not there.
+    var needsUpdate: Bool { isConnected && !HostMethods.missing(from: connection.hello?.methods ?? []).isEmpty }
+
     /// The Host runs under its launcher with a source to update from.
     var canUpdate: Bool { isConnected && connection.hello?.updates == true }
 
@@ -44,12 +47,33 @@ extension HostModel {
         return inside.prefix { $0 != "," && $0 != ")" }.trimmingCharacters(in: .whitespaces)
     }
 
+    private var runningDate: String? {
+        guard let version = hostVersion, let comma = version.lastIndex(of: ",") else { return nil }
+        return version[version.index(after: comma)...].trimmingCharacters(in: CharacterSet(charactersIn: " )"))
+    }
+
+    /// Installed by the OrZen on its Mac, whose copy is all an update of it brings. A Host older
+    /// than 2026-12-12 does not say when its source is a checkout, and passes for one of these.
+    var updatesWithItsApp: Bool { connection.hello?.host.platform == "darwin" && latestSource?.checkout != true }
+
     /// The Host can update and runs another version than `latest`, the one an update brings. One
     /// whose version names no commit is behind too: a server installed by the one-line command
-    /// before 2026-12-09 runs “2.0.0-dev”, and an update is what gives it one.
+    /// before 2026-12-09 runs “2.0.0-dev”, and an update is what gives it one. Another Mac whose
+    /// OrZen was updated before this one's is ahead.
     func isBehind(_ latest: SourceCommit?) -> Bool {
-        guard canUpdate, let latest else { return false }
-        return runningCommit != latest.commit
+        guard canUpdate, let latest, runningCommit != latest.commit else { return false }
+        if updatesWithItsApp, let runningDate, runningDate > latest.date { return false }
+        return true
+    }
+
+    /// Behind, and an update would put the same version in again: the OrZen on its Mac has to be
+    /// updated first. A Host older than 2026-12-03 does not say where its source is; it shows once
+    /// an update of it ended on the version it had.
+    func waitsForItsApp(_ latest: SourceCommit?) -> Bool {
+        guard updatesWithItsApp, isBehind(latest) else { return false }
+        if let latestSource { return latestSource.commit == runningCommit }
+        if case .done(let outcome) = update?.phase { return outcome.broughtNothing }
+        return connection.hello?.update?.broughtNothing ?? false
     }
 
     /// Asks the Host again where its source is, as someone checks for updates.

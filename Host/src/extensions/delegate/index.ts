@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { Extension, ToolContext } from '../../contracts/extensions.ts';
 import type { Conversation, Turn } from '../../contracts/records.ts';
 import { HostError } from '../../contracts/errors.ts';
+import { toGoOn, withContinued } from '../shared/conversations.ts';
 import { optional } from '../../contracts/extensions.ts';
 import { stateLine, taskState } from './inspect.ts';
 import { cleanup, descendants, isTask, lastStarted, record, report, start, stillWorking, taskData, taskTitle, titleTasks, tree } from './tasks.ts';
@@ -61,7 +62,8 @@ export function delegate(): Extension {
 
       /// Hands the turn to those waiting for it, and for the task's final answer.
       const release = (conversationId: string, turn: Turn): boolean => {
-        const waiting = [...(waiters.get(conversationId) ?? [])].filter(waiter => waiter.turnId === null || waiter.turnId === turn.id);
+        const turns = new Set(withContinued(host, turn).map(entry => entry.id));
+        const waiting = [...(waiters.get(conversationId) ?? [])].filter(waiter => waiter.turnId === null || turns.has(waiter.turnId));
         for (const waiter of waiting) waiter.done(turn);
         return waiting.length > 0;
       };
@@ -89,17 +91,40 @@ export function delegate(): Extension {
       };
 
       host.on('turnEnded', (conversation, turn) => {
-        if (!(isTask(conversation) && turn.status === 'completed' && conversation.continues === 'background')) return finish(conversation, turn);
-        // A command goes on in the background: the task wakes again when it ends, and only then answers.
+        // The turn that goes on from it answers, or `turnAbandoned` says that none does.
+        if (turn.failure?.class === 'host_restart' || aside(conversation, turn)) return;
+        if (turn.status === 'completed' && conversation.continues === 'background') goesOn(conversation, turn);
+        else finish(conversation, turn);
+      });
+
+      host.on('turnAbandoned', finish);
+
+      /// Whether the parent's agent asked for the turn, or the task's own agent began it.
+      const ofTask = (conversation: Conversation, turn: Turn) => turn.from.kind === 'agent' && !turn.from.machine
+        && [conversation.parentId, conversation.id].includes(turn.from.conversationId);
+
+      /// Something else the user asked of a task a restart cut, or of one at work in the background:
+      /// not what the task came to. The turn its agent begins once that work is done is, or
+      /// `backgroundEnded` says that none does.
+      const aside = (conversation: Conversation, turn: Turn): boolean => {
+        if (!isTask(conversation) || ofTask(conversation, turn) || turn.continuesTurn) return false;
+        if (dataOf(conversation.id).held && turn.status === 'completed' && conversation.continues !== 'background') return true;
+        const last = host.read.conversationTurns(conversation.id).findLast(entry => ofTask(conversation, entry));
+        return last?.failure?.class === 'host_restart' || toGoOn(host, conversation.id);
+      };
+
+      /// A command goes on in the background: the task wakes again when it ends, and only then answers.
+      const goesOn = (conversation: Conversation, turn: Turn) => {
+        if (!isTask(conversation)) return finish(conversation, turn);
         for (const waiter of waiters.get(conversation.id) ?? []) if (waiter.turnId === turn.id) waiter.turnId = null;
         setHeld(conversation.id, true);
         record(host, conversation, turn, 'running');
-      });
+      };
 
       const CUT = 'What it left running in the background has ended, with no answer after it: its session closed or the Host restarted. Its last answer: ';
       const cut = (conversation: Conversation) => {
-        const turn = host.read.runningTurn(conversation.id) ?? lastStarted(host, conversation.id);
-        if (turn && isTask(conversation) && dataOf(conversation.id).held) finish(conversation, turn, CUT);
+        const turn = host.read.conversationTurns(conversation.id).findLast(entry => entry.startedAt && ofTask(conversation, entry)) ?? lastStarted(host, conversation.id);
+        if (turn && isTask(conversation) && dataOf(conversation.id).held && !toGoOn(host, conversation.id)) finish(conversation, turn, CUT);
       };
       host.on('backgroundEnded', cut);
       host.on('recovered', () => {
@@ -208,12 +233,13 @@ export function delegate(): Extension {
       const wait = (conversationId: string, turnId: string, seconds: number, signal: AbortSignal): Promise<Turn | null> => {
         const turn = host.read.turn(turnId);
         const over = turn && !['queued', 'running'].includes(turn.status);
-        if (over && !dataOf(conversationId).held) return Promise.resolve(turn);
+        const cut = over && toGoOn(host, conversationId, turnId);
+        if (over && !cut && !dataOf(conversationId).held) return Promise.resolve(turn);
         // Cancelled already: its abort has come and goes by.
         if (signal.aborted) return Promise.resolve(null);
         return new Promise(resolve => {
           const waiter: Waiter = {
-            turnId: over ? null : turnId,
+            turnId: over && !cut ? null : turnId,
             done: value => {
               clearTimeout(timer);
               waiters.get(conversationId)?.delete(waiter);

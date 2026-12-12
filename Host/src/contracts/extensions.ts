@@ -1,6 +1,6 @@
 import type { AgentLogin, AgentProgram, AgentStatus, ContextLimit, GenerateInput, HistoryEntry, InlineMedia, LimitsRead, LoginFlow, McpServer, NativeConfig, NativeSessionSummary, ResetOutcome, SessionListing, UsageLimits } from './agents.ts';
 import type {
-  AttachmentRef, Conversation, ConversationKind, Delivery, Item, ItemStatus, MediaRef, NativeSessionMetadata, Question, RequestAnswer, RequestChoice, Sender, Task, Thread, Turn, MachineRequest } from './records.ts';
+  AnsweredTo, AttachmentRef, Conversation, ConversationKind, Delivery, Item, ItemStatus, MediaRef, ModelUsage, NativeSessionMetadata, Question, RequestAnswer, RequestChoice, Sender, Task, Thread, Turn, MachineRequest } from './records.ts';
 import type { MachineEvent, MachineHandlers, MachineInfo } from './machines.ts';
 import type { Readable } from 'node:stream';
 
@@ -138,6 +138,8 @@ export interface ScheduleInput {
   conversationId?: string | null;
   /// See `Task.followUp`.
   followUp?: boolean;
+  /// See `Task.continuesTurn`.
+  continuesTurn?: string;
   /// Milliseconds since the epoch; now when omitted.
   dueAt?: number;
   label?: string | null;
@@ -223,6 +225,15 @@ export type MethodHandler = (params: Record<string, unknown>, context: MethodCon
 
 export interface HostEvents {
   turnEnded: [Conversation, Turn];
+  /// What a running turn has used so far, by its conversation's and its own ID, for the agents that
+  /// tell (`AgentInfoEvent.usage`).
+  turnUsage: [string, string, ModelUsage[]];
+  /// An agent's account limits, as just read or as a model's reply changed them.
+  limits: [string, UsageLimits];
+  /// A turn a restart cut (`turnEnded` with the failure `host_restart`) that nothing goes on from,
+  /// or nothing any more: it stays unfinished, for those who wait for its answer. Each such turn is
+  /// told of once, or answered for by the turn that continues it.
+  turnAbandoned: [Conversation, Turn];
   requestOpened: [Conversation, Item];
   /// A request of the machine's own (`HostApi.ask` with no conversation) came.
   machineRequestOpened: [MachineRequest];
@@ -345,6 +356,11 @@ export interface HostApi {
   /// Has the conversation's running turn end quietly (`Turn.quiet`), keeping `meta` on it under the
   /// extension's name in place of what it had; returns the turn, or null when none runs.
   quietTurn(conversationId: string, meta: unknown): Turn | null;
+  /// Has the conversation's running turn not answer the message its agent read last when it ends
+  /// (`Turn.noAnswer`); returns the turn, or null when none runs.
+  noAnswer(conversationId: string): Turn | null;
+  /// Keeps on an ended turn whom it answered (`Turn.answeredTo`), for the apps to say.
+  answeredTo(turnId: string, to: AnsweredTo[]): Turn;
   /// The agent's native sessions on this machine, each saying whether a conversation already holds it.
   nativeSessions(agent: string, options: SessionListing): Promise<(NativeSessionSummary & { imported: boolean; repairable?: true })[]>;
   /// Makes a native session a conversation that continues it. Sessions in a `chatRoots` folder,

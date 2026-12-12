@@ -15,15 +15,20 @@ import type { MachineInfo, MachineNetwork } from '../../contracts/machines.ts';
 import type { RequestAnswer } from '../../contracts/records.ts';
 import { isImage } from '../attachments.ts';
 import { CLAUDE_PERMISSION_MODES, defaultPermissionOption } from '../permissions.ts';
+import { withTimeout } from '../process.ts';
 import { ProbeCache } from '../status.ts';
 import type { MemoryFile } from '../../contracts/remote-channel.ts';
 import { MachineTools } from './tools.ts';
-import { errorText } from '../../contracts/errors.ts';
+import { errorText, unlessGivenUp } from '../../contracts/errors.ts';
 import { spacedName } from '../../contracts/language.ts';
 
 const AGENT = 'claude-code';
 const PROJECT_INSTRUCTIONS_LIMIT = 40_000;
 const STATUS_WAIT_MS = 20_000;
+/// How long the other machine has to take new settings, and to close a session: one that is closing
+/// itself answers neither, and the conversation does not wait for it.
+const SETTINGS_WAIT_MS = 5_000;
+const CLOSE_WAIT_MS = 10_000;
 
 interface RemoteDriverOptions {
   /// The machine whose Claude Code this one uses, by name or Host id; `use` changes it.
@@ -34,7 +39,7 @@ interface RemoteDriverOptions {
 
 /// How a session reaches the machine that runs it.
 interface Runner {
-  call<T = any>(method: string, params?: unknown): Promise<T>;
+  call<T = any>(method: string, params?: unknown, signal?: AbortSignal): Promise<T>;
   note(method: string, params?: unknown): void;
   readonly online: boolean;
 }
@@ -64,7 +69,7 @@ export class RemoteDriver implements AgentDriver {
   readonly id = AGENT;
   readonly options = [defaultPermissionOption(CLAUDE_PERMISSION_MODES, 'bypassPermissions'), ...compactionOptions()];
   readonly name = 'Claude Code';
-  readonly capabilities: AgentCapabilities = { history: true, declineReason: true, compactAt: true, idleCompaction: CLAUDE_IDLE_COMPACTION };
+  readonly capabilities: AgentCapabilities = { history: true, declineReason: true, compactAt: true, idleCompaction: CLAUDE_IDLE_COMPACTION, tellsRead: true };
   #options: RemoteDriverOptions;
   #machines: MachineNetwork | null = null;
   #sessions = new Map<string, OpenSession>();
@@ -72,6 +77,7 @@ export class RemoteDriver implements AgentDriver {
   #running = new Map<string, { abort: AbortController; machine: string }>();
   #status = new ProbeCache(() => this.#check(), status => status.available);
   #release: (() => void)[] = [];
+  #limitsListeners: ((limits: UsageLimits) => void)[] = [];
 
   constructor(options: RemoteDriverOptions) {
     this.#options = { ...options };
@@ -90,7 +96,7 @@ export class RemoteDriver implements AgentDriver {
     this.#release.push(
       machines.handle('claude-client', {
         call: (_from, method, params) => this.#answer(method, params),
-        note: (_from, method, params) => this.#note(method, params)
+        note: (from, method, params) => method === 'limits' ? this.#limitsTold(from.id, params as UsageLimits) : this.#note(method, params)
       }),
       machines.on('restarted', machine => this.#gone(machine.id, spacedName(`${machine.name} 上的 Host 重启了`)))
     );
@@ -115,7 +121,7 @@ export class RemoteDriver implements AgentDriver {
   #runner(id: string): Runner {
     const machines = this.#machines!;
     return {
-      call: (method, params) => machines.call(id, `claude.${method}`, params),
+      call: (method, params, signal) => machines.call(id, `claude.${method}`, params, signal),
       note: (method, params) => machines.note(id, `claude.${method}`, params),
       get online() { return machines.find(id)?.online ?? false; }
     };
@@ -146,7 +152,7 @@ export class RemoteDriver implements AgentDriver {
   }
 
   async open(options: OpenSessionOptions, listener: (event: AgentEvent) => void): Promise<AgentSession> {
-    const reached = await this.#reach();
+    const reached = await unlessGivenUp(this.#reach(), options.signal);
     if ('reason' in reached) throw new Error(reached.reason);
     const ref = randomUUID();
     const bridges = new Map<string, Bridge>();
@@ -163,12 +169,15 @@ export class RemoteDriver implements AgentDriver {
     const open: OpenSession = { ref, machine: reached.machine.id, listener, tools: new MachineTools(options.cwd, this.#options.environment), bridges, session: null };
     this.#sessions.set(ref, open);
     try {
-      const opened = await reached.runner.call<{ nativeId: string; model: string | null }>('open', {
+      const opening = reached.runner.call<{ nativeId: string; model: string | null }>('open', {
         ref, conversationId: options.conversationId, nativeId: options.nativeId, state: options.state,
         cwd: options.cwd, model: options.model, effort: options.effort, fast: options.fast === true, permissionMode: options.permissionMode,
         ...(options.compactAt ? { compactAt: options.compactAt } : {}),
         instructions: await this.#instructions(options), servers, ...(options.history?.length ? { history: options.history } : {})
-      });
+      }, options.signal);
+      // Given up once that machine had it, it opens there all the same, and is closed then.
+      options.signal?.addEventListener('abort', () => void opening.then(() => reached.runner.note('closeLater', { ref }), () => undefined), { once: true });
+      const opened = await unlessGivenUp(opening, options.signal);
       open.session = new RemoteSession(reached.runner, ref, opened.nativeId, opened.model, () => this.#sessions.delete(ref));
       return open.session;
     } catch (error) {
@@ -239,8 +248,20 @@ export class RemoteDriver implements AgentDriver {
     return this.#call('generate', input);
   }
 
-  limits(options?: LimitsRead): Promise<UsageLimits | null> {
-    return this.#call('limits', options?.fresh ? { fresh: true } : undefined);
+  async limits(options?: LimitsRead): Promise<UsageLimits | null> {
+    const limits = await this.#call<UsageLimits | null>('limits', options?.fresh ? { fresh: true } : undefined);
+    return limits && { ...limits, elsewhere: true };
+  }
+
+  onLimits(listener: (limits: UsageLimits) => void): void {
+    this.#limitsListeners.push(listener);
+  }
+
+  /// That machine's account, as a reply there changed it: ours only while it is the one used, as a
+  /// session goes on where it was opened after another machine is chosen.
+  #limitsTold(machine: string, limits: UsageLimits): void {
+    if (machine !== this.#machine()?.id) return;
+    for (const listener of this.#limitsListeners) listener({ ...limits, elsewhere: true });
   }
 
   resetLimits(reset: string): Promise<ResetOutcome> {
@@ -303,7 +324,9 @@ export class RemoteDriver implements AgentDriver {
     const sessions = [...this.#sessions.values()].filter(open => open.machine === machine);
     if (!sessions.length) return;
     for (const open of sessions) this.#sessions.delete(open.ref);
-    for (const open of sessions) open.listener({ type: 'ended', error: reason });
+    for (const open of sessions) {
+      open.listener({ type: 'ended', error: reason, restarted: true });
+    }
     for (const running of this.#running.values()) if (running.machine === machine) running.abort.abort();
   }
 }
@@ -331,30 +354,41 @@ class RemoteSession implements AgentSession {
     this.wakeupsOnly = wakeupsOnly;
   }
 
-  async send(input: AgentTurnInput): Promise<void> {
-    await this.#runner.call('send', { ref: this.#ref, input: await portable(input) });
+  send(input: AgentTurnInput, signal?: AbortSignal): Promise<void> {
+    return this.#give('send', input, signal);
   }
 
-  async steer(input: AgentTurnInput): Promise<void> {
-    await this.#runner.call('steer', { ref: this.#ref, input: await portable(input) });
+  steer(input: AgentTurnInput, signal?: AbortSignal): Promise<void> {
+    return this.#give('steer', input, signal);
+  }
+
+  async #give(method: 'send' | 'steer', input: AgentTurnInput, signal?: AbortSignal): Promise<void> {
+    const portableInput = await portable(input);
+    await unlessGivenUp(this.#runner.call(method, { ref: this.#ref, input: portableInput }, signal), signal);
   }
 
   async interrupt(): Promise<void> {
     await this.#runner.call('interrupt', { ref: this.#ref });
   }
 
-  update(settings: AgentSettings): Promise<'applied' | 'restart'> {
-    return this.#runner.call('update', { ref: this.#ref, settings });
+  /// One that cannot be told now is closed, and the next takes the settings as it opens.
+  async update(settings: AgentSettings): Promise<'applied' | 'restart'> {
+    if (!this.#runner.online) return 'restart';
+    return withTimeout(this.#update(settings), SETTINGS_WAIT_MS).catch(() => 'restart' as const);
   }
 
   /// The other machine's session takes it at once, as one there does.
   permissionNow(permissionMode: string | null): void {
-    void this.update({ permissionMode }).catch(() => undefined);
+    void this.#update({ permissionMode }).catch(() => undefined);
+  }
+
+  #update(settings: AgentSettings): Promise<'applied' | 'restart'> {
+    return this.#runner.call('update', { ref: this.#ref, settings });
   }
 
   async close(): Promise<void> {
     this.#closed();
-    if (this.#runner.online) await this.#runner.call('close', { ref: this.#ref }).catch(() => undefined);
+    if (this.#runner.online) await withTimeout(this.#runner.call('close', { ref: this.#ref }), CLOSE_WAIT_MS).catch(() => undefined);
     else this.#runner.note('closeLater', { ref: this.#ref });
   }
 }

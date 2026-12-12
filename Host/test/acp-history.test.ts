@@ -54,6 +54,8 @@ test('a list that repeats a page says it could not be read, not that there is no
   const { client } = await start({ FAKE_AGY_PAGES: '3', FAKE_AGY_SAME_CURSOR: '1' });
   const counted = await client.call('import.counts', { agents: ['antigravity'] });
   assert.deepEqual(counted.counts, { antigravity: 0 });
+  assert.equal(counted.unlisted.length, 1);
+  assert.equal(counted.unlisted[0].agent, 'antigravity');
   assert.match(counted.unlisted[0].error, /重复返回同一页/);
   client.socket.close();
 });

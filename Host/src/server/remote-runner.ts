@@ -50,34 +50,41 @@ export class RemoteRunner {
   #peers = new Map<string, Peer>();
   /// A session's MCP bridge, by the secret in its address.
   #bridges = new Map<string, { peer: Peer; ref: string }>();
-  #release: (() => void)[] = [];
+  /// Machines whose sessions are being closed, by id.
+  #leaving = new Map<string, Promise<void>>();
+  #stopping = false;
 
   constructor(options: RunnerOptions) {
     this.#options = options;
     const { machines } = options;
-    this.#release.push(
-      machines.handle('claude', {
-        call: (from, method, params) => this.#call(this.#peer(from), method, params),
-        note: (from, method, params) => this.#note(this.#peer(from), method, params)
-      }),
-      // A machine that went away keeps its sessions a while: a turn goes on and waits for it.
-      machines.on('offline', machine => {
-        const peer = this.#peers.get(machine.id);
-        if (!peer?.sessions.size || peer.expiry) return;
-        peer.expiry = setTimeout(() => void this.#forget(peer), GONE_MS);
-        peer.expiry.unref();
-      }),
-      machines.on('online', machine => {
-        const peer = this.#peers.get(machine.id);
-        if (peer?.expiry) clearTimeout(peer.expiry);
-        if (peer) peer.expiry = null;
-      }),
-      // What its old process opened here, nothing over there knows of now.
-      machines.on('restarted', machine => {
-        const peer = this.#peers.get(machine.id);
-        if (peer) void this.#forget(peer);
-      })
-    );
+    machines.handle('claude', {
+      // Once this stops, only to close what is closing already.
+      call: (from, method, params) => this.#stopping ? this.#leaving.get(from.id) ?? null : this.#call(this.#peer(from), method, params),
+      note: (from, method, params) => this.#note(this.#peer(from), method, params),
+      whileLeaving: ['close']
+    });
+    // A machine that went away keeps its sessions a while: a turn goes on and waits for it.
+    machines.on('offline', machine => {
+      const peer = this.#peers.get(machine.id);
+      if (!peer?.sessions.size || peer.expiry) return;
+      peer.expiry = setTimeout(() => void this.#forget(peer), GONE_MS);
+      peer.expiry.unref();
+    });
+    machines.on('online', machine => {
+      const peer = this.#peers.get(machine.id);
+      if (peer?.expiry) clearTimeout(peer.expiry);
+      if (peer) peer.expiry = null;
+    });
+    // The account they use is this machine's: what a reply told of it, whoever it answered, holds
+    // for them too.
+    options.driver.onLimits?.(limits => {
+      for (const peer of this.#peers.values()) if (machines.find(peer.id)?.online) machines.note(peer.id, 'claude-client.limits', limits);
+    });
+    // What its old process opened here, nothing over there knows of now.
+    machines.on('restarted', machine => {
+      const peer = this.#peers.get(machine.id);
+      if (peer) void this.#forget(peer);
+    });
   }
 
   /// One POST of a session's MCP traffic: passed to the machine, whose servers answer.
@@ -95,8 +102,11 @@ export class RemoteRunner {
     });
   }
 
+  /// Ends every session as this Host stops. The machines hear nothing of how they end: once this
+  /// Host is back they learn it restarted, and take their turns up again, where an error now would
+  /// end them for good.
   async stop(): Promise<void> {
-    for (const release of this.#release.splice(0)) release();
+    this.#stopping = true;
     await Promise.all([...this.#peers.values()].map(peer => this.#forget(peer)));
   }
 
@@ -112,7 +122,10 @@ export class RemoteRunner {
   async #forget(peer: Peer): Promise<void> {
     if (peer.expiry) clearTimeout(peer.expiry);
     if (this.#peers.get(peer.id) === peer) this.#peers.delete(peer.id);
-    await Promise.all([...peer.sessions.values()].map(running => this.#close(peer, running)));
+    const closed = Promise.all([this.#leaving.get(peer.id), ...[...peer.sessions.values()].map(running => this.#close(peer, running))]).then(() => undefined);
+    this.#leaving.set(peer.id, closed);
+    await closed;
+    if (this.#leaving.get(peer.id) === closed) this.#leaving.delete(peer.id);
   }
 
   async #close(peer: Peer, running: Running): Promise<void> {
@@ -215,6 +228,8 @@ export class RemoteRunner {
 
   async #open(peer: Peer, driver: AgentDriver, params: any): Promise<{ nativeId: string; model: string | null }> {
     const secret = randomBytes(24).toString('hex');
+    // Its Host restarted and takes its conversations up again: their last processes end first.
+    await this.#leaving.get(peer.id);
     const address = this.#options.localAddress();
     if (!address) throw new Error('这台主机的 Host 还没有准备好');
     this.#bridges.set(secret, { peer, ref: params.ref });
@@ -231,6 +246,7 @@ export class RemoteRunner {
       remote: true, ...(params.history ? { history: params.history } : {})
     };
     const listener = (event: AgentEvent) => {
+      if (this.#stopping) return;
       if (event.type === 'request') {
         const { respond: answer, ...rest } = event;
         respond.set(event.nativeId, answer);

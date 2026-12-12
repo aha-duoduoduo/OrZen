@@ -6,9 +6,11 @@ import { isMerged, type Worktree } from '../shared/worktree.ts';
 // Where conversations are found: by id, by the name they have now or had, with their roles, and
 // the list an agent reads to choose where to send.
 
-/// How many conversations the list gives another project; the caller's own project lists them all.
-const LISTED = 8;
-const OWN_LISTED = 40;
+/// How many of a project's conversations a query gives in detail; the others by name and id.
+const DETAILED = 8;
+/// A conversation of the caller's project unused for longer is listed by name and id only. On
+/// 2026-12-13, 21 of this project's 43 had been used within three days.
+const QUIET_MS = 3 * 24 * 60 * 60 * 1000;
 /// Names kept for a conversation, newest last.
 const FORMER_KEPT = 10;
 
@@ -191,9 +193,9 @@ export async function entry(names: Names, conversation: Conversation, self: stri
   };
 }
 
-/// The projects on this machine with their conversations, the caller's project first and whole,
-/// the others with their latest; by the names the apps show them by. `release` says who is
-/// releasing it, when one is.
+/// The projects on this machine, the caller's first; by the names the apps show them by. Without
+/// a query the caller's lists its conversations and the others only say what they have: agents
+/// read the list again with every later call. `release` says who is releasing a project, when one is.
 export async function projects(host: HostApi, names: Names, self: Conversation | null, query: string, release: (cwd: string) => unknown) {
   const words = normalized(query);
   const found = new Map<string, Conversation[]>();
@@ -202,20 +204,36 @@ export async function projects(host: HostApi, names: Names, self: Conversation |
     found.set(conversation.cwd, [...(found.get(conversation.cwd) ?? []), conversation]);
   }
   const ordered = [...found].sort(([one], [other]) => Number(other === self?.cwd) - Number(one === self?.cwd));
+  const recent = new Date(Date.now() - QUIET_MS).toISOString();
   const listed = await Promise.all(ordered.map(async ([path, conversations]) => {
     const name = host.read.projectName(path);
     const own = path === self?.cwd;
-    const named = !words || path.toLowerCase().includes(words) || name.toLowerCase().includes(words);
-    const shown = named ? conversations : conversations.filter(entry => normalized(entry.title).includes(words)
-      || names.former(entry).some(old => normalized(old).includes(words)) || (standing(entry)?.role.toLowerCase().includes(words) ?? false));
-    if (!shown.length) return null;
     const releasing = release(path);
+    const about = { machine: host.info.name, project: path, name, ...(releasing ? { release: releasing } : {}) };
+    if (!words && !own) return { ...about, ...summary(conversations) };
+    const named = !words || path.toLowerCase().includes(words) || name.toLowerCase().includes(words);
+    const shown = named ? conversations : conversations.filter(entry => [entry.title, ...names.former(entry), standing(entry)?.role, standing(entry)?.duty]
+      .some(text => text && normalized(text).includes(words)));
+    if (!shown.length) return null;
+    const inDetail = (conversation: Conversation, index: number) => (words !== '' && index < DETAILED)
+      || (own && (conversation.id === self?.id || conversation.status === 'running' || conversation.activityAt >= recent || Boolean(standing(conversation)?.coordinator)));
     return {
-      machine: host.info.name, project: path, name, ...(releasing ? { release: releasing } : {}),
-      conversations: await Promise.all(coordinatorFirst(shown).slice(0, own ? OWN_LISTED : LISTED).map(conversation => entry(names, conversation, self?.id ?? null)))
+      ...about,
+      conversations: await Promise.all(coordinatorFirst(shown).map((conversation, index) =>
+        inDetail(conversation, index) ? entry(names, conversation, self?.id ?? null) : { conversationId: conversation.id, title: conversation.title }))
     };
   }));
   return listed.filter(Boolean);
+}
+
+/// What another project has: its coordinator, how many conversations, and how many run now.
+function summary(conversations: Conversation[]) {
+  const coordinator = conversations.find(conversation => standing(conversation)?.coordinator);
+  const running = conversations.filter(conversation => conversation.status === 'running').length;
+  return {
+    ...(coordinator ? { coordinator: { conversationId: coordinator.id, title: coordinator.title } } : {}),
+    count: conversations.length, ...(running ? { running } : {})
+  };
 }
 
 /// The agents a new conversation can run on here, with their models and efforts.

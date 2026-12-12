@@ -62,6 +62,8 @@ export interface MachineInfo {
 export interface MachineHandlers {
   call?(from: MachineInfo, method: string, params: any): unknown;
   note?(from: MachineInfo, method: string, params: any): void;
+  /// The calls still answered while this Host closes (`Machines.leaving`).
+  whileLeaving?: string[];
 }
 
 export type MachineEvent = 'online' | 'offline' | 'restarted';
@@ -80,7 +82,8 @@ export interface MachineNetwork {
   ready(id: string, waitMs: number): Promise<boolean>;
   /// Calls `<namespace>.<method>` on that machine. It waits through a dropped connection, and
   /// fails when either Host restarted, as what the old process promised is gone.
-  call<T = any>(id: string, method: string, params?: unknown): Promise<T>;
+  /// One whose `signal` aborts before it reached that machine does not reach it later.
+  call<T = any>(id: string, method: string, params?: unknown, signal?: AbortSignal): Promise<T>;
   note(id: string, method: string, params?: unknown): void;
   /// Takes `<namespace>.*` from other machines; returns what takes it back.
   handle(namespace: string, handlers: MachineHandlers): () => void;

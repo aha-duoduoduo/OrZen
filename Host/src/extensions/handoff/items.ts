@@ -1,5 +1,5 @@
 import type { HostApi } from '../../contracts/extensions.ts';
-import type { AttachmentRef, Item } from '../../contracts/records.ts';
+import type { AttachmentRef, Item, Sender, Thread } from '../../contracts/records.ts';
 
 const PAGE = 500;
 const ITEM_LIMIT = 4_000;
@@ -7,9 +7,10 @@ const OUTPUT_LIMIT = 600;
 /// How many of the handed-over messages' attachments go with it at most, the newest.
 export const ATTACHMENT_LIMIT = 6;
 
-/// The files a message came with.
+/// The files a message came with, marked when another conversation sent them.
 export function attachedTo(item: Item): AttachmentRef[] {
-  return item.kind === 'user' && Array.isArray(item.data.attachments) ? item.data.attachments as AttachmentRef[] : [];
+  const files = item.kind === 'user' && Array.isArray(item.data.attachments) ? item.data.attachments as AttachmentRef[] : [];
+  return (item.data.from as Sender | undefined)?.kind === 'agent' ? files.map(file => ({ ...file, sent: true })) : files;
 }
 
 /// Top-level items after `seen` and before `before`, leaving out turns the conversation went back
@@ -29,6 +30,23 @@ export function unseen(host: HostApi, conversationId: string, seen: number, befo
     if (page.length < PAGE || (page.at(-1)?.position ?? before) >= before) return items;
     after = page.at(-1)!.position;
   }
+}
+
+/// What a native session has not seen before `before`: what came after it last ran, and the messages
+/// it was given before that and never began on.
+export function missedBy(host: HostApi, conversationId: string, thread: Thread | null, before: number): Item[] {
+  const seen = thread?.seenPosition ?? -1;
+  const left = (thread?.unread ?? []).map(id => host.read.item(id))
+    .filter((item): item is Item => item !== null && !item.deleted && item.position <= seen && item.position < before
+      && !(item.turnId && host.read.turn(item.turnId)?.reverted))
+    .sort((a, b) => a.position - b.position);
+  return [...left, ...unseen(host, conversationId, seen, before)];
+}
+
+/// Nothing happened in what it missed but messages sent to it: a turn was stopped before they
+/// reached it. They go with its next message, not as history, which asks for nothing.
+export function onlyMessages(thread: Thread | null, missed: Item[]): boolean {
+  return Boolean(thread?.unread?.length) && missed.some(item => item.kind === 'user') && missed.every(item => item.kind === 'user' || item.kind === 'notice' || item.kind.startsWith('x.'));
 }
 
 /// The agent of each item's turn, each turn read once.

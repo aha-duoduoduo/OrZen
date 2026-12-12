@@ -1,3 +1,4 @@
+import type { ChildProcess } from 'node:child_process';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -32,6 +33,8 @@ interface AcpDriverOptions {
   hostVersion: string;
   log: Log;
   trace?: AgentTrace;
+  /// Given each process it starts for conversations, as it starts.
+  onProcess?: (child: ChildProcess) => void;
 }
 
 /// Any agent that speaks the Agent Client Protocol, such as DeepSeek Harness, OpenCode and the
@@ -144,6 +147,7 @@ export class AcpDriver implements AgentDriver {
       hostVersion: this.#options.hostVersion,
       log: this.#options.log,
       ...(this.#options.trace ? { trace: this.#options.trace } : {}),
+      ...(this.#options.onProcess ? { onProcess: this.#options.onProcess } : {}),
       ...(this.#options.dataDirectory ? { instructionsFolder: join(this.#options.dataDirectory, 'acp', 'instructions') } : {}),
       onInfo: info => this.#remember(info)
     });

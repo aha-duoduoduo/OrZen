@@ -87,6 +87,7 @@ export class Machines implements MachineNetwork {
   #tickets = new Map<string, { machine: string; expires: number }>();
   #started = false;
   #stopped = false;
+  #leaving = false;
 
   constructor(options: NetworkOptions) {
     this.#options = options;
@@ -186,12 +187,12 @@ export class Machines implements MachineNetwork {
     return peer.socket !== null;
   }
 
-  call<T = any>(id: string, method: string, params: unknown = {}): Promise<T> {
+  call<T = any>(id: string, method: string, params: unknown = {}, signal?: AbortSignal): Promise<T> {
     const peer = this.#peers.get(id);
     if (!peer) return Promise.reject(new HostError('not_found', '不认识这台主机'));
     // Stopped, it connects no more: a call would wait for ever, as sessions closing at shutdown do.
     if (this.#stopped) return Promise.reject(new HostError('busy', 'Host 正在关闭'));
-    return peer.channel.call<T>(method, params);
+    return peer.channel.call<T>(method, params, signal);
   }
 
   note(id: string, method: string, params: unknown = {}): void {
@@ -242,6 +243,13 @@ export class Machines implements MachineNetwork {
       this.#options.log('machines.accept.failed', { error: errorText(error) });
       socket.close(4003, closeReason(errorText(error)));
     });
+  }
+
+  /// This Host begins to close. What the others ask of it from here on gets no answer, nor does
+  /// what fails for its closing: they wait, learn that it restarted once it is back, and ask again,
+  /// where an error would have them give up what they sent.
+  leave(): void {
+    this.#leaving = true;
   }
 
   async stop(): Promise<void> {
@@ -416,7 +424,20 @@ export class Machines implements MachineNetwork {
       if (kind === 'call') throw new Error(`这台主机不支持 ${method}`);
       return undefined;
     }
-    return handler.call(handlers, this.#info(peer.id), method.slice(dot + 1), params);
+    const name = method.slice(dot + 1);
+    if (kind === 'note' || handlers!.whileLeaving?.includes(name)) return handler.call(handlers, this.#info(peer.id), name, params);
+    return this.#answer(() => handler.call(handlers, this.#info(peer.id), name, params));
+  }
+
+  async #answer(ask: () => unknown): Promise<unknown> {
+    const never = () => new Promise(() => undefined);
+    if (this.#leaving) return never();
+    try {
+      return await ask();
+    } catch (error) {
+      if (this.#leaving) return never();
+      throw error;
+    }
   }
 
   /// Another Host the owner renamed: known by its new name from now on, and passed on as newer.

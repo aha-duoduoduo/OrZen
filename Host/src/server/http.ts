@@ -34,6 +34,8 @@ const SESSION_PATH = '/v2/session';
 const INVITE_PATH = '/v2/invite';
 const MAX_SMALL_BODY_BYTES = 8192;
 const PING_INTERVAL_MS = 30_000;
+/// How long apps told that the Host closes have to close their side.
+const GOODBYE_MS = 500;
 
 export interface HostServerOptions {
   /// Runs this machine's Claude Code for other machines, when it has one.
@@ -43,9 +45,6 @@ export interface HostServerOptions {
   installs: Installs;
   bindAddress: string;
   port: number;
-  /// Start closed: every request but the health check is turned away until `open()`, while the
-  /// launcher has yet to commit this Host.
-  gated?: boolean;
   devices: Devices;
   sessions: DeviceSessions;
   invites: Invites;
@@ -71,11 +70,14 @@ export class HostServer {
   #connections = new Set<Connection>();
   #alive = new WeakMap<WebSocket, boolean>();
   #ping: NodeJS.Timeout | null = null;
-  #open: boolean;
+  /// Until `open()` every request but the health check is turned away: what the last run left is
+  /// still being ended, and the launcher has yet to commit this Host.
+  #open = false;
+  /// The server closing, once it is.
+  #closed: Promise<void> | null = null;
 
   constructor(options: HostServerOptions) {
     this.#options = options;
-    this.#open = !options.gated;
     // An upload as long as it takes: a video through the relay takes longer than Node's five minutes.
     this.#http = createServer({ requestTimeout: 0 }, (request, response) => void this.#request(request, response));
     this.#http.on('upgrade', (request, socket, head) => {
@@ -147,15 +149,28 @@ export class HostServer {
     }
   }
 
-  async close(): Promise<void> {
+  /// Lets nobody in from here on and tells the apps to go: first when the Host stops. Apps connect
+  /// again within a moment, and one let in after the others were told to go held the server open
+  /// until the launcher killed the Host (2026-12-12).
+  refuse(): void {
+    if (this.#closed) return;
     if (this.#ping) clearInterval(this.#ping);
+    this.#open = false;
+    this.#closed = new Promise(resolve => this.#http.close(() => resolve()));
     for (const connection of this.#connections) connection.close(1001, 'Host 正在关闭');
-    // Upgraded sockets keep the server from closing, and these are no connection of the kernel's.
-    await this.#options.remote?.stop();
+  }
+
+  /// Ends every connection left: an app that does not answer, as a phone asleep, is cut off.
+  async close(): Promise<void> {
+    this.refuse();
     await this.#options.machines.stop();
-    for (const ws of this.#machines.clients) ws.terminate();
     this.#http.closeAllConnections();
-    await new Promise<void>(resolve => this.#http.close(() => resolve()));
+    const cut = setTimeout(() => {
+      // Upgraded sockets keep the server from closing.
+      for (const ws of [...this.#sockets.clients, ...this.#machines.clients]) ws.terminate();
+    }, GOODBYE_MS);
+    await this.#closed;
+    clearTimeout(cut);
   }
 
   #accept(ws: WebSocket, access: Access): void {

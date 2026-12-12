@@ -1,3 +1,4 @@
+import type { ChildProcess } from 'node:child_process';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { AcpDriver } from './agents/acp/driver.ts';
@@ -12,6 +13,7 @@ import { CodexDriver } from './agents/codex/driver.ts';
 import { RemoteDriver } from './agents/remote/driver.ts';
 import { ClaudeChoice, THIS_MACHINE } from './agents/remote/claude-choice.ts';
 import { PiDriver } from './agents/pi/driver.ts';
+import { AgentProcesses } from './agents/processes.ts';
 import { loginEnvironment } from './agents/login-environment.ts';
 import { startHost } from './app.ts';
 import { packageVersion } from './server/version.ts';
@@ -27,11 +29,14 @@ const config = loadConfig();
 const environment = loginEnvironment();
 const traces = config.trace ? traceWriter(join(config.dataDirectory, 'traces')) : null;
 const trace = (agent: string) => (traces ? { trace: traces(agent) } : {});
-const local = new ClaudeDriver({ executablePath: config.claudePath, dataDirectory: config.dataDirectory, environment, log, ...trace('claude-code') });
+// What each agent runs in, noted for the next Host in case this one is killed.
+const processes = new AgentProcesses(join(config.dataDirectory, 'agent-processes'), log);
+const noted = (agent: string) => ({ onProcess: (child: ChildProcess) => processes.track(agent, child) });
+const local = new ClaudeDriver({ executablePath: config.claudePath, dataDirectory: config.dataDirectory, environment, log, ...trace('claude-code'), ...noted('claude-code') });
 // Until one is chosen: this machine's own when it is signed in, else the one its install named.
 const automatic = config.claudeMachine && !(await local.signedIn().catch(() => false)) ? config.claudeMachine : THIS_MACHINE;
 const claude = new ClaudeChoice(local, new RemoteDriver({ runner: automatic, environment, log }), automatic);
-const acp = (agent: AcpAgentConfig) => new AcpDriver(agent, { environment, hostVersion: packageVersion(), dataDirectory: config.dataDirectory, log, ...trace(agent.id) });
+const acp = (agent: AcpAgentConfig) => new AcpDriver(agent, { environment, hostVersion: packageVersion(), dataDirectory: config.dataDirectory, log, ...trace(agent.id), ...noted(agent.id) });
 // Antigravity, OpenCode and DeepSeek Harness are run once their CLI is found on this machine,
 // which is looked for again while it is not, so one installed later shows up without a restart.
 const late = (id: string, name: string, find: () => Promise<AcpAgentConfig | null>) =>
@@ -39,8 +44,8 @@ const late = (id: string, name: string, find: () => Promise<AcpAgentConfig | nul
 const BUILT_IN_FLAVORS: Record<string, AcpFlavor | undefined> = { antigravity: antigravityFlavor, opencode: openCodeFlavor, deepseek: deepSeekFlavor };
 const agents = [
   claude,
-  new CodexDriver({ executablePath: config.codexPath, environment, hostVersion: packageVersion(), log, ...trace('codex') }),
-  new PiDriver({ executablePath: config.piPath, environment, log, ...trace('pi') }),
+  new CodexDriver({ executablePath: config.codexPath, environment, hostVersion: packageVersion(), log, ...trace('codex'), ...noted('codex') }),
+  new PiDriver({ executablePath: config.piPath, environment, log, ...trace('pi'), ...noted('pi') }),
   // One configured by the same id (a stand-in, in tests and the demo) takes a built-in one's
   // place, and speaks the protocol its way.
   ...[
@@ -61,6 +66,7 @@ const host = await startHost({
   // The built-in extensions are found like any others; each can be turned off or replaced.
   extensions: await discover(fileURLToPath(new URL('./extensions', import.meta.url)), 'built-in'),
   agents,
+  processes,
   // This machine runs its Claude Code for others, and may use another machine's.
   remote: agents.includes(claude) ? { runs: local, uses: claude } : null
 });

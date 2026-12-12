@@ -139,7 +139,15 @@ App ── 本地端口 ─ 隧道（Tunnel/ 的库）─┬─ 直连 ───
 - **选路：** Tailcat 自己按延迟选直连或中继。客户端再测一次：路径是直连时，发 40 个满长的包经隧道回显（`8766`），丢包超过 8% 就再测一次，还是这样就换成只走中继，直到网络变化。连续干净 3 次才算可信，之后每 10 分钟再看一次。直连在 10 分钟内两次测不通（每 15 秒一次的路径检查超时），也换成只走中继：丢包一阵一阵的路径，丢包测量落在两阵之间会显示干净。隧道每 15 秒检查一次路径，连续三次不通就换掉连接重连；但最近 30 秒内还有数据从隧道送到的，检查不通不算：检查要排在正在传的数据后面，忙的时候会超时。原因见下面“透明代理后面的主机”。设置里可以直接打开“只走中继”。
 - **只走中继：** 实现上是 Tailscale 的调试变量 `TS_DEBUG_ALWAYS_USE_DERP`，只写在 `setRelayOnly` 一处。它对整个进程生效，绑定 UDP 时读取，所以切换时要换掉客户端，隧道里的连接立即断开，App 马上重连。Tailcat 的版本是固定的（`Tunnel/go.mod`），`TestRelayOnlyStaysOnTheRelay` 会发现它失效。
 - **中继：** 默认用 Tailcat 的公共中继（有限速，没有可用性保证），第一次启动时挑最近的，写进地址。可以在设置 › 扩展 › tunnel 填自己的，见下。
-- **自己的中继：** `scripts/build-tunnel.sh derp` 后，在服务器上运行 `Host/scripts/install-derp.sh <derper> <域名或 IP> [端口] [STUN 端口]`，把它最后打印的一行填进“自己的中继”。用 IP 时是自签证书，指纹写进地址。任何知道地址的人都能经它转发，看不到内容，只消耗流量。
+- **自己的中继：** 在一台设备都连得到的 Linux 服务器（x64 或 arm64，用 systemd）上运行
+
+  ```bash
+  curl -fsSL https://github.com/aha-duoduoduo/OrZen/releases/latest/download/install-relay.sh | sudo bash
+  ```
+
+  把它最后打印的一行填进每台主机的“自己的中继”（每台主机各存一份），云服务商的防火墙要放行 TCP 8445 和 UDP 3479。再运行一次就是更新，打印的那一行不变。脚本是 `Tunnel/install-relay.sh`：从最新的发布里下载 Tailscale 的 `derper`（和隧道同一个版本，附各依赖的许可），装成系统服务 `orzen-relay`（不用 root 运行，证书在 `/var/lib/orzen-relay`）；公网 IP 先看网卡，网卡上只有私有地址（甲骨文、AWS）才去外面问；放行 ufw、firewalld，只有 iptables 规则的（甲骨文的 Ubuntu）由服务启动时放行。查错了地址或要换端口：`… | sudo bash -s -- <IP> [端口] [STUN 端口]`。用 IP 时是自签证书，指纹写进地址。任何知道地址的人都能经它转发，看不到内容，只消耗流量。删掉：`sudo systemctl disable --now orzen-relay`，再删 `/etc/systemd/system/orzen-relay.service`、`/usr/local/bin/orzen-relay` 和 `/var/lib/private/orzen-relay`。
+
+  自己编译：`scripts/build-tunnel.sh relay` 生成两种服务器的包和脚本，在 `Tunnel/dist/relay/`；传到服务器后用 `ORZEN_RELAY_FROM=file:///<目录> bash install-relay.sh` 安装。
 - **构建：** `scripts/build-tunnel.sh` 生成 `Host/tunnel/orzen-tunnel-<系统>-<架构>`（暂存版本时一起带走）和 `Tunnel/dist/OrZenTunnel.xcframework`，都不进 git。需要 Go，构建 App 前缺库时 `dev-app.sh` 会自动构建。Mac 版因此只有 arm64。
 
 ## 透明代理后面的主机

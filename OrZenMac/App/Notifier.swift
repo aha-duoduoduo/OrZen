@@ -37,13 +37,17 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         app.forEachHost { [weak self] host in
             host.onStatusChange = { [weak self, weak host] old, new in
                 guard let self, let host else { return }
+                if old.status == .waiting { RequestNotices.takeBack(on: host) }
                 self.changed(host: host, from: old, to: new)
+            }
+            host.onRequests = { [weak host] in
+                if let host { RequestNotices.takeBack(on: host) }
             }
         }
         badge = Observing { [weak self] in self?.updateBadge() }
         opened = Observing { [weak self] in
             guard let self, case .conversation(let key, let id) = self.app.selection, let hostId = self.app.host(key)?.connection.hostId else { return }
-            self.center.removeDeliveredNotifications(withIdentifiers: [NotificationRoute(hostId: hostId, conversationId: id, kind: "").identifier])
+            self.center.removeDeliveredNotifications(withIdentifiers: NotificationRoute(hostId: hostId, conversationId: id, kind: "").identifiers)
         }
         watchScreen()
         // Asked at once (after the first start), rather than when the first notice comes; checked again on coming back,
@@ -107,6 +111,8 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         guard UserDefaults.standard.bool(forKey: attention == .waiting ? Self.waitingKey : Self.doneKey), !looking else { return }
         Task {
             guard let found = await host.notice(attention, for: new), !looking else { return }
+            // Settled while its words were read: nothing would take it back any more.
+            if attention == .waiting, host.conversations[new.id]?.status != .waiting { return }
             let route = NotificationRoute(hostId: hostId, conversationId: new.id, kind: attention.kind, requestId: found.request?.id)
             // The group it stacks in, as the push service's: its project on its machine, or the chats.
             let thread = new.isProject ? "\(hostId)|\(new.projectPath)" : "chats"
@@ -126,6 +132,7 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         if let buttons { content.categoryIdentifier = buttons }
         if sound { content.sound = .default }
         let request = UNNotificationRequest(identifier: route.identifier, content: content, trigger: nil)
+        center.removeDeliveredNotifications(withIdentifiers: route.identifiers.filter { $0 != route.identifier })
         Task {
             do { try await center.add(request) } catch { Perf.log.error("notification: \(error.localizedDescription, privacy: .public)") }
         }
@@ -152,7 +159,8 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
     /// conversation opens for it to be answered there.
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
         guard let route = NotificationRoute(userInfo: response.notification.request.content.userInfo) else { return }
-        if let button = NotificationButton(rawValue: response.actionIdentifier), await answer(button, route: route) { return }
+        let title = response.notification.request.content.title
+        if let button = NotificationButton(rawValue: response.actionIdentifier), await answer(button, route: route, title: title) { return }
         await MainActor.run {
             showWindow()
             NSApp.activate()
@@ -164,8 +172,8 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         await MainActor.run { app.openNoticed(route) }
     }
 
-    /// Whether the answer got there, or the request was answered elsewhere already.
-    private func answer(_ button: NotificationButton, route: NotificationRoute) async -> Bool {
+    /// Whether the answer got there, or the request was settled already, which a notification says.
+    private func answer(_ button: NotificationButton, route: NotificationRoute, title: String) async -> Bool {
         for _ in 0..<60 {
             if app.host(hostId: route.hostId)?.isConnected == true { break }
             try? await Task.sleep(for: .milliseconds(500))
@@ -175,6 +183,7 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
             try await button.answer(requestId, conversationId: route.conversationId, on: host)
             return true
         } catch let error as HostErrorBody where error.code == "expired" {
+            await NotificationButton.lapsed(route, title: title, identifier: "\(route.hostId):\(route.conversationId)")
             return true
         } catch {
             Perf.log.error("not answered from a notification: \(error.localizedDescription, privacy: .public)")

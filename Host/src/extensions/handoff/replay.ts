@@ -1,7 +1,7 @@
 import type { HistoryEntry } from '../../contracts/agents.ts';
 import type { HostApi, SessionOpenContext } from '../../contracts/extensions.ts';
 import type { AttachmentRef, Item } from '../../contracts/records.ts';
-import { ATTACHMENT_LIMIT, attachedTo, describe, newestLines, turnAgents, unseen } from './items.ts';
+import { ATTACHMENT_LIMIT, attachedTo, describe, missedBy, newestLines, onlyMessages, turnAgents } from './items.ts';
 import { errorText } from '../../contracts/errors.ts';
 
 const SUMMARY_LIMIT = 60_000;
@@ -133,7 +133,8 @@ const entryTokens = (entry: HistoryEntry) => ENTRY_TOKENS + tokensIn(entry.type 
 export async function historyFor(host: HostApi, context: SessionOpenContext, limits: ReplayLimits): Promise<Replayed | null> {
   const { conversation, thread, before, agent } = context;
   if (before === null) return null;
-  const missed = unseen(host, conversation.id, thread?.seenPosition ?? -1, before);
+  const missed = missedBy(host, conversation.id, thread, before);
+  if (onlyMessages(thread, missed)) return null;
   const agentOf = turnAgents(host);
   const steps = missed.map(item => ({ item, entries: itemEntries(item, agentOf(item), limits.output) })).filter(step => step.entries.length);
   if (!steps.length) return null;

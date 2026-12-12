@@ -219,7 +219,8 @@ export class CodexSession implements AgentSession {
         const tokenUsage = params.tokenUsage ?? {};
         if (this.#turnId && tokenUsage.last) this.#usage.add(tokenUsage.last, this.model);
         const context = contextOf(tokenUsage);
-        if (context) emit({ type: 'info', context });
+        const usage = this.#usage.get();
+        if (context || usage) emit({ type: 'info', ...(context ? { context } : {}), ...(usage ? { usage } : {}) });
         return;
       }
       case 'model/rerouted':

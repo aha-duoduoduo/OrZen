@@ -39,11 +39,20 @@ const start = (text = '蓝色茶壶的齿轮排序') => host.service.send({
   requestId: crypto.randomUUID(), from: { kind: 'user', client: 'iPhone' }, create: { agent: 'own', kind: 'chat' }, text
 });
 
-test('left to itself, a conversation is titled by its own Harness, though another has a light model', async () => {
+test('the conversation’s own Harness titles it by default and regeneration after sign-out leaves an existing title alone', async () => {
   const sent = await start();
   await waitFor(() => host.store.conversation(sent.conversationId)?.titleSource === 'generated');
   assert.deepEqual(asked, [{ agent: 'own', model: null }]);
   assert.equal(host.store.conversation(sent.conversationId)?.title, 'own 的标题');
+
+  own.latest.end();
+  host.service.setGeneratedTitle(sent.conversationId, 'Not logged in · Please run /login');
+  own.statusOverride = { login: { signedIn: false, account: null, expiresAt: null } };
+  const client = await connect(host.port);
+  await assert.rejects(client.call('titles.regenerate', { conversationId: sent.conversationId }), /Fake own 现在用不了/);
+  assert.equal(host.store.conversation(sent.conversationId)?.title, 'Not logged in · Please run /login');
+  assert.equal(asked.length, 1);
+  client.socket.close();
 });
 
 test('a Harness that is not signed in titles nothing, and no other Harness does it instead', async () => {
@@ -55,18 +64,6 @@ test('a Harness that is not signed in titles nothing, and no other Harness does 
   assert.deepEqual(asked, []);
   assert.equal(host.store.conversation(sent.conversationId)?.titleSource, 'auto');
   assert.equal(host.store.conversation(sent.conversationId)?.title, '蓝色茶壶的齿轮排序');
-});
-
-test('asked to title again while its Harness is not signed in, it fails and the title stays', async () => {
-  const sent = await start();
-  await waitFor(() => host.store.conversation(sent.conversationId)?.titleSource === 'generated');
-  own.latest.end();
-  host.service.setGeneratedTitle(sent.conversationId, 'Not logged in · Please run /login');
-  own.statusOverride = { login: { signedIn: false, account: null, expiresAt: null } };
-  const client = await connect(host.port);
-  await assert.rejects(client.call('titles.regenerate', { conversationId: sent.conversationId }), /Fake own 现在用不了/);
-  assert.equal(host.store.conversation(sent.conversationId)?.title, 'Not logged in · Please run /login');
-  assert.equal(asked.length, 1);
 });
 
 test('another Harness titles it when the user set that one for this Harness', async () => {

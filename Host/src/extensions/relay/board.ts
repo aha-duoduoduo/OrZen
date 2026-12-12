@@ -13,6 +13,10 @@ export type TaskStatus = 'open' | 'claimed' | 'done' | 'blocked';
 const STATUSES = new Set<TaskStatus>(['open', 'claimed', 'done', 'blocked']);
 const STATUS_NAMES: Record<TaskStatus, string> = { open: '待做', claimed: '已认领', done: '已完成', blocked: '受阻' };
 
+/// How much of a task's details and note the list gives. Whole, the list of one project's board was
+/// over 50,000 characters (2026-12-12), which every later call of that conversation read again.
+const OPENING = 200;
+
 export interface Task {
   id: string;
   title: string;
@@ -56,12 +60,14 @@ export class Board {
     return this.#host.state.get<Task[]>('board', project(cwd)) ?? [];
   }
 
-  /// The tasks a conversation had, not done, go to the one that takes over its role.
+  /// The tasks a conversation had or gave, not done, go to the one that takes over its role: word of
+  /// one done would bring the old one back from the archive.
   passOn(cwd: string, from: string, to: string): void {
     const tasks = this.tasks(cwd);
-    for (const task of tasks.filter(entry => entry.status !== 'done' && (entry.for === from || entry.owner === from))) {
+    for (const task of tasks.filter(entry => entry.status !== 'done' && [entry.for, entry.owner, entry.createdBy].includes(from))) {
       if (task.for === from) task.for = to;
       if (task.owner === from) task.owner = to;
+      if (task.createdBy === from) task.createdBy = to;
     }
     this.#save(cwd, tasks);
   }
@@ -70,17 +76,28 @@ export class Board {
     const host = this.#host;
     host.tool({
       name: 'team_tasks',
-      description: "Lists the project's task board: each task, the conversation it is for, its state, its note and its release.",
-      inputSchema: { type: 'object', properties: {} },
-      call: async (_args, context) => {
+      description: "Lists the project's task board: the tasks not done, each with the conversation it is for, its state, its release and how its details and note begin, and how many are done. `id` gives one task whole; `done` lists the done ones instead.",
+      inputSchema: { type: 'object', properties: { id: { type: 'string' }, done: { type: 'boolean' } } },
+      call: async (args, context) => {
         const self = host.read.requireConversation(context.conversationId);
-        return JSON.stringify(this.shown(self.cwd), null, 2);
+        const tasks = this.tasks(self.cwd);
+        if (optional(args.id)) {
+          const task = tasks.find(entry => entry.id === String(args.id).trim());
+          return task ? JSON.stringify(this.#whole(task)) : { text: `The board has no task ${String(args.id)}.`, isError: true };
+        }
+        const done = tasks.filter(task => task.status === 'done');
+        if (args.done === true) return JSON.stringify({ done: done.map(task => ({ ...this.#brief(task), updatedAt: task.updatedAt })) });
+        return JSON.stringify({
+          tasks: tasks.filter(task => task.status !== 'done').map(task => this.#opening(task)),
+          done: done.length ? `${done.length} done, not listed: done: true lists them` : 'none',
+          release: this.#team.releaseEntry(self.cwd)
+        });
       }
     });
 
     host.tool({
       name: 'team_task_add',
-      description: "Adds a task to the project's board. With `for` (a role, or a conversation's name or id) it is sent to that conversation as a message, whose answer comes back as with conversation_send. `release` names the release it goes out in; `compact` is as with conversation_send.",
+      description: "Adds a task to the project's board. With `for` (a role, or a conversation's name or id) it is sent to that conversation as a message, whose answer comes back as with conversation_send. Returns its id, title, state and who it is for. `release` names the release it goes out in; `compact` is as with conversation_send.",
       inputSchema: {
         type: 'object',
         properties: { title: { type: 'string' }, details: { type: 'string' }, for: { type: 'string' }, release: { type: 'string' }, compact: { type: 'string' } },
@@ -90,13 +107,13 @@ export class Board {
         const self = host.read.requireConversation(context.conversationId);
         if (compactAsked(args.compact) && !standing(self)?.coordinator) return { text: COMPACT_REFUSED, isError: true };
         const task = await this.addTask(self.cwd, { title: args.title, details: args.details, for: args.for, release: args.release, compact: args.compact }, { conversation: self });
-        return JSON.stringify(this.show(task));
+        return JSON.stringify(this.#brief(task));
       }
     });
 
     host.tool({
       name: 'team_task_update',
-      description: 'Updates a task on the board: claim it, mark it done or blocked with a note (when done: what was merged, what was checked, what is left), hand it to another role or conversation, or set its release.',
+      description: 'Updates a task on the board: claim it, mark it done or blocked with a note (when done: what was merged, what was checked, what is left), hand it to another role or conversation, or set its release. Returns its id, title, state and who it is for; team_tasks with its id gives it whole.',
       inputSchema: {
         type: 'object',
         properties: {
@@ -107,7 +124,7 @@ export class Board {
       },
       call: async (args, context) => {
         const self = host.read.requireConversation(context.conversationId);
-        return JSON.stringify(this.show(await this.updateTask(self.cwd, args, { conversation: self })));
+        return JSON.stringify(this.#brief(await this.updateTask(self.cwd, args, { conversation: self })));
       }
     });
 
@@ -189,18 +206,22 @@ export class Board {
     const host = this.#host;
     const state = `任务 ${task.id}「${task.title}」${STATUS_NAMES[task.status]}${task.note ? `：${task.note}` : '。'}`;
     const creator = task.createdBy === 'user' ? null : host.read.conversation(task.createdBy);
-    // One the creator's message is waiting on gets its answer when that turn ends.
-    const answering = self ? this.#messaging.waiting(self.id).some(ask => !ask.machine && ask.from === task.createdBy) : false;
     if (task.createdBy === 'user') host.notify({ title: state, ...(self ? { conversationId: self.id } : {}) });
-    else if (creator && !creator.deletedAt && self && creator.id !== self.id && !answering) await this.#messaging.send(self, creator, state, { kind: 'notice' });
+    else if (creator && !creator.deletedAt && self && creator.id !== self.id) await this.#messaging.tell(self, creator, state);
     if (task.status !== 'done' || !task.release) return;
-    const release = this.tasks(cwd).filter(entry => entry.release === task.release);
-    if (release.some(entry => entry.status !== 'done')) return;
+    const text = this.releaseDone(cwd, task.release);
+    if (!text) return;
     const coordinator = this.#team.members(cwd).find(entry => standing(entry)?.coordinator);
     if (!coordinator || coordinator.id === self?.id) return;
-    const text = `版本 ${task.release} 的 ${release.length} 个任务都已完成：${release.map(entry => entry.title).join('、')}。可以汇总发版。`;
-    if (self) await this.#messaging.send(self, coordinator, text, { kind: 'notice' });
+    if (self) await this.#messaging.tell(self, coordinator, { cwd, release: task.release });
     else await host.send({ requestId: `relay:release:${randomUUID()}`, conversationId: coordinator.id, text });
+  }
+
+  /// What is said of a release whose tasks are all done; null while one is not.
+  releaseDone(cwd: string, name: string): string | null {
+    const release = this.tasks(cwd).filter(entry => entry.release === name);
+    if (!release.length || release.some(entry => entry.status !== 'done')) return null;
+    return `版本 ${name} 的 ${release.length} 个任务都已完成：${release.map(entry => entry.title).join('、')}。可以汇总发版。`;
   }
 
   /// The conversation a task is for: one whose role is the name, else one by its name or id.
@@ -218,13 +239,28 @@ export class Board {
     this.#team.changed(cwd);
   }
 
-  shown(cwd: string) {
-    return { tasks: this.tasks(cwd).map(task => this.show(task)), release: this.#team.releaseEntry(cwd) };
+  /// What an agent that added or changed a task reads back: it wrote the rest itself.
+  #brief(task: Task) {
+    return {
+      id: task.id, title: task.title, status: task.status, for: this.#name(task.for),
+      ...(task.owner && task.owner !== task.for ? { owner: this.#name(task.owner) } : {}), ...(task.release ? { release: task.release } : {})
+    };
   }
 
-  /// A task with the names of the conversations it names, as agents read it.
-  show(task: Task) {
-    const title = (id: string | null) => (id ? this.#host.read.conversation(id)?.title ?? null : null);
-    return { ...task, forTitle: title(task.for), ownerTitle: title(task.owner), createdByTitle: task.createdBy === 'user' ? 'user' : title(task.createdBy) };
+  #opening(task: Task) {
+    return { ...this.#brief(task), ...(task.details ? { details: opening(task.details) } : {}), ...(task.note ? { note: opening(task.note) } : {}), updatedAt: task.updatedAt };
   }
+
+  #whole(task: Task) {
+    return { ...task, for: this.#name(task.for), owner: this.#name(task.owner), createdBy: task.createdBy === 'user' ? 'user' : this.#name(task.createdBy) };
+  }
+
+  /// A conversation by the name agents call it by, its id when it is gone.
+  #name(id: string | null): string | null {
+    return id ? this.#host.read.conversation(id)?.title ?? id : null;
+  }
+}
+
+function opening(text: string): string {
+  return text.length > OPENING ? `${text.slice(0, OPENING)}… (${text.length} characters, whole with its id)` : text;
 }

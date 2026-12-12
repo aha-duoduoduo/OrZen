@@ -119,13 +119,14 @@ struct UpdatesCard: View {
     // MARK: The hosts
 
     private func hostRow(_ host: HostModel, first: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            SettingsRow(title: host.name, detail: String(localized: "Host 有新版本"), first: first) {
-                if host.canUpdate, host.update.map(\.isOver) ?? true {
+        let waits = host.waitsForItsApp(model.app.latestHost)
+        return VStack(alignment: .leading, spacing: 0) {
+            SettingsRow(title: host.name, detail: waits ? String(localized: "需要在那台 Mac 上更新 OrZen") : String(localized: "Host 有新版本"), first: first) {
+                if !waits, host.canUpdate, host.update.map(\.isOver) ?? true {
                     CardButton(title: String(localized: "更新"), style: .soft, small: true) { host.updateHost() }
                 }
             }
-            if let update = host.update { UpdateLine(update: update).padding(EdgeInsets(top: -4, leading: Theme.rowPad, bottom: 8, trailing: Theme.rowPad)) }
+            if !waits, let update = host.update { UpdateLine(update: update).padding(EdgeInsets(top: -4, leading: Theme.rowPad, bottom: 8, trailing: Theme.rowPad)) }
         }
     }
 }

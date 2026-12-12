@@ -125,11 +125,19 @@ export class Channel {
     for (const call of waiting) call.reject(new ChannelError(reason, 'gone'));
   }
 
-  call<T = any>(method: string, params: unknown = {}): Promise<T> {
+  /// One whose `signal` aborts while the other side does not have it goes no more; what becomes of
+  /// its answer is then the caller's affair.
+  call<T = any>(method: string, params: unknown = {}, signal?: AbortSignal): Promise<T> {
+    if (signal?.aborted) return Promise.reject(new ChannelError('已取消'));
     const id = this.#nextCall++;
     return new Promise<T>((resolve, reject) => {
       this.#waiting.set(id, { resolve, reject });
-      this.#send({ call: { id, method, params } });
+      const frame = this.#send({ call: { id, method, params } });
+      signal?.addEventListener('abort', () => {
+        // Its number goes all the same: the other side counts them.
+        const { s, a, g, ag } = JSON.parse(frame.text) as Frame;
+        frame.text = JSON.stringify({ s, a, g, ag } satisfies Frame);
+      }, { once: true });
     });
   }
 
@@ -137,11 +145,13 @@ export class Channel {
     this.#send({ note: { method, params } });
   }
 
-  #send(body: Pick<Frame, 'call' | 'result' | 'note'>): void {
+  #send(body: Pick<Frame, 'call' | 'result' | 'note'>): { s: number; text: string } {
     const s = this.#nextFrame++;
     const text = JSON.stringify({ s, a: this.#received, g: this.#generation, ag: this.#theirs, ...body } satisfies Frame);
-    this.#unacked.push({ s, text });
+    const frame = { s, text };
+    this.#unacked.push(frame);
     this.#socket?.send(text);
+    return frame;
   }
 
   #acknowledged(through: number): void {

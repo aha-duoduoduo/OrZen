@@ -66,6 +66,32 @@ test('a session that opens while its machine\'s Host restarts is closed, not lef
   }
 });
 
+test('a session opened again after its machine\'s Host restarted waits for the last process to end', async () => {
+  const data = mkdtempSync(join(tmpdir(), 'orzen-remote-'));
+  try {
+    const peer = { id: 'h1', name: 'US', online: true, source: false };
+    const net = network([peer]);
+    let running = 0;
+    let most = 0;
+    const driver = {
+      id: 'claude-code', name: 'Claude Code',
+      open: async () => {
+        running += 1;
+        most = Math.max(most, running);
+        return { nativeId: 'n1', canSteer: true, close: async () => { await new Promise(resolve => setTimeout(resolve, 50)); running -= 1; } } as unknown as AgentSession;
+      }
+    } as unknown as AgentDriver;
+    new RemoteRunner({ driver, dataDirectory: data, localAddress: () => '127.0.0.1:1', machines: net.machine, log: () => undefined });
+    const open = (ref: string) => net.call(peer, 'open', { ref, conversationId: 'c1', nativeId: 'n1', cwd: '/Users/me/OrZen', servers: [] });
+    await open('r1');
+    net.emit('restarted', peer);
+    await open('r2');
+    assert.equal(most, 1);
+  } finally {
+    rmSync(data, { recursive: true, force: true });
+  }
+});
+
 test('a tool call the other machine fails is answered as an error, not as an empty stream', async () => {
   const server = createServer((request, response) => void serveRpc(request, response, async () => { throw new Error('那台主机断开了'); }));
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));

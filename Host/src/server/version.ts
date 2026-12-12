@@ -43,7 +43,8 @@ export function sourceCommit(folder: string): Commit | null {
   return recordedCommit(folder) ?? checkoutCommit(folder);
 }
 
-function recordedCommit(folder: string): Commit | null {
+/// The one written down; null for a checkout.
+export function recordedCommit(folder: string): Commit | null {
   try {
     const recorded = JSON.parse(readFileSync(join(folder, 'build.json'), 'utf8')) as Partial<Commit>;
     return recorded.commit ? { commit: recorded.commit, date: recorded.date ?? '' } : null;

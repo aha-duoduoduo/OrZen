@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, test } from 'node:test';
 import type { Host } from '../src/app.ts';
 import { relay } from '../src/extensions/relay/index.ts';
-import { callTool, FakeDriver, temporaryDirectory, testHost, waitFor } from './helpers.ts';
+import { callTool, FakeDriver, temporaryDirectory, testHost, upload, waitFor } from './helpers.ts';
 
 let directory: ReturnType<typeof temporaryDirectory>;
 let claude: FakeDriver;
@@ -71,6 +71,25 @@ test('work a conversation went on with in the background answers its sender agai
   assert.equal(host.store.latestTurn(a.conversationId)?.status, 'completed');
 });
 
+test('a conversation of the project unused for days is listed by name and id, and still found and written to', async () => {
+  const old = await open('codex', 'a', '很久以前的工作');
+  const quiet = codex.latest;
+  quiet.end();
+  await waitFor(() => host.store.conversation(old.conversationId)?.status !== 'running');
+  const { title } = host.store.conversation(old.conversationId)!;
+  host.store.write(tx => tx.putConversation({ ...host.store.conversation(old.conversationId)!, activityAt: new Date(Date.now() - 4 * 86_400_000).toISOString() }));
+  const a = await open('claude', 'a', '现在的工作');
+  const sender = claude.latest;
+  const list = async (args = {}) => JSON.parse((await callTool(sender, 'project_conversations', args)).text).projects[0].conversations;
+
+  const listed = await list();
+  assert.deepEqual(listed.map((entry: { conversationId: string }) => entry.conversationId), [a.conversationId, old.conversationId]);
+  assert.deepEqual(listed[1], { conversationId: old.conversationId, title });
+  assert.equal((await list({ query: title }))[0].agent, 'codex');
+  assert.equal((await callTool(sender, 'conversation_send', { text: '接着做', to: title })).isError, false);
+  await waitFor(() => quiet.sent.at(-1)?.text === '接着做');
+});
+
 test('a conversation starts one in another project, and only the answer comes back', async () => {
   const a = await open('claude', 'a', '改接口');
   const sender = claude.latest;
@@ -82,8 +101,13 @@ test('a conversation starts one in another project, and only the answer comes ba
   assert.equal(listed.this.conversationId, a.conversationId);
   assert.deepEqual(listed.projects.map((entry: { name: string }) => entry.name), ['a', 'b']);
   assert.equal(listed.projects[0].conversations[0].this, true);
-  assert.equal(listed.projects[1].conversations[0].conversationId, b.conversationId);
-  assert.deepEqual(listed.agents.map((entry: { agent: string }) => entry.agent), ['claude', 'codex']);
+  // Another project only says what it has; a query lists its conversations.
+  assert.deepEqual([listed.projects[1].count, listed.projects[1].conversations], [1, undefined]);
+  const queried = JSON.parse((await callTool(sender, 'project_conversations', { query: '之前的工作' })).text);
+  assert.deepEqual(queried.projects.map((entry: { name: string }) => entry.name), ['b']);
+  assert.equal(queried.projects[0].conversations[0].conversationId, b.conversationId);
+  const { agents } = JSON.parse((await callTool(sender, 'project_conversations', { agents: true })).text);
+  assert.deepEqual(agents.map((entry: { agent: string }) => entry.agent), ['claude', 'codex']);
   assert.equal((await callTool(sender, 'conversation_send', { text: 'x', project: join(directory.path, 'chats', 'x') })).isError, true, '聊天自己的文件夹不是项目');
   assert.equal((await callTool(sender, 'conversation_send', { text: 'x', project: '../外面' })).isError, true);
   assert.equal((await callTool(sender, 'conversation_send', { text: 'x', conversationId: a.conversationId })).isError, true);
@@ -248,4 +272,34 @@ test('a message and an answer carry files as attachments, and a file that cannot
   assert.equal(replied.isError, false, replied.text);
   const answer = await waitFor(() => sender.steered.find(input => input.text === '存档在附件里'));
   assert.deepEqual([...readFileSync(answer.attachments[0]!.path)], [1, 2, 3]);
+});
+
+// 20 test logs went whole into a coordinator's context, 110,000 bytes read again by every later
+// call (2026-12-12).
+test('long text files another conversation sends go by their path and first lines, the user\'s as they are', async () => {
+  const a = await open('claude', 'a', '开始');
+  const sender = claude.latest;
+  const b = await open('codex', 'b', '在运行');
+  const receiver = codex.latest;
+  const file = (name: string, content: string | Buffer) => { writeFileSync(join(project('a'), name), content); return name; };
+  const long = `第一行\n${'x'.repeat(5_000)}\n最后一行`;
+  const files = [
+    file('long.log', long), file('wide.txt', Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(long, 'utf16le')])), file('save.bin', Buffer.alloc(9_000)),
+    ...Array.from({ length: 6 }, (_, index) => file(`short-${index}.txt`, 'y'.repeat(3_500)))
+  ];
+  await callTool(sender, 'conversation_send', { text: '看附件', to: b.conversationId, files });
+  const got = receiver.steered.at(-1)!;
+  // Short ones until they are many, and what is not text.
+  assert.deepEqual(got.attachments.map(entry => entry.name), ['save.bin', 'short-0.txt', 'short-1.txt', 'short-2.txt', 'short-3.txt']);
+  const note = got.context.find(text => text.includes('long.log'))!;
+  assert.ok(note.length < 4_000, String(note.length));
+  for (const name of ['long.log', 'wide.txt', 'short-4.txt', 'short-5.txt']) assert.ok(note.includes(`- ${name} (`), name);
+  assert.equal(note.split('第一行').length, 3);
+  assert.equal(note.includes('最后一行'), false);
+  assert.equal(readFileSync(/- long\.log .*, at (.+)/.exec(note)![1]!, 'utf8'), long, '按所给的位置读得到全文');
+
+  const mine = await upload(host.port, 'mine.log', 'text/plain', long);
+  await host.service.send({ requestId: 'mine', from: { kind: 'user' }, conversationId: a.conversationId, text: '我的', attachmentIds: [mine.id] });
+  const own = await waitFor(() => [...sender.steered, ...sender.sent].find(input => input.text === '我的'));
+  assert.deepEqual([own.attachments.map(entry => entry.name), own.context.some(text => text.includes('mine.log'))], [['mine.log'], false]);
 });

@@ -52,7 +52,7 @@ struct TableChoiceTests {
         #expect(between((2, 0, 1), (0, 2, 1)) == .cells(rows: 0...2, columns: 0...2))
         #expect(between((0, 1, 2), (1, 1, 0)) == .cells(rows: 0...1, columns: 1...1))
         #expect(between((1, 1, 0), (1, 1, 0)) == nil)
+        #expect(places.length == places.index(row: 2, column: 2, offset: 0), "selection ends at the empty last cell")
         #expect(between((0, 0, 0), (1, 1, 0), runsOn: true) == .cells(rows: 0...1, columns: 0...2))
-        #expect(places.length == 17 + 6)
     }
 }

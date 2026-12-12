@@ -1,4 +1,4 @@
-import { execFile } from 'node:child_process';
+import { execFile, type ChildProcess } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -35,6 +35,8 @@ interface PiDriverOptions {
   environment: () => Promise<NodeJS.ProcessEnv>;
   log: Log;
   trace?: AgentTrace;
+  /// Given each process it starts for conversations, as it starts.
+  onProcess?: (child: ChildProcess) => void;
 }
 
 /// Pi through its RPC mode, running the user's own `pi`: their logins, models, settings,
@@ -214,7 +216,8 @@ export class PiDriver implements AgentDriver {
     const options = written ? { ...given, nativeId: written } : given;
     const session = await PiSession.open(options, listener, {
       executable: await this.#resolve(), environment: this.#options.environment, log: this.#options.log,
-      ...(this.#options.trace ? { trace: this.#options.trace } : {})
+      ...(this.#options.trace ? { trace: this.#options.trace } : {}),
+      ...(this.#options.onProcess ? { onProcess: this.#options.onProcess } : {})
     });
     const version = this.#status.last?.version;
     if (version) listener({ type: 'info', version });

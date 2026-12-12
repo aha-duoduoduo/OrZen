@@ -19,6 +19,9 @@ public enum Attention: Equatable, Sendable {
         guard new.parentId == nil, old.status != new.status, new.notifications != "off" else { return nil }
         if new.status == .waiting { return .waiting }
         guard new.status == .idle else { return nil }
+        // Back to idle from a request with no turn ended since (one end moves `activityAt`): asked by
+        // work left in the background, or still open as the turn ended. The last answer is not news.
+        if old.status == .waiting, old.activityAt == new.activityAt { return nil }
         switch new.lastTurnStatus {
         case "completed":
             // Waiting for another conversation's answer, the turn has said what it has for you; the
@@ -119,6 +122,9 @@ public struct AttentionNotice: Equatable, Sendable {
 /// request waiting. Notifications this app posts and those the push service sends carry the same
 /// keys, so opening either goes the same way.
 public struct NotificationRoute: Equatable, Sendable {
+    /// The kind of a request's, which goes once the request is settled.
+    public static let requestKind = "request.opened"
+
     public var hostId: String
     public var conversationId: String
     /// `request.opened` or `turn.ended`.
@@ -151,6 +157,10 @@ public struct NotificationRoute: Equatable, Sendable {
         return info
     }
 
-    /// One notification per conversation and machine: a newer one takes the last one's place.
-    public var identifier: String { "\(hostId):\(conversationId)" }
+    /// The name the Mac posts it by. A request's has its own: taken back as the turn ends, it would
+    /// take the notice of the end with it.
+    public var identifier: String { kind == Self.requestKind ? "\(hostId):\(conversationId):request" : "\(hostId):\(conversationId)" }
+
+    /// Both names of a conversation's: it shows one at a time, the newest.
+    public var identifiers: [String] { ["\(hostId):\(conversationId)", "\(hostId):\(conversationId):request"] }
 }

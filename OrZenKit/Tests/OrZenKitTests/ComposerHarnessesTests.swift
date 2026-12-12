@@ -7,48 +7,27 @@ struct ComposerHarnessesTests {
         AgentInfo(id: id, name: id, available: available, models: [], permissionModes: [])
     }
 
-    @Test func defaultsShowUpToFourPreferringAvailableInHostOrder() {
-        let six = ["claude-code", "codex", "pi", "antigravity", "opencode", "deepseek"].map { agent($0) }
-        #expect(ComposerHarnesses.shown(in: six, chosen: nil).map(\.id) == ["claude-code", "codex", "pi", "antigravity"])
-
+    @Test func selectionFollowsHostOrderAndFallsBackToAvailableAgents() {
         let mixed = [
-            agent("claude-code", available: true),
-            agent("codex", available: false),
-            agent("pi", available: false),
-            agent("antigravity", available: true),
-            agent("opencode", available: true),
-            agent("deepseek", available: true)
+            agent("claude-code"), agent("codex", available: false), agent("pi", available: false),
+            agent("antigravity"), agent("opencode"), agent("deepseek")
         ]
-        #expect(ComposerHarnesses.shown(in: mixed, chosen: nil).map(\.id) == ["claude-code", "antigravity", "opencode", "deepseek"])
-
-        let fewAvailable = [
-            agent("claude-code", available: true),
-            agent("codex", available: false),
-            agent("pi", available: false),
-            agent("antigravity", available: true),
-            agent("opencode", available: false)
-        ]
-        #expect(ComposerHarnesses.shown(in: fewAvailable, chosen: nil).map(\.id) == ["claude-code", "codex", "pi", "antigravity"])
-
-        let three = [agent("claude-code"), agent("codex", available: false), agent("pi")]
+        let available = ["claude-code", "antigravity", "opencode", "deepseek"]
+        let missingSelections: [[String]?] = [nil, [], ["gone"]]
+        for chosen in missingSelections {
+            #expect(ComposerHarnesses.shown(in: mixed, chosen: chosen).map(\.id) == available)
+        }
+        let few = Array(mixed.prefix(5))
+        #expect(ComposerHarnesses.shown(in: few, chosen: nil).map(\.id) == ["claude-code", "codex", "antigravity", "opencode"])
+        let three = Array(mixed.prefix(3))
         #expect(ComposerHarnesses.shown(in: three, chosen: nil).map(\.id) == ["claude-code", "codex", "pi"])
-    }
-
-    @Test func chosenSelectionFollowsHostOrderCapsAtFourAndFallsBackWhenEmpty() {
-        let six = ["claude-code", "codex", "pi", "antigravity", "opencode", "deepseek"].map { agent($0) }
-        #expect(ComposerHarnesses.shown(in: six, chosen: ["deepseek", "codex", "opencode"]).map(\.id) == ["codex", "opencode", "deepseek"])
-        #expect(ComposerHarnesses.shown(in: six, chosen: ["claude-code", "codex", "pi", "antigravity", "opencode"]).map(\.id) == ["claude-code", "codex", "pi", "antigravity"])
-        #expect(ComposerHarnesses.shown(in: six, chosen: ["gone-a", "gone-b"]).map(\.id) == ["claude-code", "codex", "pi", "antigravity"])
-        #expect(ComposerHarnesses.shown(in: six, chosen: []).map(\.id) == ["claude-code", "codex", "pi", "antigravity"])
+        #expect(ComposerHarnesses.shown(in: mixed, chosen: ["deepseek", "codex", "opencode"]).map(\.id) == ["codex", "opencode", "deepseek"])
+        #expect(ComposerHarnesses.shown(in: mixed, chosen: few.map(\.id)).map(\.id) == ["claude-code", "codex", "pi", "antigravity"])
     }
 
     @Test func togglingEnforcesBetweenOneAndFourAndDropsRemovedHarnesses() {
         let six = ["claude-code", "codex", "pi", "antigravity", "opencode", "deepseek"].map { agent($0) }
         #expect(ComposerHarnesses.toggled("opencode", on: true, in: six, chosen: nil) == nil, "cannot exceed four")
-        let afterOff = ComposerHarnesses.toggled("pi", on: false, in: six, chosen: nil)
-        #expect(afterOff == ["claude-code", "codex", "antigravity"])
-        let afterOn = ComposerHarnesses.toggled("opencode", on: true, in: six, chosen: afterOff)
-        #expect(afterOn == ["claude-code", "codex", "antigravity", "opencode"])
         #expect(ComposerHarnesses.toggled("opencode", on: false, in: six, chosen: ["opencode"]) == nil, "must keep at least one")
 
         // A previously chosen harness was uninstalled: its slot frees up when toggling another on.

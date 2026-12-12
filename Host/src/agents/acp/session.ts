@@ -1,4 +1,4 @@
-import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
+import { spawn, type ChildProcess, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -22,6 +22,7 @@ import type { AcpFlavor, FlavorQuestion } from './flavor.ts';
 import { isImage } from '../attachments.ts';
 import { exitEvents, withTimeout } from '../process.ts';
 import { errorText } from '../../contracts/errors.ts';
+import { stopProcess } from '../../contracts/line-process.ts';
 
 /// Where an agent's past sessions are listed and read from.
 export interface AcpHistorySource {
@@ -75,6 +76,7 @@ interface AcpSessionDependencies {
   hostVersion: string;
   log: Log;
   trace?: AgentTrace;
+  onProcess?: (child: ChildProcess) => void;
   onInfo: (info: Partial<AcpSessionInfo>) => void;
   /// Where the instructions of an agent that takes them as it starts are written, one file a
   /// conversation (`AcpFlavor.launchInstructions`).
@@ -82,6 +84,8 @@ interface AcpSessionDependencies {
 }
 
 const INITIALIZE_TIMEOUT_MS = 120_000;
+/// How long an agent asked to end has before it is killed.
+const KILL_GRACE_MS = 3_000;
 /// ACP's agreed steering extension: not in the core protocol, declared by the agent in
 /// `initialize` as `_meta.steering.supported`.
 const STEER_METHOD = '_session/steering';
@@ -95,7 +99,7 @@ function supportsSteering(initialized: InitializeResponse): boolean {
 export async function connectAgent(
   config: AcpAgentConfig,
   cwd: string,
-  dependencies: Pick<AcpSessionDependencies, 'environment' | 'hostVersion' | 'log'>,
+  dependencies: Pick<AcpSessionDependencies, 'environment' | 'hostVersion' | 'log' | 'onProcess'>,
   client: (connection: ClientSideConnection) => ClientHandlers
 ): Promise<{ child: ChildProcessWithoutNullStreams; connection: ClientSideConnection; initialized: InitializeResponse }> {
   const child = spawn(config.command, config.args, {
@@ -110,6 +114,7 @@ export async function connectAgent(
     child.once('error', reject);
   });
   await spawned;
+  dependencies.onProcess?.(child);
   const stream = ndJsonStream(
     Writable.toWeb(child.stdin) as WritableStream<Uint8Array>,
     Readable.toWeb(child.stdout) as ReadableStream<Uint8Array>
@@ -258,7 +263,7 @@ export class AcpSession implements AgentSession {
         modes = created.modes ?? null;
       }
     } catch (error) {
-      child.kill();
+      await stopProcess(child, { terminate: true, graceMs: KILL_GRACE_MS });
       const explained = flavor?.explain?.(error);
       throw explained ? new Error(explained.message) : error;
     }
@@ -452,7 +457,8 @@ export class AcpSession implements AgentSession {
     if (this.#initialized.agentCapabilities?.sessionCapabilities?.close) {
       await withTimeout(this.#connection.closeSession({ sessionId: this.nativeId }), 3_000).catch(() => undefined);
     }
-    this.#child.kill();
+    // Waited for: the conversation's next process must not start while this one still works.
+    await stopProcess(this.#child, { terminate: true, graceMs: KILL_GRACE_MS });
   }
 
   #usage(response: PromptResponse): ModelUsage[] | null {

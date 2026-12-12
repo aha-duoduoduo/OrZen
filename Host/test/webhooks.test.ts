@@ -190,6 +190,31 @@ test('a request of the machine\'s own is posted with no conversation', async () 
   }
 });
 
+test('the next event names the requests settled since the last, once, for the phone to take their notifications back', async () => {
+  const driver = new FakeDriver();
+  const host = await start(driver);
+  try {
+    const sent = await host.service.send({ requestId: 'r1', from: { kind: 'user' }, create: { agent: 'fake', kind: 'chat' }, text: '整理日志' });
+    const taken = new AbortController();
+    const asking = { request: 'permission' as const, action: 'tool' as const, tool: '想操作', title: '想操作备忘录', input: {}, canAllowForSession: false, choices: [{ id: 'allow', label: '允许' }] };
+    void host.service.ask(sent.conversationId, asking, taken.signal);
+    void host.service.ask(null, asking, taken.signal);
+    await waitFor(() => received.length === 2);
+    const opened = received.map(delivery => JSON.parse(delivery.body));
+    assert.deepEqual(opened.map(event => event.closed), [undefined, undefined], '都还在等');
+    // Withdrawn by who asked: no one answered, and the turn goes on.
+    taken.abort();
+    const told = JSON.parse((await waitFor(() => received[2])).body);
+    assert.deepEqual([told.type, told.closed.sort()], ['attention', opened.map(event => event.request.id).sort()]);
+    driver.latest.emit({ type: 'item', nativeId: 'a1', kind: 'assistant', status: 'completed', data: { text: '日志已整理' } });
+    driver.latest.end();
+    await waitFor(() => received.length === 4);
+    assert.equal(JSON.parse(received[3]!.body).closed, undefined, '只说一次');
+  } finally {
+    await host.close();
+  }
+});
+
 test('an event names the project as the apps do, by the name given to it or its folder\'s; a chat has none', async () => {
   const driver = new FakeDriver();
   const host = await start(driver);

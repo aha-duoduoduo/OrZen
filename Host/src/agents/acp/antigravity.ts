@@ -56,20 +56,31 @@ export const antigravityFlavor: AcpFlavor = {
   namesSessions: 'update',
   // Google wants the account verified: agy answers with this line alone, and nothing works until
   // it is done (its log has the reason, VALIDATION_REQUIRED, and the page).
-  // Its quota for the model ran out: agy answers with this line alone (1.5.19, 2026-12-04:
-  // "⚠ Individual quota reached. Please upgrade your subscription").
+  // Its quota for the model ran out: agy says so as the answer's last line, alone or after what it
+  // had written by then (1.5.19, 2026-12-04: "⚠ Individual quota reached. Please upgrade your
+  // subscription"; since, it goes on "to increase your limits. Resets in 33h22m5s.").
   failure: said => {
     const answer = said.join('').trim();
     if (answer === '⚠ Verification Required') {
       return { class: 'auth', message: 'Google 要求验证这个账号：在这台主机的终端运行 agy 发一句话，点开“Verify your account”，在浏览器里按提示验证' };
     }
-    return /^⚠ .*quota reached/i.test(answer) && !answer.includes('\n') ? { class: 'usage_limit', message: 'Antigravity 这个模型的额度用完了' } : null;
+    const last = answer.split('\n').at(-1)!.trim();
+    return /^⚠ .*quota reached/i.test(last)
+      ? { class: 'usage_limit', message: 'Antigravity 这个模型的额度用完了', resetAt: resetsIn(last, Date.now()) } : null;
   },
   explain: error => {
     const code = (error as { code?: unknown } | null)?.code;
     return code === -32000 ? { class: 'auth', message: 'Antigravity 没有登录：在这台主机的终端运行 agy，用 Google 账号登录' } : null;
   }
 };
+
+/// When "Resets in 33h22m5s" is, said at `now`; any of days, hours, minutes and seconds may be
+/// missing. Null when it says no time.
+function resetsIn(text: string, now: number): string | null {
+  const [, days, hours, minutes, seconds] = /\bresets in\s+(?:(\d+)d)?\s*(?:(\d+)h)?\s*(?:(\d+)m)?\s*(?:(\d+)s)?/i.exec(text) ?? [];
+  const length = ((Number(days ?? 0) * 24 + Number(hours ?? 0)) * 60 + Number(minutes ?? 0)) * 60 + Number(seconds ?? 0);
+  return length > 0 ? new Date(now + length * 1000).toISOString() : null;
+}
 
 /// Antigravity as an ACP agent when `agy` is installed on this machine; null when it is not, so a
 /// machine without it does not list it.

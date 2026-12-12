@@ -217,14 +217,15 @@ private struct MachineRow: View {
     // MARK: Versions
 
     private var hostVersion: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            SettingsRow(title: "Host", first: true) {
+        let latest = model.app.latestHost, waits = host.waitsForItsApp(latest)
+        return VStack(alignment: .leading, spacing: 0) {
+            SettingsRow(title: "Host", detail: waits ? String(localized: "需要在那台 Mac 上更新 OrZen") : nil, first: true) {
                 if let version = host.connection.hello?.host.version { versionText(version) }
-                if host.isBehind(model.app.latestHost), host.update.map(\.isOver) ?? true {
+                if !waits, host.isBehind(latest), host.update.map(\.isOver) ?? true {
                     CardButton(title: String(localized: "更新"), style: .soft, small: true) { host.updateHost() }
                 }
             }
-            if let update = host.update { UpdateLine(update: update).padding(EdgeInsets(top: -4, leading: Theme.rowPad, bottom: 8, trailing: Theme.rowPad)) }
+            if !waits, let update = host.update { UpdateLine(update: update).padding(EdgeInsets(top: -4, leading: Theme.rowPad, bottom: 8, trailing: Theme.rowPad)) }
         }
     }
 

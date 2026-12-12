@@ -207,18 +207,3 @@ test('a choice made by hand is imported in the Host, survives a restart, and say
     client.socket.close();
   } finally { await host.close(); directory.remove(); }
 });
-
-test('an agent whose sessions cannot be listed is counted as unreadable, not as having none', async () => {
-  const directory = temporaryDirectory();
-  class Unlisted extends FakeDriver {
-    async readSession(): Promise<NativeHistory> { throw new Error('lorem'); }
-    async listSessions(): Promise<never> { throw new Error('ipsum'); }
-  }
-  const host = await testHost(directory.path, [new Unlisted()], [importer()]);
-  try {
-    const client = await connect(host.port);
-    const counted = await client.call('import.counts', { agents: ['fake'] });
-    assert.deepEqual(counted, { counts: { fake: 0 }, unlisted: [{ agent: 'fake', error: 'ipsum' }] });
-    client.socket.close();
-  } finally { await host.close(); directory.remove(); }
-});

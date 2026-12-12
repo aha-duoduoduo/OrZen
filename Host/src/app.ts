@@ -25,6 +25,8 @@ import { Installs } from './server/machines/install.ts';
 import type { MachineNetwork } from './contracts/machines.ts';
 import { hostVersion, runtimeVersion } from './server/version.ts';
 import { errorText, HostError } from './contracts/errors.ts';
+import { withTimeout } from './agents/process.ts';
+import type { AgentProcesses } from './agents/processes.ts';
 
 export const PROTOCOL_VERSION = 1;
 const RECEIPT_LIFETIME_MS = 24 * 60 * 60_000;
@@ -35,6 +37,9 @@ const UPLOAD_GRACE_MS = 60 * 60_000;
 const DRAFT_HOLD_MS = 30 * 24 * 60 * 60_000;
 /// A local extension's files are read once they have been still this long.
 const LOCAL_SETTLE_MS = 300;
+/// How long each step of closing may take. The launcher kills a Host that has not exited after a
+/// minute, so one that hangs must not keep the rest from being done.
+const CLOSE_STEP_MS = 5_000;
 
 export interface Host {
   info: HostInfo;
@@ -64,9 +69,11 @@ export interface SharedClaude {
 /// Under the launcher (`launcher`), the Host then says it is prepared and waits for the commit
 /// before it serves clients, takes sessions back or runs tasks: a trial the launcher rolls back
 /// has changed nothing but what a new schema migrated.
-export async function startHost({ config, agents, extensions = [], log, version = hostVersion(), launcher = null, remote = null }: {
+/// `processes` are those the agents run in: what the last Host left running ends before this one
+/// takes its conversations back, and none outlives this one's closing.
+export async function startHost({ config, agents, extensions = [], log, version = hostVersion(), launcher = null, remote = null, processes = null }: {
   config: Config; agents: AgentDriver[]; extensions?: (Extension | FoundExtension)[]; log: Log; version?: string; launcher?: LauncherLink | null;
-  remote?: SharedClaude | null;
+  remote?: SharedClaude | null; processes?: AgentProcesses | null;
 }): Promise<Host> {
   const store = new Store(join(config.dataDirectory, 'host.sqlite'));
   // The name the owner gave it outranks the one it was installed with (`ORZEN_HOST_NAME`) or the system's.
@@ -76,9 +83,9 @@ export async function startHost({ config, agents, extensions = [], log, version 
   agentOptions.apply();
   const events: HostEventEmitter = new EventEmitter();
   const attachments = new AttachmentStore(join(config.dataDirectory, 'attachments'), store);
-  const tasks = new TaskRunner({ store, log });
+  const tasks: TaskRunner = new TaskRunner({ store, log, over: () => service.settleCut() });
   let extensionHost: ExtensionHost | null = null;
-  const service = new ConversationService({
+  const service: ConversationService = new ConversationService({
     store, agents: drivers, defaultPermission: agent => agentOptions.defaultPermission(agent), compactAt: agent => agentOptions.compactAt(agent), coordinatorCompactAt: agent => agentOptions.coordinatorCompactAt(agent), hostVersion: version, attachmentDirectory: attachments.directory, attachments, chatRoot: config.chatRoot, events, log,
     hooks: {
       sessionAdditions: context => extensionHost!.sessionAdditions(context),
@@ -115,6 +122,7 @@ export async function startHost({ config, agents, extensions = [], log, version 
     relay: () => String(extensionHost.settings('tunnel').relay ?? '')
   });
   remote?.uses?.attach(machines);
+  for (const driver of agents) driver.onLimits?.(limits => events.emit('limits', driver.id, limits));
   const runner = remote?.runs
     ? new RemoteRunner({ driver: remote.runs, dataDirectory: config.dataDirectory, localAddress: () => extensionHost.localAddress, machines, log })
     : null;
@@ -159,7 +167,6 @@ export async function startHost({ config, agents, extensions = [], log, version 
   const server: HostServer = new HostServer({
     bindAddress: config.bindAddress,
     port: config.port,
-    gated: Boolean(launcher),
     devices,
     sessions,
     invites,
@@ -179,6 +186,7 @@ export async function startHost({ config, agents, extensions = [], log, version 
     store.close();
     throw error;
   }
+  await processes?.endLeftovers();
   // Agents run on this machine and reach the MCP server over loopback when the Host listens there.
   const local = LOOPBACK.has(config.bindAddress) || ['0.0.0.0', '::'].includes(config.bindAddress) ? '127.0.0.1' : config.bindAddress;
   const answering = `${local.includes(':') ? `[${local}]` : local}:${server.port}`;
@@ -201,8 +209,8 @@ export async function startHost({ config, agents, extensions = [], log, version 
   if (launcher) {
     await launcher.prepared();
     log('host.committed', { version: launcher.version });
-    server.open();
   }
+  server.open();
   service.started();
   tasks.start();
   machines.start();
@@ -224,11 +232,16 @@ export async function startHost({ config, agents, extensions = [], log, version 
     async close() {
       watcher.close();
       clearInterval(pruning);
-      await server.close();
-      await tasks.stop();
-      await service.shutdown();
-      await extensionHost.stop();
-      await Promise.all(agents.map(agent => agent.stop?.().catch(() => undefined)));
+      const step = (name: string, work: Promise<unknown> | undefined) => withTimeout(Promise.resolve(work), CLOSE_STEP_MS)
+        .catch(error => log('host.close.step.failed', { step: name, error: errorText(error) }));
+      server.refuse();
+      machines.leave();
+      // The agents first, with what starts them: the machines they reach or run for are still connected.
+      await Promise.all([step('tasks', tasks.stop()), step('agents', service.shutdown()), step('remote', runner?.stop())]);
+      await step('drivers', Promise.all(agents.map(agent => agent.stop?.().catch(() => undefined))));
+      await step('processes', processes?.stop());
+      await step('connections', server.close());
+      await step('extensions', extensionHost.stop());
       store.close();
     }
   };

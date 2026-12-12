@@ -219,10 +219,11 @@ public struct TranscriptBuilder {
             appendHeader(parts, turnId: turnId, agent: agent, open: open, previousAgent: &previousAgent, into: &rows)
         }
         if open {
-            appendWork(parts, turnId: turnId, children: children, replyTo: exchange?.replyTo, into: &rows)
+            appendWork(parts, turnId: turnId, children: children, answered: exchange?.answered, into: &rows)
         } else {
             appendPlan(parts, turnId: turnId, into: &rows)
-            if let answer = parts.answer { appendAnswer(answer, turnId: turnId, replyTo: exchange?.replyTo, into: &rows) }
+            if parts.answer?.kind != "assistant" { appendAnswerLine(exchange?.answered, turnId: turnId, into: &rows) }
+            if let answer = parts.answer { appendAnswer(answer, turnId: turnId, answered: exchange?.answered, into: &rows) }
             // Where the answer stopped, under its last words; a message that came after them, too
             // late to be answered, follows.
             appendStop(parts, turnId: turnId, into: &rows)

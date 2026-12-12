@@ -434,3 +434,29 @@ test('stopped while its session opens again, the turn ends stopped and its messa
   await waitFor(() => host.store.turn(sent.turnId)?.status === 'interrupted');
   assert.equal(driver.latest === first ? 0 : driver.latest.sent.length, 0);
 });
+
+/// 2026-12-12 review: the change showed as made, and the message went to a session still open to everything.
+test('a permission taken back while the session opens holds for the message it opens for', async () => {
+  for (const answer of ['applied', 'restart'] as const) {
+    const opened = driver.sessions.length;
+    const open = driver.open.bind(driver);
+    let release = () => {};
+    const held = new Promise<void>(resolve => { release = resolve; });
+    driver.open = async (options, listener) => {
+      driver.open = open;
+      await held;
+      const session = await open(options, listener);
+      const update = session.update.bind(session);
+      session.update = async (settings: Parameters<typeof update>[0]) => { await update(settings); return answer; };
+      return session;
+    };
+    const client = await connect(host.port);
+    const sent = await client.call('message.send', { requestId: crypto.randomUUID(), create: { agent: 'fake', permissionMode: 'bypassPermissions' }, text: '做事' });
+    await client.call('conversation.update', { id: sent.conversationId, permissionMode: 'default' });
+    release();
+    const given = await waitFor(() => driver.sessions.slice(opened).find(session => session.sent.length));
+    assert.equal(given.updates.at(-1)?.permissionMode ?? given.options.permissionMode, 'default', answer);
+    given.end();
+    client.socket.close();
+  }
+});

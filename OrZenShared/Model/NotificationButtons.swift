@@ -5,8 +5,9 @@ import UserNotifications
 /// for by the user on 2026-11-17 for the phone, on 2026-11-30 for the Mac too): the request card's
 /// buttons, allow, allow for the conversation when the agent offers that, deny in red, and letting
 /// the conversation do anything from now on, which allows this one too. A notification names its
-/// set by its category: the push service's and the Mac's own (`category(of:)`) by the same rule. A request answered elsewhere meanwhile is
-/// refused by the Host, and nothing changes.
+/// set by its category: the push service's and the Mac's own (`category(of:)`) by the same rule. A request
+/// answered elsewhere or withdrawn meanwhile is refused by the Host, and nothing changes: a
+/// notification says so (`lapsed`), as the one tapped goes either way.
 enum NotificationButton: String {
     case allow = "ORZEN_ALLOW"
     case allowForSession = "ORZEN_ALLOW_SESSION"
@@ -57,10 +58,25 @@ enum NotificationButton: String {
         return "ORZEN_PERMISSION\(session)\(forwarded)"
     }
 
+    /// Says, without a sound, that the button tapped did nothing. Opened, it leads to the conversation.
+    @MainActor static func lapsed(_ route: NotificationRoute, title: String, identifier: String) async {
+        let content = UNMutableNotificationContent()
+        content.title = title
+        content.body = String(localized: "请求已撤回或处理过，刚才的选择没有生效")
+        if !route.conversationId.isEmpty {
+            content.userInfo = NotificationRoute(hostId: route.hostId, conversationId: route.conversationId, kind: "request.closed").userInfo
+        }
+        try? await UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: identifier, content: content, trigger: nil))
+    }
+
     /// Hands the answer over to a machine reached; letting the conversation do anything sets its
     /// agent's mode that asks nothing first.
     @MainActor func answer(_ requestId: String, conversationId: String, on host: HostModel) async throws {
         if self == .open {
+            // The mode first, so that nothing is asked in between; not for a request no longer there,
+            // whose refusal would say that nothing changed.
+            let asked: ItemResult = try await host.connection.request("item.get", ["id": .string(requestId)])
+            guard asked.item.status == "pending" else { throw HostErrorBody(code: "expired", message: "") }
             if let mode = await Self.openMode(conversationId, on: host) {
                 try await host.updated(conversationId, ["permissionMode": .string(mode)])
             } else {

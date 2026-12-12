@@ -130,6 +130,8 @@ export interface Thread {
   model: string | null;
   /// The position of the last item this native session has seen.
   seenPosition: number;
+  /// Messages up to there it never got, by item: their turn ended before the agent began on them.
+  unread?: string[];
   /// The native session and turn this one was branched from, when a rewind or fork made it.
   branchedFrom: { threadId: string; turnId: string } | null;
   /// Small state the adapter keeps with its native session, handed back when it resumes.
@@ -143,6 +145,8 @@ export interface AttachmentRef {
   name: string;
   mimeType: string;
   size: number;
+  /// On its way to an agent: another conversation sent it, not the user.
+  sent?: true;
 }
 
 /// A copy of what an item showed: `source` is how its text named it; a tool's own has none.
@@ -193,6 +197,12 @@ export interface ModelUsage {
   requests: number | null;
 }
 
+/// A conversation an answer went to, on another machine (`machine`, its Host's id) or here.
+export interface AnsweredTo {
+  conversationId: string;
+  machine?: string;
+}
+
 export interface Turn {
   id: string;
   conversationId: string;
@@ -234,6 +244,12 @@ export interface Turn {
   alertMedia?: MediaRef[];
   /// Sent to end quietly, as one another conversation started would: an agent's own schedule.
   quiet?: boolean;
+  /// Its agent had nothing to say to the message it read last, which is up to this position in the
+  /// conversation: that one is not answered when the turn ends.
+  noAnswer?: number;
+  /// On a completed turn another conversation wrote to: the conversations it answered, at once or
+  /// as it ended, none when it answered no one. Absent on one that ended before 2026-12-13.
+  answeredTo?: AnsweredTo[];
   /// Sent by another conversation for its own sake, in a project whose coordinator speaks to the
   /// user: what it comes to, failure included, goes back to that conversation, never to the user.
   answersSender?: boolean;
@@ -373,6 +389,9 @@ export interface Task {
   /// A message the conversation's agent asked for, to check on its own work later: until it is
   /// sent, the conversation goes on by itself from the turn that asked for it.
   followUp?: boolean;
+  /// The turn a restart cut that this task is to go on from: while it is open, whoever waits for
+  /// the turn's answer waits for the one that goes on.
+  continuesTurn?: string;
   status: TaskStatus;
   dueAt: number;
   label: string | null;

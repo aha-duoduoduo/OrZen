@@ -1,3 +1,4 @@
+import type { ChildProcess } from 'node:child_process';
 import { EventEmitter } from 'node:events';
 import type { AgentTrace } from '../../contracts/agents.ts';
 import type { Log } from '../../contracts/extensions.ts';
@@ -28,6 +29,7 @@ interface CodexClientOptions {
   hostVersion: string;
   log: Log;
   trace?: AgentTrace;
+  onProcess?: (child: ChildProcess) => void;
 }
 
 /// One `codex app-server` process from the user's Codex CLI, shared by every Codex conversation:
@@ -47,6 +49,7 @@ export class CodexAppServer extends EventEmitter<{
     const server = new CodexAppServer();
     server.#process = await LineProcess.start(options.executable, ['app-server'], { env: await options.environment() }, {
       label: 'Codex', log: (event, details) => options.log(`codex.${event}`, details), trace: options.trace ?? null,
+      ...(options.onProcess ? { onStart: options.onProcess } : {}),
       onMessage: message => server.#receive(message), onExit: code => server.emit('exit', code)
     });
     try {

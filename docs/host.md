@@ -54,6 +54,7 @@ Host 在每台主机上运行编程 Agent，并保存对话。客户端只连接
 端到端脚本在临时端口与临时目录上运行，不影响正在运行的 Host，运行时加 `node --disable-warning=ExperimentalWarning`：
 
 - `scripts/claude-e2e.ts`、`scripts/codex-e2e.ts`、`scripts/acp-e2e.ts`：真实 Claude Code（Haiku，每次几美分）、Codex CLI（可用 `ORZEN_CODEX_PATH` 指定）与 ACP Agent（`ACP_COMMAND`、`ACP_ARGS`、`ACP_ENV`、`ACP_MODEL`），检查权限、插话、停止、重启后续接、按模型的用量与原生编号，并让 Agent 通过 Host 的 MCP 服务调用一个扩展工具；Claude 另外检查提问、子代理运行时插话（子代理转到后台继续、之后送回结果）、思考带文字，以及运行中 Host 重启后由 automation 自动继续。
+- `scripts/limits-e2e.ts`：真实 Claude Code（Haiku）与 Codex 各说一句，额度随回复更新、没有多查一次，借用的主机同样收到，`team_usage` 给出这两个对话（[额度](limits.md)）。
 - `scripts/pi-e2e.ts`：真实 Pi（`E2E_MODEL` 选模型），检查 ask 模式的确认、提问工具、`/reload`（会话开始后写的 AGENTS.md 生效，之后 Host 的 MCP 工具照常可用）、MCP 工具、插话、停止、重启后续接与用量。
 - `scripts/background-e2e.ts`：真实 Pi 与 Claude Code，现造的脚本：长脚本转后台并在结束时唤醒，毫秒写的 `timeout` 不卡住模型，卡住的脚本由模型查看后结束，Pi 与 Claude Code 派 Pi 子代理拿到最终答案，父代理查看、结束并让子代理继续，关闭后没有残留进程。
 - `scripts/replay-e2e.ts`：真实 Claude、Codex 与 Pi，现造的对话：历史写进原生会话后接着用工具，切回只补缺少的部分，压缩后切换（Codex 的加密摘要转成文字），回退到切换之前。
@@ -61,7 +62,12 @@ Host 在每台主机上运行编程 Agent，并保存对话。客户端只连接
 - `scripts/branching-e2e.ts`：真实 Claude、Codex 与 Pi 各自记两个暗号，回退掉第二个后只记得第一个，编辑后重来、从第一轮分出新对话也各自正确，并确认用的是 Agent 的原生分支；Claude 另外写文件后连同文件回退。
 - `scripts/features-e2e.ts`：三个 Agent 的单次生成与模型起的标题、按工作目录的命令、`/compact` 后仍记得内容（Pi 会话太短时 Pi 不压缩并说明）、删除对话后导入原生会话并接着做、运行时 `caffeinate` 阻止睡眠、Pi 网关余额、Host 重启后 Pi 新旧回答各自保留。
 - `scripts/continues-e2e.ts`：真实 Claude Code（Haiku）在后台命令运行时结束的一轮，以及用 CronCreate 给自己约了两分钟后唤醒的一轮，都记为 `continues: "background"`，从这时到它自己开始一轮之间一直是“空闲、后台在运行”，没有空档；那一轮结束时为 `null`。
+- `scripts/steer-e2e.ts`：真实 Claude Code（Haiku），在读文件、短命令、长命令、子代理、几个操作排队、给别的对话发消息、等用户回答、外接工具一直不结束时各加入一条消息，看操作有没有做完、消息等了多久、Claude 有没有照做（约 3 分钟；`ONLY=` 选几项）。
+- `scripts/waiting-e2e.ts`：别的对话派来的活有命令留在后台时，中间用户另问一句、重启主机、续接后马上停止，发起方都只收到一次最后的结果（真实 Claude Code，约 4 分钟）。
 - `scripts/record-fixtures.ts`：各 Agent 真实跑一轮，录成 `test/fixtures/` 下的样例；Agent 协议变化时重新录制。
+- `scripts/teamwork-e2e.ts`：真实的 Claude Code（Haiku）、Codex、Pi、Antigravity（可以只写几家）各收到 20 份现造的测试输出和一个任务：找出其中一份中间的词、认领任务并读完整说明、查出模型编号后按它新开对话、把任务标成完成，协调只收到一条消息；再收到一句纯告知和一个问题，问题必须回答，纯告知有没有送回会打印出来；打印任务板和查看对话各返回多少字。改这些工具返回的内容时运行，每家约一分钟。
+- `scripts/restart-e2e.ts`：真实的 Claude Code、Codex、Pi、Antigravity（可以只写几家）各运行一条长命令，另有一台主机借用这里的 Claude Code，这时更新主机、再强制结束主机，检查每个对话始终只有一个进程、之后自动接着做，并打印关闭用了多久。
+- `scripts/borrowed-restart-e2e.ts`：另一台主机的几个对话借用这里的 Claude Code，在运行中、等授权、刚点停止、后台子代理工作时重启这台主机，关闭途中再发一条带图的消息、送回一条回答，检查每个对话都和自己的主机重启时一样。约 1 分钟，几美分。
 - `scripts/update-e2e.ts`：不需要 Agent。暂存当前工作树、运行启动器，经协议调用 `host.update` 更新到当前工作树并确认，再更新到一个加了表、在准备好之前出错的副本，确认回滚并且数据库恢复。
 
 ## 代码结构
@@ -75,6 +81,8 @@ Host 在每台主机上运行编程 Agent，并保存对话。客户端只连接
 | `src/core/branching.ts` | 回退、分支与导入（`ConversationBranches`），为每个 Agent 做原生分支 |
 | `src/core/requests.ts` | 向用户的请求与回答的去向：交给提问的 Agent 或扩展，没有等待的提问按消息回答（`ConversationRequests`） |
 | `src/core/service.ts` | 对话操作：发送、插话、排队、停止、修改设置、回退；回答请求、分支与导入交给上面两个文件 |
+| `src/core/sent-files.ts` | 别的对话发来的文字文件：短的照附件交给 Agent，长的只给名字、位置和开头 |
+| `src/core/cut-turns.ts` | 被重启打断的轮次：有没有别的一轮接着做，没有就通知等它的一方 |
 | `src/core/sessions.ts` | 删除对话与把对话移到别的文件夹，各 Agent 的原生会话跟着删除或移动；对话移到别的主机时的导出与按原编号写入（转换在 `transitions/transfer.ts`） |
 | `src/core/agent-options.ts` | 适配器声明的选项：保存、检查、交给适配器 |
 | `src/core/tasks.ts` | 任务执行器 |
@@ -152,7 +160,7 @@ Host 在每台主机上运行编程 Agent，并保存对话。客户端只连接
 | 消息是直接开始、排队还是插话 | 用户条目 `delivery` | 统计插话与排队 |
 | 条目的结束时间 | 条目 `completedAt` | 工具耗时 |
 | 生成回答的模型 | 助手条目 `model`（Claude） | 一轮内多个模型（子代理）的区分 |
-| 原生会话的 Agent 版本、模型、看到的最后位置、适配器状态 | `threads` | 会话迁移时只补对方没看过的内容 |
+| 原生会话的 Agent 版本、模型、看到的最后位置、没读到的消息、适配器状态 | `threads` | 会话迁移时只补对方没看过的内容 |
 | 标题是自动生成还是有人改过 | 对话 `titleSource` | 自动起标题时不覆盖手改的 |
 | 失败的原生错误码 | 失败 `code` | 以后细分失败类别 |
 | 附件的 SHA-256 | 附件 | 去重、缓存 |
@@ -227,7 +235,7 @@ host.interrupt 停止一轮
 host.resumeQueue 让暂停的队列继续
 host.setConversationData  写入对话的 ext[扩展名]
 host.putItem   在对话里写入或更新扩展自己的条目（种类必须是 x.<扩展名>.*）
-host.on        订阅：turnEnded、requestOpened、conversationDeleted、conversationForked（新对话的复制轮次带 copiedFrom，按轮次保存数据的扩展据此复制自己的数据）、conversationMoved、backgroundInterrupted（重启中断了一轮结束后仍在后台运行的工作）、changes
+host.on        订阅：turnEnded、requestOpened、conversationDeleted、conversationForked（新对话的复制轮次带 copiedFrom，按轮次保存数据的扩展据此复制自己的数据）、conversationMoved、backgroundInterrupted（重启中断了一轮结束后仍在后台运行的工作）、turnAbandoned（重启打断的一轮不会再续接）、changes
 host.send      以扩展、某个对话的 Agent（asAgent，另一台主机上的对话写成 {machine, conversationId}）或调用方法的用户（asUser，来自 MethodContext.user）的身份发送
 host.machines  用户的其他主机：列出、按名字找、等连上，调用对方同名扩展注册的方法（call/note），注册给对方调用的方法（handle），上线、离线、重启事件
 host.delete / host.exportConversation / host.receiveConversation / host.attachmentPath
@@ -347,11 +355,13 @@ WebSocket 地址 `ws://<主机>:8765/v2/socket`，令牌放在 `Authorization: B
 - 每个对话一个长期运行的进程，以流式输入接收消息；新会话由 Host 生成会话编号（`sessionId`），之后用 `resume` 续接。用户消息带 Host 的条目编号作为 SDK 的 `uuid`；图片作为内容块发送，其他文件写成 `@"路径"`，附件目录加入可读目录；扩展补充的上下文作为单独的文字块放在消息前面。
 - 条目编号：流式片段与随后的完整消息都按“API 消息编号 + 块类型 + 该类型的序号”命名，工具调用用工具编号，工具结果合并到对应的工具条目。子代理的消息挂在启动它的 `subagent` 条目下，不做流式。
 - 工具的参数边生成边到（`input_json_delta`）：短字段在前（文件路径、命令），长字段在后（整个文件的内容），`PartialInput` 每当又有一个顶层字段完整就把已完整的字段交给条目，步骤一出现就带文件名，不用等整段参数写完；超过 4000 字还没完整的字段不再逐段读，整段参数随完整消息到来。
-- 插话以 `priority: "now"` 发送。被插话打断的那一段以 `terminal_reason` 为 `aborted_streaming`/`aborted_tools` 的结果结束，这个结果不结束这一轮；用户停止时同样的结果结束这一轮并标为已停止。
-- 模型正在写工具调用时（主循环的流式事件里工具调用那一块已开始、还没结束）来的插话先留在适配器里，那一块结束就照常送出。`priority: "now"` 会中止正在写的回复，写了一半的工具调用整个丢掉，也不告诉模型，模型以为没调用过而重写（2026-12-08 一个写了几分钟的长消息被这样丢了三次）；那一块写完之后再中止，调用保留并照常执行（2.1.337 实测：写文件和 3 秒的外接工具都执行完，插话随后被收下）。
+- 插话（用户的，或别的对话发来进入这一轮的消息，`joined.ts`）按主循环有没有工具调用在写、在跑或排队分两种送法。有时用 `priority: "next"`：Claude Code 让这一条回复里的调用全部做完，再在下一次请求模型前收下消息，一个调用也不取消。没有时（在写文字或思考）用 `"now"`，马上中止正在写的文字；被打断的那一段以 `terminal_reason` 为 `aborted_streaming`/`aborted_tools` 的结果结束，这个结果不结束这一轮，用户停止时同样的结果结束这一轮并标为已停止。调用在跑时用 `"now"` 会取消它：正在跑的外接工具报“interrupted before a result was received”，排队的报“The user doesn't want to take this action right now. STOP…”，模型以为用户拒绝而停下来等；正在写的调用整个丢掉，也不告诉模型（2026-12-12 一天 87 个调用被取消，其中 24 个说成用户拒绝；2.1.337、2.1.340、2.1.345 实测都一样，那天多是因为对话之间加入运行中的消息从每天几十条增到 212 条）。
+- 用 `"next"` 等着的消息每秒查看一次挡住它的调用：主循环正在等的子代理马上用 `backgroundTasks(工具调用编号)` 转到后台，前台命令跑满 10 秒转到后台（相当于终端里的 Ctrl+B；不到 10 秒的快要结束，不转；排在后面的开始之后再算），转不了的（外接工具、借用的主机上的命令）最多等 2 分钟。等用户回答或授权的：用户自己发来消息时马上撤回，别的对话发来时等 2 分钟再撤回，撤回的结果写明用户没有拒绝、是为了送达新消息。到 2 分钟还挡着的才中断：用 `cancelAsyncMessage` 取回消息，换一个新编号以 `"now"` 重新发送（原编号的会被 Claude Code 当成重复而静默丢掉，2.1.345 实测），前面加一段说明：是 OrZen 为送达消息中断的，用户没有拒绝，没做的要重做。
+- 命令转到后台后，调用立即返回，结果里 Claude Code 写的是“用户手动转到后台”；Host 的 `PostToolUse` 钩子用 `updatedToolOutput` 改成普通的后台说明，前面加一句真实原因。原因不能放在钩子的 `additionalContext` 里：实测 8 次里有 5 次，Haiku 把后面的消息当成工具输出夹带的文字而不理会。用户写的插话带 `origin: {kind: "human"}`，原因相同。
+- 停止时，Claude Code 还没开始处理的插话用 `cancelAsyncMessage` 取出来，否则它会在停止之后自己跑一轮。适配器用 `messageRead` 告诉内核每条插话有没有被收下，没收下的记在原生会话的 `unread` 里（停止时还没开始处理的开头那条也是），由内容交接随下一条消息带上，不管是谁发的、中间会话有没有关闭或主机有没有重启（见下面的 handoff）。
 - 一轮最后的回答写完、结果还没报回时插进来的消息，Claude Code 不放进这一段，而是在结果之后单独再跑一次，那一轮会被记成对话自己开始的，回答也不会发回发消息的对话。适配器记下插进这一轮、Claude Code 还没开始处理的消息：Claude Code 对每条带编号的消息报告排队、开始、完成（`command_lifecycle`，SDK 的类型里没有），每次运行的结果和回答也带它收下的消息编号（`user_message_uuids`）。结果报回时还有没开始处理的，这一轮不结束，等 Claude Code 回答完它再结束，于是它在加入的那一轮里得到回答，回答照常发回给发消息的一方。压缩进行中插进来的消息同样记在这里（见 [compaction.md](compaction.md)）。Codex 和 Pi 在同样时机的问题与处理见下面各自一节。
-- 前台命令挡住插话：Claude Code 要等前台运行的命令结束才收下插话，不管它跑多久，命令卡住时只能等超时或手动停止。所以插话（用户的，或别的对话发来进入这一轮的消息）发出前，主循环里已经跑了 10 秒以上的前台命令用 `backgroundTasks(工具调用编号)` 转到后台（相当于终端里的 Ctrl+B），不到 10 秒的快要结束，不转。命令的调用立即返回 `Command was manually backgrounded by user with ID: …`，插话立刻被收下；命令接着在后台运行，条目保持运行中并带 `background: true`，结束时 Claude Code 发出带同一工具调用编号的 `task_notification`，Host 用它的状态和摘要结束条目，Claude Code 随后自己开始一轮处理结果。Claude 自己用 `run_in_background` 开的命令同样处理。2.1.318 实测：90 秒的测试命令跑到第 12 秒时插话，2.3 秒后回应，命令在第 90 秒结束时条目收尾。没有插话时一切照旧，不多花 token。
-- `priority: "now"` 会取消正在运行的工具调用，主循环正在等的子代理也在其中。所以插话前先用 `backgroundTasks(工具调用编号)` 把这些子代理转到后台（最多等 5 秒），再发消息（做法同 T3 Code）。转到后台的子代理（以及 Claude 用 `run_in_background` 开的）立刻回一句“已在后台启动”，条目继续运行并带 `background: true`；它完成或被停止时 Claude Code 发出 `task_notification`，`summary` 是子代理最后的回答（经 SubagentHandback 交回的用 `handback_report`），用量在 `usage`，Host 用它结束条目。之后 Claude Code 通常自己开始一轮处理这个结果。做完的后台子代理被主循环用 SendMessage 发了消息时会接着工作：Claude Code 发出同一个 `task_id` 的 `task_started`，但 `tool_use_id` 是 SendMessage 那次调用的编号，之后的 `task_progress`、`task_notification` 也带这个编号，子代理自己的消息仍挂在最初的 Agent 调用下（2.1.318 实测）。适配器按 `task_id` 记下最初的调用，把这一次记回原来的子代理条目：重新标为运行中（清掉完成时间和旧的进度），结束时再写一次结果。Host 重启后没有这份记录，从会话记录旁边的 `subagents/agent-<task_id>.meta.json` 读 `toolUseId`。会话里是否还有后台工作看 `background_tasks_changed`（不算 `ambient` 的）。
+- 转到后台的命令接着运行，条目保持运行中并带 `background: true`，结束时 Claude Code 发出带同一工具调用编号的 `task_notification`，Host 用它的状态和摘要结束条目，Claude Code 随后自己开始一轮处理结果。Claude 自己用 `run_in_background` 开的命令同样处理。
+- 转到后台的子代理（以及 Claude 用 `run_in_background` 开的）立刻回一句“已在后台启动”，条目继续运行并带 `background: true`；它完成或被停止时 Claude Code 发出 `task_notification`，`summary` 是子代理最后的回答（经 SubagentHandback 交回的用 `handback_report`），用量在 `usage`，Host 用它结束条目。之后 Claude Code 通常自己开始一轮处理这个结果。做完的后台子代理被主循环用 SendMessage 发了消息时会接着工作：Claude Code 发出同一个 `task_id` 的 `task_started`，但 `tool_use_id` 是 SendMessage 那次调用的编号，之后的 `task_progress`、`task_notification` 也带这个编号，子代理自己的消息仍挂在最初的 Agent 调用下（2.1.318 实测）。适配器按 `task_id` 记下最初的调用，把这一次记回原来的子代理条目：重新标为运行中（清掉完成时间和旧的进度），结束时再写一次结果。Host 重启后没有这份记录，从会话记录旁边的 `subagents/agent-<task_id>.meta.json` 读 `toolUseId`。会话里是否还有后台工作看 `background_tasks_changed`（不算 `ambient` 的）。
 - 子代理进度摘要：适配器选项“子代理进度摘要”（`progressSummaries`，默认关）打开时，SDK 会话带 `agentProgressSummaries`。子代理有新进展时，Claude Code 最多约 30 秒发一次 `task_progress`，`summary` 是一句它正在做什么；子代理报告之前，Host 把它记为条目的 `progress`，App 的子代理面板在它运行时显示这一句。实测（2.1.318）：由程序打开时，Claude Code 总是复制子代理的对话、用子代理自己的模型写（一次约读 2.5 万缓存 token），而且写英文，任务是中文、语言设成简体中文也一样；只有它自己的终端可能按服务端开关改由 Haiku、按任务的语言写，所以默认关。
 - 以 `--thinking-display summarized`（SDK 的 `extraArgs`）启动：不加时 Claude Code 交给程序的思考没有文字（2.1.308 实测）。思考开不开仍按用户自己的设置。
 - 压缩：`status` 为 `compacting` 时就记一条运行中的 `compaction`，之后的压缩点（`compact_boundary`）结束同一条；压缩失败（状态里 `compact_result: failed`）记为失败并带上原因。上下文用量（`getContextUsage`）在一轮结束后读，压缩点之后也马上读一次：一轮中途的自动压缩不用等这一轮结束，列表和两端就显示压缩后的值（实测压缩点之后读到的与这一轮结束后的相同）。
@@ -500,7 +510,7 @@ WebSocket 地址 `ws://<主机>:8765/v2/socket`，令牌放在 `Authorization: B
 - **定时与循环**：`automation.schedule({conversationId | create, text, at?, everyMinutes?, times?, until?, label?})` 在 `at` 发送一条消息，之后每隔 `everyMinutes` 分钟再发，直到次数或截止时间用完；带 `create` 时第一次新建对话，之后都发到这个对话。对话正在运行时消息排队。Host 停机或 Mac 睡眠期间错过的时间不补发，从下一个时间点接着。`automation.schedules` 列出、`automation.unschedule` 取消。
 - **稍后继续**：MCP 工具 `schedule_followup({minutes, text})` 让 Agent 在 1 分钟到 24 小时后给自己这个对话发一条消息，用来过一会儿检查构建、部署等。这个任务带 `followUp: true`，设下它的那一轮完成时记为 `continues: "follow_up"`。到期时对话还在运行（或在等回答）就先不发，每 15 秒再看一次，等对话空闲后发；那时已到期的提醒合并成一条，以“你约的提醒到时间时你还在工作，现在一并送达：”开头逐条列出。一轮被停止时，这个对话约的提醒一起取消。合并是为了不让一轮长工作里约下的多次提醒在结束后一条一条变成新的一轮，排在用户的消息前面。提醒也带 `quiet`：它开始的一轮和定时任务的一样安静结束，结果该用户看时 Agent 用 `notify_user`，工具说明写明了。工具返回提醒的编号；`schedule_list` 也列出提醒（写作 follow-up），事情提前做完时 `schedule_cancel({id})` 取消它。
 - **Agent 自己的定时任务**（只由 Agent 设，App 没有入口）：MCP 工具 `schedule_add({text, times? | everyMinutes?, start?, days?, until?})`、`schedule_list`、`schedule_cancel({id})`，一开始就加载，只管调用方这个对话的定时。`times` 是每天的几个时刻（"HH:MM"，这台主机的本地时间，工具说明与结果写明时区），或者 `everyMinutes` 每隔多久（1 分钟到 7 天，`start` 是第一次："HH:MM" 或 ISO 时间，不写就是一个间隔之后）；`days` 是只在星期几（1 周一到 7 周日），`until` 是到哪天为止（"YYYY-MM-DD" 到那天结束，或 ISO 时间）。时间的计算在 `calendar.ts`，工具在 `agent-schedules.ts`。执行就是上面的定时发消息（任务表里的 `scheduled`，Host 重启后照样发；主机关着时错过的时刻回来后只发一次；上一次发的还在队列里没开始时这一次跳过），消息以 automation 的身份发出、正文显示为“定时消息”，发出时带 `quiet`：那一轮按别的对话发起的一轮安静结束（不推送、原来已读的保持已读），结果该用户看时 Agent 用 `notify_user`；权限请求、提问、失败照常通知。它不是 `followUp` 任务，所以对话在两次之间就是空闲，列表里不显示在后台继续或时钟，到点那一轮在跑时才显示在跑；内核的 `SendInput.quiet` 记在轮次上（`Turn.quiet`），一轮结束时据此判断；被重启或额度打断后的继续也带上它。
-- **没有新内容**：定时消息和提醒开始的一轮（`ext.automation.reason` 为 `scheduled`），开始时告诉 Agent：没有新内容就调用 `nothing_new` 并结束，不要写一段说明；这一轮本来安静时还告诉它要给用户看的用 `notify_user`。MCP 工具 `nothing_new`（一开始就加载，没有参数）用内核的 `HostApi.quietTurn` 把正在运行的一轮记为安静，并在 `ext.automation` 记下 `nothingNew: true`；不是定时开始的一轮、用户在这一轮里插过话时报错。两端把这样的一轮整个收进“来自 定时消息”一行，连续几轮合成“来自 定时消息 · N 条”（[relayed-messages.md](relayed-messages.md)）。
+- **没有新内容**：定时消息和提醒开始的一轮（`ext.automation.reason` 为 `scheduled`），开始时告诉 Agent：没有新内容就调用 `nothing_new` 并结束，不要写一段说明；这一轮本来安静时还告诉它要给用户看的用 `notify_user`。MCP 工具 `nothing_new`（一开始就加载，没有参数）用内核的 `HostApi.quietTurn` 把正在运行的一轮记为安静，并在 `ext.automation` 记下 `nothingNew: true`；用户自己的一轮、子对话的一轮报错。别的对话发来消息的一轮里也能用：用 `HostApi.noAnswer` 在轮次上记下 `noAnswer`（它已经读到的位置），它最后读到的那条消息不送回答（见 [relay](#relay)）；用户也插过话时，回答仍给用户看。两端把这样的一轮整个收进“来自 定时消息”一行，连续几轮合成“来自 定时消息 · N 条”（[relayed-messages.md](relayed-messages.md)）。
 
 ### files
 
@@ -535,7 +545,7 @@ WebSocket 地址 `ws://<主机>:8765/v2/socket`，令牌放在 `Authorization: B
 
 ### webhooks
 
-推送服务的地址来自身份设置的 `ORZEN_PUSH_HOST`，没有设置项。事件只发给告诉过推送密钥的设备：设备每次连上时调用 `webhooks.follow {key}`（只有凭设备证书换来令牌的设备能调用，`key` 是 64 位十六进制），扩展按设备记下；设备被撤销时马上发一个不带它的事件，之后不再带它；没有这样的设备时什么都不发，也不注册。第一次要发时向推送服务的 `POST /v1/hosts` 注册，拿到编号和签名用的 secret，存在扩展的状态里（`registration`，地址改了就重新注册）。一轮结束、出现待回答的请求、扩展的通知时，以及那个数变了而没有事件说过时（等 2 秒，类型 `attention`，不带对话），建一个发送任务，POST 到 `<地址>/v1/events` 的 JSON：事件编号、类型、时间、主机（编号、名称）、对话（编号、上层对话 `parentId`、标题、Agent、预览前 300 字、`continues`、通知设置 `notifications`，默认为 `null`）、项目（文件夹 `path` 与 App 里显示的名字 `name`，聊天为 `null`）、这台主机等你处理或未读的对话数 `attention`、轮次（编号、状态、失败、是否安静 `quiet`、Agent 用 `notify_user` 给的原因 `alert`；额度用完的，加上主机是否排上了恢复后自动继续 `resumes`，在各扩展都听到这一轮结束之后再看，所以这一种晚一拍发）或请求（编号、种类、摘要、转自哪个子对话 `from`，以及 Agent 的权限请求能怎么答 `decisions`：`allow`、可以时 `allowForSession`、`deny`，其他请求为空），以及要通知的设备的推送密钥 `devices`。请求头 `X-OrZen-Host` 为注册得到的编号，`X-OrZen-Timestamp` 为秒级时间戳，`X-OrZen-Signature` 为 `sha256=` 加上以 secret 对“时间戳.请求体”计算的 HMAC-SHA256。网络错误与 5xx 按 5 秒、30 秒、2 分钟、10 分钟、1 小时重试，Host 重启也不会丢。
+推送服务的地址来自身份设置的 `ORZEN_PUSH_HOST`，没有设置项。事件只发给告诉过推送密钥的设备：设备每次连上时调用 `webhooks.follow {key}`（只有凭设备证书换来令牌的设备能调用，`key` 是 64 位十六进制），扩展按设备记下；设备被撤销时马上发一个不带它的事件，之后不再带它；没有这样的设备时什么都不发，也不注册。第一次要发时向推送服务的 `POST /v1/hosts` 注册，拿到编号和签名用的 secret，存在扩展的状态里（`registration`，地址改了就重新注册）。一轮结束、出现待回答的请求、扩展的通知时，以及那个数变了而没有事件说过时（等 2 秒，类型 `attention`，不带对话），建一个发送任务，POST 到 `<地址>/v1/events` 的 JSON：事件编号、类型、时间、主机（编号、名称）、对话（编号、上层对话 `parentId`、标题、Agent、预览前 300 字、`continues`、通知设置 `notifications`，默认为 `null`）、项目（文件夹 `path` 与 App 里显示的名字 `name`，聊天为 `null`）、这台主机等你处理或未读的对话数 `attention`、上一个事件之后结束的请求编号 `closed`（没有时不带）、轮次（编号、状态、失败、是否安静 `quiet`、Agent 用 `notify_user` 给的原因 `alert`；额度用完的，加上主机是否排上了恢复后自动继续 `resumes`，在各扩展都听到这一轮结束之后再看，所以这一种晚一拍发）或请求（编号、种类、摘要、转自哪个子对话 `from`，以及 Agent 的权限请求能怎么答 `decisions`：`allow`、可以时 `allowForSession`、`deny`，其他请求为空），以及要通知的设备的推送密钥 `devices`。请求头 `X-OrZen-Host` 为注册得到的编号，`X-OrZen-Timestamp` 为秒级时间戳，`X-OrZen-Signature` 为 `sha256=` 加上以 secret 对“时间戳.请求体”计算的 HMAC-SHA256。网络错误与 5xx 按 5 秒、30 秒、2 分钟、10 分钟、1 小时重试，Host 重启也不会丢。
 
 ### handoff
 
@@ -543,6 +553,7 @@ WebSocket 地址 `ws://<主机>:8765/v2/socket`，令牌放在 `Authorization: B
 
 写入（`handoff/replay.ts`，`sessionOpen` 钩子）：缺少的部分从最新的往前，不超过距离压缩阈值剩余空间的一半（`driver.contextLimit`，减去这个原生会话已用的），也不超过 `replayTokens`（默认 200,000），至少 4,000；这样写入本身不会引发压缩，还留出同样多的空间工作。全部放得下就全部写入；放不下时七成留给原样写入，其余给摘要和文字。按原来的样子写：用户消息、回答、工具调用与结果（单个输出不超过 `replayOutput`，默认 20,000 字符，保留头尾）。放不下的旧内容，用其中最后一次压缩的摘要代替，压缩之后到写入范围之前的部分写成一段文字（不超过 `budget`）。开头与每换一个 Agent 有一条说明：这些是记录不是请求，调用是谁做的，修改文件前重新读取。隐藏思考不跨 Agent。常见的凭据（`Bearer`、`sk-`、GitHub 令牌）换成 `[redacted]`，文字交接也一样。
 
+- 原生会话给了却没被读到的消息（`unread`，目前只有 Claude Code 会说明）夹在它看过的内容中间，`seenPosition` 分不出来，所以单独记。缺的只有这些消息时，不写进历史（历史的说明是“只是记录”，会被当成不用管），而是整条随下一条消息用文字带上，写明发件人；`/compact` 单独发，留给它后面那条。
 - 内核只负责转交：扩展从钩子返回 `history: {entries, through}`，内核把 `entries` 交给 `driver.open`（`OpenSessionOptions.history`），适配器写好后发 `historyWritten`，内核才把 `seenPosition` 推进到 `through`。没写成时不推进，下面的文字交接自然接手。
 - Codex：官方的 `thread/inject_items`，会话打开之后写入。Claude Code：追加到会话记录，接在主线最后一条之后；还没有会话时新建记录再续接。Pi：追加到会话文件，并补一条 `model_change` 留在原来的模型上。后两者的进程只在启动时读文件，所以写在 `driver.open` 启动进程之前（换 Agent 时运行器已经关掉了原来的进程）。Claude Code 的记录格式不是公开承诺的接口，写入失败时退回文字。
 - 上下文上限与压缩阈值（`driver.contextLimit(model, cwd)`）都从 Harness 自己的设置读取，以后按模型调整阈值不用改这里：Pi 是模型的 `contextWindow`（没写时 128,000）减 `reserveTokens`，`compaction.modelOverrides` 里这个模型的优先，项目的 `.pi/settings.json` 优先于用户的，`compaction.enabled` 为假时没有阈值；Codex 取 `config/read` 的 `model_context_window`、`model_auto_compact_token_limit`，没设时用它获取的模型目录（`models_cache.json`）：窗口按 `effective_context_window_percent` 折算（`gpt-6.1-sol` 50 万 × 95% = 47.5 万，与运行中的线程报告的一致），阈值默认按窗口的 90% 估算；Claude Code 用不发消息的进程问 `getContextUsage`（`autoCompactThreshold`）。读不到时按 10 万估算。写入的条目用量记为 0，Pi 算上下文时会跳过，改用估算，所以它判断压缩的依据不受影响。
@@ -563,7 +574,7 @@ WebSocket 地址 `ws://<主机>:8765/v2/socket`，令牌放在 `Authorization: B
 - `delegate_inspect({conversationId, limit?})`：不等待，返回任务的状态、正在运行的步骤与时长、多久没有新记录、是否有后台命令、有几个待回答的请求、最近的记录。读 Host 的记录，所有 Agent 都一样。
 - `delegate_stop({conversationId})`：结束任务的这一轮、它的后台命令和它下面的任务。对话和上下文留着，`delegate_send` 让它接着做。只能停自己派出的任务。
 
-任务完成指这一轮结束且没有命令留在后台（`continues` 为 `background`）：留在后台时，等待继续，等待超时后回答“仍在运行”和当前状态；它因命令结束或检查而自己开始的几轮不上报，最后没有后台工作的那一轮才是结果，交给还在等待的调用，否则作为消息发给父对话。后台工作没有下一轮就结束了（会话关闭、Host 重启，事件 `backgroundEnded`、`recovered`），父对话会收到说明和上一个回答。这期间任务显示为运行中（`delegate.tree`、`delegate_list`、卡片），不能合并和清理 worktree。只有 `wakeup` 不算没做完。
+任务完成指这一轮结束且没有命令留在后台（`continues` 为 `background`）：留在后台时，等待继续，等待超时后回答“仍在运行”和当前状态；它因命令结束或检查而自己开始的几轮不上报，最后没有后台工作的那一轮才是结果，交给还在等待的调用，否则作为消息发给父对话。后台工作没有下一轮就结束了（会话关闭、Host 重启，事件 `backgroundEnded`、`recovered`），父对话会收到说明和上一个回答；重启后会自动续接的不算结束，等续接的那一轮；没有续接时由 `turnAbandoned` 告诉父对话没有完成。等待期间用户直接在子代理里另问的问题，不算任务的结果。这期间任务显示为运行中（`delegate.tree`、`delegate_list`、卡片），不能合并和清理 worktree。只有 `wakeup` 不算没做完。
 
 停止子代理（`turn.interrupt`、`delegate.stop`、`delegate_stop`）时，它的后台命令一起结束，做法是关闭它的会话，下一条消息用原生会话继续。顶层对话的停止不影响后台命令，它们可能属于更早的一轮。
 
@@ -587,29 +598,30 @@ WebSocket 地址 `ws://<主机>:8765/v2/socket`，令牌放在 `Authorization: B
 
 ### relay
 
-对话之间协作，体验在各 Harness 上相同：一个对话的 Agent 给其他对话发消息（同一项目或别的项目，任何 Agent，这台主机或另一台），按名字找到对方；一个项目里的对话就是它的团队：各自有角色，一个协调，共用任务板，一次一个对话发版。对方不是子对话：`parentId` 为空，留在自己项目的列表里，用户可以照常打开和继续。代码按职责分在 `relay/` 的几个文件：`directory.ts` 找对话与列表，`messaging.ts` 发消息与回答，`team.ts` 角色、任务板、发版与接班，`overview.ts` 整理团队，`proposals.ts` 建议新开的卡片，`worktrees.ts` 对话自己的工作树，`parties.ts` 两端互相告知的内容。
+对话之间协作，体验在各 Harness 上相同：一个对话的 Agent 给其他对话发消息（同一项目或别的项目，任何 Agent，这台主机或另一台），按名字找到对方；一个项目里的对话就是它的团队：各自有角色，一个协调，共用任务板，一次一个对话发版。对方不是子对话：`parentId` 为空，留在自己项目的列表里，用户可以照常打开和继续。代码按职责分在 `relay/` 的几个文件：`directory.ts` 找对话与列表，`messaging.ts` 发消息与回答，`held.ts` 留到一轮结束再一起发的话，`team.ts` 角色、任务板、发版与接班，`overview.ts` 整理团队，`proposals.ts` 建议新开的卡片，`worktrees.ts` 对话自己的工作树，`parties.ts` 两端互相告知的内容。
 
 每个最上层对话的会话打开时都收到同一段说明：自己的编号与项目（有角色时连同角色）；对话之间只经 OrZen 的工具；和主线无关的事（另一个分支的问题、项目另一块的问题）先找负责的对话发过去并告诉用户，没有就用卡片建议新开；新对话默认用当前对话的 Agent、模型与思考强度，不问用户、不复述；正忙时收到消息先用 `conversation_reply` 回答；做完任务先验证、合并回主线、关掉工作树再标完成。
 
-- `project_conversations({query?})`（一开始就加载）：`this` 是调用方；`agents` 是这台主机能新开对话的 Agent 与模型；`projects` 是这台主机与连着的其他主机的项目，调用方的项目排在最前、列全部未归档的对话（最多 40 个），其他项目各列最近 8 个。每个对话带名字与改过的旧名字、角色与是否协调、Agent、模型、思考强度、状态、上下文用了多少、它的工作树（路径、分支、是否已合并到主线）、最后活动时间；项目在发版时带发布状态。`query` 匹配项目名、路径、对话名字与旧名字、角色。只列有过未归档项目对话的文件夹。
-- `conversation_send({text, to?, project?, machine?, title?, role?, agent?, model?, effort?, files?})`（一开始就加载）：`to` 是对方的名字、旧名字或编号（旧参数 `conversationId` 仍可用）。按名字找时先找调用方的项目，再找其他项目：现在的名字、旧名字、名字里含这几个字且只有一个的；未归档的优先；重名时列出候选让它给编号；用旧名字找到时告诉它现在叫什么。给 `project` 就在那里新开对话（可以是还没有的文件夹：`~/Documents` 下的名字或完整路径，在 `machine` 那台主机上解释，不存在就建，对话没开始时删掉；不能是聊天目录），带 `title` 与 `role`；没指定的设置和调用方相同：Agent，同一个 Agent 时模型、思考强度与权限模式，换了 Agent 就用那边的默认。不能指向子对话和调用方自己。立即返回，对方正在运行时消息直接进入这一轮，和用户在运行中插话一样（Agent 不支持插话时才排在这一轮之后）。
+- `project_conversations({query?, agents?})`（一开始就加载）：`this` 是调用方；`agents: true` 时只返回这台主机能新开对话的 Agent、模型与思考强度，平时不附（比列表本身还长，进了上下文每次调用都要重读）；`projects` 是这台主机与连着的其他主机的项目，调用方的项目排在最前、列全部未归档的对话，其中三天没用过的只给名字和编号（调用方自己、协调和正在运行的除外）；其他项目只给名字、主机、协调是谁、对话数（`count`）和正在运行的数（`running`）。列表进了上下文每次调用都要重读：2026-12-13 一次返回约 7.4 万字，本项目只占 1.2 万。带 `query` 时列出各项目里匹配的对话，每个项目前 8 个给全，其余只给名字和编号。没列出的照样能按名字或编号发消息。给全的对话带名字与改过的旧名字、角色与是否协调、Agent、模型、思考强度、状态、上下文用了多少、它的工作树（路径、分支、是否已合并到主线）、最后活动时间；项目在发版时带发布状态。`query` 匹配项目名、路径、对话名字与旧名字、角色与职责。只列有过未归档项目对话的文件夹。
+- `conversation_send({text, to?, project?, machine?, title?, role?, agent?, model?, effort?, notice?, files?})`（一开始就加载）：`notice` 表示只是告知，对方的回答不送回。另一台主机早于 0.1.12 时不认识它、照常回答，这边按编号开头的 `notice:` 认出来，不送进对话。`to` 是对方的名字、旧名字或编号（旧参数 `conversationId` 仍可用）。按名字找时先找调用方的项目，再找其他项目：现在的名字、旧名字、名字里含这几个字且只有一个的；未归档的优先；重名时列出候选让它给编号；用旧名字找到时告诉它现在叫什么。给 `project` 就在那里新开对话（可以是还没有的文件夹：`~/Documents` 下的名字或完整路径，在 `machine` 那台主机上解释，不存在就建，对话没开始时删掉；不能是聊天目录），带 `title` 与 `role`；没指定的设置和调用方相同：Agent，同一个 Agent 时模型、思考强度与权限模式，换了 Agent 就用那边的默认。不能指向子对话和调用方自己。立即返回，对方正在运行时消息直接进入这一轮，和用户在运行中插话一样（Agent 不支持插话时才排在这一轮之后）。
 - `conversation_reply({text, to?, files?})`（一开始就加载）：回答这一轮收到的消息，回答以对方的身份立即发给发送方（发送方正在运行就进入那一轮）。回答时记下对话当时最后一项的位置；这一轮结束时，这之后有干活的步骤（命令、改文件、搜索、网页、子代理、工具、计划、清单、请求，回答工具本身不算），发送方再收到整轮的最后回答，否则不再重复送。可以对同一个发送方再回答。工具说明和会话说明要求不要只为了说“收到”调用它。这一轮有几个发送方时用 `to` 指定。另一台主机上的发送方同样经主机连接收到。
-- 附带文件（两个工具的 `files`）：发送方主机上的文件路径，相对路径从调用方的工作目录算，每个最多 1GB，读不到就报错、什么都不发。同一台主机上复制进附件库，挂在这条消息上，对方 Agent 收到的是附件说明（名字和所在位置）。另一台主机上的对方由那台主机分段拉取（`relay.piece`，和搬移对话一样走主机之间的连接），大小和内容校验都对上才存进它的附件库，再交给对话；没传完整就不送达，发送方的工具结果写明原因。对方主机太旧、不认附件时同样报错。带文件的回答不进待发箱：对方主机连不上就当场报错。工具说明要求脚本、存档这类文件用附件，不要把内容写进文字（2026-12-09 一个对话把两万多字的脚本编码进消息，光写就要几分钟）。
+- **没有要回的**：每次回答都叫醒对方、让它把整个上下文重读一遍（2026-12 一周 694 条自动送回的回答里 187 条不到 120 字）。默认送回；收到消息的 Agent 自己判断没有对方需要的内容时调用 `nothing_new`，这一轮的回答就不送。程序不按长短或内容猜。问题、任务、要结果的必须回答，各处说明都这样写。对方不被叫醒，它那一行变成“已读”、不再等待，下一轮开始时在上下文里得知。只算它最后读到的那一条：同一轮里更早的消息（如正在做的任务）照常回答，送的是最后一步工作之后写的全部文字；调用之后才插进来的、调用时它还没读到的也照常回答（Claude Code 会说读到了哪条，别家按之后有没有工具调用结束来算，说不准时送回答）；2026-12-13 用 Pi 实测，两种都丢过回答。这一轮失败时照样告诉对方；还有工作留在后台的，那一行继续等，做完那一轮再回答（同一个对话连着发来几条时逐条记着，每一行都结束，回答只送一次）；留着一起送的话不受影响。
+- 附带文件（两个工具的 `files`）：发送方主机上的文件路径，相对路径从调用方的工作目录算，每个最多 1GB，读不到就报错、什么都不发。同一台主机上复制进附件库，挂在这条消息上，对方 Agent 收到的是附件说明（名字和所在位置）。文字文件在 4 KB 以内、同一条消息合计不超过 16 KB 的照附件交给 Agent；更大的只在消息前写明名字、大小、所在位置和开头三行，要看时自己去读（`core/sent-files.ts`：Claude Code 会把提到的文件全文放进上下文，2026-12-12 一次 20 份测试输出约 11 万字节）。图片和不是文字的文件照旧；用户自己添加的附件不受影响；别的主机发来的、换 Agent 时交接过去的同样处理。另一台主机上的对方由那台主机分段拉取（`relay.piece`，和搬移对话一样走主机之间的连接），大小和内容校验都对上才存进它的附件库，再交给对话；没传完整就不送达，发送方的工具结果写明原因。对方主机太旧、不认附件时同样报错。带文件的回答不进待发箱：对方主机连不上就当场报错。工具说明要求脚本、存档这类文件用附件，不要把内容写进文字（2026-12-09 一个对话把两万多字的脚本编码进消息，光写就要几分钟）。
 
 消息的文字保持原样，发送方记在 `from`，发送方是谁和该怎么做作为上下文放在消息前面，不显示（开始新一轮时由 `turnStart` 钩子加上，进入运行中的一轮时由 `send` 的 `context` 带上）。对方这一轮结束后，还没回答过的发送方各收到一次最后的回答：发送方空闲就开始新的一轮，正在运行就进入那一轮；被用户停止的一轮不发回。发回的回答与通知（`kind: notice`）不再触发回答，只有 Agent 再次发消息才算新一次沟通，所以两边不会自己一直说下去；每对对话的消息数有上限（`maxMessages`，默认 100）。Host 重启切断的一轮由 automation 接着做，接着做的那一轮结束时才发回。发送方的对话里有一条 `x.relay.sent`（“已发给”“已通知”“已收到回答”），`display.conversation` 是对方，点击打开；它不随步骤折叠。App 显示对方现在的名字，`display.text` 是当时的名字。App 把不是用户打的消息收起成一行“来自”谁，点开在左边显示全文，行尾的“↗”去那个对话；回答回来后，“已发给”一行不再显示（[relayed-messages.md](relayed-messages.md)）。改名：扩展记下每个对话用过的名字（只算人和模型起的，从第一条消息截出的不算），最多 10 个。
 
-另一台主机上的对话经主机连接：发送方调用对方的 `relay.deliver`（带名字时由对方按名字找），对方以 `{machine, conversationId}` 为发送方发出，`from` 带 `machine`；对方回答或这一轮结束后调用发送方主机的 `relay.reply`，那边更新“已发给”并发回回答。发送方的主机连不上（离线或重启过）时回答存进扩展状态，它上线时一条一条补发，对方收到一条才从里面移除一条（对方按编号认出收过的），补发途中这边退出或对方又掉线，剩下的下次再发。`display.machine` 是对方 Host 的编号，App 据此打开另一台主机上的对话。
+另一台主机上的对话经主机连接：发送方调用对方的 `relay.deliver`（带名字时由对方按名字找），对方以 `{machine, conversationId}` 为发送方发出，`from` 带 `machine`；对方回答或这一轮结束后调用发送方主机的 `relay.reply`，那边更新“已发给”并发回回答。发送方的主机连不上（离线或重启过）时回答存进扩展状态，它上线时一条一条补发，对方收到一条才从里面移除一条（对方按编号认出收过的），补发途中这边退出或对方又掉线，剩下的下次再发。消息也一样：对方关闭途中收到的不回答，等它回来用同一个编号重发。回答先放进对话，再把“已发给”标成收到。`display.machine` 是对方 Host 的编号，App 据此打开另一台主机上的对话。
 
 **角色、任务板与发版**（团队就是项目里的对话加上角色）：
 
 - 角色记在对话上（`ext.relay`：`role`、`duty`、`coordinator`，另有 `worktree`）。角色就是对话的名字（对话名旁不另写角色）：`team_set_role({role, duty?, conversation?, coordinator?})` 给这个或另一个对话（名字或编号）设置或清除角色，`role` 是几个字的名字，对话随即改名（按模型起的标题处理，App 播同样的改名动画，旧名字仍能找到它），`duty` 是一句它负责什么。协调对话的名字只说它管什么，不写“协调”，由 App 的图标标出。用户之后改了名字，角色跟着变。一个项目只有一个协调，设新的会去掉旧的；列表、团队面板里协调对话都排在第一个。角色变了，那个对话下一轮开始时得知；协调的说明里写着怎样汇总与发版。
 - 之前设好的角色（写成“名称：细节”“名称（细节）”）在 Host 启动时一次改过来：冒号或括号前做名字、整段做说明，协调对话去掉“协调者”、取第一个短句（扩展状态 `rolesNamed` 记着已做过）。
 - 跨项目、跨主机：发给另一个项目的成员，或在那里新开对话时，那个项目有协调对话就交给协调对话（另一台主机上由那边的 Host 判断），协调对话知道原本要给谁（`turn.ext.relay.meant`），发送方的结果里写着转给了谁。同一个项目里照常发给指定的对话。
-- 任务板按项目（扩展状态 `board`，所有者 `project:<文件夹>`）：`team_tasks`、`team_task_add({title, details?, for?, release?})`、`team_task_update({id, status?, note?, for?, release?})`。状态是 open、claimed、done、blocked。`for` 是角色或对话：任务作为消息发给它，回答照常回来。变成 done 或 blocked 时通知派任务的对话（`kind: notice`，它正在等这一轮的回答时不另发；用户派的发 App 通知）；同一版（`release`）的任务全部完成时通知协调对话。
+- 任务板按项目（扩展状态 `board`，所有者 `project:<文件夹>`）：`team_tasks({id?, done?})`、`team_task_add({title, details?, for?, release?})`、`team_task_update({id, status?, note?, for?, release?})`。`team_tasks` 只列没做完的，说明和备注各给开头 200 字，并写有多少条已完成；给 `id` 返回那一条的完整内容，`done: true` 列出已完成的。添加和更新只返回编号、标题、状态、交给了谁（另一个对话认领时写明）和版本。状态是 open、claimed、done、blocked。`for` 是角色或对话：任务作为消息发给它，回答照常回来。变成 done 或 blocked 时告诉派任务的对话（用户派的发 App 通知），同一版（`release`）的任务全部完成时告诉协调对话。**一件事只叫醒对方一次**：这些话和成员用 `notify_user` 写给用户的话都先留着（`relay/held.ts`，存在扩展状态 `held` 里），这一轮结束时接在给对方的回答后面，对方没有在等回答就合成一条通知；每条消息都让对方开一轮、把整个上下文重读一遍，原来一个任务做完会叫醒协调三次（2026-12-12）。中途用 `conversation_reply` 回答时，留着的话跟着那次回答走。用户停止的一轮不发回答，留着的话照发；重启切断的由接着做的那一轮带上，“这一版都完成了”送出时再看一次看板、又有没做完的就不送，发送失败的留到这个对话下一轮结束或主机下次启动时再发。后台还在继续的一轮照常先回答，真正做完后再回答一次。
 - 发布状态（扩展状态 `release`）：`release_begin({note?})`、`release_end`；同一项目的其他对话每一轮开始时看到发布状态，期间不合并到主线、不部署。另一个对话在发版时 `release_begin` 失败。正在发版的对话被归档或删除时自动解除。协调对话发版不先问用户，发完给汇总。
-- 协调者改成员的设置：`team_set_agent({conversation, agent?, model?, effort?})` 只有协调者能用，改本项目另一个对话的 Harness、模型、思考强度，值按 `agents.list` 核对，走 `conversation.update`（扩展用 `HostApi.setAgentSettings`），正在跑的一轮不打断、下一轮生效，换 Harness 时历史由交接扩展写进新会话；被改的对话里留一条不属于任何一轮的 `x.relay.settings` 记录，两端显示为“来自 …”样式的一行。
+- 协调者改成员的设置：`team_set_agent({conversation, agent?, model?, effort?})` 只有协调者能用，改本项目另一个对话的 Harness、模型、思考强度，值按 `agents.list` 核对，走 `conversation.update`（扩展用 `HostApi.setAgentSettings`），正在跑的一轮不打断、下一轮生效；换了模型或 Harness 时返回里写明那个对话的上下文现在多大、新模型第一轮要整段重读，由协调者自己权衡，不自动压缩（用户定的：压缩有成本，也可能丢失细节）；换 Harness 时历史由交接扩展写进新会话；被改的对话里留一条不属于任何一轮的 `x.relay.settings` 记录，两端显示为“来自 …”样式的一行。
 - 派新问题前先压缩：协调者给本项目的角色发 `conversation_send` 或 `team_task_add` 时可以带 `compact`（要保留什么，或 yes），Host 先排一轮压缩，消息排在它后面；没有可以压缩的内容时照常送达。
-- 角色接班：`role_handover({summary, agent?, model?, effort?})` 由持有角色的对话调用，开一个同项目的新对话（不给 `agent`、`model`、`effort` 就用同样的设置），`summary` 是它的第一条消息（通知，不要回答）；角色、协调身份、它负责与认领的未完成任务、工作树、发布状态都转给新对话，旧对话这一轮结束后归档。长对话每收到一次消息都要重读很多内容（参考 Claude Projects 的说明：空闲一小时以上再唤醒一个大对话，比新开一个更贵），协调对话按列表里的上下文用量请它接班。
+- 角色接班：`role_handover({summary, agent?, model?, effort?})` 由持有角色的对话调用，开一个同项目的新对话（不给 `agent`、`model`、`effort` 就用同样的设置），`summary` 是它的第一条消息（通知，不要回答）；角色、协调身份、它派出、负责与认领的未完成任务、工作树、发布状态都转给新对话，旧对话这一轮结束后归档。还在等的回答和留给旧对话的话都改发给接手的（扩展状态 `heir`，`answers.ts` 的 `heirOf`），不会把旧对话从归档里恢复；用户自己恢复了旧对话时照旧发给它。长对话每收到一次消息都要重读很多内容（参考 Claude Projects 的说明：空闲一小时以上再唤醒一个大对话，比新开一个更贵），协调对话按列表里的上下文用量请它接班。
 - 建议新开对话：`conversation_propose({title, text, role?, agent?, model?, effort?})` 在调用方的对话里放一张卡（`host.ask` 的选项卡：名字、负责什么、运行在哪个 Agent 与模型、第一条消息），立即返回；用户点“开始”才开，新对话收到调用方的消息，回答照常回来。只有项目对话能用。
 - 对话自己的工作树：`worktree_open` 在仓库的 `.orzen/worktrees/` 开工作树与分支（与委派子代理同一套，`shared/worktree.ts`，git 忽略这个目录），记在对话上；`worktree_close({discard?})` 在分支已合并到主仓库检出的分支、工作树没有未提交的改动时删除工作树与分支，`discard` 放弃未合并的改动。不放弃时不强制删除，交给 git 自己拒绝删有改动的工作树和没合并的分支；读不了工作树的状态时报错，不当成干净（状态只读到第一行，很长的输出也不会读失败）；git 没删掉的保留在对话上，可以再关。列表里显示每个对话的工作树与是否已合并，协调对话发版前照此核对。
 - 整理成团队：`project_overview({project?})` 给出项目里每个对话的近况（Agent 与模型、状态、角色、开始与最后活动时间、轮数、旧名字、最近五次请求、最后的回答、最近改过的文件）和文档该写在哪里（扩展数据目录的 `plans/`）；工具说明写明步骤：写文档、在回答里给链接、等用户确认，再设角色（自己担任协调）、用 `conversation_archive` 归档、只删除用户点名的（`conversation_delete`）。内容会交给做整理的 Agent 的模型，所以只在用户要求整理时用。
@@ -618,7 +630,7 @@ WebSocket 地址 `ws://<主机>:8765/v2/socket`，令牌放在 `Authorization: B
 **只提醒和用户有关的**：别的对话发起的一轮（`from` 是另一个对话，或 relay 扩展自己发的任务板消息）安静地结束：不推送，对话原来已读到最后一件该看的事就保持已读。内核在一轮结束时判断（`transitions/turns.ts` 的 `told`）：用户插话进来、Agent 调用了 `notify_user`、出错（Host 重启打断的除外）的不安静；对话自己开始的一轮（后台工作结束后、自己约的唤醒）和它自己的子对话发回结果开始的一轮跟着上一轮：用户交给它、它交给子代理做的事做完时照常通知。对话记录带 `lastTurnQuiet`、`lastTurnAlert`；`noticedAt` 是最后一件该用户看的事的活动时间，不安静的一轮结束时更新，安静的一轮结束时 `readAt` 不早于它就把 `readAt` 推到最新，于是列表、角标都不把它算作未读，两端 App 不用另写规则。旧对话没有 `noticedAt`，下一轮开始时补成那时的活动时间。
 
 - `notify_user({message})`（一开始就加载）：别的对话发起的一轮里，有给用户看的（发版汇总、等用户选的设计稿或决定、用户交代的事做完了、只有用户能解决的问题）时调用，`message` 是写给用户的话，可以几段（最多 8000 字，记在这一轮的 `alert` 上）；这一轮结束时照常推送，通知正文就是这段话，算未读；这一轮的最后回答只回给发起它的对话，不当作给用户的话。App 把 `alert` 当作这一轮显示给用户的话（交给“对话正文”）。只是互相确认“收到”“还在做”不用。用户发起的一轮里调用时说明本来就会通知，什么也不改；通知关掉的对话照样记下、算未读，但不推送。用户在这一轮只看得到这段话，所以要用户决定的事、数据和原因都要写进去，工具说明与各处说明都这样写。用旧参数 `reason` 调用时报错，要它用 `message` 写全了再调：模型会照前文的旧写法只写一句话，默默收下的话用户只看到这一句。会话说明、协调对话的说明、安静的一轮开始时的说明都写了：最后回答写给对方，要告诉用户的写进 `notify_user`。
-- 协调模式（用户只看协调者给用户的话，成员的消息由协调对话读）：有协调者的项目里，协调者以外的项目对话（成员）收到别的对话发起的消息时带 `answersSender`（内核的 `SendInput.answersSender`，记在轮次上）：这一轮连失败也安静结束，不让用户的未读变化，失败原因照常作为回话回给发起它的对话（“这一轮没有完成：原因”）；被重启或额度打断后的继续也带上它。成员调用 `notify_user` 时不提醒用户，这段话作为通知转给本项目的协调者（附说明：这是写给用户的，由你决定告诉用户什么），协调者那一轮照常安静。成员的会话说明与安静轮次的说明相应改写。用户自己在成员对话里发起的一轮照常通知、算未读。没有协调者的项目照旧。
+- 协调模式（用户只看协调者给用户的话，成员的消息由协调对话读）：有协调者的项目里，协调者以外的项目对话（成员）收到别的对话发起的消息时带 `answersSender`（内核的 `SendInput.answersSender`，记在轮次上）：这一轮连失败也安静结束，不让用户的未读变化，失败原因照常作为回话回给发起它的对话（“这一轮没有完成：原因”）；被重启或额度打断后的继续也带上它。成员调用 `notify_user` 时不提醒用户，这段话在这一轮结束时和回答一起转给本项目的协调者（前面写明：这是写给用户的，由你决定告诉用户什么），协调者那一轮照常安静。成员的会话说明与安静轮次的说明相应改写。用户自己在成员对话里发起的一轮照常通知、算未读。没有协调者的项目照旧。
 - 发送方在等回话时显示在后台继续（`continues: reply`）：发出的消息（本机与跨主机）在发送方的“已发给”条目标上 `awaiting`，对方回话、这一轮结束、被用户打断、被归档或删除时条目结束；全部结束后发送方回到空闲或未读。回话唤醒的那一轮按上面的规则不推送。
 
 已知限制：Agent 不支持插话而排队的消息，被用户从队列里取走时，发送方那一行不会更新，也不会发回回答；建议卡在 Host 重启后点“开始”不再有效（卡片的等待在内存里）。
@@ -830,4 +842,4 @@ App 共用的设置，每台主机各存一份（各主机装的 Agent 不同）
 
 ## 重启
 
-Host 启动时先绑定端口（第二个 Host 在这一步退出，不碰共享数据），再加载扩展；由启动器运行时在这里报告“准备好了”，等启动器确认（见 [host-updates.md](host-updates.md)）。然后接回上次留下、还在运行的 Agent 会话（这些轮次接着运行），再结束其余未完成的工作（见“停止”），每个被结束的轮次照常发出 `turnEnded`，扩展据此处理（automation 安排继续、webhooks 通知）。最后启动任务执行器，中断时正在执行的任务重新执行，关闭时排下的继续任务也在这时到期执行。下一条消息续接原来的原生会话。
+Host 启动时先绑定端口（第二个 Host 在这一步退出，不碰共享数据），结束上次留下的 Agent 进程，再加载扩展；由启动器运行时在这里报告“准备好了”，等启动器确认（见 [host-updates.md](host-updates.md)），这之后才接受连接。然后接回上次留下、还在运行的 Agent 会话（这些轮次接着运行），再结束其余未完成的工作（见“停止”），每个被结束的轮次照常发出 `turnEnded`，扩展据此处理（automation 安排继续、webhooks 通知）。最后启动任务执行器，中断时正在执行的任务重新执行，关闭时排下的继续任务也在这时到期执行。下一条消息续接原来的原生会话。

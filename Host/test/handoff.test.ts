@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { afterEach, beforeEach, test } from 'node:test';
 import type { Host } from '../src/app.ts';
 import type { HistoryEntry, HistoryToolCall } from '../src/contracts/agents.ts';
+import type { Sender } from '../src/contracts/records.ts';
 import { handoff } from '../src/extensions/handoff/index.ts';
 import { headAndTail, itemEntries, redacted } from '../src/extensions/handoff/replay.ts';
 import { callTool, FakeDriver, temporaryDirectory, testHost, type FakeSession, upload, waitFor } from './helpers.ts';
@@ -140,6 +141,41 @@ test('the newest part is handed over as text when the history is longer than the
   const earlier = await callTool(codex.latest, 'conversation_history', { before: 3 });
   assert.match(earlier.text, /^0\. \[User\] 开始/);
   assert.match(earlier.text, /第 0 段/);
+});
+
+// 2026-12-13: what had joined a turn and not reached Claude when it was stopped was lost, the report of
+// another conversation among it, or kept only as long as the session stayed open.
+test('messages a stopped turn left unread go with the next message, also after the Host restarts, and once', async () => {
+  const other = await start('芒果');
+  claude.latest.end();
+  const { conversationId } = await start('先做第一件');
+  const session = claude.latest;
+  const join = async (from: Sender, text: string) => {
+    const sent = await host.service.send({ requestId: crypto.randomUUID(), from, conversationId, text, delivery: 'steer' });
+    assert.equal(sent.delivery, 'steered');
+    const messageId = session.steered.at(-1)!.messageId;
+    session.emit({ type: 'messageRead', messageId, read: false });
+    return messageId;
+  };
+  session.emit({ type: 'messageRead', messageId: await join({ kind: 'user' }, '已经读到的'), read: true });
+  await join({ kind: 'user' }, '补充一句');
+  await join({ kind: 'agent', conversationId: other.conversationId }, '成员做完了');
+  session.emit({ type: 'item', nativeId: 'c', kind: 'command', status: 'completed', data: { tool: 'Bash', input: {}, command: 'ls', output: 'a.txt' } });
+  await host.service.interrupt(conversationId, { kind: 'user' });
+
+  await host.close();
+  host = await testHost(directory.path, [claude, codex], [handoff()]);
+  await send(conversationId, '/compact');
+  assert.deepEqual(claude.latest.sent.at(-1)!.context, [], 'a compaction command goes alone');
+  claude.latest.end();
+  await send(conversationId, '接着做');
+  const context = claude.latest.sent.at(-1)!.context.join('\n');
+  assert.match(context, /From the user:\n补充一句[^]*From the agent of conversation .*\("芒果"\)[^]*成员做完了/);
+  assert.doesNotMatch(context, /已经读到的|a\.txt|先做第一件/);
+  assert.equal(claude.latest.options.history, undefined);
+  claude.latest.end();
+  await send(conversationId, '再来');
+  assert.deepEqual(claude.latest.sent.at(-1)!.context, []);
 });
 
 test('history that could not be written goes as text, and is not written again later', async () => {

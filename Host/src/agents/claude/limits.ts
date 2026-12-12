@@ -8,6 +8,7 @@ import type { ResetOutcome, UsageLimits, UsageReset, UsageWindow } from '../../c
 import { errorText } from '../../contracts/errors.ts';
 import type { Log } from '../../contracts/extensions.ts';
 import { resetLabel } from '../resets.ts';
+import { reported } from '../windows.ts';
 import { parseObject } from '../jsonl.ts';
 
 const API = 'https://api.anthropic.com';
@@ -63,18 +64,41 @@ function modelWindowId(name: string): string {
   return `model:${name.toLowerCase().replace(/[^a-z0-9]+/g, '_')}`;
 }
 
-/// A window as a running session reports it (`rate_limit_event`: how full, 0 to 1, and when it
-/// resets), into limits read before: the plan's windows by their id, a model's own by the window
-/// it is counted in.
-export function updateWindow(limits: Pick<UsageLimits, 'windows' | 'checkedAt'>, info: { rateLimitType?: string; utilization?: number; resetsAt?: number }): void {
-  if (typeof info.utilization !== 'number' || !info.rateLimitType) return;
-  const window = info.rateLimitType === MODEL_WINDOW
-    ? limits.windows.find(entry => entry.model)
-    : limits.windows.find(entry => entry.id === info.rateLimitType);
-  if (!window) return;
-  window.usedPercent = Math.round(info.utilization * 1000) / 10;
-  if (typeof info.resetsAt === 'number' && info.resetsAt > 0) window.resetsAt = new Date(info.resetsAt * 1000).toISOString();
-  limits.checkedAt = new Date().toISOString();
+/// What a running session reports of the plan's windows (`rate_limit_event`): each with how full it
+/// is, 0 to 1, and when it resets. `unifiedWindows`, not in the SDK's types, comes with every
+/// report (Claude Code 2.1.345, 2026-12-13: `0.62` while `/usage` said 62); `utilization` beside it
+/// only near a limit, for the one window that is about, a model's own among them.
+export interface RateLimitReport {
+  rateLimitType?: string;
+  utilization?: number;
+  resetsAt?: number;
+  unifiedWindows?: Record<string, { utilization?: number; resetsAt?: number } | undefined>;
+}
+
+/// The limits with the windows a report tells of as it says, the rest as they were; null when it
+/// tells nothing new.
+export function withReport(limits: UsageLimits, report: RateLimitReport, now = new Date()): UsageLimits | null {
+  const told = new Map(Object.entries(report.unifiedWindows ?? {}));
+  if (report.rateLimitType && typeof report.utilization === 'number') told.set(report.rateLimitType, report);
+  const order = Object.keys(WINDOWS);
+  let windows = limits.windows;
+  for (const [type, window] of told) {
+    if (typeof window?.utilization !== 'number') continue;
+    const known = type === MODEL_WINDOW ? windows.find(entry => entry.model) : windows.find(entry => entry.id === type);
+    // One not in use was not in what was read: it is the plan's, and starts now.
+    const started = WINDOWS[type];
+    if (!known && !started) continue;
+    const next = reported(known ?? { id: type, label: started!.label, usedPercent: 0, resetsAt: null, windowMinutes: started!.minutes },
+      Math.round(window.utilization * 1000) / 10, window.resetsAt, now);
+    if (next === known) continue;
+    windows = known ? windows.map(entry => entry === known ? next : entry)
+      : [...windows, next].sort((one, other) => place(order, one.id) - place(order, other.id));
+  }
+  return windows === limits.windows ? null : { ...limits, windows };
+}
+
+function place(order: string[], id: string): number {
+  return order.includes(id) ? order.indexOf(id) : order.length;
 }
 
 /// Spend past the plan, from `spend` (amounts in minor units with their exponent) or, from a CLI
@@ -133,10 +157,10 @@ export class ClaudeAccount {
   }
 
   /// The resets as last asked, and when, asked again first when that was over a day ago; a failed
-  /// ask keeps the last answer.
-  async resets(windows: UsageWindow[]): Promise<{ resets: UsageReset[]; checkedAt: string | null }> {
+  /// ask keeps the last answer. `ask` false only gives the last answer.
+  async resets(windows: UsageWindow[], { ask = true } = {}): Promise<{ resets: UsageReset[]; checkedAt: string | null }> {
     let saved = await this.#load();
-    if (!saved || Date.now() - Date.parse(saved.at) >= RESETS_FRESH_MS) {
+    if (ask && (!saved || Date.now() - Date.parse(saved.at) >= RESETS_FRESH_MS)) {
       await this.query().catch(error => this.#options.log('claude.resets.failed', { error: errorText(error) }));
       saved = await this.#load();
     }

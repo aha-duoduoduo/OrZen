@@ -2,8 +2,9 @@
 # Builds the tunnel (Tunnel/): the program that runs beside a Host, for each kind of machine, into
 # Host/tunnel/, from where a version is staged with it; and the library the apps link, into
 # Tunnel/dist/OrZenTunnel.xcframework. Neither is in git. Needs Go; the toolchain Tunnel/go.mod asks
-# for is fetched by itself. With "host" only the programs, with "app" only the library; "derp" builds
-# the relay for Host/scripts/install-derp.sh into Tunnel/dist/, the version the tunnel is built with.
+# for is fetched by itself. With "host" only the programs, with "app" only the library; "relay" builds
+# the packages Tunnel/install-relay.sh installs on a Linux server into Tunnel/dist/relay/, with that
+# script beside them: the version of Tailscale's derper the tunnel is built with.
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 SOURCE="$ROOT/Tunnel"
@@ -54,19 +55,35 @@ app_library() {
     -output "$dist/OrZenTunnel.xcframework" >/dev/null
 }
 
-# Tailscale's own relay; its module is fetched into a copy, not to change Tunnel/go.mod.
-derp_program() {
-  local work; work="$(mktemp -d)"
+# Tailscale's own relay; its module is fetched into a copy, not to change Tunnel/go.mod. Beside the
+# program go the licenses of all that is in it, as those ask.
+relay_packages() {
+  local work dist="$SOURCE/dist/relay" target goarch arch module folder file
+  work="$(mktemp -d)"
   trap 'rm -rf "$work"' RETURN
   cp "$SOURCE/go.mod" "$SOURCE/go.sum" "$work/"
-  mkdir -p "$SOURCE/dist"
-  (cd "$work" && GOFLAGS="-trimpath -mod=mod" CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags='-s -w' -o "$SOURCE/dist/derper-linux-x64" tailscale.com/cmd/derper)
+  rm -rf "$dist"; mkdir -p "$dist"
+  for target in amd64/x64 arm64/arm64; do
+    IFS=/ read -r goarch arch <<< "$target"
+    mkdir "$work/$arch"
+    (cd "$work" && export GOFLAGS="-trimpath -mod=mod" CGO_ENABLED=0 GOOS=linux GOARCH="$goarch"
+      go build -ldflags='-s -w' -o "$arch/derper" tailscale.com/cmd/derper
+      go list -deps -f '{{with .Module}}{{.Path}} {{.Version}}|{{.Dir}}{{end}}' tailscale.com/cmd/derper | sort -u > modules
+      echo "std|$(go env GOROOT)" >> modules
+      while IFS='|' read -r module folder; do
+        for file in "$folder"/LICENSE* "$folder"/COPYING* "$folder"/NOTICE*; do
+          [ -f "$file" ] && printf '==== %s\n\n%s\n\n' "${module/#std/Go}" "$(cat "$file")"
+        done || true
+      done < modules > "$arch/LICENSES.txt")
+    COPYFILE_DISABLE=1 tar --no-xattrs --uid 0 --gid 0 --uname root --gname root -czf "$dist/OrZen-Relay-linux-$arch.tar.gz" -C "$work/$arch" derper LICENSES.txt
+  done
+  cp "$SOURCE/install-relay.sh" "$dist/"
 }
 
 case "$WHAT" in
-  derp) derp_program ;;
+  relay) relay_packages ;;
   host) host_programs ;;
   app) app_library ;;
   all) host_programs; app_library ;;
-  *) echo "usage: build-tunnel.sh [host|app|derp|all]" >&2; exit 64 ;;
+  *) echo "usage: build-tunnel.sh [host|app|relay|all]" >&2; exit 64 ;;
 esac

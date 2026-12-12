@@ -28,6 +28,9 @@
       "agents": []
     }
   ],
+  "closed": [
+    "id-4"
+  ],
   "turn": {
     "id": "id-6",
     "status": "completed",

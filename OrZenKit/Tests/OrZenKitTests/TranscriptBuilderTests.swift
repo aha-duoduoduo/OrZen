@@ -248,6 +248,43 @@ struct TranscriptBuilderTests {
         #expect(role.map(\.id).filter { !$0.hasPrefix("actions") } == ["from:u1", "header:t1", "a1#0"], "不是协调对话：照旧")
     }
 
+    /// 2026-12-13: a coordinator's answer to an answer, which goes to no one, said “回复 …” all the
+    /// same. It says whom the Host says it answered, or that the message was read; of a turn from
+    /// before the Host kept that, only what is certain.
+    @Test func anAnswerSaysOnlyWhomItWentTo() throws {
+        let role: JSONValue = ["kind": "agent", "conversationId": "role"], other: JSONValue = ["kind": "agent", "conversationId": "other", "machine": "m2"]
+        func line(_ fields: String, status: String = "completed", joined: JSONValue? = nil, tool: String? = nil, says: Bool = true) throws -> String? {
+            let turn = try JSONDecoder().decode(Turn.self, from: Data(#"{"id":"t1","conversationId":"c1","position":0,"status":"\#(status)","agent":"pi","createdAt":"2026-01-01T00:00:00.000Z",\#(fields)}"#.utf8))
+            var items = [item("u1", "user", position: 0, ["text": "甲", "from": role])]
+            if let joined { items.append(item("u2", "user", position: 1, ["text": "乙", "from": joined])) }
+            if let tool { items.append(item("c1", "tool", position: 2, ["tool": .string(tool)])) }
+            if says { items.append(item("a1", "assistant", position: 3, ["text": "丙"])) }
+            var built = builder()
+            built.senders = ["role": "IFN · 用户体验", "other": "VPS · IFN · 发布"]
+            built.foldsExchanges = true
+            built.openedSteps = ["u1"]
+            for row in built.rows(items: items, turns: ["t1": turn], defaultAgent: "pi") where row.id == "reply:t1" {
+                if case .notice(let notice) = row.content { return "\(notice.text) \(notice.detail ?? "")" }
+            }
+            return nil
+        }
+        let message = #""ext":{"relay":{"kind":"message"}}"#, answer = #""ext":{"relay":{"kind":"reply"}}"#, none = #","answeredTo":[]"#
+        #expect(try line(message + #","answeredTo":[{"conversationId":"role"}]"#) == "Reply IFN · 用户体验")
+        #expect(try line(message + #","noAnswer":1"# + none) == "Read IFN · 用户体验")
+        #expect(try line(message + #","noAnswer":1"# + none, tool: "nothing_new", says: false) == "Read IFN · 用户体验", "什么都没写就结束，也说已读")
+        #expect(try line(answer + none) == "Read IFN · 用户体验", "回答的回答不送给谁")
+        #expect(try line(answer + none, joined: other) == "Read IFN · 用户体验, VPS · IFN · 发布")
+        #expect(try line(answer + #","answeredTo":[{"conversationId":"other","machine":"m2"}]"#, joined: other) == "Reply VPS · IFN · 发布", "送给后来加入的那个")
+        for status in ["running", "failed", "interrupted"] { #expect(try line(answer, status: status) == nil) }
+        // Turns from before the Host kept it.
+        #expect(try line(message) == "Reply IFN · 用户体验")
+        #expect(try line(message + #","noAnswer":1"#) == "Read IFN · 用户体验")
+        #expect(try line(message + #","noAnswer":1"#, tool: "mcp__orzen__conversation_reply") == "Reply IFN · 用户体验", "当场回答过")
+        #expect(try line(answer) == "Read IFN · 用户体验")
+        #expect(try line(answer, joined: role) == nil, "判断不出来")
+        #expect(try line(message, joined: other) == nil)
+    }
+
     /// A queued message you did not type waits at the foot as the line saying where it came from,
     /// on the Mac too, opening to it; yours only where the queue is shown in the transcript.
     @Test func aQueuedMessageFromElsewhereIsItsLine() throws {

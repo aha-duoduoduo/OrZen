@@ -1,3 +1,4 @@
+import type { ChildProcess } from 'node:child_process';
 import { claudeCompactWindow } from '../compaction.ts';
 import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
@@ -8,21 +9,18 @@ import {
   compacted, CONVERSATION_VARIABLE, isCompactCommand, type AgentEvent, type AgentSession, type AgentSettings, type AgentTrace, type AgentTurnInput, type OpenSessionOptions
 } from '../../contracts/agents.ts';
 import type { Log } from '../../contracts/extensions.ts';
+import { JoinedMessages } from './joined.ts';
 import { ClaudeMessageMapper } from './mapping.ts';
+import { RunningUsage } from './running-usage.ts';
 import { sessionGone, turnEnd, turnUsage, type UsageTotals } from './turn-end.ts';
 import { aiTitle, claudeHome, sessionFile, subagentCall } from './session-files.ts';
 import { recordedUsage } from './transcript.ts';
 import { describeRequest, permissionResult, refusedWhenBypassed } from './permissions.ts';
 import { isImage } from '../attachments.ts';
+import { ended, startedBy } from '../processes.ts';
 import { mcpServers, trustedPrefixes } from './mcp.ts';
 import { machineToolDecision, REMOTE_OWN_TOOLS } from './remote.ts';
 import { errorText } from '../../contracts/errors.ts';
-
-/// How long a message sent into the running turn waits for subagents to go to the background.
-const BACKGROUND_WAIT_MS = 5_000;
-/// A command that has run this long when a message comes goes on in the background; a shorter one
-/// is about to end, and the message waits for it.
-export const COMMAND_BACKGROUND_MS = 10_000;
 
 interface ClaudeSessionDependencies {
   query: (input: { prompt: AsyncIterable<SDKUserMessage>; options: Options }) => Query;
@@ -32,6 +30,7 @@ interface ClaudeSessionDependencies {
   environment: () => Promise<NodeJS.ProcessEnv>;
   log: Log;
   trace?: AgentTrace;
+  onProcess?: (child: ChildProcess) => void;
   /// Each plan limit Claude Code reports as the session runs: how full a window is now.
   rateLimit?: (info: SDKRateLimitInfo) => void;
 }
@@ -60,8 +59,8 @@ export class ClaudeSession implements AgentSession {
   #mapper: ClaudeMessageMapper;
   #log: Log;
   #usage: UsageTotals;
-  /// The open turn's model calls: each model's message IDs, a message coming in several parts.
-  #calls = new Map<string, Set<string>>();
+  /// The open turn's model calls.
+  #calls = new RunningUsage();
   /// Tool name prefixes of trusted MCP servers, whose tools run without asking.
   #trusted: string[];
   #trace: AgentTrace | null;
@@ -75,29 +74,27 @@ export class ClaudeSession implements AgentSession {
   #interrupted = false;
   /// The open turn is the Host's /compact.
   #compactTurn = false;
-  /// Messages that joined while Claude Code compacts: one sent with priority "now" aborts the
-  /// compaction, which then starts over (2026-11-27: 4 of 25 since 11-21, up to 880,000 tokens
-  /// read again). They go in once it is done.
-  #held: SDKUserMessage[] = [];
-  /// Messages that joined while the model wrote a tool call. Priority "now" aborts the stream, and
-  /// the call half written is dropped without a word to the model, which writes it again, a long
-  /// one for minutes (2026-12-08: three times over). Once the call's block ends it is kept and runs
-  /// even if the stream is aborted (2.1.337), so they go in then.
-  #afterTool: SDKUserMessage[] = [];
-  /// Messages that joined the open turn and Claude Code has not begun on, by ID. One that comes as
-  /// the turn's last answer is written is taken after its result, as a run of its own; the turn
-  /// goes on until it is answered, so it is answered in the turn it joined, to its sender
-  /// (2026-11-27: 5 of 562 turns Claude Code began by itself were such a message).
-  #joined = new Set<string>();
+  /// Messages that joined the open turn and Claude Code has not begun on. One that comes as the
+  /// turn's last answer is written is taken after its result, as a run of its own; the turn goes on
+  /// until it is answered, so it is answered in the turn it joined, to its sender (2026-11-27: 5 of
+  /// 562 turns Claude Code began by itself were such a message).
+  #joined: JoinedMessages;
+  /// The message that opened the turn, while Claude Code has not begun on it. A session resumed after
+  /// it was cut off with a command in the background first takes the word that the command was
+  /// stopped, as a run of its own with a result of its own (2.1.345): that result, whose origin is a
+  /// task notification, is not the turn's end (2026-12-12: two senders got "no answer", and the work
+  /// went on in a turn nobody waited for).
+  #opening: string | null = null;
   /// Claude Code's own folder, for a session opened new here whose first turn has not ended: the
   /// name Claude Code gives it is read from its record then.
   #unnamed: string | null;
   #finished: Promise<void>;
+  #exited: Promise<unknown>;
 
   private constructor(state: {
     nativeId: string; model: string | null; query: Query; input: InputQueue; emit: (event: AgentEvent) => void;
     log: Log; usage: UsageTotals; trusted: string[]; trace: AgentTrace | null; permissionMode: string; remote: boolean;
-    rateLimit: ((info: SDKRateLimitInfo) => void) | null; record: string | null; unnamed: string | null;
+    rateLimit: ((info: SDKRateLimitInfo) => void) | null; record: string | null; unnamed: string | null; exited: Promise<unknown>;
   }) {
     this.#unnamed = state.unnamed;
     const record = state.record;
@@ -107,6 +104,12 @@ export class ClaudeSession implements AgentSession {
     this.nativeId = state.nativeId;
     this.model = state.model;
     this.#query = state.query;
+    this.#joined = new JoinedMessages(this.#mapper.calls, {
+      push: message => this.#push(message),
+      background: id => this.#query.backgroundTasks(id),
+      cancel: id => this.#cancel(id),
+      read: (messageId, read) => this.#emit({ type: 'messageRead', messageId, read })
+    });
     this.#input = state.input;
     this.#emit = state.emit;
     this.#log = state.log;
@@ -114,6 +117,7 @@ export class ClaudeSession implements AgentSession {
     this.#trusted = state.trusted;
     this.#trace = state.trace;
     this.#permissionMode = state.permissionMode;
+    this.#exited = state.exited;
     this.#finished = this.#consume();
   }
 
@@ -161,7 +165,8 @@ export class ClaudeSession implements AgentSession {
             if (session && input.hook_event_name === 'Stop' && !input.agent_id) session.#noteWakeups(input.session_crons?.length ?? 0);
             return {};
           }]
-        }]
+        }],
+        PostToolUse: [{ matcher: 'Bash', hooks: [async input => session ? session.#joined.movedOutput(input) : {}] }]
       },
       mcpServers: mcpServers(options.mcpServers),
       stderr: line => dependencies.log('claude.stderr', { nativeId, line: line.slice(0, 2000) }),
@@ -185,9 +190,11 @@ export class ClaudeSession implements AgentSession {
     // Its record, where Claude Code notes which call started each subagent: one started before
     // this process may be sent a message and work again.
     const record = options.nativeId ? await sessionFile(claudeHome(sdkOptions.env ?? {}), options.nativeId) : null;
-    const query = dependencies.query({ prompt: input, options: sdkOptions });
+    const { result: query, child } = startedBy(() => dependencies.query({ prompt: input, options: sdkOptions }));
+    if (child) dependencies.onProcess?.(child);
+    else dependencies.log('claude.process.unknown', { nativeId });
     session = new ClaudeSession({
-      nativeId, model, query, input, emit, log: dependencies.log, usage,
+      exited: child ? ended(child) : Promise.resolve(), nativeId, model, query, input, emit, log: dependencies.log, usage,
       trusted: trustedPrefixes(options.mcpServers),
       trace: dependencies.trace ?? null,
       rateLimit: dependencies.rateLimit ?? null,
@@ -206,6 +213,7 @@ export class ClaudeSession implements AgentSession {
     this.#interrupted = false;
     this.#compactTurn = isCompactCommand(input.text);
     this.#joined.clear();
+    this.#opening = input.messageId;
     this.#mapper.beginTurn();
     this.#push(message);
   }
@@ -216,25 +224,17 @@ export class ClaudeSession implements AgentSession {
     const message = await userMessage(input, this.#remote);
     if (!this.#turnOpen) throw new Error('当前没有正在运行的一轮');
     this.#steered = true;
-    this.#joined.add(input.messageId);
-    if (this.#mapper.writingTool) this.#afterTool.push(message);
-    else await this.#join([message]);
-  }
-
-  async #join(messages: SDKUserMessage[]): Promise<void> {
-    await this.#background();
-    for (const message of messages) {
-      if (this.#compactTurn || this.#mapper.compacting) this.#held.push(message);
-      else this.#push({ ...message, priority: 'now' });
-    }
+    this.#joined.add(message, input.fromUser === true, this.#compactTurn || this.#mapper.compacting);
   }
 
   async interrupt(): Promise<void> {
     if (!this.#turnOpen) return;
     this.#interrupted = true;
-    this.#held = [];
-    this.#afterTool = [];
-    this.#joined.clear();
+    const opening = this.#opening;
+    this.#opening = null;
+    // It would outlive the stop in the queue and run by itself.
+    const [dropped] = await Promise.all([opening ? this.#cancel(opening).catch(() => false) : false, this.#joined.stop()]);
+    if (opening && dropped) this.#emit({ type: 'messageRead', messageId: opening, read: false });
     await this.#query.interrupt();
   }
 
@@ -261,24 +261,15 @@ export class ClaudeSession implements AgentSession {
   async close(): Promise<void> {
     this.#input.close();
     this.#query.close();
-    await this.#finished;
+    // The SDK's messages end before the process does; it kills one that does not end by itself.
+    await Promise.all([this.#finished, this.#exited]);
   }
 
-  /// A message sent with priority "now" cancels the tool calls that are running, a subagent the turn
-  /// waits on among them, and is taken only once a command running in the foreground ends, however
-  /// long that takes (2026-11-16: in IFN messages waited up to 21 minutes for a test). Both go on in
-  /// the background instead, as Ctrl+B in Claude Code's terminal moves them, so the message is taken
-  /// at once; each reports when it is done. A command that started a moment ago is left to end.
-  async #background(): Promise<void> {
-    const now = Date.now();
-    const commands = [...this.#mapper.commands].filter(([, started]) => now - started >= COMMAND_BACKGROUND_MS).map(([id]) => id);
-    const moves = [...this.#mapper.waiting, ...commands].map(toolUseId => this.#query.backgroundTasks(toolUseId).catch(error => {
-      this.#log('claude.background.failed', { nativeId: this.nativeId, error: errorText(error) });
-    }));
-    if (!moves.length) return;
-    let timer: NodeJS.Timeout | undefined;
-    await Promise.race([Promise.all(moves), new Promise(resolve => { timer = setTimeout(resolve, BACKGROUND_WAIT_MS); })]);
-    clearTimeout(timer);
+  /// Takes a message Claude Code has not begun on out of its queue; whether it was there.
+  /// Not in the SDK's types (0.3.318).
+  async #cancel(messageId: string): Promise<boolean> {
+    const query = this.#query as Query & { cancelAsyncMessage?: (id: string) => Promise<unknown> };
+    return await query.cancelAsyncMessage?.(messageId) === true;
   }
 
   #noteWakeups(count: number): void {
@@ -303,21 +294,14 @@ export class ClaudeSession implements AgentSession {
     return event;
   }
 
-  /// Gives Claude Code the messages held while it compacted: into the running turn, or, after the
-  /// Host's /compact, as what the same turn goes on with.
-  #release(priority?: 'now'): void {
-    const held = this.#held;
-    this.#held = [];
-    for (const message of held) this.#push(priority ? { ...message, priority } : message);
-  }
-
   /// Claude Code says when it begins on a message it was sent (`command_lifecycle`, not in the
   /// SDK's types), and names the messages each run took.
   #noteTaken(message: unknown): void {
-    if (!this.#joined.size) return;
     const { type, command_uuid: id, state, user_message_uuids: taken } = message as { type: string; command_uuid?: string; state?: string; user_message_uuids?: string[] };
-    if (type === 'command_lifecycle' && id && state !== 'queued') this.#joined.delete(id);
-    for (const uuid of taken ?? []) this.#joined.delete(uuid);
+    for (const uuid of [...(type === 'command_lifecycle' && id && state !== 'queued' ? [id] : []), ...(taken ?? [])]) {
+      this.#joined.taken(uuid, state !== 'cancelled');
+      if (uuid === this.#opening) this.#opening = null;
+    }
   }
 
   #push(message: SDKUserMessage): void {
@@ -342,17 +326,13 @@ export class ClaudeSession implements AgentSession {
           this.#interrupted = false;
           this.#compactTurn = false;
           this.#joined.clear();
+          this.#opening = null;
           this.#mapper.beginTurn();
           this.#emit({ type: 'turnStarted' });
         }
-        if (message.type === 'assistant') this.#counted(message.message);
+        if (this.#calls.note(message) && this.#turnOpen) this.#emit({ type: 'info', usage: this.#calls.usage() });
         if (message.type === 'rate_limit_event' && message.rate_limit_info) this.#rateLimit?.(message.rate_limit_info);
         const events = this.#mapper.map(message);
-        if (this.#afterTool.length && !this.#mapper.writingTool) {
-          const written = this.#afterTool;
-          this.#afterTool = [];
-          void this.#join(written).catch(error => this.#log('claude.join.failed', { nativeId: this.nativeId, error: errorText(error) }));
-        }
         for (const mapped of events) {
           const event = this.#modeChange(mapped);
           if (event.type !== 'result') {
@@ -362,6 +342,10 @@ export class ClaudeSession implements AgentSession {
             continue;
           }
           if (!this.#turnOpen) continue;
+          if (this.#opening && event.result.origin?.kind === 'task-notification') {
+            this.#log('claude.turn.notified', { nativeId: this.nativeId });
+            continue;
+          }
           const ended = turnEnd(event.result, {
             interrupted: this.#interrupted, steered: this.#steered,
             assistantError: this.#mapper.lastError, assistantErrorText: this.#mapper.lastErrorText, usageLimit: this.#mapper.usageLimit(),
@@ -371,13 +355,15 @@ export class ClaudeSession implements AgentSession {
           if (ended.status === 'completed' && this.#joined.size) {
             this.#log('claude.turn.continues', { nativeId: this.nativeId, joined: this.#joined.size });
             this.#compactTurn = false;
-            this.#release();
+            this.#joined.follow();
             continue;
           }
           this.#turnOpen = false;
+          // A turn that did not complete: Claude Code takes them as a turn of its own.
+          this.#joined.follow();
           this.#joined.clear();
           const totals = event.result.modelUsage ?? {};
-          const usage = turnUsage(totals, this.#usage, new Map([...this.#calls].map(([model, ids]) => [model, ids.size])));
+          const usage = turnUsage(totals, this.#usage, this.#calls.requests());
           this.#usage = totals;
           this.#calls.clear();
           this.#emit({ type: 'state', state: { usage: totals } satisfies SavedState });
@@ -387,16 +373,15 @@ export class ClaudeSession implements AgentSession {
             type: 'turnEnded', ...ended, usage, durationMs: null, nativeTurnId: this.#mapper.lastEntryId
           });
           void this.#reportContext();
-          // A turn that did not complete: Claude Code takes them as a turn of its own.
-          this.#release();
         }
         // Compaction within the turn is done, and the turn goes on from it.
-        if (this.#held.length && this.#turnOpen && !this.#compactTurn && !this.#mapper.compacting) this.#release('now');
+        if (this.#turnOpen && !this.#compactTurn && !this.#mapper.compacting) this.#joined.release();
       }
     } catch (error) {
       failure = errorText(error);
       this.#log('claude.session.failed', { nativeId: this.nativeId, error: failure });
     }
+    this.#joined.clear();
     this.#tasks = false;
     this.#wakeups = false;
     if (this.#turnOpen) {
@@ -421,13 +406,6 @@ export class ClaudeSession implements AgentSession {
       return null;
     });
     if (title) this.#emit({ type: 'info', title });
-  }
-
-  #counted(message: { id?: string; model?: string }): void {
-    if (!message.id || !message.model) return;
-    let ids = this.#calls.get(message.model);
-    if (!ids) this.#calls.set(message.model, ids = new Set());
-    ids.add(message.id);
   }
 
   async #reportContext(): Promise<void> {
@@ -459,19 +437,23 @@ export class ClaudeSession implements AgentSession {
       const settle = (value: Awaited<ReturnType<CanUseTool>>) => {
         if (settled) return;
         settled = true;
+        this.#joined.settled(context.requestId);
         resolve(value);
       };
-      context.signal.addEventListener('abort', () => {
+      const cancel = (message: string) => {
         if (settled) return;
         this.#emit({ type: 'requestCancelled', nativeId: context.requestId });
-        settle({ behavior: 'deny', message: '本轮已结束' });
-      }, { once: true });
+        settle({ behavior: 'deny', message });
+      };
+      context.signal.addEventListener('abort', () => cancel('本轮已结束'), { once: true });
       this.#emit({
         type: 'request',
         nativeId: context.requestId,
         data: request,
         respond: answer => settle(permissionResult(request, input, context, answer))
       });
+      // A subagent that asks holds up nothing: the turn's own goes to the background.
+      if (!context.agentID) this.#joined.asks(context.requestId, cancel);
     });
   }
 }

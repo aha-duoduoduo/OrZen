@@ -19,6 +19,8 @@ export interface BranchedThread {
   nativeId: string | null;
   model: string | null;
   seenPosition: number;
+  /// What the earlier session was given up to there and never read.
+  unread?: string[];
   branchedFrom: { threadId: string; turnId: string } | null;
 }
 
@@ -77,7 +79,10 @@ export function forkConversation(tx: Writer, source: Conversation, through: Turn
   // A copied turn belongs to the fork's own session that has seen it: the branch of the session
   // it ran in, cut at or after it. One no session of the fork has seen belongs to none, so that
   // the source's session, and its later turns, never count as the fork's.
-  const branched = threads.map(thread => ({ thread: putBranchedThread(tx, created.id, thread), from: thread.branchedFrom }));
+  const branched = threads.map(thread => ({
+    thread: putBranchedThread(tx, created.id, { ...thread, ...(thread.unread ? { unread: thread.unread.flatMap(id => itemIds.get(id) ?? []) } : {}) }),
+    from: thread.branchedFrom
+  }));
   const sessionOf = (entry: Turn) => {
     const own = branched.find(({ from }) => from && from.threadId === entry.threadId);
     const cut = own?.from ? tx.read.turn(own.from.turnId) : null;

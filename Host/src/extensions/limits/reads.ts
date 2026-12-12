@@ -10,7 +10,8 @@ const NEAR_PERCENT = 90;
 
 /// Each agent's limits, read through its adapter: reads asked at once share one, and a read asked
 /// `fresh` (the agents' tool, the apps' refresh) goes to the account unless one just did. Each
-/// read is pushed to the apps (`limits.changed`), whose usage rings show it at once.
+/// read, and what a model's reply told since, is pushed to the apps (`limits.changed`), whose usage
+/// rings show it at once. A reply knows only some of the numbers, so it does not count as a read.
 export class LimitReads {
   #host: HostApi;
   #last = new Map<string, { at: number; value: UsageLimits | null }>();
@@ -20,6 +21,10 @@ export class LimitReads {
   constructor(host: HostApi, now: () => number) {
     this.#host = host;
     this.#now = now;
+    host.on('limits', (agent, value) => {
+      this.#last.set(agent, { at: this.#last.get(agent)?.at ?? -Infinity, value });
+      host.push({ all: true }, 'changed', { agent, limits: value });
+    });
   }
 
   /// `force`: read now whenever it was last, after something that changes them (a reset used).
@@ -32,7 +37,6 @@ export class LimitReads {
     if (last && !how.force && this.#now() - last.at < gap) return Promise.resolve(last.value);
     const read = this.#host.limits(agent, how.fresh || how.force ? { fresh: true } : undefined).then(value => {
       this.#last.set(agent, { at: this.#now(), value });
-      if (value) this.#host.push({ all: true }, 'changed', { agent, limits: value });
       return value;
     }, error => {
       // A read that fails (a busy machine, a slow start) keeps the last answer, which says when it

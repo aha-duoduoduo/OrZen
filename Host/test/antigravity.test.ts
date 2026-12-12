@@ -127,6 +127,29 @@ test('an account Google wants verified fails the turn with what to do, not as an
   assert.match(turn.failure?.message ?? '', /验证这个账号/);
 });
 
+// The time was dropped, so a conversation did not go on once the quota was back; and a turn that had
+// written something before it ran out counted as completed.
+test('a quota that ran out fails the turn with when it is back, also after what it had written', () => {
+  const said = (text: string) => antigravityFlavor.failure!([text]);
+  const back = (text: string) => {
+    const failure = said(text);
+    assert.equal(failure?.class, 'usage_limit', text);
+    return failure!.resetAt ? Math.round((Date.parse(failure!.resetAt) - Date.now()) / 1000) : null;
+  };
+  // As agy answered, from 2026-12-03 to 12-12.
+  const line = (time: string) => `\n⚠ Individual quota reached. Please upgrade your subscription to increase your limits. Resets in ${time}.\n`;
+  const within = (text: string, seconds: number) => assert.ok(Math.abs(back(text)! - seconds) <= 1, text);
+  within(line('33h22m5s'), 120_125);
+  within(line('129h50m56s'), 467_456);
+  within(line('54m56s'), 3_296);
+  within(`查完了。${line('3h54m2s')}`, 14_042);
+  within(line('5h'), 18_000);
+  within(line('45m'), 2_700);
+  within(line('2d3h'), 183_600);
+  assert.equal(back('⚠ Individual quota reached. Please upgrade your subscription'), null);
+  assert.equal(said('⚠ Individual quota reached 是它的原话。\n额度现在够用。'), null);
+});
+
 test('after a restart the models, their efforts and the modes are there before any session runs', async () => {
   const sent = await send('你好');
   await finished(sent.turnId);

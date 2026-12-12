@@ -67,6 +67,17 @@ export function webhooks({ retryDelaysMs = RETRY_DELAYS_MS, attentionDelayMs = 2
       const live = new Live(host.read, () => host.info.name);
       let told = attention.count;
       let toldLive = JSON.stringify(live.items());
+      // The machine's own requests still waiting, as the Host says on each change.
+      const machinePending = new Set<string>();
+      // The requests the phones were told of and that still wait, with their conversation (null for
+      // the machine's own). Each event names those settled since the last, so that a phone whose app
+      // is not running takes their notifications back.
+      const asked = new Map<string, string | null>();
+      const closed = (): string[] => {
+        const ids = [...asked].filter(([id, conversationId]) => conversationId ? host.read.item(id)?.status !== 'pending' : !machinePending.has(id)).map(([id]) => id);
+        for (const id of ids) asked.delete(id);
+        return ids;
+      };
       const send = (type: WebhookEventType, conversation: Conversation | null, extra: Record<string, unknown> = {}) => {
         if (conversation) {
           attention.track(conversation);
@@ -75,7 +86,8 @@ export function webhooks({ retryDelaysMs = RETRY_DELAYS_MS, attentionDelayMs = 2
         told = attention.count;
         const items = live.items();
         toldLive = JSON.stringify(items);
-        dispatch(host, service, keys(), type, conversation, { attention: told, live: items, ...extra }, gone);
+        const settled = closed();
+        dispatch(host, service, keys(), type, conversation, { attention: told, live: items, ...settled.length ? { closed: settled } : {}, ...extra }, gone);
       };
       host.method('follow', (params, context) => {
         const device = context.user.kind === 'user' ? context.user.deviceId : null;
@@ -108,8 +120,6 @@ export function webhooks({ retryDelaysMs = RETRY_DELAYS_MS, attentionDelayMs = 2
           else if (JSON.stringify(live.items()) !== toldLive) send('live', null);
         }, attentionDelayMs);
       });
-      // The machine's own requests still waiting, as the Host says on each change.
-      const machinePending = new Set<string>();
       host.on('machineRequests', requests => {
         machinePending.clear();
         for (const request of requests) machinePending.add(request.id);
@@ -160,18 +170,22 @@ export function webhooks({ retryDelaysMs = RETRY_DELAYS_MS, attentionDelayMs = 2
         });
       });
       host.on('noticed', (conversation, notice) => send('notice', conversation, { notice }));
-      host.on('requestOpened', (conversation, item) => send('request.opened', conversation, {
-        request: {
-          id: item.id, kind: item.data.request, summary: notificationSummary(item),
-          from: (item.data.forwardedFrom as { title?: string } | undefined)?.title ?? null,
-          decisions: requestDecisions(item),
-          // An extension's: its allowing and denying are its own buttons, with nothing more.
-          ...item.data.request === 'permission' && item.data.choices ? { choices: true } : {}
-        }
-      }));
+      host.on('requestOpened', (conversation, item) => {
+        asked.set(item.id, conversation.id);
+        send('request.opened', conversation, {
+          request: {
+            id: item.id, kind: item.data.request, summary: notificationSummary(item),
+            from: (item.data.forwardedFrom as { title?: string } | undefined)?.title ?? null,
+            decisions: requestDecisions(item),
+            // An extension's: its allowing and denying are its own buttons, with nothing more.
+            ...item.data.request === 'permission' && item.data.choices ? { choices: true } : {}
+          }
+        });
+      });
       // The machine's own, in no conversation: a system dialog on the Mac no conversation asked.
       host.on('machineRequestOpened', request => {
         machinePending.add(request.id);
+        asked.set(request.id, null);
         send('request.opened', null, {
           request: {
             id: request.id, kind: request.data.request, summary: notificationSummary(request), from: null, decisions: requestDecisions(request),

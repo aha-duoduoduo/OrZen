@@ -150,12 +150,12 @@ test('a subagent sent to the background goes on running until it reports', () =>
   launch('toolu_b');
   // A subagent's own subagent is one of its steps; the turn does not wait on it.
   launch('toolu_inner', 'toolu_a');
-  assert.deepEqual([...mapper.waiting], ['toolu_a', 'toolu_b']);
+  assert.deepEqual([...mapper.calls.keys()], ['toolu_a', 'toolu_b']);
   // What Claude Code answers once a subagent moves to the background, as in a real run.
   assert.deepEqual(launched('toolu_a', { isAsync: true, status: 'async_launched', agentId: 'a98f' }), [
     { type: 'item', nativeId: 'toolu_a', kind: 'subagent', status: 'running', data: { background: true } }
   ]);
-  assert.deepEqual([...mapper.waiting], ['toolu_b']);
+  assert.deepEqual([...mapper.calls.keys()], ['toolu_b']);
   const notice = { type: 'system', subtype: 'task_notification', task_id: 'a98f', tool_use_id: 'toolu_a', status: 'completed', output_file: '', uuid: 'n', session_id: 's' };
   assert.deepEqual(mapper.map(message({ ...notice, summary: '测试全部通过', usage: { total_tokens: 16608, tool_uses: 4, duration_ms: 12304 } })), [{
     type: 'item', nativeId: 'toolu_a', kind: 'subagent', status: 'completed',
@@ -181,12 +181,12 @@ test('a command moved to the background while it ran goes on running until it re
     type: 'assistant', uuid: 'a', parent_tool_use_id: null,
     message: { id: 'msg', content: [{ type: 'tool_use', id: 'toolu_test', name: 'Bash', input: { command: 'npm test' } }] }
   }));
-  assert.ok(mapper.commands.has('toolu_test'), '在前台运行的命令');
+  assert.equal(mapper.calls.get('toolu_test')?.kind, 'command', '在前台运行的命令');
   const answered = mapper.map(message({
     type: 'user', uuid: 'u', parent_tool_use_id: null,
     message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'toolu_test', content: 'Command was manually backgrounded by user with ID: bo7v45abm. Output is being written to: /tmp/x.output' }] }
   }));
-  assert.equal(mapper.commands.has('toolu_test'), false);
+  assert.equal(mapper.calls.has('toolu_test'), false);
   assert.deepEqual(answered.map(event => [event.type === 'item' && event.status, event.type === 'item' && event.data.background]), [['running', true]]);
   const ended = mapper.map(message({
     type: 'system', subtype: 'task_notification', task_id: 'bo7v45abm', tool_use_id: 'toolu_test', status: 'completed',

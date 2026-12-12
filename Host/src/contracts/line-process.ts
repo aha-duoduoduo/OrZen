@@ -1,4 +1,4 @@
-import { spawn, type ChildProcessWithoutNullStreams, type SpawnOptionsWithoutStdio } from 'node:child_process';
+import { spawn, type ChildProcess, type ChildProcessWithoutNullStreams, type SpawnOptionsWithoutStdio } from 'node:child_process';
 import type { Readable } from 'node:stream';
 import type { AgentTrace } from './agents.ts';
 import type { Log } from './extensions.ts';
@@ -18,6 +18,20 @@ export function readLines(stream: Readable, onLine: (line: string) => void): voi
       end = buffer.indexOf('\n');
     }
   });
+}
+
+/// Ends a process and waits until it has: its stdin is closed, which asks it to end; `terminate`
+/// sends SIGTERM at once as well. What still runs is sent the next signal each `graceMs` (SIGTERM,
+/// then SIGKILL), so a process that ignores SIGTERM does not hold the stop for ever.
+export async function stopProcess(child: ChildProcess, { terminate, graceMs }: { terminate: boolean; graceMs: number }): Promise<void> {
+  if (child.exitCode !== null || child.signalCode !== null) return;
+  const exited = new Promise<void>(resolve => child.once('exit', () => resolve()));
+  child.stdin?.end();
+  if (terminate) child.kill('SIGTERM');
+  const next: NodeJS.Signals[] = terminate ? ['SIGKILL'] : ['SIGTERM', 'SIGKILL'];
+  const timers = next.map((signal, index) => setTimeout(() => child.kill(signal), graceMs * (index + 1)));
+  await exited;
+  for (const timer of timers) clearTimeout(timer);
 }
 
 /// A process spoken to in JSON objects, one per line over stdio, as Codex's app server, Pi's RPC
@@ -65,15 +79,17 @@ export class LineProcess {
     });
   }
 
-  /// Starts the process and waits until it runs.
+  /// Starts the process and waits until it runs; `onStart` is given it then.
   static async start(command: string, args: string[], spawnOptions: SpawnOptionsWithoutStdio, options: {
-    label: string; log: Log; trace?: AgentTrace | null; onMessage: (message: Record<string, any>) => void; onExit: (code: number | null) => void;
+    label: string; log: Log; trace?: AgentTrace | null; onStart?: (child: ChildProcess) => void;
+    onMessage: (message: Record<string, any>) => void; onExit: (code: number | null) => void;
   }): Promise<LineProcess> {
     const child = spawn(command, args, { ...spawnOptions, stdio: ['pipe', 'pipe', 'pipe'] });
     await new Promise<void>((resolve, reject) => {
       child.once('spawn', resolve);
       child.once('error', reject);
     });
+    options.onStart?.(child);
     return new LineProcess(child, { ...options, trace: options.trace ?? null });
   }
 
@@ -112,17 +128,7 @@ export class LineProcess {
     this.#child.stdin.write(`${JSON.stringify(message)}\n`);
   }
 
-  /// Closes stdin, which asks the process to end; `terminate` sends SIGTERM at once as well. What
-  /// still runs is sent the next signal each `graceMs` (SIGTERM, then SIGKILL), so a process that
-  /// ignores SIGTERM does not hold the stop for ever.
-  async stop({ terminate, graceMs }: { terminate: boolean; graceMs: number }): Promise<void> {
-    if (this.#exited) return;
-    const exited = new Promise<void>(resolve => this.#child.once('exit', () => resolve()));
-    this.#child.stdin.end();
-    if (terminate) this.#child.kill('SIGTERM');
-    const next: NodeJS.Signals[] = terminate ? ['SIGKILL'] : ['SIGTERM', 'SIGKILL'];
-    const timers = next.map((signal, index) => setTimeout(() => this.#child.kill(signal), graceMs * (index + 1)));
-    await exited;
-    for (const timer of timers) clearTimeout(timer);
+  stop(how: { terminate: boolean; graceMs: number }): Promise<void> {
+    return stopProcess(this.#child, how);
   }
 }

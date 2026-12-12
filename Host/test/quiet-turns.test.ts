@@ -237,14 +237,14 @@ test('in a project with a coordinator, what a member has for the user goes to th
   await waitFor(() => record(member.id).status === 'running');
   assert.match(member.session.sent.at(-1)?.context.join('\n') ?? '', /to the coordinator through notify_user/);
   const passed = await callTool(member.session, 'notify_user', { message: '登录页要用户定一下配色。' });
-  assert.match(passed.text, /Passed to the coordinator/);
+  assert.match(passed.text, /The coordinator "协调" gets this when your turn ends/);
   member.session.end();
   await waitFor(() => record(member.id).status === 'idle' && ended(member.id).length === 2);
   assert.equal(ended(member.id)[1]!.turn!.quiet, true);
   assert.equal(record(member.id).lastTurnAlert, undefined);
   assert.equal(unread(member.id), false, '成员不变未读');
-  // The coordinator gets it as a notice, and decides what the user is told.
-  await waitFor(() => lead.session.sent.some(input => input.text === '登录页要用户定一下配色。'));
+  // The coordinator gets it with the answer, and decides what the user is told.
+  await waitFor(() => lead.session.sent.some(input => /由你决定告诉用户什么.*登录页要用户定一下配色。/s.test(input.text)));
   lead.session.end();
 });
 

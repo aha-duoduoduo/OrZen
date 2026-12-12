@@ -183,6 +183,8 @@ test('a conversation talks to one on another machine, and an answer for a machin
   receiver.emit({ type: 'item', nativeId: 'r', kind: 'assistant', status: 'completed', data: { text: '已配合好' } });
   receiver.end();
   await waitFor(() => a.claude.latest.sent.some(input => input.text === '已配合好'), 10_000);
+  await waitFor(() => b.host.store.conversationTurns(there.conversationId).at(-1)!.answeredTo);
+  assert.deepEqual(b.host.store.conversationTurns(there.conversationId).at(-1)!.answeredTo, [{ conversationId: here.conversationId, machine: a.host.info.id }]);
   assert.equal(line().status, 'completed');
   a.claude.latest.end();
 
@@ -283,11 +285,87 @@ test('a file goes with a message to another machine whole, or the message does n
   const answer = await waitFor(() => sender.steered.find(entry => entry.text === '改好了'), 10_000);
   assert.equal(readFileSync(answer.attachments[0]!.path, 'utf8'), '戊己庚辛');
 
+  // A long text file goes by its path on the machine that got it, as between conversations there.
+  const log = join(folder('server'), 'run.log');
+  writeFileSync(log, `开头\n${'z'.repeat(6_000)}`);
+  await callTool(receiver, 'conversation_reply', { text: '日志', files: [log] });
+  const logged = await waitFor(() => sender.steered.find(entry => entry.text === '日志'), 10_000);
+  assert.deepEqual(logged.attachments, []);
+  const at = /- run\.log .*, at (.+)/.exec(logged.context.join('\n'))![1]!;
+  assert.ok(at.startsWith(a.config.dataDirectory));
+  assert.equal(readFileSync(at, 'utf8').length, 6_003);
+
   // A Host that takes no files says so, and gets nothing.
   await b.host.extensions.setEnabled('relay', false);
   const older = await callTool(sender, 'conversation_send', { text: '再一个', conversationId: there.conversationId, machine: 'B', files: [path] });
   assert.equal(older.isError, true);
   assert.match(older.text, /older than files between conversations/);
+});
+
+test('an answer or a message whose files are still coming goes to the coordinator that took over meanwhile', async () => {
+  const { a, b } = await pair();
+  const app = folder('app');
+  const lead = await a.host.service.send({ requestId: 'a1', from: user, create: { agent: 'claude', kind: 'project', cwd: app }, text: '协调' });
+  await b.host.service.send({ requestId: 'b1', from: user, create: { agent: 'claude', kind: 'project', cwd: folder('server') }, text: '服务端' });
+  const other = b.claude.latest;
+  const file = join(folder('server'), 'log.txt');
+  writeFileSync(file, '日志');
+  let coordinator = { id: lead.conversationId, session: a.claude.latest };
+  assert.equal((await callTool(coordinator.session, 'team_set_role', { role: '协调', coordinator: true })).isError, false);
+  assert.equal((await callTool(coordinator.session, 'conversation_send', { to: '服务端', text: '要日志' })).isError, false);
+  await waitFor(() => other.steered.some(input => input.text === '要日志'));
+
+  const call = a.host.machines.call.bind(a.host.machines);
+  for (const [tool, args] of [['conversation_reply', { text: '日志在这里' }], ['conversation_send', { to: lead.conversationId, text: '另一份日志' }]] as const) {
+    const old = coordinator;
+    let handed = false;
+    a.host.machines.call = (async (id: string, method: string, params?: unknown) => {
+      if (method === 'relay.piece' && !handed) {
+        handed = true;
+        assert.equal((await callTool(old.session, 'role_handover', { summary: '接着协调' })).isError, false);
+        old.session.end();
+        await waitFor(() => a.host.store.conversation(old.id)?.archivedAt);
+      }
+      return call(id, method, params);
+    }) as typeof a.host.machines.call;
+    const sent = await callTool(other, tool, { ...args, files: [file] });
+    assert.equal(sent.isError, false, sent.text);
+    assert.ok(handed);
+    const heir = a.host.store.conversations().find(entry => entry.cwd === app && entry.id !== old.id)!;
+    const has = (id: string) => a.host.store.conversationItems(id).some(item => item.kind === 'user' && item.data.text === args.text);
+    await waitFor(() => has(heir.id) || has(old.id));
+    assert.deepEqual([has(heir.id), has(old.id)], [true, false], tool);
+    assert.ok(a.host.store.conversation(old.id)?.archivedAt);
+    coordinator = { id: heir.id, session: a.claude.latest };
+  }
+});
+
+test('a Host older than notices answers one, which wakes no one', async () => {
+  const { a, b } = await pair();
+  const there = await b.host.service.send({ requestId: 'b1', from: user, create: { agent: 'claude', kind: 'project', cwd: folder('server') }, text: '服务端' });
+  b.claude.latest.end();
+  const here = await a.host.service.send({ requestId: 'a1', from: user, create: { agent: 'claude', kind: 'project', cwd: folder('app') }, text: '客户端' });
+  // B takes it as a message, as a Host does that does not know the field.
+  const call = a.host.machines.call.bind(a.host.machines);
+  a.host.machines.call = (async (id: string, method: string, params?: unknown) => {
+    const { notice: _notice, ...known } = params as Record<string, unknown>;
+    return call(id, method, method === 'relay.deliver' ? known : params);
+  }) as typeof a.host.machines.call;
+  const heard = () => a.host.store.conversationItems(here.conversationId).filter(item => item.kind === 'user').map(item => item.data.text);
+  const sender = a.claude.latest;
+  const answer = async (text: string, notice: boolean) => {
+    assert.equal((await callTool(sender, 'conversation_send', { to: there.conversationId, text, notice })).isError, false);
+    const receiver = await waitFor(() => b.claude.sessions.find(session => session.sent.at(-1)?.text === text));
+    receiver.emit({ type: 'item', nativeId: text, kind: 'assistant', status: 'completed', data: { text: `答：${text}` } });
+    receiver.end();
+    await waitFor(() => b.host.store.conversation(there.conversationId)!.status === 'idle');
+  };
+  await answer('只是告知', true);
+  await answer('一个问题', false);
+  await waitFor(() => heard().includes('答：一个问题'), 10_000);
+  assert.deepEqual(heard(), ['客户端', '答：一个问题']);
+  const told = a.host.store.conversationItems(here.conversationId).find(item => item.kind === 'x.relay.sent')!;
+  assert.deepEqual([told.status, (told.data.display as { title: string }).title], ['completed', '已通知']);
 });
 
 test('a conversation starts a new project on another machine, its folder made there, and hears its answer', async () => {
@@ -401,4 +479,40 @@ test('an answer kept for a machine that was away leaves the outbox only once tha
   assert.deepEqual(b.host.store.state('relay', '', 'outbox'), [kept], '对方确认之前还在待发队列里');
   release();
   await waitFor(() => (b.host.store.state<unknown[]>('relay', '', 'outbox') ?? []).length === 0, 10_000);
+});
+
+/// 2026-12-12: what another machine sent while a Host closed was refused, and its sender let it go:
+/// an answer was lost, its line already marked as answered.
+test('an answer and a message that come while a Host closes arrive once it is back, each once', { timeout: 40_000 }, async () => {
+  const { a, b } = await pair();
+  const there = await b.host.service.send({ requestId: 'b1', from: user, create: { agent: 'claude', kind: 'project', cwd: folder('server') }, text: '服务端' });
+  b.claude.latest.end();
+  const here = await a.host.service.send({ requestId: 'a1', from: user, create: { agent: 'claude', kind: 'project', cwd: folder('app') }, text: '客户端' });
+  await callTool(a.claude.latest, 'conversation_send', { text: '请看一下', conversationId: there.conversationId, machine: 'B' });
+  await waitFor(() => b.claude.latest.sent.some(input => input.text === '请看一下'));
+  a.claude.latest.end();
+  await waitFor(() => a.host.store.conversation(here.conversationId)!.status === 'idle');
+  const other = await b.host.service.send({ requestId: 'b2', from: user, create: { agent: 'claude', kind: 'project', cwd: folder('tools') }, text: '工具' });
+  const [answering, sending] = [b.claude.sessions.find(session => session.sent.some(input => input.text === '请看一下'))!, b.claude.latest];
+
+  // A's agent takes its time to close, the connections still open.
+  let release = () => {};
+  a.claude.latest.close = () => new Promise<void>(resolve => { release = resolve; });
+  const closing = a.host.close();
+  running.delete(a.host);
+  answering.emit({ type: 'item', nativeId: 'r', kind: 'assistant', status: 'completed', data: { text: '看过了' } });
+  answering.end();
+  const sent = callTool(sending, 'conversation_send', { text: '另一件事', conversationId: here.conversationId, machine: 'A' });
+  await new Promise(resolve => setTimeout(resolve, 300));
+  release();
+  await closing;
+  const back = await machine('A', a.config);
+  const said = () => back.host.store.conversationItems(here.conversationId).filter(item => item.kind === 'user').map(item => String(item.data.text));
+  await waitFor(() => said().includes('看过了') && said().includes('另一件事'), 20_000);
+  assert.equal((await sent).isError, false);
+  await new Promise(resolve => setTimeout(resolve, 500));
+  assert.deepEqual(said().sort(), ['客户端', '看过了', '另一件事'].sort());
+  assert.equal(back.host.store.conversationItems(here.conversationId).find(item => item.kind === 'x.relay.sent')?.status, 'completed');
+  assert.deepEqual(b.host.store.state('relay', '', 'outbox') ?? [], []);
+  assert.ok(b.host.store.conversation(other.conversationId));
 });

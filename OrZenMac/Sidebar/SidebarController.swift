@@ -250,7 +250,7 @@ final class SidebarController: NSViewController, NSTableViewDataSource, NSTableV
         updateFade(top: scroll.contentInsets.top)
     }
 
-    func refreshCorners() { panel.fitSidebarCorners(inWindow: windowButtons) }
+    func refreshCorners() { panel.fitPanelCorners(inWindow: windowButtons) }
 
     /// The spacer's height for `rows` in the list as tall as it is now, its top inset kept for the
     /// list's own (a pull lowers it for a moment).

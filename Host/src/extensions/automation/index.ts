@@ -114,7 +114,7 @@ export function automation({ afterResetMs = 30_000, afterRestartMs = 10_000, fol
           }
         }
         const plan = resumePlan(host, turn, settings(), delays);
-        if (plan) host.tasks.schedule({ kind: 'resume', conversationId: conversation.id, ...plan });
+        if (plan) host.tasks.schedule({ kind: 'resume', conversationId: conversation.id, ...(plan.input.reason === 'host_restart' ? { continuesTurn: turn.id } : {}), ...plan });
         // Messages queued behind a cut turn wait for its continuation, then go on.
         const meta = turn.ext.automation as ContinuationMeta | undefined;
         if ((meta?.reason === 'host_restart' || meta?.reason === 'usage_limit') && turn.status === 'completed' && conversation.queueHeld) {
@@ -125,7 +125,7 @@ export function automation({ afterResetMs = 30_000, afterRestartMs = 10_000, fol
       host.on('backgroundInterrupted', (conversation, turn, items) => {
         if (!settings().resumeOnRestart) return;
         host.tasks.schedule({
-          kind: 'resume', conversationId: conversation.id, key: `background:${turn.id}:${items[0]!.id}`,
+          kind: 'resume', conversationId: conversation.id, continuesTurn: turn.id, key: `background:${turn.id}:${items[0]!.id}`,
           dueAt: Date.now() + delays.afterRestartMs, label: '重启后继续',
           input: { turnId: turn.id, reason: 'background', cut: items.map(describe) } satisfies ResumeInput
         });
@@ -138,7 +138,7 @@ export function automation({ afterResetMs = 30_000, afterRestartMs = 10_000, fol
       });
       const followUps: FollowUps = { open, merged: new Set(), sending: new Set(), recheckMs: delays.followUpRecheckMs };
 
-      host.tasks.handle('resume', task => resume(host, task, settings));
+      host.tasks.handle('resume', task => resume(host, task, settings, delays.followUpRecheckMs));
       host.tasks.handle('scheduled', task => sendScheduled(host, task, followUps));
       const plan = (schedule: Schedule, at: number, label: string, followUp = false) => {
         const task = host.tasks.schedule({ kind: 'scheduled', conversationId: schedule.conversationId, followUp, dueAt: at, label, input: schedule });
@@ -205,15 +205,24 @@ export function automation({ afterResetMs = 30_000, afterRestartMs = 10_000, fol
       host.tool({
         name: 'nothing_new',
         alwaysLoad: true,
-        description: 'Only in a turn a schedule or follow-up started, when it finds nothing new to tell or do: call it, then end the turn without writing more. The turn folds into its line in the transcript and the user is not notified. A turn another conversation started is quiet already and needs no call.',
+        description: 'Says that this turn has nothing to tell whoever started it: call it, then end the turn without writing more. For a message of another conversation that needs no answer, as one you only take note of or will do as it says, or work you have only begun: your answer is not sent, so it is not woken for it. Never when it asked something, gave a task that is done or failed, or waits for a result. For a turn a schedule or follow-up started that finds nothing new: it folds into its line and the user is not notified.',
         inputSchema: { type: 'object', properties: {} },
         async call(_args, context) {
           const running = host.read.runningTurn(context.conversationId);
           const meta = running?.ext.automation as ContinuationMeta | undefined;
-          if (!running || meta?.reason !== 'scheduled') return { text: 'Only for a turn a schedule or follow-up started; this one is not.', isError: true };
-          if (host.read.turnItems(running.id, 'user').some(item => (item.data.from as Sender | undefined)?.kind === 'user')) {
-            return { text: 'The user wrote to you during this turn: answer them.', isError: true };
+          if (!running) return { text: 'No turn of this conversation is running.', isError: true };
+          const senders = host.read.turnItems(running.id, 'user').map(item => item.data.from as Sender | undefined);
+          const byUser = senders.some(from => from?.kind === 'user');
+          if (meta?.reason !== 'scheduled' || byUser) {
+            // A task's parent takes its answer by other means, and waits for it.
+            const others = !host.read.requireConversation(context.conversationId).parentId && [running.from, ...senders].some(from => from?.kind === 'agent');
+            if (!others) return { text: byUser ? 'The user wrote to you during this turn: answer them.' : 'Only for a turn a schedule, a follow-up or another conversation started; this one is not.', isError: true };
+            host.noAnswer(context.conversationId);
+            const more = byUser ? ' The user, who wrote too, still reads yours.' : senders.length > 1 ? ' What you were asked before it is still answered: go on with that if it is not done, and end with its answer.' : ' End the turn now, without a word about it.';
+            return `No answer goes to the message you read last.${more} ` +
+              'What you find or finish later that one of them needs, send it then with conversation_send; work you left running in the background answers them by itself once it is done.';
           }
+          host.noAnswer(context.conversationId);
           host.quietTurn(context.conversationId, { ...meta, nothingNew: true } satisfies ContinuationMeta);
           return 'This turn folds into its line and the user is not notified. End it now, without a word about it.';
         }
@@ -247,21 +256,35 @@ function resumePlan(host: HostApi, turn: Turn, settings: AutomationSettings, del
   };
 }
 
+/// How often work a restart cut in the background looks again at a conversation left to the user.
+const LEFT_RECHECK_MS = 5 * 60_000;
+
 /// Sends the continuation if nothing changed since the turn stopped: the conversation is still
 /// there and idle, nothing started after it (messages queued behind it wait for it), and
 /// continuing is still on. It goes for whoever asked for the cut turn when that was an agent, such
 /// as a subagent's parent, so the answer reaches that agent as the cut one would have.
-async function resume(host: HostApi, task: Task, settings: () => AutomationSettings): Promise<TaskOutcome> {
+/// Work cut in the background is told of whatever came after the turn that left it, once the
+/// conversation is free: after the turn the restart cut with it, when that goes on or is left for
+/// the user; not after one they stopped.
+async function resume(host: HostApi, task: Task, settings: () => AutomationSettings, recheckMs: number): Promise<TaskOutcome> {
   const { turnId, reason, chain, cut } = task.input as ResumeInput;
   const skip = (why: string): TaskOutcome => ({ status: 'done', result: { skipped: why } });
   const turn = host.read.turn(turnId);
   const conversation = turn ? host.read.conversation(turn.conversationId) : null;
   if (!turn || !conversation || conversation.archivedAt) return skip('对话已不存在或在归档里');
-  if (conversation.status !== 'idle') return skip('对话正在运行或等待回答');
-  const later = host.read.conversationTurns(conversation.id).filter(entry => entry.position > turn.position);
-  if (later.some(entry => entry.status !== 'queued' && entry.status !== 'cancelled')) return skip('之后已有新的消息');
   const current = settings();
   if (reason === 'usage_limit' ? !current.resumeOnLimit : !current.resumeOnRestart) return skip('已关闭');
+  const later = host.read.conversationTurns(conversation.id)
+    .filter(entry => entry.position > turn.position && entry.status !== 'queued' && entry.status !== 'cancelled');
+  if (reason === 'background') {
+    if (later.some(entry => entry.status === 'interrupted')) return skip('之后用户停止了对话');
+    const busy = conversation.status !== 'idle' || host.read.openTasks(conversation.id).some(entry => entry.id !== task.id && (entry.input as ResumeInput).reason === 'host_restart');
+    if (busy) return { status: 'sleep', until: Date.now() + recheckMs };
+    if (later.at(-1)?.failure?.class === 'host_restart') return { status: 'sleep', until: Date.now() + LEFT_RECHECK_MS };
+  } else {
+    if (conversation.status !== 'idle') return skip('对话正在运行或等待回答');
+    if (later.length) return skip('之后已有新的消息');
+  }
   // Who asked goes on asking: a conversation here, or one on another machine.
   const from = turn.from;
   const asker = from.kind !== 'agent' ? null

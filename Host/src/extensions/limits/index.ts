@@ -76,7 +76,7 @@ export function limits({ now = Date.now }: { now?: () => number } = {}): Extensi
 function brief(agent: string, limits: UsageLimits) {
   return {
     agent, plan: limits.plan, checkedAt: limits.checkedAt,
-    windows: limits.windows.map(window => ({ id: window.id, label: window.label, usedPercent: window.usedPercent, resetsAt: window.resetsAt })),
+    windows: limits.windows.map(window => ({ id: window.id, label: window.label, usedPercent: window.usedPercent, resetsAt: window.resetsAt, ...(window.checkedAt ? { checkedAt: window.checkedAt } : {}) })),
     ...(limits.credits ? { credits: limits.credits } : {}),
     ...(limits.extraUsage ? { extraUsage: limits.extraUsage } : {}),
     ...(limits.balances?.length ? { balances: limits.balances.map(({ label, used, remaining, unit }) => ({ label, used, remaining, unit })) } : {}),

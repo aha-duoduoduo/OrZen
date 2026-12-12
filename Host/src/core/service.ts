@@ -18,16 +18,10 @@ import { worktreeRepository } from './repository.ts';
 import { ConversationPlaces, type MoveResult } from './sessions.ts';
 import * as transitions from './transitions/index.ts';
 import { errorText, HostError } from '../contracts/errors.ts';
-import { withoutImagePaths } from '../contracts/media-types.ts';
+import { AGENT_ERRORS, titleFrom } from './titles.ts';
+import { CutTurns } from './cut-turns.ts';
 import { compactionPoint, idleCompactAfter } from './compaction.ts';
 
-const TITLE_LENGTH = 60;
-/// Claude Code's errors as it gave them for answers (2.1.x), as the titles extension cut them to a
-/// title: its first line, without the trailing full stop, at most 60 characters.
-const AGENT_ERRORS = [
-  /· Please run \/login$/, /^API Error\b/, /^There's an issue with the selected model/,
-  /^Claude AI usage limit reached/, /^You've hit your .*limit/, /^Credit balance is too low/, /^Prompt is too long$/
-];
 /// How deep conversations may nest, whichever extensions start them: an agent that keeps handing
 /// work to new subagents stops here.
 const MAX_NESTING = 8;
@@ -36,6 +30,13 @@ const MAX_TEXT_LENGTH = 120_000;
 /// some 33,000 above where it compacts.
 const MIN_COMPACT_AT = 70_000;
 const MAX_COMPACT_AT = 2_000_000;
+
+/// How long a message has to reach its agent, which may be on a machine that is away, before its
+/// turn fails: the apps give the user their words back after a minute (`HostConnection.call`), and
+/// one that went later than that would be done twice.
+const HAND_OVER_MS = 45_000;
+/// Conversations with a message to start once the Host is back.
+const REQUEUED = 'requeued';
 
 export type HostEventEmitter = EventEmitter<HostEvents & { delta: [TextDelta] }>;
 
@@ -110,6 +111,10 @@ export class ConversationService {
   #mutex = new KeyedMutex();
   /// Deleting and moving conversations, with their agents' native sessions.
   #places: ConversationPlaces;
+  /// What restarts cut, for whoever waits for its answer.
+  #cutTurns: CutTurns;
+  /// The Host is closing.
+  #stopping = false;
   /// Requests to the user, and where their answers go.
   #requests: ConversationRequests;
   /// Rewinding, forking and importing.
@@ -118,6 +123,7 @@ export class ConversationService {
   constructor(options: ServiceOptions) {
     this.#options = options;
     this.#store = options.store;
+    this.#cutTurns = new CutTurns(options.store, options.events);
     const { store, agents, log, events, chatRoot } = options;
     this.#requests = new ConversationRequests({
       store, events, log, runner: id => this.#runners.get(id), send: params => this.send(params),
@@ -130,7 +136,8 @@ export class ConversationService {
     this.#places = new ConversationPlaces({
       store, agents, log, events, chatRoot,
       lock: (conversationId, body) => this.#mutex.run(conversationId, body),
-      release: ids => this.#stop(ids), busy: id => this.#busy(id), dropAsks: ids => this.#requests.drop(ids)
+      release: ids => this.#stop(ids), busy: id => this.#busy(id), dropAsks: ids => this.#requests.drop(ids),
+      leaving: ids => this.#cutTurns.settle(ids)
     });
   }
 
@@ -140,6 +147,10 @@ export class ConversationService {
     this.#restoreErrorTitles();
     this.recover();
     this.#options.events.emit('recovered');
+    // Messages the last run had not given to their agents yet.
+    const waiting = this.#store.state<string[]>('host', '', REQUEUED) ?? [];
+    if (waiting.length) this.#write(tx => tx.setState('host', '', REQUEUED, null));
+    for (const id of waiting) void this.#mutex.run(id, () => this.#startNext(id));
   }
 
   /// Titles a model "wrote" that were its error, from before such an answer counted as a failure
@@ -154,15 +165,31 @@ export class ConversationService {
     });
   }
 
-  /// Ends what the last run of the Host left running, and reports each ended turn like any other.
-  recover(): void {
-    const { ended, background } = this.#write(tx => transitions.endUnfinished(tx));
+  /// Ends what the last run of the Host left running, or what one conversation's agent did on a
+  /// machine that restarted (`cut`), and reports each ended turn like any other.
+  recover(cut?: transitions.CutConversation): void {
+    const { ended, background } = this.#write(tx => {
+      const unfinished = transitions.endUnfinished(tx, id => this.#runners.get(id)?.cutState ?? {}, cut);
+      const { ended, background, quiet, requeued } = unfinished;
+      this.#cutTurns.add(tx, [
+        ...ended.filter(turn => turn.status === 'failed').map(turn => turn.id), ...background.map(item => item.turnId!), ...quiet.map(turn => turn.id)
+      ]);
+      if (requeued.length) tx.setState('host', '', REQUEUED, requeued);
+      return unfinished;
+    });
     for (const turn of ended) this.#turnEnded(turn);
     for (const turnId of new Set(background.map(item => item.turnId!))) {
       const turn = this.#store.turn(turnId);
       const conversation = turn && this.#store.conversation(turn.conversationId);
       if (conversation) this.#options.events.emit('backgroundInterrupted', conversation, turn, background.filter(item => item.turnId === turnId));
     }
+    this.settleCut();
+  }
+
+  /// Tells of the cut turns nothing goes on from any more. A Host that closes leaves it to the next:
+  /// what it would send now is refused.
+  settleCut(): void {
+    if (!this.#stopping) this.#cutTurns.settle();
   }
 
   /// A retry of a request still being handled gets its answer, not a second conversation or message.
@@ -180,20 +207,32 @@ export class ConversationService {
   }
 
   async #sendOnce(params: SendParams): Promise<SendResult> {
+    const deadline = Date.now() + HAND_OVER_MS;
     const input = this.#input(params);
     const created = params.conversationId ? null : await this.#create(params, input.text);
     const conversationId = params.conversationId ?? created!.id;
     // Answered early, a start that then fails shows as its turn's failure, as for any turn.
     const result = await new Promise<SendResult>((resolve, reject) => {
-      const recorded = created && params.answerWhenRecorded ? resolve : undefined;
-      this.#mutex.run(conversationId, () => this.#send(conversationId, input, params, recorded)).then(resolve, reject);
+      const recorded = (recorded: SendResult) => {
+        // Sent again from here on, as by a machine this Host did not answer before it closed, it is
+        // this one, whatever becomes of it.
+        this.#store.saveReceipt(params.requestId, recorded);
+        if (created && params.answerWhenRecorded) resolve(recorded);
+      };
+      this.#mutex.run(conversationId, () => this.#send(conversationId, input, params, recorded, deadline)).then(resolve, reject);
     });
     this.#store.saveReceipt(params.requestId, result);
     return result;
   }
 
+  /// In order with what else happens to the conversation; but a message on its way to an agent on
+  /// a machine that is away could hold it for as long: what the user does meanwhile goes ahead.
+  #inTurn<T>(conversationId: string, body: () => Promise<T>): Promise<T> {
+    return this.#runners.get(conversationId)?.sending ? body() : this.#mutex.run(conversationId, body);
+  }
+
   async interrupt(conversationId: string, by: Sender): Promise<void> {
-    await this.#mutex.run(conversationId, async () => {
+    await this.#inTurn(conversationId, async () => {
       const runner = this.#runners.get(conversationId);
       // A subagent or team member is stopped as a whole: what it runs in the background ends too,
       // which only closing its session does. A top conversation's may belong to another turn.
@@ -228,7 +267,7 @@ export class ConversationService {
   }
 
   async update(conversationId: string, patch: ConversationPatch, expectedTitle?: Pick<Conversation, 'title' | 'titleSource'>): Promise<Conversation> {
-    return this.#mutex.run(conversationId, async () => {
+    return this.#inTurn(conversationId, async () => {
       const conversation = this.#require(conversationId);
       const runner = this.#runners.get(conversationId);
       if (expectedTitle && (conversation.deletedAt || conversation.title !== expectedTitle.title || conversation.titleSource !== expectedTitle.titleSource)) {
@@ -266,7 +305,10 @@ export class ConversationService {
       // Another agent while a turn runs takes over at the next turn: the runner opens its session then.
       if (runner && (patch.archived || (switching && !runner.busy))) await runner.close();
       else if (runner && !switching && Object.keys(settings).length) await runner.update(settings);
-      if (patch.archived) this.#runners.delete(conversationId);
+      if (patch.archived) {
+        this.#runners.delete(conversationId);
+        this.settleCut();
+      }
       return updated;
     });
   }
@@ -421,16 +463,14 @@ export class ConversationService {
     });
   }
 
-  alertTurn(conversationId: string, reason: string): Turn | null {
+  /// Changes the conversation's running turn; null when none runs.
+  changeRunningTurn(conversationId: string, change: (tx: Writer, turnId: string) => Turn): Turn | null {
     const running = this.#store.runningTurn(conversationId);
-    if (!running) return null;
-    return this.#write(tx => transitions.alertTurn(tx, running.id, reason));
+    return running && this.#write(tx => change(tx, running.id));
   }
 
-  quietTurn(conversationId: string, extension: string, meta: unknown): Turn | null {
-    const running = this.#store.runningTurn(conversationId);
-    if (!running) return null;
-    return this.#write(tx => transitions.quietTurn(tx, running.id, extension, meta));
+  alertTurn(conversationId: string, reason: string): Turn | null {
+    return this.changeRunningTurn(conversationId, (tx, turnId) => transitions.alertTurn(tx, turnId, reason));
   }
 
   /// The copies of what an item showed.
@@ -438,9 +478,9 @@ export class ConversationService {
     return this.#write(tx => transitions.setItemMedia(tx, itemId, media));
   }
 
-  /// The copies of what a turn's word to the user showed.
-  setAlertMedia(turnId: string, media: MediaRef[]): Turn {
-    return this.#write(tx => transitions.setAlertMedia(tx, turnId, media));
+  /// What an extension keeps on a turn that ended, such as whom it answered.
+  changeTurn(change: (tx: Writer) => Turn): Turn {
+    return this.#write(change);
   }
 
   async removeQueued(turnId: string): Promise<void> {
@@ -458,7 +498,9 @@ export class ConversationService {
 
   /// Running turns end as interrupted by the restart before their agents stop, so what continues
   /// after a restart sees them as such rather than as agents that failed.
+  /// Ends every agent, and starts none from here on: what is queued stays queued.
   async shutdown(): Promise<void> {
+    this.#stopping = true;
     this.#requests.drop(null);
     this.recover();
     await Promise.all([...this.#runners.values()].map(runner => runner.close().catch(() => undefined)));
@@ -474,7 +516,8 @@ export class ConversationService {
     return from.conversationId !== turn.conversationId && this.#store.conversation(from.conversationId)?.parentId !== turn.conversationId;
   }
 
-  async #send(conversationId: string, input: TurnInput, params: SendParams, recorded?: (result: SendResult) => void): Promise<SendResult> {
+  async #send(conversationId: string, input: TurnInput, params: SendParams, recorded?: (result: SendResult) => void, deadline?: number): Promise<SendResult> {
+    if (this.#stopping) throw new HostError('busy', '主机正在关闭');
     const conversation = this.#require(conversationId);
     if (this.#places.leaving(conversationId)) throw new HostError('busy', '这个对话正在移到别的主机，移好后在那台主机上接着发');
     if (params.from.kind === 'user' && input.text.trim()) this.#write(tx => transitions.answerWithMessage(tx, conversationId, input.text, params.from));
@@ -489,31 +532,38 @@ export class ConversationService {
         const item = this.#write(tx => transitions.steerTurn(tx, running, input, params.from, params.ext));
         // One its agent did not take is not shown as if it had: sent again, it would be there twice.
         const context = params.from.kind === 'user' && this.#byOthers(running) ? [...(params.context ?? []), TAKEN_OVER] : params.context;
-        await runner.steer(input, item, context).catch((error: unknown) => {
-          this.#write(tx => transitions.withdrawItem(tx, item.id));
-          throw error;
-        });
-        return { conversationId, turnId: running.id, delivery: 'steered' };
+        const failure = await runner.steer(input, item, context, deadline).then(() => null, (error: unknown) => ({ error }));
+        if (!failure) return { conversationId, turnId: running.id, delivery: 'steered' };
+        this.#write(tx => transitions.withdrawItem(tx, item.id));
+        // Cut as its agent's machine restarted: the message waits behind the turn's continuation.
+        if (this.#stopping || this.#store.turn(running.id)?.failure?.class !== 'host_restart') throw failure.error;
       }
-      const queued = this.#write(tx => transitions.queueTurn(tx, conversationId, input, params.from, params.ext, { continuesTurn: params.continuesTurn, quiet: params.quiet, answersSender: params.answersSender }));
+      const queued = this.#write(tx => {
+        const turn = transitions.queueTurn(tx, conversationId, input, params.from, params.ext, { continuesTurn: params.continuesTurn, quiet: params.quiet, answersSender: params.answersSender });
+        if (!runner.busy) transitions.holdQueue(tx, conversationId, true);
+        return turn;
+      });
       return { conversationId, turnId: queued.id, delivery: 'queued' };
     }
     const turn = this.#write(tx => transitions.queueTurn(tx, conversationId, input, params.from, params.ext, { continuesTurn: params.continuesTurn, quiet: params.quiet, answersSender: params.answersSender }));
     const result: SendResult = { conversationId, turnId: turn.id, delivery: 'started' };
-    await this.#start(runner, turn.id, 'started', () => recorded?.(result));
+    await this.#start(runner, turn.id, 'started', () => recorded?.(result), deadline);
     return result;
   }
 
-  /// `recorded`: the turn is running and its message in, the agent yet to take it.
-  async #start(runner: ConversationRunner, turnId: string, delivery: 'started' | 'queued', recorded?: () => void): Promise<void> {
+  /// `recorded`: the turn is running and its message in, the agent yet to take it, until `deadline`.
+  async #start(runner: ConversationRunner, turnId: string, delivery: 'started' | 'queued', recorded?: () => void, deadline = Date.now() + HAND_OVER_MS): Promise<void> {
     const { turn, userItem } = this.#write(tx => transitions.startTurn(tx, turnId, delivery));
     recorded?.();
     try {
-      await runner.start(turn, userItem);
+      await runner.start(turn, userItem, deadline);
     } catch (error) {
       const message = errorText(error);
       this.#options.log('turn.start.failed', { conversationId: turn.conversationId, error: message });
-      const ended = this.#write(tx => transitions.endTurn(tx, turn.id, { status: 'failed', failure: { class: 'unknown', message } }));
+      const cut = this.#store.turn(turn.id);
+      // Ended and reported already, by a restart, or waiting for the Host to be back.
+      if (cut && cut.status !== 'running') return;
+      const ended = this.#write(tx => transitions.endTurn(tx, turn.id, { status: 'failed', failure: { class: 'unknown', message }, unsent: true }));
       this.#turnEnded(ended);
       this.#goOn(ended);
       throw error;
@@ -521,6 +571,7 @@ export class ConversationService {
   }
 
   async #startNext(conversationId: string): Promise<void> {
+    if (this.#stopping) return;
     const conversation = this.#store.conversation(conversationId);
     if (!conversation || conversation.queueHeld || conversation.archivedAt) return;
     const next = this.#store.nextQueued(conversationId);
@@ -539,10 +590,11 @@ export class ConversationService {
       extensionsRevision: () => hooks.revision(),
       turnContext: context => hooks.turnContext(context),
       attachmentsFor: input => this.#stored(input.attachments),
-      onDelta: delta => events.emit('delta', delta),
+      onDelta: delta => events.emit('delta', delta), onUsage: (...used) => events.emit('turnUsage', ...used),
       onRequestOpened: item => this.#requests.opened(item),
+      onCut: cut => this.recover(cut),
       onInlineMedia: (item, media) => events.emit('inlineMedia', item, media),
-      onBackgroundEnded: conversation => events.emit('backgroundEnded', conversation),
+      onBackgroundEnded: conversation => { if (!this.#stopping) events.emit('backgroundEnded', conversation); }, // Closing, `recovered` tells.
       onAgentTitled: (conversation, title) => events.emit('agentTitled', conversation, title),
       onTurnEnded: turn => {
         this.#turnEnded(turn);
@@ -555,10 +607,10 @@ export class ConversationService {
 
   /// After a turn ends, also one that could not start, the next queued one starts. A stopped
   /// turn, or one the agent cannot go on with for now, holds the queue until the user resumes it
-  /// or sends again.
+  /// or sends again; one cut as the machine running its agent restarted, until it is taken up again.
   #goOn(turn: Turn): void {
     const { conversationId } = turn;
-    const hold = turn.status === 'interrupted' || ['usage_limit', 'auth', 'model'].includes(turn.failure?.class ?? '');
+    const hold = turn.status === 'interrupted' || ['usage_limit', 'auth', 'model', 'host_restart'].includes(turn.failure?.class ?? '');
     if (hold) {
       if (this.#store.nextQueued(conversationId)) this.#write(tx => transitions.holdQueue(tx, conversationId, true));
       return;
@@ -637,20 +689,6 @@ export class ConversationService {
   #write<T>(body: (tx: Writer) => T): T {
     return this.#store.write(body);
   }
-}
-
-/// The first line of the first message, cut with an ellipsis when long. A message with no text
-/// leaves the title empty, for each app to name in its own language.
-function firstLine(text: string): string {
-  return (text.trim().split('\n').find(part => part.trim()) ?? '').trim();
-}
-
-function titleFrom(text: string): string {
-  const line = firstLine(withoutImagePaths(text));
-  const characters = [...line];
-  if (characters.length <= TITLE_LENGTH) return line;
-  // Cut where it falls, but no mark or space is left hanging before the ellipsis.
-  return characters.slice(0, TITLE_LENGTH - 1).join('').replace(/[\s,，。.、;；:：!！?？)）(（]+$/u, '') + '…';
 }
 
 /// Said ahead of the user's message when it joins a turn another conversation or a schedule began:

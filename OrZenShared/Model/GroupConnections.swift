@@ -46,6 +46,7 @@ extension AppModel {
             host.onTransferred = nil
             host.onFailure = nil
             host.onStatusChange = nil
+            host.onRequests = nil
             if let revocation, host.isConnected {
                 Task {
                     try? await host.connection.send("machines.revoke", ["revocation": revocation], timeout: .seconds(3))

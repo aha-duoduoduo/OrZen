@@ -31,6 +31,8 @@ public struct HelloResult: Codable, Sendable {
 public struct SourceCommit: Codable, Sendable, Equatable {
     public var commit: String
     public var date: String
+    /// The source is a checkout of the repository, not the copy an OrZen carries.
+    public var checkout: Bool?
 }
 
 /// `host.latest`: the commit the Host's source is at now.
@@ -48,6 +50,11 @@ public struct UpdateOutcome: Codable, Sendable, Equatable {
     public var reason: String?
     /// Taken on by the running Host without a restart: only extensions changed.
     public var hot: Bool?
+
+    /// It ended on the commit it began with: versions are named “<date>-<time>-<commit>”.
+    public var broughtNothing: Bool {
+        result == "committed" && from.split(separator: "-").last == to.split(separator: "-").last
+    }
 }
 
 /// Where an update the Host is making stands (`host.updateStatus`).

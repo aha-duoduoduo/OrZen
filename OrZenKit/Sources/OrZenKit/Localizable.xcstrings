@@ -833,6 +833,16 @@
         }
       }
     },
+    "已读": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Read"
+          }
+        }
+      }
+    },
     "失败了": {
       "localizations": {
         "en": {

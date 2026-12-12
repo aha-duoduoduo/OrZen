@@ -17,14 +17,17 @@ const MAX_THROWN_ATTEMPTS = 5;
 export class TaskRunner {
   #store: Store;
   #log: Log;
+  /// A task that was to go on from a cut turn is over, whether it did or not.
+  #over: (() => void) | undefined;
   #handlers = new Map<string, TaskHandler>();
   #running = new Map<string, Promise<void>>();
   #timer: NodeJS.Timeout | null = null;
   #started = false;
 
-  constructor({ store, log }: { store: Store; log: Log }) {
+  constructor({ store, log, over }: { store: Store; log: Log; over?: () => void }) {
     this.#store = store;
     this.#log = log;
+    this.#over = over;
   }
 
   handle(kind: string, handler: TaskHandler): void {
@@ -46,7 +49,7 @@ export class TaskRunner {
       const time = new Date().toISOString();
       return tx.putTask({
         id: newId(), kind: input.kind, key: input.key ?? null, conversationId: input.conversationId ?? null,
-        ...(input.followUp ? { followUp: true } : {}), status: 'scheduled', dueAt: input.dueAt ?? Date.now(), label: input.label ?? null, input: input.input ?? null,
+        ...(input.followUp ? { followUp: true } : {}), ...(input.continuesTurn ? { continuesTurn: input.continuesTurn } : {}), status: 'scheduled', dueAt: input.dueAt ?? Date.now(), label: input.label ?? null, input: input.input ?? null,
         checkpoint: null, attempts: 0, result: null, error: null, createdAt: time, updatedAt: time, seq: 0
       });
     });
@@ -61,6 +64,7 @@ export class TaskRunner {
       tx.putTask({ ...task, status: 'cancelled' });
       followUpOver(tx, task);
     });
+    if (this.#store.task(id)?.continuesTurn) this.#over?.();
   }
 
   /// Puts back tasks a stopped Host left running, and starts waiting for due ones.
@@ -132,6 +136,7 @@ export class TaskRunner {
         case 'sleep': tx.putTask({ ...current, status: 'scheduled', dueAt: outcome.until, checkpoint: outcome.checkpoint ?? current.checkpoint });
       }
     });
+    if (task.continuesTurn && (outcome.status === 'done' || outcome.status === 'failed')) this.#over?.();
   }
 }
 

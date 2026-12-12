@@ -229,7 +229,11 @@ test('a turn adds up its model requests, and a usage limit asks when it resets',
   const ended = await (async () => { for (;;) { const last = events.at(-1); if (last?.type === 'turnEnded') return last; await new Promise(resolve => setTimeout(resolve, 5)); } })();
   assert.deepEqual(ended.usage, [{ model: 'gpt-default', inputTokens: 70, outputTokens: 30, cacheReadTokens: 180, cacheWriteTokens: 0, reasoningTokens: 4, costUSD: null, requests: 2 }]);
   assert.equal(ended.failure?.resetAt, '2026-10-20T03:00:00.000Z');
-  assert.deepEqual(events.find(event => event.type === 'info'), { type: 'info', context: { usedTokens: 110, maxTokens: 1000 } });
+  assert.deepEqual(events.find(event => event.type === 'info'), {
+    type: 'info', context: { usedTokens: 110, maxTokens: 1000 },
+    // What the turn used so far, told as it runs.
+    usage: [{ model: 'gpt-default', inputTokens: 20, outputTokens: 10, cacheReadTokens: 80, cacheWriteTokens: 0, reasoningTokens: 2, costUSD: null, requests: 1 }]
+  });
 });
 
 test('a subagent Codex spawns carries the task name its agent gave the thread, whichever arrives first', () => {

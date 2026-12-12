@@ -16,3 +16,18 @@ export class HostError extends Error {
     this.code = code;
   }
 }
+
+/// What the call gives, unless `signal` aborts first: the message it is for is not to go any more.
+export async function unlessGivenUp<T>(call: Promise<T>, signal: AbortSignal | undefined): Promise<T> {
+  if (!signal) return call;
+  let giveUp = () => {};
+  const given = new Promise<never>((_, reject) => { giveUp = () => reject(new Error('运行 Agent 的主机没有回应，这条消息没有发出')); });
+  if (signal.aborted) giveUp();
+  else signal.addEventListener('abort', giveUp, { once: true });
+  try {
+    return await Promise.race([given, call]);
+  } finally {
+    signal.removeEventListener('abort', giveUp);
+    call.catch(() => undefined);
+  }
+}

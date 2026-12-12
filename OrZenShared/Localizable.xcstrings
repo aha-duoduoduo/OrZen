@@ -8226,6 +8226,16 @@
         }
       }
     },
+    "请求已撤回或处理过，刚才的选择没有生效": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The request was withdrawn or already handled. Your choice had no effect."
+          }
+        }
+      }
+    },
     "请求失败（%lld）": {
       "localizations": {
         "en": {
@@ -9475,6 +9485,26 @@
           "stringUnit": {
             "state": "translated",
             "value": "需要你的确认\n%@"
+          }
+        }
+      }
+    },
+    "需要在 Mac 的 OrZen 中更新": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Update it in OrZen on your Mac"
+          }
+        }
+      }
+    },
+    "需要在那台 Mac 上更新 OrZen": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Update OrZen on that Mac"
           }
         }
       }

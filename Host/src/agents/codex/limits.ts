@@ -1,5 +1,6 @@
 import type { ResetOutcome, UsageLimits, UsageReset, UsageWindow } from '../../contracts/agents.ts';
 import { resetLabel } from '../resets.ts';
+import { reported } from '../windows.ts';
 import type { CodexAppServer } from './client.ts';
 
 /// The account's usage limits as Codex reports them. The latest snapshot of each limit, kept from
@@ -8,6 +9,8 @@ export class CodexLimits {
   #snapshots = new Map<string, Record<string, unknown>>();
   /// One idempotency key for each reset until Codex answers, so a retry redeems the same one.
   #claims = new Map<string, string>();
+  /// The limits last read, with what the replies told since.
+  #known: UsageLimits | null = null;
 
   /// Rolling updates are sparse: present fields replace the previous ones.
   remember(snapshot: Record<string, unknown>): void {
@@ -17,21 +20,25 @@ export class CodexLimits {
     this.#snapshots.set(key, { ...previous, ...present });
   }
 
+  /// An update that came with a model's reply, into what was read: the limits as they are now, or
+  /// null when it changes nothing of them.
+  report(snapshot: Record<string, any>): UsageLimits | null {
+    this.remember(snapshot);
+    const next = this.#known && withUpdate(this.#known, snapshot);
+    if (next) this.#known = next;
+    return next;
+  }
+
   /// The plan's windows, read now, and whose they are.
   async read(server: CodexAppServer): Promise<UsageLimits | null> {
     const response = await server.request('account/rateLimits/read', {});
     const snapshot = response.rateLimitsByLimitId?.codex ?? response.rateLimits;
     if (!snapshot) return null;
-    const windows = (['primary', 'secondary'] as const).flatMap(id => {
+    const windows = WINDOW_IDS.flatMap(id => {
       const window = snapshot[id];
-      if (!window || typeof window.usedPercent !== 'number') return [];
-      const minutes = typeof window.windowDurationMins === 'number' ? window.windowDurationMins : null;
-      return [{
-        id, label: windowLabel(minutes), usedPercent: window.usedPercent, windowMinutes: minutes,
-        resetsAt: typeof window.resetsAt === 'number' ? new Date(window.resetsAt * 1000).toISOString() : null
-      }];
+      return window && typeof window.usedPercent === 'number' ? [usageWindow(id, window)] : [];
     });
-    return {
+    return this.#known = {
       account: await account(server), plan: snapshot.planType ?? null, windows,
       credits: credits(snapshot.credits), resets: codexResets(response.rateLimitResetCredits, windows),
       checkedAt: new Date().toISOString()
@@ -57,6 +64,33 @@ export class CodexLimits {
     }
     return resetTime([...this.#snapshots.values()]);
   }
+}
+
+const WINDOW_IDS = ['primary', 'secondary'] as const;
+
+function usageWindow(id: string, window: Record<string, any>): UsageWindow {
+  const minutes = typeof window.windowDurationMins === 'number' ? window.windowDurationMins : null;
+  return {
+    id, label: windowLabel(minutes), usedPercent: window.usedPercent, windowMinutes: minutes,
+    resetsAt: typeof window.resetsAt === 'number' ? new Date(window.resetsAt * 1000).toISOString() : null
+  };
+}
+
+/// The limits with what an update has of them (`account/rateLimits/updated`: the main limit's
+/// windows, in percent, and credits), the rest as they were; null when it changes nothing. What it
+/// leaves null it does not know.
+export function withUpdate(limits: UsageLimits, snapshot: Record<string, any>, now = new Date()): UsageLimits | null {
+  if (snapshot.limitId && snapshot.limitId !== 'codex') return null;
+  const windows = WINDOW_IDS.flatMap(id => {
+    const known = limits.windows.find(window => window.id === id);
+    const told = snapshot[id];
+    if (typeof told?.usedPercent !== 'number') return known ? [known] : [];
+    return [known ? reported(known, told.usedPercent, told.resetsAt, now) : { ...usageWindow(id, told), checkedAt: now.toISOString() }];
+  });
+  const left = snapshot.credits ? credits(snapshot.credits) : limits.credits ?? null;
+  const changed = windows.length !== limits.windows.length || windows.some((window, index) => window !== limits.windows[index])
+    || left?.balance !== limits.credits?.balance || left?.unlimited !== limits.credits?.unlimited;
+  return changed ? { ...limits, windows, credits: left } : null;
 }
 
 /// When a used-up usage window resets: the latest reset among full windows of the main Codex

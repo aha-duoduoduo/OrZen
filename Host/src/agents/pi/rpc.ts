@@ -1,3 +1,4 @@
+import type { ChildProcess } from 'node:child_process';
 import { EventEmitter } from 'node:events';
 import type { AgentTrace } from '../../contracts/agents.ts';
 import type { Log } from '../../contracts/extensions.ts';
@@ -13,10 +14,11 @@ export class PiRpc extends EventEmitter<{ event: [PiRecord]; exit: [number | nul
   #process!: LineProcess;
   #next = 1;
 
-  static async start(options: { executable: string; args: string[]; cwd: string; env: NodeJS.ProcessEnv; log: Log; trace?: AgentTrace }): Promise<PiRpc> {
+  static async start(options: { executable: string; args: string[]; cwd: string; env: NodeJS.ProcessEnv; log: Log; trace?: AgentTrace; onProcess?: (child: ChildProcess) => void }): Promise<PiRpc> {
     const rpc = new PiRpc();
     rpc.#process = await LineProcess.start(options.executable, ['--mode', 'rpc', ...options.args], { cwd: options.cwd, env: options.env }, {
       label: 'Pi', log: (event, details) => options.log(`pi.${event}`, details), trace: options.trace ?? null,
+      ...(options.onProcess ? { onStart: options.onProcess } : {}),
       onMessage: record => rpc.#receive(record), onExit: code => rpc.emit('exit', code)
     });
     return rpc;

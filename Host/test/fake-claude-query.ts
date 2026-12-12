@@ -3,6 +3,9 @@ import type { Query, SDKMessage, SDKUserMessage } from '@anthropic-ai/claude-age
 /// Claude Code as the session drives it: the test says what it streams, and sees what it is sent.
 export function fakeClaude() {
   const sent: SDKUserMessage[] = [];
+  /// The calls it was asked to move to the background, and the messages it was asked to drop.
+  const moved: string[] = [];
+  const dropped: string[] = [];
   const out: SDKMessage[] = [];
   let wake: (() => void) | null = null;
   let closed = false;
@@ -19,7 +22,8 @@ export function fakeClaude() {
       }
     })();
     return Object.assign(messages, {
-      backgroundTasks: async () => {},
+      backgroundTasks: async (id: string) => { moved.push(id); return !id.startsWith('mcp'); },
+      cancelAsyncMessage: async (id: string) => { dropped.push(id); return true; },
       interrupt: async () => {},
       getContextUsage: async () => ({ totalTokens: 0, maxTokens: 1 }),
       close: () => { closed = true; wake?.(); }
@@ -28,5 +32,5 @@ export function fakeClaude() {
   const stream = (event: object) => say({ type: 'stream_event', parent_tool_use_id: null, event });
   /// Its stream ends with this error once what it said is read, as the SDK's does when Claude Code exits on one.
   const fail = (message: string) => { failure = new Error(message); wake?.(); };
-  return { sent, say, stream, fail, make };
+  return { sent, moved, dropped, say, stream, fail, make };
 }

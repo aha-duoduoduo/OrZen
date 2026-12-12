@@ -1,3 +1,4 @@
+import type { ChildProcess } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
@@ -32,6 +33,8 @@ interface CodexDriverOptions {
   hostVersion: string;
   log: Log;
   trace?: AgentTrace;
+  /// Given each process it starts for conversations, as it starts.
+  onProcess?: (child: ChildProcess) => void;
 }
 
 /// Codex through the App Server of the user's own Codex CLI: their login, `~/.codex/config.toml`,
@@ -55,6 +58,7 @@ export class CodexDriver implements AgentDriver {
   #oneShots = new Map<string, (method: string, params: Record<string, any>) => void>();
   #status = new ProbeCache(() => this.#check(), status => status.available);
   #limits = new CodexLimits();
+  #limitsListeners: ((limits: UsageLimits) => void)[] = [];
 
   readonly nativeConfig: NativeConfig;
   readonly program: AgentProgram;
@@ -288,6 +292,10 @@ export class CodexDriver implements AgentDriver {
     return this.#limits.read(await this.#ensureServer());
   }
 
+  onLimits(listener: (limits: UsageLimits) => void): void {
+    this.#limitsListeners.push(listener);
+  }
+
   async resetLimits(reset: string): Promise<ResetOutcome> {
     return this.#limits.consume(await this.#ensureServer(), reset);
   }
@@ -332,7 +340,8 @@ export class CodexDriver implements AgentDriver {
     const server = await CodexAppServer.start({ ...this.#options, executable });
     server.on('notification', (method, params) => {
       if (method === 'account/rateLimits/updated' && params.rateLimits) {
-        this.#limits.remember(params.rateLimits as Record<string, unknown>);
+        const limits = this.#limits.report(params.rateLimits as Record<string, unknown>);
+        if (limits) for (const listener of this.#limitsListeners) listener(limits);
         return;
       }
       const thread = params.thread as Record<string, unknown> | undefined;
