@@ -21,6 +21,7 @@ test('the messages clients receive match the shared protocol fixtures', async ()
     await client.call('sync', { since: 0 });
     const sent = await client.call('message.send', { requestId: 'request-1', create: { agent: 'fake', kind: 'chat' }, text: '把日志整理一下' });
     check('message.send.result', keep(sent));
+    await waitFor(() => driver.sessions[0]?.sent.length === 1);
     await client.call('conversation.watch', { id: sent.conversationId });
 
     const session = driver.latest;

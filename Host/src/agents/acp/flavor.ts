@@ -27,6 +27,8 @@ export interface AcpFlavor {
   namesSessions?: 'update' | 'list';
   /// Its `/compact` takes nothing after it: words there reach the model as a message.
   compactAlone?: boolean;
+  /// It offers models of many providers: the user chooses in OrZen which ones it lists.
+  choosesModels?: boolean;
   /// HTTP MCP servers are passed though the agent does not declare them.
   httpMcp?: boolean;
   /// The session's `_meta` carrying the conversation's instructions, for an agent that takes them
@@ -52,4 +54,7 @@ export interface AcpFlavor {
   failure?(said: string[]): { class: 'auth' | 'usage_limit'; message: string; resetAt?: string | null } | null;
   /// An error opening a session or running a turn, in words the user can act on; null to keep it.
   explain?(error: unknown): { message: string; class: 'auth' } | null;
+  /// What made its process end, from what it wrote to stderr by then, in the user's words; null to
+  /// show its own.
+  exited?(said: string[]): string | null;
 }

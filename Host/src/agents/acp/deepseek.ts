@@ -23,6 +23,7 @@ const TOOL_KINDS: Record<string, 'execute' | 'read' | 'edit' | 'search' | 'fetch
 /// (`deepseek-history.ts`): its server offers no load.
 export const deepSeekFlavor: AcpFlavor = {
   fullAccess: { mode: { id: 'bypassPermissions', name: '完全放开', description: '不再询问，所有操作直接执行' }, native: null },
+  choosesModels: true,
   updates: () => classify,
   // Its protocol takes no instructions: a patch given as it starts (`--patch`) sets its system
   // prompt's `personaSuffix`, which goes after its own guidance. That text is a template whose

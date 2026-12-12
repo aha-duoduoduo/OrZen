@@ -15,7 +15,7 @@ import { mimeType } from '../contracts/media-types.ts';
 /// The interface extension `name` gets in `setup`: what it reads and does as itself, and what it
 /// registers with `extensions`, each registration handed to `undoable` to take back when it stops.
 export function hostApi(name: string, extensions: ExtensionHost, options: ExtensionHostOptions, undoable: (undo: () => void) => void): HostApi {
-  const { store, attachments, service, tasks, events, agents, info, log, paths } = options;
+  const { store, attachments, service, tasks, events, agents, modelChoices, info, log, paths } = options;
   const prefix = `${name}.`;
   const network = () => {
     if (!extensions.machines) throw new HostError('unsupported', '主机之间的连接还没有准备好');
@@ -61,7 +61,7 @@ export function hostApi(name: string, extensions: ExtensionHost, options: Extens
     info,
     log: (event, details) => log(`${name}.${event}`, details),
     read,
-    agents: () => agentStatuses(agents),
+    agents: () => modelChoices.statuses(),
     limits: async (agent, options) => {
       const limits = (await agents.get(agent)?.limits?.(options)) ?? null;
       if (limits) events.emit('limits', agent, limits);

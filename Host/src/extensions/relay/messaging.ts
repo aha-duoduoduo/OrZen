@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { mkdir, rmdir } from 'node:fs/promises';
 import { dirname } from 'node:path';
+import { allModels } from '../../contracts/agents.ts';
 import type { HostApi, NewConversation } from '../../contracts/extensions.ts';
 import type { MachineInfo } from '../../contracts/machines.ts';
 import type { Conversation, ItemStatus, Turn } from '../../contracts/records.ts';
@@ -92,7 +93,7 @@ export async function inherited(host: HostApi, from: { agent: string; model?: st
   let model: string | null;
   if (wantedModel) {
     if (matched?.models.length) {
-      const listed = matched.models.find(entry => same(entry.id, wantedModel) || same(entry.name, wantedModel));
+      const listed = allModels(matched).find(entry => same(entry.id, wantedModel) || same(entry.name, wantedModel));
       if (!listed) throw new Error(`${matched.name} has no model "${wantedModel}". Its models: ${modelChoices(matched)}.`);
       model = listed.id;
     } else {

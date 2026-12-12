@@ -147,7 +147,7 @@ private struct PromptTemplateSheet: View {
     private var choices: [(id: String, name: String)] {
         let listed = prompts.host.agent(agent)?.models.map { (id: $0.id, name: $0.displayName) } ?? []
         let known = Set(listed.map(\.id))
-        return listed + (template?.models ?? []).filter { !known.contains($0) }.map { (id: $0, name: $0) }
+        return listed + (template?.models ?? []).filter { !known.contains($0) }.map { (id: $0, name: prompts.host.agent(agent)?.modelName($0) ?? $0) }
     }
 
     private func elsewhere(_ id: String) -> String? {

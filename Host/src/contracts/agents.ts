@@ -25,6 +25,11 @@ export interface AgentModel {
   contextWindow?: number;
 }
 
+/// Its models, those OrZen does not offer too: what a conversation may still run.
+export function allModels(status: Pick<AgentStatus, 'models' | 'hiddenModels'>): AgentModel[] {
+  return status.hiddenModels?.length ? [...status.models, ...status.hiddenModels] : status.models;
+}
+
 /// What an agent can do. Anything not declared counts as unsupported.
 export interface AgentCapabilities {
   /// History can be written into a native session (`OpenSessionOptions.history`), so it reads as
@@ -50,6 +55,9 @@ export interface AgentCapabilities {
   titles?: boolean;
   /// It says when the agent begins on each message given to it (`messageRead`).
   tellsRead?: boolean;
+  /// Which of its models OrZen offers, their names and order are the user's to choose in OrZen
+  /// (`core/model-choice.ts`).
+  modelChoice?: boolean;
 }
 
 /// A branch of a native session: it keeps the first `keep` of the turns the session ran.
@@ -239,6 +247,8 @@ export interface AgentStatus {
   reason: string | null;
   version: string | null;
   models: AgentModel[];
+  /// The ones the user left out of `models`. Present, even empty, once a choice is saved.
+  hiddenModels?: AgentModel[];
   permissionModes: PermissionMode[];
   capabilities: AgentCapabilities;
   commands: AgentCommand[];
@@ -574,6 +584,9 @@ export interface AgentDriver {
   readonly options?: SettingSpec[];
   configure?(values: Record<string, unknown>): void;
   status(): Promise<AgentStatus>;
+  /// The model its own settings start a new session with, when a session has shown it, for an
+  /// agent with `capabilities.modelChoice`.
+  ownModel?(): string | null;
   open(options: OpenSessionOptions, listener: (event: AgentEvent) => void): Promise<AgentSession>;
   /// The account's usage limits, for agents that can read them. `fresh` reads them now, where the
   /// agent would otherwise answer with a recent read it keeps.

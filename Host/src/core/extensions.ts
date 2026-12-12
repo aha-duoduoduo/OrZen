@@ -1,4 +1,5 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
+import type { ModelChoices } from './model-choice.ts';
 import type { AgentDriver, McpServer } from '../contracts/agents.ts';
 import {
   MCP_SERVER_NAME,
@@ -35,6 +36,7 @@ export interface ExtensionHostOptions {
   tasks: TaskRunner;
   events: HostEventEmitter;
   agents: Map<string, AgentDriver>;
+  modelChoices: ModelChoices;
   info: HostInfo;
   log: Log;
   paths: ExtensionPaths;

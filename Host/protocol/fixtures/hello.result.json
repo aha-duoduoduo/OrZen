@@ -22,6 +22,8 @@
     "machines.handover",
     "machines.revoke",
     "agents.list",
+    "agents.models",
+    "agents.setModels",
     "agents.detect",
     "agents.configure",
     "extensions.list",

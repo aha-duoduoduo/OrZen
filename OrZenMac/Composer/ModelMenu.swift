@@ -39,7 +39,7 @@ enum ModelMenu {
             menu.addItem(ActionItem(agent.name, checked: inUse) { choose(agent.id, nil) })
             return
         }
-        let (recent, older) = ComposerSettings.splitByVersion(agent.models, keeping: chosen)
+        let (recent, older) = ComposerSettings.splitByVersion(agent, keeping: chosen)
         for model in recent {
             menu.addItem(ActionItem(model.displayName, checked: model.id == chosen) { choose(agent.id, model.id) })
         }

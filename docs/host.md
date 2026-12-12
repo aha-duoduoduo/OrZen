@@ -301,6 +301,8 @@ WebSocket 地址 `ws://<主机>:8765/v2/socket`，令牌放在 `Authorization: B
 | `devices.list` | | 只限主令牌和你的设备。连过这台主机的客户端：编号、名称、系统、最近在线 |
 | `devices.invite` | `id`、`blob` | 只限主令牌和你的设备。存一份加密的邀请，十分钟内由新设备凭链接取走一次（`POST /v2/invite`） |
 | `agents.list` | | 各 Agent 是否装了（`installed`：能启动，或程序答得出版本，没登录也算；借用别台的 Claude Code 能用时算）、是否可用（装了但没登录的不算可用，原因是“某某没有登录”：Claude Code 读 `claude auth status`，Codex 读账号，Antigravity 看登录文件或 Mac 钥匙串里它的登录项（只查在不在，不读内容、不弹授权框；别的系统没有登录文件时算不知道，照常可用），Pi 看有没有能用的模型；OpenCode 和 DeepSeek 不需要登录）、版本、模型与思考强度（含没选时的默认强度 `defaultEffort`：Codex 取模型目录的默认值，Claude Code 只读一次它的设置（`get_settings`）：现在要跑的模型用它算好的强度，其他模型用用户给这个模型的 `modelSettings`、再没有用全局的 `effortLevel`，都没有就不给。不逐个切换模型去读：空闲时切到需要额外用量的模型（Fable 5、Fable 5.1）会向模型发一次请求、按额外用量计费，2026-12-11 一位团队账号用户因此每 5 分钟被计一次，2.1.345 的调试日志实测，切到普通模型和启动时指定这类模型都不发，Pi 取设置里给这个模型的 `modelThinkingLevels`，没有时取 `defaultThinkingLevel`，再没有为 medium，模型没有这一档时按 Pi 的规则取相近的）、快速模式（模型有 `fast` 时可开，值是 Agent 对代价的说明）、权限模式（编号、显示名称、说明）、能力（`usageWindows` 表示已识别的账号能提供用量窗口，独立于数字读到的时间）、斜杠命令（缓存 5 分钟）、`setup`（同 `agents.detect`：有桌面 App、缺命令行工具或没登录时的安装和登录命令，设置的 Harness 页最上面列出） |
+| `agents.models` | `agent` | 模型在 OrZen 里挑选的 Agent（`capabilities.modelChoice`，现在是 OpenCode 与 DeepSeek）的全部模型：`models` 每项 `id`、`name`（原名）、`alias?`（备注名）、`shown`，按保存的顺序、勾选的在前；`default` 是生效的默认，`chosenDefault` 是用户设过的（见[模型的选择](#模型的选择)） |
+| `agents.setModels` | `agent`、`order`、`shown`（`null` 为全部）、`names`、`default` | 只有主人能用；`shown` 为空数组时拒绝。保存后向各客户端推一个 `agents` / `changed` |
 | `agents.detect` | | 首次启动用：这台主机上运行的每个 Agent 装了没有（`installed`、`version`）、登录没有（`signedIn`，没装或看不出时为 `null`；Claude Code 读它的登录，Codex 读账号，Pi 看有没有能用的模型，Antigravity 看它的登录文件或钥匙串里的登录项），以及 UCU（`~/.local/bin/ucu`）装了没有。这家的 Mac 桌面 App 在、命令行工具却没装或没登录时带 `setup`：`missing`（`program` 或 `signIn`）和官方的安装、登录命令（`install`、`signIn`）；没装命令行工具、但有桌面 App 的也列出。只读，不安装、不开始登录；别的主机运行的 Agent 不列 |
 | `agents.commands` | `agent`、`cwd?` | 这个 Agent 在某个工作目录下的斜杠命令，包括项目自己的 Skill（带 `skill: true`：Claude Code 是 SDK 没标 `builtin` 的命令，Codex 是 `skills/list` 列出的，Pi 是 `source` 为 `skill` 的）；不给 `cwd`（闲聊、没选目录的新对话）时在闲聊总目录下取，Codex 不给目录就不列 Skill；输入框里以 `/名字` 开头的消息由 Agent 执行 |
 | `sync` | `since`、`previews?` | `since` 之后变化的对话摘要（0 表示全部未归档、未删除的），之后持续推送。带 `deletedAt` 的是已删除的对话，客户端移除它。`previews: false` 不带每个对话最后回答的开头（列表用不到，约占第一次同步的三分之一） |
@@ -394,6 +396,12 @@ WebSocket 地址 `ws://<主机>:8765/v2/socket`，令牌放在 `Authorization: B
 - 异步提问（`request_user_input_async`，用户的 Codex 指令要求优先用它）：Codex 不等回答，这一轮照常继续或结束，问题以一条带 `questions`（每个有 `title` 与 `options`）、`delivery: "async"` 的 `agentMessage` 到达，消息的编号是这次调用的 `call_…`。Host 把它转成提问请求（`asMessage: true`），消息本身不显示文字；回答作为用户的下一条消息发给 Codex（这一轮还在运行就插话，否则开新一轮），一个问题时只发所选的答案，多个问题时每行“问题：答案”。
 - 压缩：`contextCompaction` 条目开始时就记为运行中的 `compaction`，完成时结束，所以压缩期间看得到。
 
+### 对话的文件夹读不了
+
+打开会话前先读一次对话的文件夹（`core/folder-access.ts`，各家 Agent 都经过这里），读不了就不启动 Agent，在对话里说明原因和去哪里允许。没有项目的对话，文件夹在“文稿”里，macOS 没允许 OrZen Host 时，各家自己的说法都看不懂（OpenCode 是 `uv_cwd`，Pi 只是“已退出”），Codex 和 Antigravity 会照常回答却读不到文件。
+
+2026-12-13 在 macOS 26.6.2 的虚拟机里用一个小程序实测：在“文稿”里新建文件夹不需要权限，也不询问；第一次读才弹出询问，读的调用一直等到用户回答；在弹出的框里点允许马上生效；拒绝过、再改成允许的，正在运行的程序和它之后启动的子进程仍然读不了，整个 OrZen Host 重新启动后才行。所以没回答时（20 秒）提示去主机的屏幕上点允许，拒绝过的提示里写按 README 的命令重新启动 OrZen Host（这样的人很少，不为它加按钮，2026-12-13 用户定）。系统设置里打开那个开关要密码，虚拟机里是直接改权限记录再重启权限服务测的。
+
 ### ACP Agent
 
 支持 [ACP](https://agentclientprotocol.com) 的 Agent 由启动命令配置，命令以各 Agent 的文档为准。用真实模型验证过的三个（`scripts/acp-e2e.ts` 全部通过）：
@@ -413,6 +421,7 @@ WebSocket 地址 `ws://<主机>:8765/v2/socket`，令牌放在 `Authorization: B
 - 端到端脚本对只在结尾发出正文的 Agent，开始几秒后照样停止，检查停止时这一轮记为已停止。
 
 - 每个对话启动一个 Agent 子进程，通过标准输入输出交换 JSON-RPC；环境变量取自登录 shell，再叠加配置与扩展给出的变量。Host 声明不提供文件读写与终端，Agent 自己读写文件、运行命令。
+- 程序自己退出（`agents/acp/exit.ts`）：协议库只会说“ACP connection closed”，真正的原因在程序的错误输出里。打开会话时或一轮进行中退出，都等错误输出读完，取出错误那一句显示给用户；`flavor.exited` 把认得出的情况说成中文（OpenCode：配置文件格式不对或写错了哪一项、数据被更新的版本用过、后台服务退出）；什么也没说时写名字、版本和退出码。用户停止、Host 关闭时不算出错。错误输出先逐行清理再显示和写日志：去掉颜色、密钥，以及它引用的配置内容（OpenCode 1 会把读不了的配置文件整份打印出来）。App 只显示失败原因的第一行、最多 160 个字，所以原因写在一行里。
 - 续接：Agent 支持 `resume` 时用 `session/resume`；只支持 `loadSession` 时用 `session/load`，它重放的历史 Host 已有，直接丢弃；都不支持时新开会话，并记录新的原生会话。
 - 历史导入（`agents/acp/history.ts`）：Agent 在握手里同时声明 `sessionCapabilities.list` 和 `loadSession` 时，`status` 报告支持导入（`capabilities.import = true`）。列出会话用 `session/list` 读完分页、按更新时间倒序排好再截断，并自行按目录过滤、把百分号编码的目录路径还原；读取正文用 `session/load`（不传 MCP 服务）收集重放的 `user_message_chunk` 与各类条目，过同一套映射转成轮次，读完后按 `close` 能力关闭会话。连续导入复用同一个短生命周期的 ACP 进程，空闲 30 秒自动退出。ACP 没有归档概念，查归档返回空列表。
 - MCP 服务随 `session/new`、`session/resume`、`session/load` 传入；HTTP 服务需要 Agent 声明 `mcpCapabilities.http`。
@@ -472,6 +481,15 @@ WebSocket 地址 `ws://<主机>:8765/v2/socket`，令牌放在 `Authorization: B
 装了 `dsh`（DeepSeek Harness，DeepSeek 官方的编程 Harness，npm 包 `@deepseek-ai/dsh`）的主机列出 DeepSeek（`agents/acp/deepseek.ts`），走它自己的 ACP 配置档（`dsh --profile acp`）。用的是它官方的 DeepSeek 路线和官方模型名，只是地址指向用户自建的 XAPI：地址写在 `~/.dsh/profiles/acp/cordis.patch.yml` 的 `llm-deepseek` 条目（它不许把地址放进环境文件），密钥在 `~/.dsh/.env` 的 `DEEPSEEK_API_KEY`（权限 600）；两样都不在仓库里，Host 不经手。它没有模式，按自己的审批策略问；OrZen 的“完全放开”不选模式，直接允许它发来的请求（`fullAccess.native` 为空）。它把所有工具都报成 `other`，按工具名归成命令、读文件、改文件、搜索、网页，实时和导入一样。思考强度是它报的 off、low、high、max，上下文用量随每轮报来。它的协议也不收对话说明：写进 `acp/instructions/deepseek-<对话>.yml` 这个配置补丁，启动时 `--patch` 给它，设它系统提示的 `personaSuffix`（排在它自己的说明之后）；那段文字按模板解析，`{{名字}}` 必须是它的变量，所以连着的两个左花括号拆开。全局规则文件是 `$DSH_HOME/AGENTS.md`（默认 `~/.dsh`），它会话开始时读，之后再读 `~/.agents/AGENTS.md`。
 
 它的 ACP 服务没有 `session/load`，历史直接读它自己存的会话文件（`deepseek-history.ts`）：`$DSH_HOME/sessions/<文件夹>/<编号>/session.v4.jsonl.zstd`，每行一条记录、每次写入一个 zstd 帧（Node 自带的解压只解第一帧，所以先按帧切开）。记录换成 ACP 的更新再走同一套映射，每一轮的时间、结束方式和模型取自它的轮次记录；子代理的会话不列。某个会话的日志版本不是 4、为空或解不开时，列表跳过它，其余照常；有会话、却一个都读不了时才报“会话格式变了”，首次引导和导入窗口显示“读取失败”。最后一次写入没写完、末尾的帧不完整时，读到它之前为止。读一个会话只按编号找它自己的文件夹。列表要解开每个日志，摘要按文件的大小和修改时间记在内存里，没变的不再解（300 个、每个 400 帧的会话，第一次约 2 秒，之后约 40 毫秒）。导入后用 `session/resume` 在原会话上接着做。
+
+### 模型的选择
+
+OpenCode 和 DeepSeek Harness 能接几百个模型，用户在 Mac 设置的 Harness 页里挑给 OrZen 用的几个（`core/model-choice.ts`）：勾选、备注名、顺序和默认。只存在这台主机的数据库里，一次保存由 Mac 写到装了这一家的各台主机。**两家程序的配置文件、登录和数据一概不改，启动它们时也不用参数或环境变量限制模型**：用户在终端或别的软件里照常用全部模型，OrZen 只决定自己列出哪些。
+
+- `agents.list`（和扩展里的 `host.agents()`）给出的 `models` 就是筛好、改好名、排好序的，其余放在 `hiddenModels`：只更新主机，旧版 App 也只列勾选的；`hiddenModels` 只用来给正在用它们的对话、项目和默认值显示名字。有 `hiddenModels` 的列表 App 全部直接列出，不按“同一系列的旧版本”折叠。
+- 发给程序的永远是它自己的模型编号。没勾选的模型照常能用：正用着它的对话、导入的对话都不改。
+- 没保存过选择时一切照旧，新对话不指定模型。保存过之后新对话写入生效的默认：用户设的（还勾选着）→ 程序自己的默认（还勾选着）→ 勾选里的第一个。程序自己的默认从它新开的会话读（`AgentDriver.ownModel`）。
+- 保存过之后程序新增的模型默认不勾选；全部勾选时 `shown` 存 `null`，新增的直接显示。某台主机上一个勾选的都没有时列出全部，免得没有模型可用。
 
 ### Pi
 
@@ -660,7 +678,7 @@ WebSocket 地址 `ws://<主机>:8765/v2/socket`，令牌放在 `Authorization: B
 | Codex | App Server 的 `config/read`（只取用户层）与 `config/value/write`（注释和其余内容不动） | `skills/`，共用 `~/.agents/skills` | `skills/list` 里路径在 `plugins/` 下的 |
 | Pi | `mcp.json`（权限 600） | `skills/`，共用 `~/.agents/skills` | 无 |
 | Antigravity | 读 `~/.gemini/config/mcp_config.json`；写用它自己的 `agy mcp add` / `remove`（`add` 整条替换并启用，原来停用的再 `disable`；不支持 SSE） | `~/.gemini/config/skills/`，共用 `~/.agents/skills`（1.5.19 在家目录之外运行也读这里） | 无 |
-| OpenCode | 全局配置的 `mcp`：有 `opencode.jsonc` 用它，否则 `opencode.json`（`$XDG_CONFIG_HOME/opencode`）；命令和参数合成一个数组，超时是毫秒，停用是 `enabled: false`。它自己的 `opencode mcp add` 是问答式的，用不了；文件里有注释时只读不写 | `skills/`，共用 `~/.agents/skills`（1.19.3 也读 `~/.claude/skills`，那是 Claude Code 的，不列在这里） | 无 |
+| OpenCode | 全局配置的 `mcp`：有 `opencode.jsonc` 用它，否则 `opencode.json`（`$XDG_CONFIG_HOME/opencode`）；命令和参数合成一个数组，超时是毫秒，停用是 `enabled: false`。1.4.11 以前的版本不认识工作目录 `cwd`，写了整个程序就打不开，所以不带这一项，并告诉用户；它自己的 `opencode mcp add` 是问答式的，用不了；文件里有注释时只读不写 | `skills/`，共用 `~/.agents/skills`（1.19.3 也读 `~/.claude/skills`，那是 Claude Code 的，不列在这里） | 无 |
 | DeepSeek | 补丁文件里它的 MCP 客户端插件（`@deepseek-ai/dsh-mcp-client`）在 `insert` 列表里的条目：接入配置的 `profiles/acp/cordis.patch.yml` 和家目录的 `cordis.patch.yml`（后者对所有配置生效）。新加的写进家目录那份，不碰接入配置那份（那里还有它的服务地址）；已有的在原文件里改，注释和其余条目原样，写入前核对 MCP 以外的内容读出来和原来一样。文件删到没有条目时写 `[]`（空文件会让它起不来）；不支持 SSE；服务名最多 32 个字符 | `$DSH_HOME/skills/`，共用 `~/.agents/skills`（`DSH_AGENTS_HOME` 可改） | 无 |
 
 - `harness-config.list()`：`{agents: [{id, name}], items: [{kind, name, agent, hash, detail, origin, plugin?, broken?, disabled?, size?, modified?, description?}]}`。`kind` 是 `mcp` 或 `skill`；`origin` 是 `own`、`shared`（共用文件夹）或 `plugin`；`broken` 是目标已不存在的链接；`hash` 跨 Harness、跨主机可比，不含密钥。

@@ -79,6 +79,7 @@ export class AcpDriver implements AgentDriver {
       };
     }
     if (config.flavor?.namesSessions) this.capabilities.titles = true;
+    if (config.flavor?.choosesModels) this.capabilities.modelChoice = true;
     if (config.signedIn) this.signedIn = config.signedIn;
     if (config.nativeConfig) this.nativeConfig = config.nativeConfig;
     if (config.rulesFile) this.rulesFile = config.rulesFile;
@@ -98,6 +99,10 @@ export class AcpDriver implements AgentDriver {
       capabilities: { ...this.capabilities, import: canImport },
       commands: this.#info.commands
     }, probe.available && this.signedIn ? await this.signedIn().catch(() => null) : null);
+  }
+
+  ownModel(): string | null {
+    return this.#info.ownModel ?? null;
   }
 
   /// The mode new conversations start in, for an agent OrZen gives a mode that asks nothing: that
@@ -180,12 +185,13 @@ export class AcpDriver implements AgentDriver {
   /// command), so its own list keeps no empty session; else one is left in that folder.
   async #learn(connection: ClientSideConnection, initialized: InitializeResponse): Promise<void> {
     const folder = this.#ownFolder;
-    if (!folder || this.#learned || selectEntries(this.#info.configOptions, 'model').length) return;
+    const known = selectEntries(this.#info.configOptions, 'model').length && (!this.capabilities.modelChoice || this.#info.ownModel !== undefined);
+    if (!folder || this.#learned || known) return;
     this.#learned = true;
     try {
       mkdirSync(folder, { recursive: true });
       const created = await withTimeout(connection.newSession({ cwd: folder, mcpServers: [] }), LEARN_TIMEOUT_MS, `${this.name} 没有响应`);
-      this.#remember({ configOptions: created.configOptions ?? [], modes: created.modes ?? null });
+      this.#remember({ configOptions: created.configOptions ?? [], modes: created.modes ?? null, ownModel: currentValue(created.configOptions ?? [], 'model') });
       await this.#discard(connection, initialized, created.sessionId);
     } catch (error) {
       this.#options.log('acp.models.failed', { agent: this.id, error: errorText(error) });
@@ -198,7 +204,7 @@ export class AcpDriver implements AgentDriver {
     const folder = this.#ownFolder ?? tmpdir();
     mkdirSync(folder, { recursive: true });
     const said: string[] = [];
-    const { child, connection, initialized } = await connectAgent(this.#config, folder, this.#options, () => ({
+    const { child, connection, initialized, exit } = await connectAgent(this.#config, folder, this.#options, () => ({
       requestPermission: async () => ({ outcome: { outcome: 'cancelled' } }),
       sessionUpdate: async ({ update }) => {
         if (update.sessionUpdate === 'agent_message_chunk' && update.content.type === 'text') said.push(update.content.text);
@@ -220,7 +226,7 @@ export class AcpDriver implements AgentDriver {
       return answer;
     } catch (error) {
       const explained = this.#config.flavor?.explain?.(error);
-      throw explained ? new Error(explained.message) : error;
+      throw explained ? new Error(explained.message) : await exit.failure(error);
     } finally {
       if (sessionId) await this.#discard(connection, initialized, sessionId).catch(error => this.#options.log('acp.discard.failed', { agent: this.id, error: errorText(error) }));
       child.kill();

@@ -35,6 +35,7 @@ test('a watching client sees a conversation start, stream and finish, and its me
   assert.ok(hello.methods.includes('message.send'));
   assert.deepEqual((await client.call('sync', { since: 0 })).conversations, []);
   const sent = await client.call('message.send', { requestId: 'r1', create: { agent: 'fake', kind: 'chat' }, text: '你好' });
+  await waitFor(() => driver.sessions[0]?.sent.length === 1);
   await client.call('conversation.watch', { id: sent.conversationId });
   const session = driver.latest;
   session.emit({ type: 'delta', nativeId: 'a1', kind: 'assistant', text: '你' });
@@ -58,6 +59,7 @@ test('older history comes with the turns of its items', async () => {
   const client = await connect(host.port);
   await client.call('sync', { since: 0 });
   const sent = await client.call('message.send', { requestId: 'r1', create: { agent: 'fake', kind: 'chat' }, text: '开始' });
+  await waitFor(() => driver.sessions[0]?.sent.length === 1);
   await client.call('conversation.watch', { id: sent.conversationId });
   driver.latest.emit({ type: 'item', nativeId: 'a1', kind: 'assistant', status: 'completed', data: { text: '好' } });
   driver.latest.end();
@@ -72,6 +74,7 @@ test('a subagent that finished and works again is running until it reports again
   const client = await connect(host.port);
   await client.call('sync', { since: 0 });
   const sent = await client.call('message.send', { requestId: 'r1', create: { agent: 'fake', kind: 'chat' }, text: '开始' });
+  await waitFor(() => driver.sessions[0]?.sent.length === 1);
   await client.call('conversation.watch', { id: sent.conversationId });
   const session = driver.latest;
   const subagent = (status: string) => waitFor(() => client.pushed.flatMap(message => message.type === 'changes' ? message.items : [])
@@ -93,6 +96,7 @@ test('a client that reconnects receives only what changed while it was away', as
   const first = await connect(host.port);
   await first.call('sync', { since: 0 });
   const sent = await first.call('message.send', { requestId: 'r1', create: { agent: 'fake', kind: 'chat' }, text: '开始' });
+  await waitFor(() => driver.sessions[0]?.sent.length === 1);
   const opened = await first.call('conversation.watch', { id: sent.conversationId });
   first.socket.close();
   driver.latest.emit({ type: 'item', nativeId: 'a1', kind: 'assistant', status: 'completed', data: { text: '离线时的回答' } });
@@ -113,6 +117,7 @@ test('a client that reconnects receives only what changed while it was away', as
 test('long output is cut in pushes and fetched whole on demand; requests are answered by item', async () => {
   const client = await connect(host.port);
   const sent = await client.call('message.send', { requestId: 'r1', create: { agent: 'fake', kind: 'chat' }, text: '跑个命令' });
+  await waitFor(() => driver.sessions[0]?.sent.length === 1);
   await client.call('conversation.watch', { id: sent.conversationId });
   const output = 'x'.repeat(40_000);
   driver.latest.emit({ type: 'item', nativeId: 'c1', kind: 'command', status: 'completed', data: { tool: 'Bash', input: {}, command: 'cat big', output } });
@@ -135,6 +140,7 @@ test('an uploaded attachment travels with the message and can be downloaded', as
   assert.equal(attachment.sha256.length, 64);
   const client = await connect(host.port);
   await client.call('message.send', { requestId: 'r1', create: { agent: 'fake', kind: 'chat' }, text: '看看附件', attachmentIds: [attachment.id] });
+  await waitFor(() => driver.sessions[0]?.sent.length === 1);
   assert.equal(driver.latest.sent[0]?.attachments[0]?.name, '说明 文档.txt');
   const download = await fetch(`http://127.0.0.1:${host.port}/v2/attachments/${attachment.id}?token=${TOKEN}`);
   assert.equal(await download.text(), '附件内容');

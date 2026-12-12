@@ -3,7 +3,7 @@
 /// not offer at all is an extension it does not run, not an old Host.
 public enum HostMethods {
     public static let used: Set<String> = [
-        "agents.commands", "agents.configure", "agents.list", "aside.ask", "attachments.hold", "checkpoints.diff", "checkpoints.restore", "checkpoints.startOver",
+        "agents.commands", "agents.configure", "agents.list", "agents.models", "agents.setModels", "aside.ask", "attachments.hold", "checkpoints.diff", "checkpoints.restore", "checkpoints.startOver",
         "commands.recent", "conversation.archived", "conversation.delete", "conversation.fork", "conversation.history", "conversation.move", "conversation.open",
         "conversation.rewind", "conversation.unwatch", "conversation.update", "conversation.watch",
         "delegate.cleanup", "delegate.merge", "delegate.stop", "delegate.tree",

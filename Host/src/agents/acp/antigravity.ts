@@ -8,7 +8,7 @@ import type { Question } from '../../contracts/records.ts';
 import type { AcpAgentConfig } from './session.ts';
 import { arch, platform } from 'node:os';
 import type { AgentProgram, LimitsRead } from '../../contracts/agents.ts';
-import { findProgram, programTools } from '../program.ts';
+import { atLeast, findProgram, programTools } from '../program.ts';
 import type { Log } from '../../contracts/extensions.ts';
 import { AntigravityQuota, isAntigravityQuotaFolder } from './antigravity-quota.ts';
 import { antigravityNativeConfig } from './antigravity-config.ts';
@@ -219,11 +219,3 @@ function updates(options?: { replay?: boolean }): (update: SessionUpdate) => Ses
     };
   };
 }
-
-function atLeast(version: string | null | undefined, wanted: number[]): boolean {
-  const parts = /^(\d+)\.(\d+)\.(\d+)/.exec(version?.trim() ?? '')?.slice(1).map(Number);
-  if (!parts) return false;
-  for (let index = 0; index < 3; index++) if (parts[index] !== wanted[index]) return parts[index]! > wanted[index]!;
-  return true;
-}
-

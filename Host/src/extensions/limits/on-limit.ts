@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import type { AgentStatus, UsageLimits } from '../../contracts/agents.ts';
+import { allModels, type AgentStatus, type UsageLimits } from '../../contracts/agents.ts';
 import type { HostApi, ToolDefinition } from '../../contracts/extensions.ts';
 import { optional } from '../../contracts/extensions.ts';
 import type { Conversation, Turn } from '../../contracts/records.ts';
@@ -82,7 +82,7 @@ export function limitRuleTool(host: HostApi): ToolDefinition {
         const agent = agents.find(entry => entry.id === optional(step.agent));
         if (!agent?.installed && !agent?.available) return { text: `${String(step.agent)} is not an agent here.`, isError: true };
         const model = optional(step.model);
-        if (model && !agent.models.some(entry => entry.id === model)) return { text: `${agent.name} has no model ${model}: ${agent.models.map(entry => entry.id).join(', ')}.`, isError: true };
+        if (model && !allModels(agent).some(entry => entry.id === model)) return { text: `${agent.name} has no model ${model}: ${agent.models.map(entry => entry.id).join(', ')}.`, isError: true };
         steps.push({ do: 'switch', agent: agent.id, model, effort: optional(step.effort) });
       }
       if (!steps.length) return { text: 'Give the steps, or cancel.', isError: true };
@@ -236,7 +236,7 @@ function describe(agents: AgentStatus[], rule: LimitRule): string {
 
 function runName(agents: AgentStatus[], agent: string, model: string | null): string {
   const found = agents.find(entry => entry.id === agent);
-  const modelName = model ? found?.models.find(entry => entry.id === model)?.name ?? model : null;
+  const modelName = model ? (found && allModels(found).find(entry => entry.id === model)?.name) ?? model : null;
   return [found?.name ?? agent, modelName].filter(Boolean).join(' ');
 }
 

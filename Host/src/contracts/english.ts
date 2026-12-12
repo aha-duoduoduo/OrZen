@@ -393,7 +393,18 @@ export const ENGLISH: Record<string, string> = {
 
   // Settings that are checked.
   '模板名': 'template name',
-  '模板内容': 'template content'
+  '模板内容': 'template content',
+
+  // Why an agent's program ended by itself, and the folders macOS keeps it out of.
+  '更新的 OpenCode 用过它的数据，这一份打不开，请更新或卸载旧的那份': 'a newer OpenCode has used its data, which this one can’t open. Update or remove the older one.',
+  '文字': 'text',
+  '数字': 'a number',
+  'true 或 false': 'true or false',
+  '列表': 'a list',
+  '一组设置': 'a group of settings',
+  '文稿': 'Documents',
+  '桌面': 'Desktop',
+  '下载': 'Downloads',
 };
 
 /// Strings with parts that vary: `{}` in the Chinese (`{?}` where it may be empty), and in the
@@ -455,6 +466,24 @@ export const ENGLISH_PATTERNS: [string, string, true?][] = [
   ['回复到了输出上限就停了（输出 {} 个 Token）', 'The reply stopped at the output limit ({} tokens)'],
   ['{} 已退出（{}）', '{} quit ({})'],
   ['退出码 {}', 'exit code {}'],
+  ['信号 {}', 'signal {}'],
+  ['{} 没有说明原因就退出了（{}）', '{} quit without saying why ({})'],
+  ['{} 已退出：{}', '{} quit: {}'],
+  ['配置文件 {} 写错了', 'the configuration file {} has a mistake'],
+  ['配置文件 {} 的格式不对', 'the configuration file {} isn’t valid JSON'],
+  ['在第 {} 行第 {} 列附近', 'near line {}, column {}'],
+  ['{} 应该是{}', '{} should be {}'],
+  ['{} 写得不对', '{} isn’t valid'],
+  ['不认识 {} 这一项', 'unknown setting {}'],
+  ['缺少 {}', 'missing {}'],
+  ['它的后台服务自己退出了（退出码 {}），请检查 OpenCode 的插件', 'its background server quit (exit code {}). Check OpenCode’s plugins.'],
+  ['OrZen Host 没有权限读取“{}”文件夹。请在主机的 系统设置 → 隐私与安全性 → 文件与文件夹 里允许，按 README 里的命令重新启动 OrZen Host，然后重试',
+    'OrZen Host can’t read the {} folder. Allow it in System Settings → Privacy & Security → Files & Folders, restart OrZen Host (see README), then retry.'],
+  ['主机正在询问是否允许 OrZen Host 访问“{}”文件夹。请在主机的屏幕上点“允许”，然后重试',
+    'The host is asking whether OrZen Host may access the {} folder. Click Allow on its screen, then try again.'],
+  ['OrZen Host 没有权限读取这个对话的文件夹：{}', 'OrZen Host isn’t allowed to read this conversation’s folder: {}'],
+  ['{} 已写入，但没有带上工作目录：OpenCode {} 不支持，更新到 1.4.11 或更新的版本后再同步一次',
+    '{} was added without its working directory, which OpenCode {} doesn’t support. Update it to 1.4.11 or later, then sync again.'],
   ['已运行 {} 秒', 'Running for {} sec'],
   ['已运行 {} 分钟', 'Running for {} min'],
   ['后台命令的 shell 已结束，留下 {} 个进程仍在运行：{}', 'The background command’s shell ended, leaving {} processes running: {}'],

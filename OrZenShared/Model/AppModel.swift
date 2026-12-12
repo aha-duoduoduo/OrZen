@@ -527,7 +527,7 @@ final class AppModel {
     func startingChoice(for agent: String, on host: HostModel) -> (model: String?, effort: String?) {
         let info = host.agent(agent)
         let chosen = host.newConversationDefaults.agents[agent]
-        let model = chosen?.model.flatMap { id in info?.models.contains { $0.id == id } == true ? id : nil }
+        let model = chosen?.model.flatMap { id in info?.model(id) != nil ? id : nil }
         return (model, chosen?.effort)
     }
 

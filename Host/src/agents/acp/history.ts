@@ -9,6 +9,7 @@ import { HostError } from '../../contracts/errors.ts';
 import type { Log } from '../../contracts/extensions.ts';
 import { withTimeout } from '../process.ts';
 import { AcpUpdateMapper } from './mapping.ts';
+import type { AcpExit } from './exit.ts';
 import { connectAgent, type AcpAgentConfig } from './session.ts';
 
 /// Close the shared history connection after sitting idle, so no idle agent process lingers.
@@ -28,6 +29,7 @@ interface ActiveConnection {
   child: ChildProcessWithoutNullStreams;
   connection: ClientSideConnection;
   initialized: InitializeResponse;
+  exit: AcpExit;
 }
 
 /// Lists and reads an ACP agent's own sessions through standard `session/list` and `session/load`.
@@ -91,7 +93,7 @@ export class AcpHistory {
           `读取 ${this.#config.name} 会话超时`
         );
       } catch (error) {
-        throw this.#explained(error);
+        throw await this.#explained(error);
       } finally {
         this.#capture = null;
         if (initialized.agentCapabilities.sessionCapabilities?.close) {
@@ -164,16 +166,16 @@ export class AcpHistory {
         cursor = next;
       }
     } catch (error) {
-      throw this.#explained(error);
+      throw await this.#explained(error);
     }
     const summaries = await Promise.all([...found.values()].map(sessionSummary));
     for (const summary of summaries) this.#summaries.set(summary.nativeId, summary);
     return summaries;
   }
 
-  #explained(error: unknown): unknown {
+  async #explained(error: unknown): Promise<unknown> {
     const explained = this.#config.flavor?.explain?.(error);
-    return explained ? new Error(explained.message) : error;
+    return explained ? new Error(explained.message) : await this.#active?.exit.failure(error) ?? error;
   }
 
   #clearIdle(): void {

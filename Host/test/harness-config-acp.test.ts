@@ -56,6 +56,18 @@ test('OpenCode\'s `mcp`: its own forms, what only it has kept, one turned off ke
   await assert.rejects(config.setServer('ucu', { command: '/A/ucu' }), /注释/);
 });
 
+// 1.4.10 and before do not start with a server's `cwd` in the file (2026-12-13).
+test('an OpenCode that does not know a server\'s working directory gets the server without it, and the user is told', async () => {
+  const file = path('config', 'opencode', 'opencode.json');
+  const written = () => JSON.parse(readFileSync(file, 'utf8')).mcp.tool;
+  const of = (version: string) => openCodeNativeConfig(async () => ({ XDG_CONFIG_HOME: path('config'), HOME: path('home') }), async () => version);
+  const server = { command: '/bin/tool', cwd: '/work' };
+  await assert.rejects(of('1.4.10').setServer('tool', server), /没有带上工作目录：OpenCode 1\.4\.10/);
+  assert.deepEqual(written(), { type: 'local', command: ['/bin/tool'] });
+  await of('1.4.11').setServer('tool', server);
+  assert.equal(written().cwd, '/work');
+});
+
 test('DeepSeek\'s servers are its MCP client\'s entries in its patches: new ones in the home\'s, the profile\'s endpoint never touched', async () => {
   const home = path('dsh');
   const profilePatch = join(home, 'profiles', 'acp', 'cordis.patch.yml');

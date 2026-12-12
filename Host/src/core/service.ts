@@ -15,6 +15,7 @@ import { ConversationRunner, type TextDelta } from './runner.ts';
 import { ConversationBranches } from './branching.ts';
 import { ConversationRequests } from './requests.ts';
 import { worktreeRepository } from './repository.ts';
+import { renameModels } from './renamed-models.ts';
 import { ConversationPlaces, type MoveResult } from './sessions.ts';
 import * as transitions from './transitions/index.ts';
 import { errorText, HostError } from '../contracts/errors.ts';
@@ -78,6 +79,8 @@ export interface ConversationPatch {
 export interface ServiceOptions {
   /// The permission mode a conversation of this agent starts in when it is not given one.
   defaultPermission?: (agent: string) => string | null;
+  /// The model a conversation given none is to run, where OrZen chooses that for the agent.
+  defaultModel?: (agent: string) => Promise<string | null>;
   /// Where regular conversations on this agent compact, from its option; null for its own settings.
   compactAt?: (agent: string) => number | null;
   /// Where a project's coordinator on this agent compacts, from its option; null for its own settings.
@@ -274,6 +277,9 @@ export class ConversationService {
         throw new HostError('conflict', '对话已删除或标题已变化，请重新查看');
       }
       const switching = patch.agent !== undefined && patch.agent !== conversation.agent;
+      // Another agent, or back to the default: where OrZen chooses it for the agent, that model.
+      const reset = patch.model === null || (switching && patch.model === undefined);
+      const fallback = reset ? await this.#options.defaultModel?.(patch.agent ?? conversation.agent) ?? null : null;
       if (patch.archived && this.#busy(conversationId)) throw new HostError('busy', '对话正在运行，请先停止');
       if (switching) this.#driver(patch.agent!);
       const time = new Date().toISOString();
@@ -292,6 +298,7 @@ export class ConversationService {
       for (const key of ['model', 'effort', 'permissionMode'] as const) {
         if (patch[key] !== undefined) changes[key] = settings[key] = patch[key];
       }
+      if (fallback) changes.model = settings.model = fallback;
       // Absent is the standard speed.
       if (patch.fast !== undefined) changes.fast = (settings.fast = patch.fast === true) || undefined;
       // The next turn's session takes it: the runner opens one where it differs.
@@ -426,24 +433,9 @@ export class ConversationService {
     return true;
   }
 
-  /// Models of an agent known by other names now: the conversations that use them, and the turns
-  /// that ran them, are written with the new ones. A session already open keeps the name it opened
-  /// with until it opens again.
+  /// See `renamed-models.ts`.
   renameModels(agent: string, names: Record<string, string>): { conversations: number; turns: number } {
-    const renamed = this.#store.conversations({ includeArchived: true }).filter(conversation =>
-      conversation.agent === agent && conversation.model && Object.hasOwn(names, conversation.model));
-    const named = (model: string | null) => model !== null && Object.hasOwn(names, model);
-    const turns: string[] = [];
-    for (let after: string | null = null, page: Turn[]; (page = this.#store.turnsAfter(after, 1_000)).length; after = page.at(-1)!.id) {
-      for (const turn of page) if (turn.agent === agent && (named(turn.model) || turn.usage?.some(entry => named(entry.model)))) turns.push(turn.id);
-    }
-    if (renamed.length || turns.length) {
-      this.#write(tx => {
-        for (const conversation of renamed) transitions.updateConversation(tx, conversation.id, { model: names[conversation.model!]! });
-        for (const turn of turns) transitions.renameTurnModels(tx, turn, names);
-      });
-    }
-    return { conversations: renamed.length, turns: turns.length };
+    return renameModels(this.#store, body => this.#write(body), agent, names);
   }
 
   setExtensionData(conversationId: string, name: string, value: unknown): Conversation {
@@ -639,9 +631,11 @@ export class ConversationService {
     if (create.parentId && !this.#store.conversation(create.parentId)) throw new HostError('not_found', '上层对话不存在');
     if (create.parentId && this.#store.ancestors(create.parentId).length + 1 >= MAX_NESTING) throw new HostError('invalid', `子代理最多 ${MAX_NESTING - 1} 层`);
     const project = create.kind === 'project' ? await worktreeRepository(cwd) : null;
+    // A side question goes on as the conversation it asks about runs, default or not.
+    const model = create.model ?? (create.role === 'aside' ? null : await this.#options.defaultModel?.(driver.id) ?? null);
     return this.#write(tx => transitions.createConversation(tx, {
       title: titleFrom(text), kind: create.kind, cwd, ...(project ? { project } : {}), agent: driver.id,
-      model: create.model ?? null, effort: create.effort ?? null, permissionMode: create.permissionMode ?? this.#options.defaultPermission?.(driver.id) ?? null,
+      model, effort: create.effort ?? null, permissionMode: create.permissionMode ?? this.#options.defaultPermission?.(driver.id) ?? null,
       ...(create.fast ? { fast: true } : {}),
       parentId: create.parentId ?? null, origin: params.origin ?? { kind: 'user' }
     }));

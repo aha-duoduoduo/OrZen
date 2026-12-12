@@ -246,13 +246,15 @@ private struct ModelPicker: View {
     var body: some View {
         let chosen = value?["agent"]?.string.map { Self.tag($0, value?["model"]?.string) } ?? ""
         let known = agents.contains { agent in agent.models.isEmpty ? Self.tag(agent.id, nil) == chosen : agent.models.contains { Self.tag(agent.id, $0.id) == chosen } }
+        // One chosen before it was left out of its agent's list still shows by its name.
+        let name = value.flatMap { value in agents.first { $0.id == value["agent"]?.string }?.modelName(value["model"]?.string) }
         Picker("", selection: Binding(get: { chosen }, set: { tag in
             let parts = tag.split(separator: "\n", maxSplits: 1, omittingEmptySubsequences: false).map(String.init)
             choose(parts.count == 2 ? .object(["agent": .string(parts[0]), "model": parts[1].isEmpty ? .null : .string(parts[1])]) : nil)
         })) {
             Text("自动").tag("")
             if !known, !chosen.isEmpty {
-                Text(chosen.replacingOccurrences(of: "\n", with: " · ")).tag(chosen)
+                Text(name ?? chosen.replacingOccurrences(of: "\n", with: " · ")).tag(chosen)
             }
             ForEach(agents) { agent in
                 if agent.models.isEmpty {

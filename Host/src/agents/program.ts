@@ -1,5 +1,5 @@
 import { execFile, spawn } from 'node:child_process';
-import { access, constants } from 'node:fs/promises';
+import { access, constants, readFile, realpath } from 'node:fs/promises';
 import { delimiter, dirname, join } from 'node:path';
 import { promisify } from 'node:util';
 
@@ -26,6 +26,25 @@ export async function findProgram(name: string, places: string[], options: Progr
     }
   }
   return null;
+}
+
+/// The version of the npm package a program is in, for one that does not start to say it; null for
+/// one from elsewhere.
+export async function packageVersion(command: string): Promise<string | null> {
+  try {
+    const { bin, version } = JSON.parse(await readFile(join(dirname(await realpath(command)), '..', 'package.json'), 'utf8')) as { bin?: unknown; version?: unknown };
+    return bin && typeof version === 'string' ? version : null;
+  } catch {
+    return null;
+  }
+}
+
+/// Whether a version is at least `wanted`; false when it says none.
+export function atLeast(version: string | null | undefined, wanted: number[]): boolean {
+  const parts = /^(\d+)\.(\d+)\.(\d+)/.exec(version?.trim() ?? '')?.slice(1).map(Number);
+  if (!parts) return false;
+  for (let index = 0; index < 3; index++) if (parts[index] !== wanted[index]) return parts[index]! > wanted[index]!;
+  return true;
 }
 
 /// What bringing a program up to date comes down to, whichever agent's it is. npm, and what it

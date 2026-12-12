@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import type { AgentModel, AgentStatus } from '../../contracts/agents.ts';
+import { allModels, type AgentModel, type AgentStatus } from '../../contracts/agents.ts';
 import type { HostApi } from '../../contracts/extensions.ts';
 import type { Conversation } from '../../contracts/records.ts';
 import { optional } from '../../contracts/extensions.ts';
@@ -36,7 +36,7 @@ export async function chosenRun(host: HostApi, current: Run, asked: { agent?: un
   }
   const switching = agent.id !== current.agent;
   const wantedModel = optional(asked.model);
-  const listed = wantedModel ? agent.models.find(entry => same(entry.id, wantedModel) || same(entry.name, wantedModel)) : null;
+  const listed = wantedModel ? allModels(agent).find(entry => same(entry.id, wantedModel) || same(entry.name, wantedModel)) : null;
   if (wantedModel && !listed) return { error: `${agent.name} has no model "${wantedModel}". Its models: ${modelChoices(agent)}.` };
   const model = listed?.id ?? (switching ? null : current.model);
   const entry = modelOf(agent, model);
@@ -154,14 +154,14 @@ function rereadText(target: Conversation, switching: boolean): string {
 /// The model a conversation runs: the one named, else the agent's default.
 export function modelOf(agent: AgentStatus | undefined, model: string | null): AgentModel | null {
   if (!agent) return null;
-  return model ? agent.models.find(entry => entry.id === model) ?? null : agent.models.find(entry => entry.default) ?? agent.models[0] ?? null;
+  return model ? allModels(agent).find(entry => entry.id === model) ?? null : agent.models.find(entry => entry.default) ?? agent.models[0] ?? null;
 }
 
 /// A model by the name of the one it runs, as Claude Code's default runs Opus.
 function modelName(agent: AgentStatus | undefined, model: string | null): string {
   const entry = modelOf(agent, model);
   if (!entry) return model ?? '默认';
-  return (entry.runs ? agent!.models.find(other => other.id === entry.runs)?.name : null) ?? entry.name;
+  return (entry.runs ? allModels(agent!).find(other => other.id === entry.runs)?.name : null) ?? entry.name;
 }
 
 /// The effort a run has, its model's default when none is chosen; none for a model without efforts.

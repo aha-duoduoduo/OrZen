@@ -192,6 +192,11 @@ final class HostModel: Identifiable {
                 HostVoice.pushed(event, data)
                 return
             }
+            // Which models an agent lists was chosen, on this device or another: shown at once.
+            if name == "agents", event == "changed" {
+                self.refreshAgents()
+                return
+            }
             if name == "limits", event == "changed" {
                 self.keepPushedLimits(data)
                 return

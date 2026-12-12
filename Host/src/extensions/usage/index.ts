@@ -1,4 +1,4 @@
-import type { AgentModel } from '../../contracts/agents.ts';
+import { allModels, type AgentModel } from '../../contracts/agents.ts';
 import type { Extension, HostApi, HostReader } from '../../contracts/extensions.ts';
 import type { Turn } from '../../contracts/records.ts';
 import { dayFormat, zoneOf } from '../shared/time.ts';
@@ -55,7 +55,7 @@ export function usage(): Extension {
       const readLists = () => void host.agents().then(statuses => {
         for (const agent of statuses) {
           agentNames.set(agent.id, agent.name);
-          if (agent.models.length) lists.set(agent.id, agent.models);
+          if (agent.models.length) lists.set(agent.id, allModels(agent));
         }
       }, () => undefined);
       readLists();

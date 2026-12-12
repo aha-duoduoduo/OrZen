@@ -49,6 +49,7 @@
 		21EDAED3FB4B24DDD0CCAE77 /* SettingsUpdates.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9BE498F256CFD2E401633948 /* SettingsUpdates.swift */; };
 		22B74C3C252DC15FFE8BAB3F /* AppLanguage.swift in Sources */ = {isa = PBXBuildFile; fileRef = E8ABD51926EDDEEA439101BE /* AppLanguage.swift */; };
 		232C267C64E0D9775C89BD73 /* MediaStrip.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4CC330DB3614796CDFC7438C /* MediaStrip.swift */; };
+		232F64CCC99B56665036E49D /* ModelSheetParts.swift in Sources */ = {isa = PBXBuildFile; fileRef = 245ADCB319581FE6F73C23C9 /* ModelSheetParts.swift */; };
 		240F55090CB7141E680D2F74 /* InviteViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7052181EB260B2068AB3EB7A /* InviteViews.swift */; };
 		261974705FC88ABCFBB78ACE /* WindowPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0B9475277D73BD04C4337657 /* WindowPanel.swift */; };
 		2736B51C44FDB0B56B2BC4A2 /* HostWatching.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0EB52C3A5F281F54A36D5445 /* HostWatching.swift */; };
@@ -78,6 +79,7 @@
 		411BEF2FBC170C29C13926F5 /* PixelFaceView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4FD31C4D086C8081E2CE42C3 /* PixelFaceView.swift */; };
 		41ACCC4AF983300284ABE02A /* SettingsUsage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 210C655747AB5160DB3A8BEE /* SettingsUsage.swift */; };
 		41B02E88983AAB3EF4A9E8DE /* NoticeCell.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8A7C58FECB98B4FCAC12D535 /* NoticeCell.swift */; };
+		43E891C3D000FC89898B6976 /* SettingsModelChoice.swift in Sources */ = {isa = PBXBuildFile; fileRef = B191C8308E5D245D20692BAF /* SettingsModelChoice.swift */; };
 		44D0651972894F9D403A49E6 /* VoiceHost.swift in Sources */ = {isa = PBXBuildFile; fileRef = AC0135E6B018B1F905079F40 /* VoiceHost.swift */; };
 		45405B7F7709118168510A98 /* Sparkle in Frameworks */ = {isa = PBXBuildFile; productRef = 891D11290144DD31698CBABB /* Sparkle */; };
 		459312B24EA9DC52C1C00FFF /* MaterialSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7B627D5EAF518FA6AA562A43 /* MaterialSettings.swift */; };
@@ -316,6 +318,7 @@
 		210C655747AB5160DB3A8BEE /* SettingsUsage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsUsage.swift; sourceTree = "<group>"; };
 		23B978D8E2EA24C3F4D450AB /* AppIcon.icon */ = {isa = PBXFileReference; lastKnownFileType = folder.iconcomposer.icon; path = AppIcon.icon; sourceTree = "<group>"; };
 		245359B4CD501BCB5889D7D5 /* ConversationMenu.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConversationMenu.swift; sourceTree = "<group>"; };
+		245ADCB319581FE6F73C23C9 /* ModelSheetParts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ModelSheetParts.swift; sourceTree = "<group>"; };
 		250C6962C2A0DDFE3FBC688A /* CardMotion.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CardMotion.swift; sourceTree = "<group>"; };
 		26D1AF818266F889BF51CD3F /* VoiceComposer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VoiceComposer.swift; sourceTree = "<group>"; };
 		26ED3B5572AEF837A7B8F7DA /* Localizable.xcstrings */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; path = Localizable.xcstrings; sourceTree = "<group>"; };
@@ -488,6 +491,7 @@
 		AE2F70EED418A57599B30F63 /* CardComposer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CardComposer.swift; sourceTree = "<group>"; };
 		AF640E09EAEFD73E2E6D55BB /* TeamPanel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TeamPanel.swift; sourceTree = "<group>"; };
 		B0F4DB23E3DC025C2962C103 /* VoiceRecorder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VoiceRecorder.swift; sourceTree = "<group>"; };
+		B191C8308E5D245D20692BAF /* SettingsModelChoice.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsModelChoice.swift; sourceTree = "<group>"; };
 		B1D480A124EA92A0EC57091E /* SheetSurface.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SheetSurface.swift; sourceTree = "<group>"; };
 		B298D3F11FE502277EB48C10 /* EffortDots.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EffortDots.swift; sourceTree = "<group>"; };
 		B72A94524DD49B39B42580B8 /* Perf.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Perf.swift; sourceTree = "<group>"; };
@@ -945,6 +949,7 @@
 				36F19EFEF80B47B28C3A1D2E /* ImportSheet.swift */,
 				7052181EB260B2068AB3EB7A /* InviteViews.swift */,
 				7B627D5EAF518FA6AA562A43 /* MaterialSettings.swift */,
+				245ADCB319581FE6F73C23C9 /* ModelSheetParts.swift */,
 				60AAFF5F07CC4C439A070AF7 /* NewConversationView.swift */,
 				96A8D4CB430F1F60434721E4 /* SettingsAgents.swift */,
 				388739D0192582CEC909DFFD /* SettingsHarness.swift */,
@@ -955,6 +960,7 @@
 				6B985195915836F83237D185 /* SettingsMachines.swift */,
 				BAF946171F4B55B73265B061 /* SettingsMachineSheets.swift */,
 				26EFD0AFF2A564C48922FC05 /* SettingsModel.swift */,
+				B191C8308E5D245D20692BAF /* SettingsModelChoice.swift */,
 				3FAAD3023A963011D894DA7B /* SettingsPi.swift */,
 				7058D588F8187D59DB2F573F /* SettingsPiAddModels.swift */,
 				880654ED693C286B1583E64E /* SettingsPiModelEditor.swift */,
@@ -1301,6 +1307,7 @@
 				BDE2CE16D447E4479F1C93AC /* MessageMenu.swift in Sources */,
 				463E7718AC0E37F242E85418 /* MessageRoute.swift in Sources */,
 				080D8AD9C2157C9BACEEB109 /* ModelMenu.swift in Sources */,
+				232F64CCC99B56665036E49D /* ModelSheetParts.swift in Sources */,
 				5FDA3C2F80E691D13D11EF8B /* ModelStrip.swift in Sources */,
 				DB750DD75CA4B7FB748C64C9 /* MotionProbe.swift in Sources */,
 				0D031CE9E082478F6C77EFFA /* NewConversationView.swift in Sources */,
@@ -1356,6 +1363,7 @@
 				795E5FCBB5B83F4A3AC4AB57 /* SettingsMachineSheets.swift in Sources */,
 				1BC3064F0EC178863D14209B /* SettingsMachines.swift in Sources */,
 				B328B36770B62E0881728D4D /* SettingsModel.swift in Sources */,
+				43E891C3D000FC89898B6976 /* SettingsModelChoice.swift in Sources */,
 				66D44D44A32C2C6BE89D10FF /* SettingsPi.swift in Sources */,
 				96CFFD4C23FF6665CB7B3BC9 /* SettingsPiAddModels.swift in Sources */,
 				80DAC27F6EC2938F0870169A /* SettingsPiModelEditor.swift in Sources */,
@@ -1544,7 +1552,7 @@
 					"@executable_path/../Frameworks",
 				);
 				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
-				MARKETING_VERSION = 0.1.12;
+				MARKETING_VERSION = 0.1.13;
 				ORZEN_TEST_HOOKS = YES;
 				ORZEN_TEST_HOOKS_CONDITION_YES = ORZEN_TEST_HOOKS;
 				ORZEN_TEST_HOOKS_EXCLUDED_NO = "MotionProbe.swift CardsCheck.swift";
@@ -1582,7 +1590,7 @@
 					"@executable_path/../Frameworks",
 				);
 				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
-				MARKETING_VERSION = 0.1.12;
+				MARKETING_VERSION = 0.1.13;
 				ORZEN_TEST_HOOKS = YES;
 				ORZEN_TEST_HOOKS_CONDITION_YES = ORZEN_TEST_HOOKS;
 				ORZEN_TEST_HOOKS_EXCLUDED_NO = "MotionProbe.swift CardsCheck.swift";

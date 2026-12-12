@@ -43,12 +43,21 @@ private struct AgentCard: View {
     var model: SettingsModel
     var host: HostModel
     var agent: AgentInfo
+    @State private var choosing = false
+
+    /// Every machine that has this agent, the page's first.
+    private var targets: [HostModel] {
+        let having = model.app.hosts.filter { $0.isConnected && $0.agent(agent.id)?.capabilities?.modelChoice == true }
+        return having.filter { $0.id == host.id } + having.filter { $0.id != host.id }
+    }
 
     var body: some View {
         let chosen = host.newConversationDefaults.agents[agent.id] ?? .init()
-        let modelId = chosen.model.flatMap { id in agent.models.contains { $0.id == id } ? id : nil }
-        let efforts = agent.models.first { $0.id == (modelId ?? agent.defaultModel?.id) }?.efforts ?? []
+        let modelId = agent.listed(chosen.model)
+        let efforts = agent.model(modelId ?? agent.defaultModel?.id)?.efforts ?? []
         let hasModels = !agent.models.isEmpty
+        // One chosen before it was left out of the list still shows as what is chosen.
+        let options = agent.models + (agent.hiddenModels?.filter { $0.id == modelId } ?? [])
         SectionLabelText(text: agent.name)
         SettingsCard {
             if hasModels {
@@ -58,7 +67,7 @@ private struct AgentCard: View {
                     })) {
                         // Unset, the agent's own default, by the name it goes by now.
                         Text(agent.defaultModel.map { String(localized: "\($0.displayName)（默认）") } ?? String(localized: "默认")).tag("")
-                        ForEach(agent.models) { Text($0.displayName).tag($0.id) }
+                        ForEach(options) { Text($0.displayName).tag($0.id) }
                     }
                     .settingsMenu()
                 }
@@ -73,6 +82,19 @@ private struct AgentCard: View {
                         .settingsMenu()
                     }
                 }
+            }
+            if agent.capabilities?.modelChoice == true && host.offers("agents.models") {
+                Button { choosing = true } label: {
+                    SettingsRow(title: String(localized: "模型列表"), first: !hasModels) {
+                        Text(verbatim: "\(agent.models.count) / \(agent.models.count + (agent.hiddenModels?.count ?? 0))")
+                            .font(.system(size: Theme.metaSize).monospacedDigit()).foregroundStyle(Color(Theme.t3))
+                        SettingsChevron()
+                    }
+                    .contentShape(Rectangle())
+                    .settingsHover()
+                }
+                .buttonStyle(.plain)
+                .disabled(!hasModels)
             }
             if let login = agent.login {
                 SettingsRow(title: String(localized: "登录"), detail: Self.detail(login), first: !hasModels) {
@@ -89,6 +111,7 @@ private struct AgentCard: View {
                 }
             }
         }
+        .sheet(isPresented: $choosing) { ModelChoiceSheet(agent: agent, targets: targets) }
     }
 
     /// Who is signed in and until when: Claude Code's claude.ai sign-in ends some 30 days after it is made.

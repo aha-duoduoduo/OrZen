@@ -6,6 +6,7 @@ import type { Log, SessionAdditions, SessionOpenContext, TurnStartContext } from
 import type { AttachmentRef, Conversation, Item, ModelUsage, RequestAnswer, Sender, Thread, Turn, TurnInput } from '../contracts/records.ts';
 import type { Store } from '../store/store.ts';
 import type { Writer } from '../store/writer.ts';
+import { checkFolderAccess } from './folder-access.ts';
 import * as transitions from './transitions/index.ts';
 import type { BackgroundWork, CutConversation, CutState } from './transitions/index.ts';
 import { errorText, HostError, unlessGivenUp } from '../contracts/errors.ts';
@@ -353,6 +354,7 @@ export class ConversationRunner {
     const conversation = this.#conversation();
     const driver = this.#deps.driver(agent);
     const previous = this.#deps.store.latestThread(this.conversationId, agent);
+    await unlessGivenUp(checkFolderAccess(conversation.cwd), this.#starting?.signal);
     this.#revision = this.#deps.extensionsRevision();
     const additions = await unlessGivenUp(this.#deps.sessionAdditions({
       conversation, agent, thread: previous, before: driver.capabilities.history ? before : null

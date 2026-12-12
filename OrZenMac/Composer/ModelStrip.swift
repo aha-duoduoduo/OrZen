@@ -119,7 +119,9 @@ final class ModelStrip: NSView {
         } else {
             let (listed, chosen) = Self.modelPills(agent, chosen: content.chosen, showsOlder: showsOlder)
             pills = listed
-            picked = pills.firstIndex { $0.model == chosen } ?? (pills.isEmpty ? nil : 0)
+            // One in use but left out of the list has no pill: none is shown as taken.
+            let unlisted = content.currentAgent?.hiddenModels?.contains { $0.id == chosen } == true
+            picked = pills.firstIndex { $0.model == chosen } ?? (pills.isEmpty || unlisted ? nil : 0)
         }
         for index in pills.indices {
             pills[index].width = ceil(LineText.width(LineText.string(pills[index].title, font: Theme.ui(), color: Theme.t1))) + Self.pillPadding * 2

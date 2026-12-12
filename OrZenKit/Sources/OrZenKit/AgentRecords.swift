@@ -55,10 +55,12 @@ public struct AgentCapabilities: Codable, Sendable, Equatable, Hashable {
     public var importable: Bool?
     /// The account supplies usage windows, even before their figures are read.
     public var usageWindows: Bool?
+    /// Which of its models OrZen offers, their names and order are chosen in the settings.
+    public var modelChoice: Bool?
 
     enum CodingKeys: String, CodingKey {
         case importable = "import"
-        case usageWindows
+        case usageWindows, modelChoice
     }
 }
 
@@ -88,6 +90,9 @@ public struct AgentInfo: Codable, Sendable, Equatable, Hashable, Identifiable {
     public var reason: String?
     public var version: String?
     public var models: [AgentModel]
+    /// The ones the user left out of `models`. Present, even empty, once a choice is saved: the
+    /// list is then the user's own, shown whole and in their order.
+    public var hiddenModels: [AgentModel]?
     public var permissionModes: [PermissionMode]
     public var capabilities: AgentCapabilities?
     /// How its adapter runs it on the machine, as the user may set it, with the values there.
@@ -109,11 +114,16 @@ public struct AgentInfo: Codable, Sendable, Equatable, Hashable, Identifiable {
     /// The model a conversation runs when none is chosen: the one the agent names, else its first.
     public var defaultModel: AgentModel? { models.first { $0.default == true } ?? models.first }
 
+    /// A model by its id, offered or not: a conversation may run one left out of the list.
+    public func model(_ id: String?) -> AgentModel? {
+        models.first { $0.id == id } ?? hiddenModels?.first { $0.id == id }
+    }
+
     /// A model remembered for a new conversation, while the agent still has it: one renamed or
     /// removed since (Pi's providers change) leaves the choice to the agent.
     public func listed(_ model: String?) -> String? {
         guard let model else { return nil }
-        return models.isEmpty || models.contains { $0.id == model } ? model : nil
+        return models.isEmpty || self.model(model) != nil ? model : nil
     }
 
     /// A model's display name, or its id when the list has no such model.
@@ -126,9 +136,9 @@ public struct AgentInfo: Codable, Sendable, Equatable, Hashable, Identifiable {
     /// "Haiku 5.5"), so a name that ends the id also matches.
     public func listedName(_ id: String?) -> String? {
         guard let id else { return nil }
-        if let exact = models.first(where: { $0.id == id }) { return exact.displayName }
+        if let exact = model(id) { return exact.displayName }
         let wanted = Self.slug(id)
-        return models.first { model in
+        return (models + (hiddenModels ?? [])).first { model in
             let name = Self.slug(model.name)
             return !name.isEmpty && (wanted == name || wanted.hasSuffix("-" + name))
         }?.displayName

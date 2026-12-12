@@ -129,6 +129,7 @@ test('going back to the first agent, and ending the rule away from it, keeps the
   await away();
   driver.usageLimits = account(10);
   clock = 61_000;
+  await waitFor(() => other.sessions.length === 1, 5_000);
   other.latest.end();
   await waitFor(() => host.store.conversation(sent.conversationId)?.agent === 'fake', 5_000);
   assert.deepEqual(kept(), ['fake', 'default', true], '换回时');

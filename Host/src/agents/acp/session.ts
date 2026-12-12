@@ -20,6 +20,7 @@ import { permissionAction } from '../tools.ts';
 import { AcpUpdateMapper } from './mapping.ts';
 import type { AcpFlavor, FlavorQuestion } from './flavor.ts';
 import { isImage } from '../attachments.ts';
+import { AcpExit } from './exit.ts';
 import { exitEvents, withTimeout } from '../process.ts';
 import { errorText } from '../../contracts/errors.ts';
 import { stopProcess } from '../../contracts/line-process.ts';
@@ -69,6 +70,8 @@ export interface AcpSessionInfo {
   configOptions: SessionConfigOption[];
   modes: SessionModeState | null;
   commands: { name: string; description: string }[];
+  /// The model the agent's own settings start a new session with.
+  ownModel?: string | null;
 }
 
 interface AcpSessionDependencies {
@@ -95,20 +98,19 @@ function supportsSteering(initialized: InitializeResponse): boolean {
   return steering?.supported === true;
 }
 
-/// Starts the agent's process and connects to it over stdio.
+/// Starts the agent's process and connects to it over stdio. `exit` tells why it ended, if it does.
 export async function connectAgent(
   config: AcpAgentConfig,
   cwd: string,
   dependencies: Pick<AcpSessionDependencies, 'environment' | 'hostVersion' | 'log' | 'onProcess'>,
   client: (connection: ClientSideConnection) => ClientHandlers
-): Promise<{ child: ChildProcessWithoutNullStreams; connection: ClientSideConnection; initialized: InitializeResponse }> {
+): Promise<{ child: ChildProcessWithoutNullStreams; connection: ClientSideConnection; initialized: InitializeResponse; exit: AcpExit }> {
   const child = spawn(config.command, config.args, {
     cwd,
     env: { ...(await dependencies.environment()), ...config.env },
     stdio: ['pipe', 'pipe', 'pipe']
   });
-  child.stderr.setEncoding('utf8').on('data', (line: string) =>
-    dependencies.log('acp.stderr', { agent: config.id, line: line.slice(0, 2000) }));
+  const exit = new AcpExit(child, config, dependencies.log);
   const spawned = new Promise<void>((resolve, reject) => {
     child.once('spawn', resolve);
     child.once('error', reject);
@@ -120,6 +122,7 @@ export async function connectAgent(
     Readable.toWeb(child.stdout) as ReadableStream<Uint8Array>
   );
   const connection = new ClientSideConnection(agent => client(agent as unknown as ClientSideConnection), stream);
+  exit.connected(() => connection.signal.aborted);
   try {
     const initialized = await withTimeout(connection.initialize({
       protocolVersion: PROTOCOL_VERSION,
@@ -127,10 +130,12 @@ export async function connectAgent(
       clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
       clientInfo: { name: 'orzen-host', title: 'OrZen', version: dependencies.hostVersion }
     }), INITIALIZE_TIMEOUT_MS, `${config.name} 没有响应`);
-    return { child, connection, initialized };
+    exit.version = initialized.agentInfo?.version;
+    return { child, connection, initialized, exit };
   } catch (error) {
+    const failure = await exit.failure(error);
     child.kill();
-    throw error;
+    throw failure;
   }
 }
 
@@ -159,6 +164,9 @@ export class AcpSession implements AgentSession {
   readonly canSteer: boolean;
   #child: ChildProcessWithoutNullStreams;
   #connection: ClientSideConnection;
+  #exit: AcpExit;
+  /// Closed by the Host: its process ending is no failure.
+  #closing = false;
   #initialized: InitializeResponse;
   #emit: (event: AgentEvent) => void;
   #dependencies: AcpSessionDependencies;
@@ -168,6 +176,8 @@ export class AcpSession implements AgentSession {
   #requests = 0;
   #prompting = false;
   #cancelled = false;
+  /// Its process ended, and the Host was told.
+  #left = false;
   /// The turn's prompts still unanswered: the first, and those that steered it.
   #prompts = 0;
   /// What the agent answered in this turn, in order: a flavor may read a failure in it.
@@ -184,7 +194,7 @@ export class AcpSession implements AgentSession {
   #transform: ((update: SessionNotification['update']) => SessionNotification['update'] | null) | null;
 
   private constructor(state: {
-    nativeId: string; child: ChildProcessWithoutNullStreams; connection: ClientSideConnection;
+    nativeId: string; child: ChildProcessWithoutNullStreams; connection: ClientSideConnection; exit: AcpExit;
     initialized: InitializeResponse; emit: (event: AgentEvent) => void; dependencies: AcpSessionDependencies;
     mapper: AcpUpdateMapper; flavor: AcpFlavor | undefined; created: boolean; cwd: string;
   }) {
@@ -196,11 +206,12 @@ export class AcpSession implements AgentSession {
     this.canSteer = supportsSteering(state.initialized) || Boolean(state.flavor?.steersWithPrompt?.(state.initialized));
     this.#child = state.child;
     this.#connection = state.connection;
+    this.#exit = state.exit;
     this.#initialized = state.initialized;
     this.#emit = state.emit;
     this.#dependencies = state.dependencies;
     this.#mapper = state.mapper;
-    this.#child.once('exit', code => this.#exited(code));
+    this.#child.once('exit', () => void this.#exited());
   }
 
   static async open(
@@ -214,7 +225,7 @@ export class AcpSession implements AgentSession {
     const trace = dependencies.trace;
     const launched = await launchInstructions(config, options, dependencies.instructionsFolder);
     const withConversation = { ...launched ?? config, env: { ...(launched ?? config).env, [CONVERSATION_VARIABLE]: options.conversationId } };
-    const { child, connection, initialized } = await connectAgent(withConversation, options.cwd, dependencies, () => ({
+    const { child, connection, initialized, exit } = await connectAgent(withConversation, options.cwd, dependencies, () => ({
       requestPermission: params => {
         trace?.('in', { requestPermission: params });
         return session ? session.#permission(params) : Promise.resolve({ outcome: { outcome: 'cancelled' } });
@@ -263,16 +274,18 @@ export class AcpSession implements AgentSession {
         modes = created.modes ?? null;
       }
     } catch (error) {
+      const failure = await exit.failure(error);
       await stopProcess(child, { terminate: true, graceMs: KILL_GRACE_MS });
       const explained = flavor?.explain?.(error);
-      throw explained ? new Error(explained.message) : error;
+      throw explained ? new Error(explained.message) : failure;
     }
     session = new AcpSession({
-      nativeId, child, connection, initialized, emit, dependencies,
+      nativeId, child, connection, exit, initialized, emit, dependencies,
       mapper: new AcpUpdateMapper(randomBytes(4).toString('hex')), flavor, created: !options.nativeId, cwd: options.cwd
     });
     session.#configOptions = configOptions;
-    dependencies.onInfo({ configOptions, modes });
+    // A new session starts on the agent's own model: none has been set on it yet.
+    dependencies.onInfo({ configOptions, modes, ...(options.nativeId ? {} : { ownModel: session.model }) });
     if (initialized.agentInfo?.version) emit({ type: 'info', version: initialized.agentInfo.version });
     const wantAllowAll = Boolean(flavor?.fullAccess && options.permissionMode === flavor.fullAccess.mode.id);
     if (wantAllowAll) session.#enteringAllowAll = true;
@@ -293,6 +306,7 @@ export class AcpSession implements AgentSession {
     } finally {
       session.#enteringAllowAll = false;
     }
+    if (exit.gone) throw await exit.failure(new Error(`${config.name} 已退出`));
     return session;
   }
 
@@ -361,6 +375,8 @@ export class AcpSession implements AgentSession {
         });
       },
       error => {
+        // Its process ended: the turn ends with why, once it has said.
+        if (this.#exit.gone) return void this.#exited();
         if (--this.#prompts > 0) return;
         this.#endTurn();
         const explained = this.#flavor?.explain?.(error);
@@ -453,6 +469,7 @@ export class AcpSession implements AgentSession {
   }
 
   async close(): Promise<void> {
+    this.#closing = true;
     this.#cancelPending();
     if (this.#initialized.agentCapabilities?.sessionCapabilities?.close) {
       await withTimeout(this.#connection.closeSession({ sessionId: this.nativeId }), 3_000).catch(() => undefined);
@@ -567,10 +584,20 @@ export class AcpSession implements AgentSession {
     for (const event of this.#mapper.finish()) this.#out(event);
   }
 
-  #exited(code: number | null): void {
+  /// Its process ended, by itself or as asked: told once, and again for a prompt that came after.
+  async #exited(): Promise<void> {
+    const closed = this.#closing;
+    const reason = closed || this.#cancelled ? null : await this.#exit.reason();
+    // Closed while it was read: the conversation may have another session by now.
+    if (this.#closing && !closed) return;
+    // One that only closed its output is of no more use.
+    void stopProcess(this.#child, { terminate: true, graceMs: KILL_GRACE_MS });
+    const stopped = this.#closing || this.#cancelled;
     const running = this.#prompting;
     if (running) this.#endTurn();
-    for (const event of exitEvents('Agent', code, { running, stopped: this.#cancelled })) this.#emit(event);
+    else if (this.#left) return;
+    this.#left = true;
+    for (const event of exitEvents('Agent', this.#child.exitCode, { running, stopped, reason })) this.#emit(event);
   }
 }
 

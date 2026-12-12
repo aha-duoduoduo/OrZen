@@ -2,6 +2,8 @@ import { existsSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import type { NativeConfig, NativeServer } from '../../contracts/agents.ts';
+import { HostError } from '../../contracts/errors.ts';
+import { atLeast } from '../program.ts';
 import { filled, ownFields, sharedSkillFolder, writeKept } from '../native-config.ts';
 
 /// What the common form covers. The timeout is not among them: a server copied from an agent with
@@ -16,7 +18,7 @@ export function openCodeFolder(environment: NodeJS.ProcessEnv): string {
 /// OpenCode's servers, in its global configuration's `mcp`, and its skill folders, as 1.19.3 reads
 /// them: `skills/` in its own folder, and the shared one. Its own `opencode mcp add` asks its
 /// questions in the terminal, so the file is written here.
-export function openCodeNativeConfig(environment: () => Promise<NodeJS.ProcessEnv>): NativeConfig {
+export function openCodeNativeConfig(environment: () => Promise<NodeJS.ProcessEnv>, version: () => Promise<string | null> = async () => null): NativeConfig {
   const path = async () => configFile(await environment());
   const entries = async () => (read(await path()).mcp ?? {}) as Record<string, Record<string, any>>;
   const write = async (servers: Record<string, unknown>) => {
@@ -35,7 +37,11 @@ export function openCodeNativeConfig(environment: () => Promise<NodeJS.ProcessEn
     setServer: async (name, server) => {
       const all = await entries();
       const old = all[name];
-      await write({ ...all, [name]: { ...ownFields(old, COMMON), ...toEntry(server) } });
+      // A server's `cwd` came in 1.4.11; 1.4.10 and before do not start with one in the file.
+      const installed = server.cwd ? await version() : null;
+      const without = installed !== null && !atLeast(installed, [1, 4, 11]);
+      await write({ ...all, [name]: { ...ownFields(old, COMMON), ...toEntry(without ? { ...server, cwd: undefined } : server) } });
+      if (without) throw new HostError('unsupported', `${name} 已写入，但没有带上工作目录：OpenCode ${installed} 不支持，更新到 1.4.11 或更新的版本后再同步一次`);
     },
     removeServer: async name => {
       const { [name]: removed, ...rest } = await entries();

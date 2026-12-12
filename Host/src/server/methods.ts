@@ -4,7 +4,8 @@ import type { AgentDriver } from '../contracts/agents.ts';
 import type { HostInfo, MethodHandler, NewConversation } from '../contracts/extensions.ts';
 import { optional } from '../contracts/extensions.ts';
 import type { RequestAnswer, Sender } from '../contracts/records.ts';
-import { agentStatuses, type AgentOptions } from '../core/agent-options.ts';
+import type { AgentOptions } from '../core/agent-options.ts';
+import type { ModelChoices } from '../core/model-choice.ts';
 import { detectAgents } from '../core/agent-detect.ts';
 import type { ExtensionHost } from '../core/extensions.ts';
 import type { ConversationPatch, ConversationService } from '../core/service.ts';
@@ -45,6 +46,9 @@ export interface MethodDependencies {
   service: ConversationService;
   agents: Map<string, AgentDriver>;
   agentOptions: AgentOptions;
+  modelChoices: ModelChoices;
+  /// Told after agents are listed otherwise than before, so apps read them again.
+  agentsChanged: () => void;
   extensions: ExtensionHost;
   tasks: TaskRunner;
   devices: Devices;
@@ -83,7 +87,7 @@ export class Methods {
 }
 
 function kernelMethods(
-  { info, store, service, agents, agentOptions, extensions, tasks, devices, invites, machines, installs, updates, chatRoot, rename }: MethodDependencies,
+  { info, store, service, agents, agentOptions, modelChoices, agentsChanged, extensions, tasks, devices, invites, machines, installs, updates, chatRoot, rename }: MethodDependencies,
   names: () => string[]
 ): Record<string, Method> {
   const user = userOf;
@@ -179,10 +183,20 @@ function kernelMethods(
       return machines.state();
     },
 
-    'agents.list': async () => ({ agents: (await agentStatuses(agents)).map(status => {
+    'agents.list': async () => ({ agents: (await modelChoices.statuses()).map(status => {
       const options = agentOptions.describe(status.id);
       return options.length ? { ...status, options } : status;
     }) }),
+
+    /// All of an agent's models, offered or not, for the page that chooses them.
+    'agents.models': params => modelChoices.read(string(params.agent, 'agent')),
+
+    'agents.setModels': (params, connection) => {
+      owner(connection);
+      modelChoices.save(string(params.agent, 'agent'), params);
+      agentsChanged();
+      return {};
+    },
 
     /// For the first start: which agents this machine has installed and signed in, and whether UCU is.
     'agents.detect': () => detectAgents(agents, homedir()),

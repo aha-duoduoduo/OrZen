@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import type { AgentDriver } from './contracts/agents.ts';
 import type { Extension, HostInfo, Log } from './contracts/extensions.ts';
 import { AgentOptions } from './core/agent-options.ts';
+import { ModelChoices } from './core/model-choice.ts';
 import { ExtensionHost } from './core/extensions.ts';
 import { discover, scan, type FoundExtension } from './core/loader.ts';
 import { runOnThisKernel } from './core/extension-modules.ts';
@@ -81,12 +82,13 @@ export async function startHost({ config, agents, extensions = [], log, version 
   const drivers = new Map(agents.map(agent => [agent.id, agent]));
   const agentOptions = new AgentOptions(store, drivers);
   agentOptions.apply();
+  const modelChoices = new ModelChoices(store, drivers);
   const events: HostEventEmitter = new EventEmitter();
   const attachments = new AttachmentStore(join(config.dataDirectory, 'attachments'), store);
   const tasks: TaskRunner = new TaskRunner({ store, log, over: () => service.settleCut() });
   let extensionHost: ExtensionHost | null = null;
   const service: ConversationService = new ConversationService({
-    store, agents: drivers, defaultPermission: agent => agentOptions.defaultPermission(agent), compactAt: agent => agentOptions.compactAt(agent), coordinatorCompactAt: agent => agentOptions.coordinatorCompactAt(agent), hostVersion: version, attachmentDirectory: attachments.directory, attachments, chatRoot: config.chatRoot, events, log,
+    store, agents: drivers, defaultPermission: agent => agentOptions.defaultPermission(agent), defaultModel: agent => modelChoices.defaultModel(agent), compactAt: agent => agentOptions.compactAt(agent), coordinatorCompactAt: agent => agentOptions.coordinatorCompactAt(agent), hostVersion: version, attachmentDirectory: attachments.directory, attachments, chatRoot: config.chatRoot, events, log,
     hooks: {
       sessionAdditions: context => extensionHost!.sessionAdditions(context),
       revision: () => extensionHost?.revision ?? 0,
@@ -95,7 +97,7 @@ export async function startHost({ config, agents, extensions = [], log, version 
     }
   });
   extensionHost = new ExtensionHost({
-    store, attachments, service, tasks, events, agents: drivers, info, log, disabled: config.disabledExtensions,
+    store, attachments, service, tasks, events, agents: drivers, modelChoices, info, log, disabled: config.disabledExtensions,
     paths: { dataDirectory: config.dataDirectory, chatRoot: config.chatRoot, defaultDirectory: config.defaultDirectory }
   });
   // A device's paired record gone for its certificate's: its push key went with it, and it follows
@@ -139,7 +141,10 @@ export async function startHost({ config, agents, extensions = [], log, version 
   // Host takes on a version without a restart, they are told again.
   const announce = () => server.deliver({ all: true }, { type: 'host', host: info, methods: methods.names() });
   const methods = new Methods({
-    info, store, service, agents: drivers, agentOptions, extensions: extensionHost, tasks, devices, machines, installs, chatRoot: config.chatRoot,
+    info, store, service, agents: drivers, agentOptions, modelChoices,
+    // Every device reads the agents again: their models are listed otherwise now.
+    agentsChanged: () => server.deliver({ all: true }, { type: 'extension', name: 'agents', event: 'changed', data: null }),
+    extensions: extensionHost, tasks, devices, machines, installs, chatRoot: config.chatRoot,
     updates: new Updates({
       launcher, source: config.updateSource, log, running: () => store.runningTurns().length,
       ...(config.updateSource ? {} : { upstream }),

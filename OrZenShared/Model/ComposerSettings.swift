@@ -44,7 +44,7 @@ struct ComposerSettings {
     }
 
     /// The chosen model, else the one the agent runs by default.
-    var chosenModel: AgentModel? { agent.flatMap { agent in agent.models.first { $0.id == modelId } ?? agent.defaultModel } }
+    var chosenModel: AgentModel? { agent.flatMap { agent in agent.model(modelId) ?? agent.defaultModel } }
 
     /// The efforts the chosen model takes. It always thinks: none and off are left out.
     var efforts: [String]? {
@@ -173,7 +173,7 @@ struct ComposerSettings {
     static func modelChoices(_ agent: AgentInfo, chosen: String?, chosenInFront: Bool = true) -> (recent: [ModelChoice], older: [ModelChoice], picked: String?) {
         let runs = agent.models.first { $0.id == "default" }?.runs
         let keep = runs != nil && chosen == runs ? "default" : chosen ?? agent.defaultModel?.id
-        let (recent, older) = splitByVersion(agent.models, keeping: chosenInFront ? keep : agent.defaultModel?.id)
+        let (recent, older) = splitByVersion(agent, keeping: chosenInFront ? keep : agent.defaultModel?.id)
         func choice(_ model: AgentModel) -> ModelChoice {
             ModelChoice(id: model.id, title: model.id == "default" ? runs.flatMap { agent.modelName($0) } ?? model.displayName : model.displayName)
         }
@@ -181,8 +181,11 @@ struct ComposerSettings {
     }
 
     /// Models named “Family 5.5” keep only the newest of each family in front; the chosen one
-    /// stays in front too. Others (“GPT-6.1-Sol”, “Kimi K3”) are all kept.
-    static func splitByVersion(_ models: [AgentModel], keeping chosen: String?) -> (recent: [AgentModel], older: [AgentModel]) {
+    /// stays in front too. Others (“GPT-6.1-Sol”, “Kimi K3”) are all kept, and so is every one of a
+    /// list the user chose, renamed and ordered.
+    static func splitByVersion(_ agent: AgentInfo, keeping chosen: String?) -> (recent: [AgentModel], older: [AgentModel]) {
+        let models = agent.models
+        if agent.hiddenModels != nil { return (models, []) }
         func parse(_ name: String) -> (family: String, version: [Int])? {
             let parts = name.split(separator: " ")
             guard parts.count == 2, parts[1].allSatisfy({ $0.isNumber || $0 == "." }) else { return nil }

@@ -189,7 +189,7 @@ extension HostModel {
     /// agent's default model and that model's default effort.
     func runsWith(_ conversation: Conversation) -> (model: String?, effort: String?) {
         guard let agent = agent(conversation.agent) else { return (conversation.model, conversation.effort.map(ComposerSettings.effortName)) }
-        let model = agent.models.first { $0.id == conversation.model } ?? (conversation.model == nil ? agent.defaultModel : nil)
+        let model = agent.model(conversation.model) ?? (conversation.model == nil ? agent.defaultModel : nil)
         let effort = conversation.effort ?? model?.defaultEffort
         return (agent.modelName(conversation.model) ?? model?.displayName, effort.map(ComposerSettings.effortName))
     }

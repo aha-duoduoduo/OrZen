@@ -52,6 +52,15 @@ const IDENTITIES: Record<string, Identity> = {
 const who = process.env.DEMO_ACP ?? 'antigravity';
 const identity = IDENTITIES[who];
 if (!identity) throw new Error(`DEMO_ACP must be one of ${Object.keys(IDENTITIES).join(', ')}`);
+// ORZEN_DEMO_MODELS=<n>: OpenCode and DeepSeek list n more, as a gateway to many providers does,
+// for the page that chooses which ones OrZen offers.
+const providers = ['openrouter', 'xapi', 'zai', 'moonshot', 'qwen', 'mistral', 'minimax', 'stepfun'];
+const families = ['GLM', 'Kimi', 'Qwen', 'Mistral', 'MiniMax', 'Step'];
+identity.models.push(...Array.from({ length: who === 'antigravity' ? 0 : Number(process.env.ORZEN_DEMO_MODELS ?? 0) }, (_, index) => {
+  const provider = providers[index % providers.length]!;
+  const name = `${families[index % families.length]} ${1 + Math.floor(index / families.length)}.0`;
+  return { value: `${provider}/${name.toLowerCase().replace(' ', '-')}`, name };
+}));
 
 interface Session {
   id: string;

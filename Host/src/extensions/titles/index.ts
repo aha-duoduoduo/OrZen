@@ -1,3 +1,4 @@
+import { allModels } from '../../contracts/agents.ts';
 import type { Extension, HostApi } from '../../contracts/extensions.ts';
 import type { Conversation } from '../../contracts/records.ts';
 import { errorText, HostError } from '../../contracts/errors.ts';
@@ -119,7 +120,7 @@ async function generator(host: HostApi, conversation: Conversation): Promise<Gen
   if (set) return set;
   const own = (await host.agents()).find(entry => entry.id === conversation.agent);
   if (!own?.available || own.login?.signedIn === false) return null;
-  return { agent: own.id, model: own.models.find(model => model.light)?.id ?? null };
+  return { agent: own.id, model: allModels(own).find(model => model.light)?.id ?? null };
 }
 
 /// Whether the conversation is left to its Harness, which names its sessions itself.
