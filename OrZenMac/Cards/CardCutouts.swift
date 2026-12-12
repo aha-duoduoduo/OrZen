@@ -27,7 +27,7 @@ final class CardCutouts {
             guard let view = card.view else { continue }
             let buried = (!moving || fanning) && !stack.tiled && index > CardStackController.behind
             view.buried = buried
-            view.lifted = !buried && (moving || index == 0)
+            view.lifted = !stack.tiled && !buried && (moving || index == 0)
         }
         follow(moving)
         guard moving else { return }

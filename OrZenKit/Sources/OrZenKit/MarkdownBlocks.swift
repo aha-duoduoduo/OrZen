@@ -129,13 +129,18 @@ public enum MarkdownBlocks {
         case is ThematicBreak:
             return .rule
         case let html as HTMLBlock:
-            let raw = MathBlocks.restore(html.rawHTML, spans: spans).trimmingCharacters(in: .whitespacesAndNewlines)
+            let raw = breaking(MathBlocks.restore(html.rawHTML, spans: spans)).trimmingCharacters(in: .whitespacesAndNewlines)
             return raw.isEmpty ? nil : .paragraph([InlineRun(raw)])
         default:
             let raw = MathBlocks.restore(markup.format(), spans: spans).trimmingCharacters(in: .whitespacesAndNewlines)
             return raw.isEmpty ? nil : .paragraph([InlineRun(raw)])
         }
     }
+
+    /// HTML that shows as written but for its line breaks: a line that is only `<br>` starts a block of it.
+    private static func breaking(_ html: String) -> String { html.replacing(/<br\s*\/?>[ \t]*\n?/.ignoresCase(), with: "\n") }
+
+    private static func isBreak(_ markup: Markup) -> Bool { (markup as? InlineHTML).flatMap { HTMLTag($0.rawHTML[...]) }?.name == "br" }
 
     static func paragraphBlocks(_ paragraph: Paragraph, depth: Int = 0, rich: Bool = false, spans: [MathBlocks.Span] = []) -> [MarkdownBlock] {
         guard !spans.isEmpty else {
@@ -312,7 +317,7 @@ public enum MarkdownBlocks {
         var blocks: [MarkdownBlock] = []
         var words: [InlineMarkup] = []
         func isBlank(_ markup: InlineMarkup) -> Bool {
-            if markup is SoftBreak || markup is LineBreak { return true }
+            if markup is SoftBreak || markup is LineBreak || isBreak(markup) { return true }
             return (markup as? Markdown.Text)?.string.trimmingCharacters(in: .whitespaces).isEmpty == true
         }
         func close() {
@@ -376,7 +381,8 @@ public enum MarkdownBlocks {
     }
 
     /// `rich`, for a document: a picture stands in the line where it is written, and tags written
-    /// in the line (`<img>`, `<br>`, `<a>`, `<b>`) do as HTML says instead of showing.
+    /// in the line (`<img>`, `<br>`, `<a>`, `<b>`) do as HTML says instead of showing. In an answer
+    /// only `<br>` does, the one way to break a line inside a table's cell.
     static func inline(_ markup: Markup, rich: Bool = false, spans: [MathBlocks.Span] = []) -> [InlineRun] {
         inlineParts(markup, rich: rich, spans: spans).map { part in
             switch part {
@@ -390,13 +396,21 @@ public enum MarkdownBlocks {
         var parts: [InlinePart] = []
         // What the tags in the line have turned on so far, on top of the Markdown's.
         var tagged = InlineRun("")
+        // A `<br>` just before, in an answer: the space or the line's own end after it adds nothing.
+        var broken = false
         func walk(_ node: Markup, _ outer: Style) {
             var style = outer
             if tagged.bold { style.bold = true }
             if tagged.italic { style.italic = true }
             if tagged.strike { style.strike = true }
             if let link = tagged.link { style.link = link }
+            let afterBreak = broken
+            broken = false
             switch node {
+            case is SoftBreak where afterBreak:
+                break
+            case let text as Markdown.Text where afterBreak:
+                appendMathAware(String(text.string.drop { $0 == " " }), style)
             case let text as Markdown.Text:
                 if tagged.code {
                     parts.append(.run(InlineRun(MathBlocks.restore(text.string, spans: spans), bold: style.bold, italic: style.italic, code: true, strike: style.strike, link: style.link)))
@@ -414,6 +428,9 @@ public enum MarkdownBlocks {
                 tag.apply(to: &tagged)
                 if tag.name == "br" { append("\n", style) }
                 if let image = tag.image { picture(image, style) }
+            case is InlineHTML where isBreak(node):
+                append("\n", style)
+                broken = true
             case let html as InlineHTML:
                 append(MathBlocks.restore(html.rawHTML, spans: spans), style)
             case let image as Markdown.Image where rich && (MediaKind.of(image.source ?? "") ?? .image) == .image && image.source?.isEmpty == false:
@@ -457,6 +474,12 @@ public enum MarkdownBlocks {
             }
         }
         for child in markup.children { walk(child, Style()) }
+        // One that ends the text has no line after it.
+        if broken, case .run(var last)? = parts.last, last.text.hasSuffix("\n") {
+            last.text.removeLast()
+            parts.removeLast()
+            if !last.text.isEmpty { parts.append(.run(last)) }
+        }
         return parts
     }
 }

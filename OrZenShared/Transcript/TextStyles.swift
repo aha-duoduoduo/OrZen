@@ -614,12 +614,50 @@ final class TextDrawer {
         storage.addLayoutManager(layout)
     }
 
+    private func lay(_ text: NSAttributedString, in rect: CGRect) {
+        container.size = CGSize(width: max(1, rect.width), height: .greatestFiniteMagnitude)
+        storage.setAttributedString(text)
+    }
+
+    /// The place between two characters of `text` laid out in `rect` nearest a point.
+    func index(at point: CGPoint, in text: NSAttributedString, rect: CGRect) -> Int {
+        guard text.length > 0 else { return 0 }
+        lay(text, in: rect)
+        var past: CGFloat = 0
+        let character = layout.characterIndex(for: CGPoint(x: point.x - rect.minX, y: max(0, point.y - rect.minY)), in: container,
+                                              fractionOfDistanceBetweenInsertionPoints: &past)
+        let whole = (text.string as NSString).rangeOfComposedCharacterSequence(at: min(character, text.length - 1))
+        return past > 0.5 ? NSMaxRange(whole) : whole.location
+    }
+
+    /// Where words of `text` laid out in `rect` are marked as chosen, a rectangle a line.
+    func marks(of range: NSRange, in text: NSAttributedString, rect: CGRect) -> [CGRect] {
+        guard range.length > 0 else { return [] }
+        lay(text, in: rect)
+        var found: [CGRect] = []
+        let glyphs = layout.glyphRange(forCharacterRange: range, actualCharacterRange: nil)
+        layout.enumerateEnclosingRects(forGlyphRange: glyphs, withinSelectedGlyphRange: glyphs, in: container) { box, _ in
+            found.append(box.offsetBy(dx: rect.minX, dy: rect.minY))
+        }
+        return found
+    }
+
+    /// The caret before a character of `text` laid out in `rect`.
+    func caret(at index: Int, in text: NSAttributedString, rect: CGRect) -> CGRect {
+        guard text.length > 0 else { return CGRect(x: rect.minX, y: rect.minY, width: 0, height: Theme.tableLine) }
+        lay(text, in: rect)
+        let after = index >= text.length
+        let glyph = layout.glyphIndexForCharacter(at: after ? text.length - 1 : index)
+        let line = layout.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil)
+        let x = after ? layout.boundingRect(forGlyphRange: NSRange(location: glyph, length: 1), in: container).maxX : line.minX + layout.location(forGlyphAt: glyph).x
+        return CGRect(x: rect.minX + x, y: rect.minY + line.minY, width: 0, height: line.height)
+    }
+
     /// As the answers' text is drawn: words of code on their fills, a link in the text's color
     /// with its quiet line; not in the system's blue, which a bare layout manager gives `.link`.
     func draw(_ text: NSAttributedString, in rect: CGRect, scale: CGFloat) {
         guard text.length > 0 else { return }
-        container.size = CGSize(width: max(1, rect.width), height: .greatestFiniteMagnitude)
-        storage.setAttributedString(text)
+        lay(text, in: rect)
         let glyphs = layout.glyphRange(for: container)
         TextDecorations.draw(storage, layout: layout, container: container, origin: rect.origin, width: rect.width, scale: scale,
                              in: rect.insetBy(dx: -8, dy: -8))
@@ -637,8 +675,7 @@ final class TextDrawer {
             if value != nil { linked = true; stop.pointee = true }
         }
         guard linked else { return [] }
-        container.size = CGSize(width: max(1, rect.width), height: .greatestFiniteMagnitude)
-        storage.setAttributedString(text)
+        lay(text, in: rect)
         var found: [TextLink] = []
         storage.enumerateAttribute(TextStyles.linkKey, in: NSRange(location: 0, length: storage.length)) { value, range, _ in
             guard let link = (value as? URL)?.absoluteString ?? (value as? String), !link.isEmpty else { return }

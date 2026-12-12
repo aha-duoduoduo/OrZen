@@ -33,16 +33,12 @@ enum Passage {
 
     /// A block drawn other than as text: a code block, fenced; a table, a line a row; a display formula as written.
     static func of(_ block: MarkdownBlock) -> String? {
-        func plain(_ runs: [InlineRun]) -> String { runs.map(\.text).joined() }
         switch block {
         case .code(let language, let text, _): return "```\(language ?? "")\n\(text)\n```"
         case .math(_, let raw, _): return raw
         case .table(_, let header, let rows, _):
-            let line = { (cells: [[InlineRun]]) in "| " + cells.map(plain).joined(separator: " | ") + " |" }
-            // Markdown's tables have a header; one without gets an empty one as wide as its rows.
-            let columns = max(header.count, rows.map(\.count).max() ?? 0)
-            let head = header.isEmpty ? Array(repeating: [InlineRun](), count: columns) : header
-            return ([line(head), "|" + String(repeating: " --- |", count: head.count)] + rows.map(line)).joined(separator: "\n")
+            let words = TableWords(header: header, rows: rows)
+            return words.places.everything.map(words.passage)
         default: return nil
         }
     }

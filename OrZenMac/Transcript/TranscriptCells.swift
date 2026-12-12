@@ -15,6 +15,17 @@ extension TranscriptController {
         }
     }
 
+    /// The answer a block is part of: blocks are named by its item and their place in it; a plan
+    /// waiting for you is not an answer.
+    private func answerId(_ row: TranscriptRow) -> String? {
+        row.id.contains("#plan") ? nil : row.id.split(separator: "#").first.map(String.init)
+    }
+
+    /// The whole answer a block is part of, as written, to copy at once.
+    private func answer(_ row: TranscriptRow) -> (() -> String?)? {
+        answerId(row).map { id in { [weak self] in self?.model?.items[id]?.text } }
+    }
+
     func makeCell(_ row: TranscriptRow, at index: Int, _ tableView: NSTableView) -> TranscriptCell {
         let gap = Theme.gap(row.gap)
         switch row.content {
@@ -125,13 +136,13 @@ extension TranscriptController {
         case .block(.table(let alignments, let header, let body, let depth)):
             let cell = reuse(TableCell.self, tableView)
             let indent = TextStyles.listIndent(depth)
-            cell.configure(TableLayout.make(alignments: alignments, header: header, rows: body, width: columnWidth - indent, measurer: measurer))
+            cell.configure(TableLayout.make(alignments: alignments, header: header, rows: body, width: columnWidth - indent, measurer: measurer),
+                           answer: answer(row))
             cell.place(gap: gap, width: columnWidth, indent: indent)
             return cell
         case .block(.math(let latex, let raw, let depth)) where text(row) == nil:
             let cell = reuse(MathCell.self, tableView)
-            let answerId = row.id.contains("#plan") ? nil : row.id.split(separator: "#").first.map(String.init)
-            cell.configure(latex: latex, raw: raw, answer: answerId.map { id in { [weak self] in self?.model?.items[id]?.text } })
+            cell.configure(latex: latex, raw: raw, answer: answer(row))
             cell.place(gap: gap, width: columnWidth, indent: TextStyles.listIndent(depth))
             return cell
         case .block(.rule):
@@ -140,11 +151,8 @@ extension TranscriptController {
             return cell
         case .block:
             let cell = reuse(TextCell.self, tableView)
-            // An answer's blocks are named by its item and their place in it; a plan waiting for
-            // you is not an answer.
-            let answerId = row.id.contains("#plan") ? nil : row.id.split(separator: "#").first.map(String.init)
-            cell.configure(text(row), answer: answerId.map { id in { [weak self] in self?.model?.items[id]?.text } },
-                           waiting: answerId.map { model?.translating.contains($0) == true } ?? false)
+            cell.configure(text(row), answer: answer(row),
+                           waiting: answerId(row).map { model?.translating.contains($0) == true } ?? false)
             cell.setTranslate(row.translate) { [weak self] in if let id = row.translate?.itemId { self?.toggleTranslation(id) } }
             cell.place(gap: gap, width: columnWidth)
             return cell

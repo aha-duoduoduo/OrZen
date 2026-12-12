@@ -35,3 +35,34 @@ extension HostModel {
         if let index = limits.firstIndex(where: { $0.agent == entry.agent }) { limits[index] = entry } else { limits.append(entry) }
     }
 }
+
+extension AppModel {
+    /// Which agents' usage rings show and in what order: the newest any machine keeps.
+    var limitsDisplay: LimitsDisplay { hosts.limitsDisplay }
+
+    /// Sets which usage rings show and their order, on every machine reached.
+    func changeLimitsDisplay(order: [String], hidden: [String]) {
+        let display = LimitsDisplay(order: order, hidden: hidden, at: ISO8601DateFormatter().string(from: Date()))
+        for host in hosts { host.shareLimitsDisplay(display) }
+    }
+
+    /// The agents with usage rings, each once, in the order chosen: what settings lists to arrange.
+    var limitsAgents: [(id: String, name: String)] {
+        var names: [String: String] = [:]
+        var agents: [String] = []
+        for host in hosts {
+            for entry in host.limits where !(entry.limits?.windows ?? []).isEmpty && names[entry.agent] == nil {
+                names[entry.agent] = host.agentName(entry.agent)
+                agents.append(entry.agent)
+            }
+        }
+        return limitsDisplay.arranged(agents).map { (id: $0, name: names[$0] ?? $0) }
+    }
+}
+
+extension [HostModel] {
+    /// Which agents' usage rings show and in what order: the newest these machines keep.
+    @MainActor var limitsDisplay: LimitsDisplay {
+        compactMap(\.limitsDisplay).max { $0.at < $1.at } ?? LimitsDisplay()
+    }
+}

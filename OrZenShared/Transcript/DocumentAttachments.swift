@@ -5,7 +5,7 @@ import UIKit
 #endif
 import OrZenKit
 
-// What `DocumentText` puts in the text for its pictures and, on the phone, its tables: AppKit
+// What `DocumentText` puts in the text for its pictures and, on the phone, its tables. AppKit
 // draws a picture through its attachment's cell, UIKit through the attachment itself.
 
 #if os(macOS)
@@ -68,34 +68,22 @@ final class PictureAttachment: NSTextAttachment {
     }
 }
 
-/// Keeps a table's place in the text: a line as wide as the page and as tall as the table, under
-/// the view that shows it (`DocumentTable`).
-final class TableSpace: NSTextAttachment {
-    let alignments: [TableAlignment]
-    let header: [[InlineRun]]
-    let rows: [[[InlineRun]]]
-    private var kept: (width: CGFloat, layout: TableLayout)?
+/// A table of a document, under its words in the text (`DocumentText.tableKey`).
+final class PreviewedTable {
+    let words: TableWords
+    private let alignments: [TableAlignment]
+    private let header: [[InlineRun]]
+    private let rows: [[[InlineRun]]]
 
     init(alignments: [TableAlignment], header: [[InlineRun]], rows: [[[InlineRun]]]) {
         self.alignments = alignments
         self.header = header
         self.rows = rows
-        super.init(data: nil, ofType: nil)
+        words = TableWords(header: header, rows: rows)
     }
-    required init?(coder: NSCoder) { fatalError() }
 
     func layout(width: CGFloat) -> TableLayout {
-        if let kept, kept.width == width { return kept.layout }
-        let layout = TableLayout.make(alignments: alignments, header: header, rows: rows, width: width, measurer: TextMeasurer())
-        kept = (width, layout)
-        return layout
+        TableLayout.make(alignments: alignments, header: header, rows: rows, width: width, measurer: TextMeasurer())
     }
-
-    override func attachmentBounds(for container: NSTextContainer?, proposedLineFragment fragment: CGRect, glyphPosition position: CGPoint, characterIndex: Int) -> CGRect {
-        let width = container?.size.width ?? fragment.width
-        return CGRect(x: 0, y: 0, width: width, height: layout(width: width).height)
-    }
-
-    override func image(forBounds bounds: CGRect, textContainer: NSTextContainer?, characterIndex: Int) -> UIImage? { UIImage() }
 }
 #endif

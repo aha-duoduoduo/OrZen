@@ -39,6 +39,10 @@ final class MotionProbe: NSObject {
     private var frames: [Double] = []
     private var phases: [String: [Double]] = [:]
     private var switchStarts: [Double] = []
+    /// Shows the cards or puts them away, and where the conversation's text shows now, across.
+    static var cards: (toggle: Action, place: @MainActor () -> Double)?
+    private var cards: (toggle: Action, place: @MainActor () -> Double)? { Self.cards }
+    private var places: [[Double]] = []
     private var perPass = 0
     private var visible = false
     private var fps = 60
@@ -59,9 +63,13 @@ final class MotionProbe: NSObject {
             window.setFrame(NSRect(x: area.minX + 24, y: area.maxY - 24 - 820, width: width, height: 820), display: true)
         }
         let original = window.frame
-        place(width: 1360)
-        // A covered window gets no regular frames; this brings it forward without taking focus.
-        window.orderFrontRegardless()
+        // `-OrZenMotionStay YES` leaves the window where it is, under the others, for a recording of it
+        // alone (scripts/mac-cards-motion.sh): the frames noted here are then not all there were.
+        if !UserDefaults.standard.bool(forKey: "OrZenMotionStay") {
+            place(width: 1360)
+            // A covered window gets no regular frames; this brings it forward without taking focus.
+            window.orderFrontRegardless()
+        }
         // `-OrZenMotionWait <s>` waits longer first, so a profiler can attach.
         let wait = arguments.firstIndex(of: "-OrZenMotionWait").flatMap { $0 + 1 < arguments.count ? Double(arguments[$0 + 1]) : nil } ?? 0
         await pause(2 + wait)
@@ -72,18 +80,29 @@ final class MotionProbe: NSObject {
         let link = window.displayLink(target: self, selector: #selector(frame(_:)))
         link.add(to: .main, forMode: .common)
 
+        // `-OrZenMotionCards <times>` only shows the cards and puts them away, that many times, once the
+        // file beside the output ending in `.go` is there: the script is recording the window by then.
+        if let times = arguments.firstIndex(of: "-OrZenMotionCards").flatMap({ $0 + 1 < arguments.count ? Int(arguments[$0 + 1]) : nil }), let cards {
+            while !FileManager.default.fileExists(atPath: output.path + ".go") { await pause(0.1) }
+            let sampler = Timer(timeInterval: 1.0 / 240, target: self, selector: #selector(notePlace), userInfo: nil, repeats: true)
+            RunLoop.main.add(sampler, forMode: .common)
+            await pause(0.5)
+            for _ in 0..<(times * 2) {
+                switchStarts.append(CACurrentMediaTime())
+                cards.toggle()
+                await pause(2.5)
+            }
+            sampler.invalidate()
+            return end(original, link)
+        }
+
         // `-OrZenMotionRecord <s>` only records, for that long, while a tool outside the app
         // (scripts/mac-scroll.swift) drives it.
         if let seconds = arguments.firstIndex(of: "-OrZenMotionRecord").flatMap({ $0 + 1 < arguments.count ? Double(arguments[$0 + 1]) : nil }) {
             let start = CACurrentMediaTime()
             await pause(seconds)
             phases["record"] = [start, CACurrentMediaTime()]
-            window.setFrame(original, display: false)
-            link.invalidate()
-            recorder.remove()
-            write()
-            NSApp.terminate(nil)
-            return
+            return end(original, link)
         }
 
         // Two sweeps between 1060 and 1360 points wide, one step a frame, like dragging the edge.
@@ -127,6 +146,10 @@ final class MotionProbe: NSObject {
         }
         phases["switch"] = [start, CACurrentMediaTime()]
         finish()
+        end(original, link)
+    }
+
+    private func end(_ original: NSRect, _ link: CADisplayLink) {
         window.setFrame(original, display: false)
         link.invalidate()
         recorder.remove()
@@ -134,6 +157,7 @@ final class MotionProbe: NSObject {
         NSApp.terminate(nil)
     }
 
+    @objc private func notePlace() { if let cards { places.append([CACurrentMediaTime(), cards.place()]) } }
     @objc private func frame(_ link: CADisplayLink) { frames.append(link.timestamp) }
 
     private func pause(_ seconds: Double) async { try? await Task.sleep(for: .seconds(seconds)) }
@@ -149,6 +173,7 @@ final class MotionProbe: NSObject {
             "perPass": perPass,
             "frames": frames,
             "passes": recorder.passes,
+            "places": places,
         ]
         guard var line = try? JSONSerialization.data(withJSONObject: record) else { return }
         line.append(0x0A)

@@ -25,7 +25,7 @@ settingGroups:
   testHooks:
     ORZEN_TEST_HOOKS: YES
     ORZEN_TEST_HOOKS_CONDITION_YES: ORZEN_TEST_HOOKS
-    ORZEN_TEST_HOOKS_EXCLUDED_NO: MotionProbe.swift
+    ORZEN_TEST_HOOKS_EXCLUDED_NO: MotionProbe.swift CardsCheck.swift
     EXCLUDED_SOURCE_FILE_NAMES: $(inherited) $(ORZEN_TEST_HOOKS_EXCLUDED_$(ORZEN_TEST_HOOKS))
     # ORZEN_CONDITIONS: more conditions a build of one's own can set in Config/identity.xcconfig.
     SWIFT_ACTIVE_COMPILATION_CONDITIONS: $(inherited) $(ORZEN_CONDITIONS) $(ORZEN_TEST_HOOKS_CONDITION_$(ORZEN_TEST_HOOKS))

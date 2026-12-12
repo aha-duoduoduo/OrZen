@@ -125,6 +125,32 @@ struct MarkdownTests {
         #expect(JSONValue.number(1e300).int == nil && JSONValue.number(3.9).int == 3)
     }
 
+    /// `<br>` is how a model breaks a line inside a table's cell; it showed as the tag. Other tags,
+    /// and one inside code, still show as written.
+    @Test func lineBreakTags() {
+        let blocks = MarkdownBlocks.parse("""
+        | 模式 | 说明 |
+        | --- | --- |
+        | **文件预览**<br>`Sandbox` | 第一行<br/> 第二行<BR />`<br>` 和 <kbd>K</kbd><br> |
+
+        上一句。<br>
+        下一句<br>
+
+        <br>
+
+        **标题**<br>`code`
+        """)
+        guard case .table(_, _, let rows, _) = blocks.first else { Issue.record("no table"); return }
+        #expect(rows == [[
+            [InlineRun("文件预览", bold: true), InlineRun("\n"), InlineRun("Sandbox", code: true)],
+            [InlineRun("第一行\n第二行\n"), InlineRun("<br>", code: true), InlineRun(" 和 <kbd>K</kbd>")],
+        ]])
+        #expect(Array(blocks.dropFirst()) == [
+            .paragraph([InlineRun("上一句。\n下一句")]),
+            .paragraph([InlineRun("标题", bold: true), InlineRun("\n"), InlineRun("code", code: true)]),
+        ])
+    }
+
     @Test func markdownBlocks() {
         let blocks = MarkdownBlocks.parse("段落 **粗** `code`\n\n```ts\nconst a = 1\n```\n\n| a | b |\n|---|--:|\n| 1 | 2 |\n\n1. 一\n2. 二")
         #expect(blocks.count == 4)

@@ -132,6 +132,19 @@ enum Symbol {
     }
 }
 
+extension NSView {
+    /// For what floats over the text: on the light ground a pale shape hardly shows, so a soft
+    /// shadow lifts it there.
+    func liftOnLight(_ outline: CGPath) {
+        let light = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .aqua
+        layer?.shadowPath = outline
+        layer?.shadowColor = NSColor.black.cgColor
+        layer?.shadowOpacity = light ? 0.12 : 0
+        layer?.shadowRadius = 3
+        layer?.shadowOffset = CGSize(width: 0, height: -1)
+    }
+}
+
 /// A view that knows whether the pointer is over it.
 class HoverView: NSView {
     private(set) var hovering = false

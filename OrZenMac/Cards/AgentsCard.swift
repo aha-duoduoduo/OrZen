@@ -1,11 +1,12 @@
 import AppKit
 import OrZenKit
 
-/// The open conversation's subagents, on a card every deck has, in the order they started: each
-/// with its face and the title its agent gave it, the harness, model and effort it runs with, since
-/// when, its state, and what it last said. Each has a card of its own in the deck, which a click
-/// here turns to the front; its menu stops it, merges its branch or removes its worktree. Running
-/// ones can all be stopped at once. The deck follows the list (`SubagentList`) and hands it here.
+/// The open conversation's side questions and subagents, on a card every deck has, in the order
+/// `Subagents` lists them: each with its face (a side question its mark) and its title, the
+/// harness, model and effort it runs with, since when, its state, and what it last said. Each has a
+/// card of its own in the deck, which a click here turns to the front; a subagent's menu stops it,
+/// merges its branch or removes its worktree. Running subagents can all be stopped at once. The
+/// deck follows the list (`SubagentList`) and hands it here.
 @MainActor
 final class AgentsController: NSViewController, CardContent {
     var onCardChange: (() -> Void)?
@@ -13,7 +14,7 @@ final class AgentsController: NSViewController, CardContent {
     var onOpen: ((AgentEntry) -> Void)?
     private var count = 0
     var cardSymbol: String { "person.2" }
-    var cardTitle: String { String(localized: "子代理") }
+    var cardTitle: String { String(localized: "旁问与子代理") }
     var cardDetail: String { count > 0 ? "\(count)" : "" }
     /// The list is of the open conversation, already followed.
     func cardCameForward() {}
@@ -21,7 +22,7 @@ final class AgentsController: NSViewController, CardContent {
     private let list = FlippedView()
     private let scroll = NSScrollView()
     private let footer = PanelFooter()
-    private let empty = ScaledLabel(labelWithString: String(localized: "没有子代理"))
+    private let empty = ScaledLabel(labelWithString: String(localized: "没有旁问和子代理"))
     private var rows: [AgentRow] = []
     private var entries: [AgentEntry] = []
     /// The open conversation's, which the stop, merge and cleanup go to.
@@ -197,7 +198,7 @@ private final class PanelFooter: NSView {
     @objc private func stopAll() { onStopAll?() }
 }
 
-/// A subagent: its face and title, its state at the end of that line; under the title the
+/// A side question or subagent: its face (a side question its mark) and title, its state at the end of that line; under the title the
 /// harness's mark, the model, the effort and the time; then what it last said, two lines at most.
 /// Raised under the pointer.
 private final class AgentRow: PressView {
@@ -232,7 +233,8 @@ private final class AgentRow: PressView {
     func show(_ entry: AgentEntry) {
         self.entry = entry
         dot.show(entry.glyph)
-        face.show(entry.face, mood: entry.mood, seed: entry.seed)
+        face.isHidden = entry.isAside
+        if !entry.isAside { face.show(entry.face, mood: entry.mood, seed: entry.seed) }
         let now = entry.branch.map { "\($0) · " + entry.now } ?? entry.now
         let paragraph = NSMutableParagraphStyle()
         paragraph.lineBreakMode = .byWordWrapping
@@ -277,6 +279,9 @@ private final class AgentRow: PressView {
 
     override func draw(_ dirtyRect: NSRect) {
         guard let entry else { return }
+        if entry.isAside, let mark = Symbol.image(StepSymbols.aside, size: 15, weight: .medium, color: Theme.t2) {
+            Symbol.draw(mark, centeredIn: face.frame)
+        }
         let left = Self.textLeft, width = max(0, bounds.width - left - Self.padding)
         let title = LineText.string(entry.title, font: Theme.ui(.medium), color: Theme.t1)
         LineText.draw(title, in: CGRect(x: left, y: Self.padding, width: max(0, dot.frame.minX - 8 - left), height: Self.titleLine))

@@ -1,11 +1,11 @@
 import AppKit
 import OrZenKit
 
-/// The cards floating over the conversation at the window's right: the subagents' list, a card
-/// for each subagent, side questions, pages and files. They lie in a stack, the ones behind showing
+/// The cards floating over the conversation at the window's right: the list of side questions and
+/// subagents, a card for each of them, a side question not asked yet, pages and files. They lie in a stack, the ones behind showing
 /// their edges toward the top right; all are the same size, which dragging the front card's left or
 /// bottom edge changes. The deck keeps the order its cards lie in: a sideways swipe or ⌥⌘← ⌥⌘→
-/// turns it by one, and a click on an edge or a subagent in the list turns it round to that card.
+/// turns it by one, and a click on an edge or on one in the list turns it round to that card.
 /// Laid out (`CardTiles.swift`) all show at once. Each conversation keeps its own stack while the
 /// app runs; the stack is shown or put away as a whole from the top row's switch.
 @MainActor
@@ -37,7 +37,7 @@ final class CardStackController: NSViewController {
     private let app: AppModel
     /// Each conversation's cards.
     private lazy var decks: CardDecks = {
-        let decks = CardDecks { [unowned self] kind, host, id in self.card(kind, host: host, conversationId: id) }
+        let decks = CardDecks { [unowned self] kind, question, host, id in self.card(kind, asking: question, host: host, conversationId: id) }
         decks.onSubagents = { [weak self] gone, added in self?.subagentsChanged(gone: gone, added: added) }
         return decks
     }()
@@ -93,20 +93,11 @@ final class CardStackController: NSViewController {
 
     var deck: CardDeck? { decks.deck }
 
-    /// The deck's cards laid out: the list's first, then the others newest first, by when each
-    /// subagent started, each side question was asked, each page was opened.
+    /// The deck's cards laid out as the list orders them (`DeckOrder.tiles`), pages by when each
+    /// was opened.
     var tileOrder: [Card] {
         guard let deck else { return [] }
-        let entries = decks.subagents?.entries ?? []
-        return DeckOrder.tiles(deck.cards, place: \.place) { card in
-            switch card.kind {
-            case .agents: .distantPast
-            case .subagent, .step:
-                entries.first { .subagent($0.key) == card.place }.flatMap { TimeText.date($0.startedAt) } ?? .distantPast
-            case .aside(let id): id.flatMap { TimeText.date(deck.host.conversations[$0]?.createdAt) } ?? .distantFuture
-            case .preview: card.made
-            }
-        }
+        return DeckOrder.tiles(deck.cards, entries: decks.subagents?.entries ?? [], place: \.place) { $0.made }
     }
 
     private func followConversation() {
@@ -117,18 +108,18 @@ final class CardStackController: NSViewController {
         for card in deck?.cards ?? [] { remove(card) }
         decks.show(current)
         decks.followSubagents(of: current, shown: isShown)
+        if isShown { decks.turnToFront(app.asides) }
         onState?()
         guard isShown, deck != nil else { return report(animated: false) }
         arrange(animated: false)
     }
 
-    private func card(_ kind: CardKind, host: HostModel, conversationId: String) -> Card {
+    private func card(_ kind: CardKind, asking question: AsideQuestion? = nil, host: HostModel, conversationId: String) -> Card {
         let content: CardContent
         switch kind {
         case .agents: content = agents
         case .aside(let id):
-            let aside = AsideController(app: app, host: host, sourceId: conversationId, asideId: id)
-            content = aside
+            content = AsideController(question ?? AsideQuestion(app: app, host: host, sourceId: conversationId, asideId: id))
         case .preview(let resource): content = PreviewController(app: app, resource: PreviewResource(content: resource, host: host, conversationId: conversationId))
         case .subagent(let id): content = SubagentController(app: app, host: host, source: .conversation(id))
         case .step(let id): content = SubagentController(app: app, host: host, source: .step(conversation: conversationId, item: id))
@@ -145,9 +136,9 @@ final class CardStackController: NSViewController {
         card.view?.show(content, closable: card.closable)
     }
 
-    // MARK: The subagents' cards
+    // MARK: The listed ones' cards
 
-    /// The subagents changed: the list follows, the cards of those gone leave at once, and the
+    /// The side questions or subagents changed: the list follows, the cards of those gone leave at once, and the
     /// deck takes its new order.
     private func subagentsChanged(gone: [Card], added: Bool) {
         agents.show(decks.subagents)
@@ -161,17 +152,17 @@ final class CardStackController: NSViewController {
 
     // MARK: Showing and putting away
 
-    /// Shown from the switch, the list's card is in front.
-    @objc func toggle() {
-        if !isShown, let deck, let index = deck.index(of: .agents) { deck.turn(to: index) }
-        setShown(!isShown)
-    }
+    /// Shown from the switch, the side question opened last is in front, or the list's card
+    /// (`AsideMemory.front`).
+    @objc func toggle() { setShown(!isShown) }
 
-    func setShown(_ shown: Bool) {
+    /// `keepingFront`: shown for a card put in front already.
+    private func setShown(_ shown: Bool, keepingFront: Bool = false) {
         guard shown != isShown else { return }
         // The first list update is synchronous. Build the deck before showing it, so that
         // present() fans it out once instead of rearranging it as the list arrives.
         if shown { decks.subagents?.start() } else { decks.subagents?.stop() }
+        if shown, !keepingFront { decks.turnToFront(app.asides) }
         isShown = shown
         turn += 1
         if shown { present() } else { putAway() }
@@ -182,12 +173,17 @@ final class CardStackController: NSViewController {
     /// out from under it one after another.
     private func present() {
         guard let deck, app.current != nil else { return }
-        arrange(animated: false)
+        // The conversation is told once, below, to slide over: told here first, it would jump.
+        arrange(animated: false, reporting: false)
         cutouts.lift(moving: true, fanning: true)
         let front = slot(0)
+        // Put away a moment ago, any of them may still be fading out, or shrunk.
+        for view in deck.cards.compactMap(\.view) {
+            CardMotion.restore(view)
+            CardMotion.set(view, alpha: 1)
+        }
         for (index, card) in deck.cards.prefix(Self.behind + 1).enumerated() {
             guard let view = card.view else { continue }
-            view.layer?.removeAnimation(forKey: "grow")
             CardMotion.set(view, alpha: 0)
             if index == 0 {
                 CardMotion.move(view, to: front, from: front.offsetBy(dx: 18, dy: -14))
@@ -253,7 +249,7 @@ final class CardStackController: NSViewController {
     /// Turns the deck to the card of `kind`, a new one if the deck has none.
     private func open(_ kind: CardKind) {
         if let index = deck?.index(of: kind) {
-            if isShown { bringForward(index) } else { deck?.turn(to: index); setShown(true) }
+            if isShown { bringForward(index) } else { deck?.turn(to: index); setShown(true, keepingFront: true) }
         } else {
             add(kind)
         }
@@ -267,7 +263,7 @@ final class CardStackController: NSViewController {
         if tiled { stack() }
         deck.cards.insert(card, at: 0)
         guard isShown else {
-            setShown(true)
+            setShown(true, keepingFront: true)
             return card
         }
         // Put down on top of the stack, coming in from the switch's corner.
@@ -327,6 +323,8 @@ final class CardStackController: NSViewController {
             CardMotion.fade(view, to: 0, duration: 0.18) { [weak self] in
                 self?.remove(card)
                 card.content.cardClosed()
+                // Words written on it and not sent go with it.
+                (card.content as? AsideController)?.question.draft = ""
             }
         }
         if hovered === card { hovered = nil }
@@ -339,7 +337,7 @@ final class CardStackController: NSViewController {
     /// springs, or at once. A card `lifting` to the front swings out of the stack and comes down
     /// over the others half-way, so the cards are seen to change places; one `sinking` to the back
     /// goes out toward `side` (-1 left, 1 right) and is put back under the others.
-    func arrange(animated: Bool, lifting: Card? = nil, sinking: Card? = nil, side: CGFloat = -1) {
+    func arrange(animated: Bool, lifting: Card? = nil, sinking: Card? = nil, side: CGFloat = -1, reporting: Bool = true) {
         guard let deck, isShown else { return }
         guard !tiled else { return tile(animated: animated) }
         let lift = lift(deck)
@@ -375,7 +373,7 @@ final class CardStackController: NSViewController {
         }
         cutouts.lift(moving: animated)
         (view as? CardStackView)?.placed()
-        report(animated: animated)
+        if reporting { report(animated: animated) }
     }
 
     /// The front card thrown away is put to the bottom of the deck, as a card is: it goes on the
@@ -514,5 +512,6 @@ final class CardStackController: NSViewController {
     func remove(_ card: Card) {
         if let view = card.view, card.content.isViewLoaded, card.content.view.superview === view.stage { card.content.view.removeFromSuperview() }
         card.view?.removeFromSuperview()
+        card.view.map(CardMotion.restore)
     }
 }

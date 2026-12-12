@@ -2,71 +2,73 @@ import Foundation
 import OrZenKit
 
 /// The order both decks keep their cards in, the Mac's (`CardDecks`) and the phone's
-/// (`SubagentDeck`): the subagents' list, a card for each subagent in the order they started, then
-/// the others (side questions, pages); turned round, the deck keeps that order going round. The
-/// subagents' cards come and go with the subagents, a new one behind the last of the subagents'
-/// cards that follow the list's. Laid out, the list's card comes first and the others follow
-/// newest first (`tiles`). Each side keeps its own gestures and layout.
+/// (`SubagentDeck`): the list of side questions and subagents, a card for each of them in the
+/// list's order as the deck is made, then the others (a side question not asked yet, pages); turned
+/// round, the deck keeps that order going round. The listed ones' cards come and go with them, a
+/// new one put after the card of the one listed before it, so the cards already there stay put.
+/// Laid out, the list's card comes first, then a side question not asked yet, the listed ones in
+/// the list's order, and the others newest first (`tiles`). Each side keeps its own gestures and
+/// layout.
 @MainActor
 enum DeckOrder {
     /// What a card is to the order.
     enum Place: Equatable {
         case list
-        /// A subagent's, by its entry's key (`AgentEntry.key`).
-        case subagent(String)
-        /// A side question, a page.
+        /// A side question or subagent in the list, by its entry's key (`AgentEntry.key`).
+        case entry(String)
+        /// A side question not asked yet.
+        case newAside
+        /// A page, a file.
         case other
     }
 
-    /// The cards with the subagents' following `entries`: those of subagents gone taken out, those
-    /// of new ones made by `make` and put in their places; each subagent's card with its entry as
-    /// it is now, for the deck to show once it has its cards (showing one can ask about them).
-    static func follow<Card: AnyObject>(_ cards: [Card], entries: [AgentEntry], place: (Card) -> Place, make: (AgentEntry) -> Card)
-        -> (cards: [Card], gone: [Card], added: Bool, subagents: [(entry: AgentEntry, card: Card)]) {
+    /// The cards following `entries`: those of entries gone taken out, those of new ones made by
+    /// `make` and put in their places; a side question just asked takes the card it was asked on,
+    /// which `adopt` gives (its card is told only once the Host answers, and the side question may
+    /// be listed before). Each listed one's card with its entry as it is now, for the deck to show
+    /// once it has its cards (showing one can ask about them).
+    static func follow<Card: AnyObject>(_ cards: [Card], entries: [AgentEntry], place: (Card) -> Place,
+                                        adopt: (AgentEntry) -> Card?, make: (AgentEntry) -> Card)
+        -> (cards: [Card], gone: [Card], added: Bool, listed: [(entry: AgentEntry, card: Card)]) {
         let keys = Set(entries.map(\.key))
-        let gone = cards.filter { if case .subagent(let key) = place($0) { !keys.contains(key) } else { false } }
+        let gone = cards.filter { if case .entry(let key) = place($0) { !keys.contains(key) } else { false } }
         var cards = cards.filter { card in !gone.contains { $0 === card } }
         var added = false
-        var subagents: [(entry: AgentEntry, card: Card)] = []
+        var listed: [(entry: AgentEntry, card: Card)] = []
         for entry in entries {
-            if let card = cards.first(where: { place($0) == .subagent(entry.key) }) {
-                subagents.append((entry, card))
+            if let card = cards.first(where: { place($0) == .entry(entry.key) }) ?? (entry.isAside ? adopt(entry) : nil) {
+                listed.append((entry, card))
                 continue
             }
             let card = make(entry)
-            subagents.append((entry, card))
-            cards.insert(card, at: slot(in: cards.map(place)))
+            // After the card of the one listed before it; the first after the list's card.
+            let before = listed.last.flatMap { last in cards.firstIndex { $0 === last.card } }
+                ?? cards.firstIndex { place($0) == .list }
+            cards.insert(card, at: before.map { $0 + 1 } ?? (cards.firstIndex { place($0) != .list } ?? cards.count))
+            listed.append((entry, card))
             added = true
         }
-        return (cards, gone, added, subagents)
+        return (cards, gone, added, listed)
     }
 
-    /// Where a new subagent's card goes: going round from the list's card, after the subagents'
-    /// cards that follow it; with no list, before the first of the others.
-    static func slot(in places: [Place]) -> Int {
-        guard let start = places.firstIndex(of: .list) else { return places.firstIndex(of: .other) ?? places.count }
-        var index = start
-        for step in 1..<max(1, places.count) {
-            let at = (start + step) % places.count
-            guard case .subagent = places[at] else { break }
-            index = at
+    /// The cards laid out: the list's first, then a side question not asked yet, the listed ones
+    /// in the list's order, and pages and files newest first by `since`.
+    static func tiles<Card: AnyObject>(_ cards: [Card], entries: [AgentEntry], place: (Card) -> Place, since: (Card) -> Date) -> [Card] {
+        let order = Dictionary(entries.enumerated().map { ($0.element.key, $0.offset) }, uniquingKeysWith: { first, _ in first })
+        func rank(_ card: Card) -> (group: Int, at: Int) {
+            switch place(card) {
+            case .list: (0, 0)
+            case .newAside: (1, 0)
+            case .entry(let key): (2, order[key] ?? .max)
+            case .other: (3, 0)
+            }
         }
-        return index + 1
-    }
-
-    /// The cards laid out: the list's first, then the others newest first by `since`, when each
-    /// started or was asked; those of the same time keep the deck's order.
-    static func tiles<Card: AnyObject>(_ cards: [Card], place: (Card) -> Place, since: (Card) -> Date) -> [Card] {
-        let list = cards.filter { place($0) == .list }
-        let rest = cards.filter { place($0) != .list }.enumerated()
-            .map { (index: $0.offset, card: $0.element, since: since($0.element)) }
-            .sorted { $0.since != $1.since ? $0.since > $1.since : $0.index < $1.index }
-        return list + rest.map(\.card)
-    }
-
-    /// The side question last asked about the conversation: a deck made for it shows it.
-    static func latestAside(of conversationId: String, on host: HostModel) -> Conversation? {
-        host.conversations.values.filter { $0.parentId == conversationId && $0.isAside && $0.deletedAt == nil }
-            .max { $0.createdAt < $1.createdAt }
+        return cards.enumerated().map { (index: $0.offset, card: $0.element, rank: rank($0.element)) }
+            .sorted { a, b in
+                if a.rank != b.rank { return a.rank < b.rank }
+                let (x, y) = (since(a.card), since(b.card))
+                return x != y ? x > y : a.index < b.index
+            }
+            .map(\.card)
     }
 }

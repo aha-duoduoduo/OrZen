@@ -41,16 +41,17 @@ final class TranscriptController: TranscriptRows, NSTableViewDataSource, NSTable
     var contentHeight: CGFloat = 0
     /// Text chosen across rows.
     private(set) lazy var selection = TranscriptSelection(controller: self)
-    /// The button after chosen words that quotes them; made the first time words are chosen.
-    private(set) var existingQuoteChip: QuoteChip?
-    var quoteChip: QuoteChip {
-        if let existingQuoteChip { return existingQuoteChip }
-        let chip = QuoteChip()
-        chip.isHidden = true
-        chip.action = { [weak self] in self?.quoteChosen() }
-        scrollView.addSubview(chip)
-        existingQuoteChip = chip
-        return chip
+    /// Under chosen words, what can be done with them; made the first time words are chosen.
+    private(set) var existingPassageBar: PassageBar?
+    var passageBar: PassageBar {
+        if let existingPassageBar { return existingPassageBar }
+        let bar = PassageBar()
+        bar.isHidden = true
+        bar.onQuote = { [weak self] in self?.takeChosen { $0.quote($1) } }
+        bar.onAside = { [weak self] in self?.takeChosen { $0.askAside($1) } }
+        scrollView.addSubview(bar)
+        existingPassageBar = bar
+        return bar
     }
     #if ORZEN_TEST_HOOKS
     private static let expandSteps = ProcessInfo.processInfo.arguments.contains("-OrZenExpandSteps")

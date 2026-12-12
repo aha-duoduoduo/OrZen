@@ -6,8 +6,8 @@ import UIKit
 import OrZenKit
 
 /// A Markdown file set as one text, its blocks in the app's own type as answers are: pictures in
-/// their lines, code on a box of its own, tables as the platform has them: in the text on the Mac, on
-/// the phone in a place kept for a view that scrolls sideways. Set on any thread.
+/// their lines, code on a box of its own, tables as the platform has them: in the text on the Mac; on
+/// the phone their words out of sight, under a view that shows them and scrolls sideways. Set on any thread.
 struct DocumentText: @unchecked Sendable {
     var text: NSAttributedString
     /// Where each heading's address goes.
@@ -29,7 +29,7 @@ struct DocumentText: @unchecked Sendable {
             }
             if let earlier { result.append(gap(before: block, after: earlier)) }
             earlier = block
-            place(string, entry.alignment)
+            string.align(entry.alignment)
             // Each block ends its own last line, so a box around it holds no more than it.
             if string.string.last != "\n" {
                 var attributes = string.length > 0 ? string.attributes(at: string.length - 1, effectiveRange: nil) : [:]
@@ -38,6 +38,9 @@ struct DocumentText: @unchecked Sendable {
                 attributes[TextStyles.codeKey] = nil
                 attributes[TextStyles.mathSourceKey] = nil
                 attributes[.attachment] = nil
+                #if os(iOS)
+                attributes[tableKey] = nil
+                #endif
                 string.append(NSAttributedString(string: "\n", attributes: attributes))
             }
             result.append(string)
@@ -127,7 +130,7 @@ struct DocumentText: @unchecked Sendable {
                 let style = NSMutableParagraphStyle()
                 style.setParagraphStyle(TextStyles.paragraph(line: lineHeight))
                 style.textBlocks = [cell]
-                style.alignment = column < alignments.count ? textAlignment(alignments[column]) : .natural
+                style.alignment = column < alignments.count ? alignments[column].text : .natural
                 var runs = column < row.count ? row[column] : []
                 if isHeader { runs = runs.map { var run = $0; run.bold = true; return run } }
                 let string = TextStyles.inline(runs, font: Theme.read(), color: Theme.t1, line: lineHeight, paragraph: style)
@@ -138,7 +141,11 @@ struct DocumentText: @unchecked Sendable {
         return result
     }
     #else
-    /// The phone's text has no tables: a line as tall as the table, for the view that shows it.
+    /// The words of a table, over which a view shows it (`DocumentView`).
+    nonisolated static let tableKey = NSAttributedString.Key("OrZenDocumentTable")
+
+    /// The phone's text has no tables: the table's words, out of sight and hardly any height, only
+    /// count for choosing (`TableTextView`); the room they leave is made where the width is known.
     private nonisolated static func table(_ alignments: [TableAlignment], header: [[InlineRun]], rows: [[[InlineRun]]]) -> NSAttributedString {
         func words(_ cells: [[InlineRun]]) -> [[InlineRun]] {
             cells.map { $0.map { run in
@@ -148,32 +155,12 @@ struct DocumentText: @unchecked Sendable {
                 return words
             } }
         }
-        let space = TableSpace(alignments: alignments, header: words(header), rows: rows.map(words))
-        let style = NSMutableParagraphStyle()
-        style.setParagraphStyle(TextStyles.paragraph(line: Theme.readLine))
-        style.maximumLineHeight = 0
-        return NSAttributedString(attachment: space, attributes: [.paragraphStyle: style])
+        let table = PreviewedTable(alignments: alignments, header: words(header), rows: rows.map(words))
+        var attributes = TableWords.unseen
+        attributes[tableKey] = table
+        return NSAttributedString(string: table.words.string, attributes: attributes)
     }
     #endif
-
-    private nonisolated static func textAlignment(_ alignment: TableAlignment) -> NSTextAlignment {
-        switch alignment {
-        case .leading: .natural
-        case .center: .center
-        case .trailing: .right
-        }
-    }
-
-    /// Sets a block to the side the HTML around it asks for.
-    private nonisolated static func place(_ string: NSMutableAttributedString, _ alignment: TableAlignment) {
-        guard alignment != .leading else { return }
-        let whole = NSRange(location: 0, length: string.length)
-        string.enumerateAttribute(.paragraphStyle, in: whole) { value, range, _ in
-            guard let style = (value as? NSParagraphStyle)?.mutableCopy() as? NSMutableParagraphStyle else { return }
-            style.alignment = textAlignment(alignment)
-            string.addAttribute(.paragraphStyle, value: style, range: range)
-        }
-    }
 
     /// Each picture's mark becomes its attachment, in a line as tall as the picture needs.
     private nonisolated static func pictures(in text: NSMutableAttributedString) {

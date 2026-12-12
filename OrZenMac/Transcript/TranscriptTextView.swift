@@ -115,16 +115,6 @@ final class TranscriptTextView: NSTextView {
 
     override var acceptsFirstResponder: Bool { true }
 
-    /// The transcript this text is part of; nil outside one.
-    private var transcriptController: TranscriptController? {
-        var view = superview
-        while let current = view {
-            if let table = current as? NSTableView { return table.delegate as? TranscriptController }
-            view = current.superview
-        }
-        return nil
-    }
-
     /// The passage chosen across the transcript this text is part of; nil outside a transcript.
     private var transcriptSelection: TranscriptSelection? { transcriptController?.selection }
 
@@ -132,14 +122,13 @@ final class TranscriptTextView: NSTextView {
     /// a link, is the view's own.
     override func mouseDown(with event: NSEvent) {
         let selection = transcriptSelection
-        if event.clickCount == 1, let selection, selection.track(from: self, event: event) { return }
+        if event.clickCount == 1, !hasLink(at: convert(event.locationInWindow, from: nil)), let selection, selection.track(from: self, event: event) { return }
         selection?.clear()
         super.mouseDown(with: event)
         // A word or a paragraph chosen by a double or triple click.
-        if selectedRange().length > 0 { transcriptController?.offerQuote() }
+        if selectedRange().length > 0 { transcriptController?.offerPassageBar() }
     }
 
-    /// What is chosen, to quote: a passage over several rows, or the words in this text.
     func quotable() -> String? {
         let passage = transcriptSelection?.passage() ?? chosenWords(selectedRange())
         return passage?.isEmpty == false ? passage : nil
@@ -166,16 +155,6 @@ final class TranscriptTextView: NSTextView {
     private func chosenWords(_ chosen: NSRange) -> String? {
         guard chosen.length > 0, let storage = textStorage else { return nil }
         return Passage.of(storage, range: chosen)
-    }
-
-    /// Whether nothing but spaces follows the character at `index` on its line.
-    func endsLine(at index: Int) -> Bool {
-        guard let layout = layoutManager, let storage = textStorage, index < storage.length else { return true }
-        var line = NSRange()
-        layout.lineFragmentRect(forGlyphAt: layout.glyphIndexForCharacter(at: index), effectiveRange: &line)
-        let after = layout.characterRange(forGlyphRange: line, actualGlyphRange: nil)
-        let rest = (storage.string as NSString).substring(with: NSRange(location: index + 1, length: max(0, NSMaxRange(after) - index - 1)))
-        return rest.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     /// Where the text's last character is, in the view's coordinates: the empty mark a translate
@@ -239,31 +218,34 @@ final class TranscriptTextView: NSTextView {
         for index in stride(from: menu.items.count - 1, to: 0, by: -1) where menu.items[index].isSeparatorItem && menu.items[index - 1].isSeparatorItem {
             menu.removeItem(at: index)
         }
-        // Ours first: a link under the pointer previewed on the right, the chosen words quoted in
-        // the composer, the whole answer copied as written.
-        var ours: [NSMenuItem] = []
         let index = characterIndexForInsertion(at: convert(event.locationInWindow, from: nil))
-        if let storage = textStorage, index < storage.length,
-           let link = storage.attribute(.link, at: index, effectiveRange: nil).map({ ($0 as? URL)?.absoluteString ?? ($0 as? String) ?? "" }),
-           let preview = transcriptActions?.previewLink(link) {
-            ours.append(ActionItem(String(localized: "在右侧预览")) { preview() })
-        }
-        // A passage over several rows is the transcript's; within this text, the view's own.
-        if let passage = quotable() {
-            if let actions = transcriptActions {
-                ours.append(ActionItem(String(localized: "引用")) { actions.quote(passage) })
-                if let translate = actions.translate { ours.append(ActionItem(String(localized: "翻译")) { [weak self] in translate(passage, self) }) }
-                ours.append(ActionItem(String(localized: "引用并旁问")) { actions.askAside(passage) })
-            }
-        }
-        if let whole = answer?(), !whole.isEmpty {
-            ours.append(ActionItem(String(localized: "拷贝整条回答")) {
-                NSPasteboard.general.clearContents()
-                NSPasteboard.general.setString(whole, forType: .string)
-            })
-        }
+        let link = textStorage.flatMap { index < $0.length ? $0.attribute(.link, at: index, effectiveRange: nil) : nil }
+        // Ours first. A passage over several rows is the transcript's; within this text, the view's own.
+        let ours = passageItems(link: link.map { ($0 as? URL)?.absoluteString ?? ($0 as? String) ?? "" }, passage: quotable(), answer: answer?())
         for (index, item) in ours.enumerated() { menu.insertItem(item, at: index) }
         if !ours.isEmpty { menu.insertItem(.separator(), at: ours.count) }
         return menu
+    }
+}
+
+extension TranscriptTextView: ChosenWords {
+    var length: Int { textStorage?.length ?? 0 }
+    var hasChosen: Bool { selectedRange().length > 0 }
+    func place(at point: NSPoint) -> Int { characterIndexForInsertion(at: point) }
+
+    func choose(_ range: NSRange?, runsOn: Bool) {
+        let range = range ?? NSRange(location: 0, length: 0)
+        if selectedRange() != range { setSelectedRange(range) }
+    }
+
+    /// The last: not a line's end, but the character before it.
+    func chosenEnds() -> (first: NSRect, last: NSRect)? {
+        let chosen = selectedRange()
+        guard chosen.length > 0 else { return nil }
+        let words = string as NSString
+        var last = NSMaxRange(chosen) - 1
+        while last > chosen.location, let unit = Unicode.Scalar(words.character(at: last)), CharacterSet.whitespacesAndNewlines.contains(unit) { last -= 1 }
+        guard let start = characterRect(at: chosen.location), let end = characterRect(at: last) else { return nil }
+        return (start, end)
     }
 }

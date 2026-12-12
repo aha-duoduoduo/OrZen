@@ -84,6 +84,7 @@ final class AppModel {
     /// What the device does besides when the selection changes: the Mac saves it, after the
     /// frame that shows it, and lets the rows picked in its sidebar go.
     @ObservationIgnored var onSelectionChange: (() -> Void)?
+    @ObservationIgnored let asides = AsideMemory()
     /// Sidebar groups the user opened or closed; others follow `SidebarModel.isOpen`.
     var groupChoices: [String: Bool] = [:] { didSet { save(groupChoices, "groups") } }
     /// A project found by search, for the list to bring into sight (`locate`); the list clears it.
@@ -343,28 +344,6 @@ final class AppModel {
         }
         Keychain.machines.write(token, for: MachineStore.tokenAccount(hostId, membership: Owner.joinedDeviceID))
         adopt(MachineRecord(id: hostId, hostId: hostId, name: name, routes: routes, told: []))
-    }
-
-    /// Which agents' usage rings show and in what order: the newest any machine keeps.
-    var limitsDisplay: LimitsDisplay { hosts.limitsDisplay }
-
-    /// Sets which usage rings show and their order, on every machine reached.
-    func changeLimitsDisplay(order: [String], hidden: [String]) {
-        let display = LimitsDisplay(order: order, hidden: hidden, at: ISO8601DateFormatter().string(from: Date()))
-        for host in hosts { host.shareLimitsDisplay(display) }
-    }
-
-    /// The agents with usage rings, each once, in the order chosen: what settings lists to arrange.
-    var limitsAgents: [(id: String, name: String)] {
-        var names: [String: String] = [:]
-        var agents: [String] = []
-        for host in hosts {
-            for entry in host.limits where !(entry.limits?.windows ?? []).isEmpty && names[entry.agent] == nil {
-                names[entry.agent] = host.agentName(entry.agent)
-                agents.append(entry.agent)
-            }
-        }
-        return limitsDisplay.arranged(agents).map { (id: $0, name: names[$0] ?? $0) }
     }
 
     func orderMachines(_ ids: [String]) {
@@ -688,12 +667,5 @@ final class AppModel {
     private func load<T: Decodable>(_ key: String) -> T? {
         guard let data = UserDefaults.standard.data(forKey: "orzen.\(key)") else { return nil }
         return try? JSONDecoder().decode(T.self, from: data)
-    }
-}
-
-extension [HostModel] {
-    /// Which agents' usage rings show and in what order: the newest these machines keep.
-    @MainActor var limitsDisplay: LimitsDisplay {
-        compactMap(\.limitsDisplay).max { $0.at < $1.at } ?? LimitsDisplay()
     }
 }

@@ -2,7 +2,7 @@ import AppKit
 
 /// What a card shows, as the deck tells one card from another.
 enum CardKind: Equatable {
-    /// The open conversation's subagents: every deck has this one.
+    /// The open conversation's side questions and subagents: every deck has this one.
     case agents
     /// A side question; nil until its first question is asked.
     case aside(String?)
@@ -14,11 +14,12 @@ enum CardKind: Equatable {
 }
 
 extension CardKind {
-    /// A subagent's card, by where the subagent is kept.
+    /// A listed one's card, by where it is kept.
     static func of(_ entry: AgentEntry) -> CardKind {
         switch entry.source {
         case .conversation(let id): .subagent(id)
         case .step(let id): .step(id)
+        case .aside(let id): .aside(id)
         }
     }
 }
@@ -67,11 +68,12 @@ final class Card {
         self.content = content
     }
 
-    /// The subagents' cards come and go with the subagents, not by hand.
+    /// The listed ones' cards come and go with them, not by hand: a side question once asked.
     var closable: Bool {
         switch kind {
         case .agents, .subagent, .step: false
-        case .aside, .preview: true
+        case .aside(let id): id == nil
+        case .preview: true
         }
     }
 
@@ -79,9 +81,10 @@ final class Card {
     var place: DeckOrder.Place {
         switch kind {
         case .agents: .list
-        case .subagent(let id): .subagent(AgentEntry.Source.conversation(id).key)
-        case .step(let id): .subagent(AgentEntry.Source.step(id).key)
-        case .aside, .preview: .other
+        case .subagent(let id): .entry(AgentEntry.Source.conversation(id).key)
+        case .step(let id): .entry(AgentEntry.Source.step(id).key)
+        case .aside(let id): id.map { .entry(AgentEntry.Source.aside($0).key) } ?? .newAside
+        case .preview: .other
         }
     }
 }

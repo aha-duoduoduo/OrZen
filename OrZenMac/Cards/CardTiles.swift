@@ -64,7 +64,8 @@ extension CardStackController {
             }
             view.picksOnClick = true
             view.setDepth(0, peek: nil, animated: animated)
-            view.lifted = true
+            // Nothing lies under a tile: a shadow would only darken the gaps between them.
+            view.lifted = false
             view.buried = false
             view.cutouts = []
             view.layer?.zPosition = Self.z(index)

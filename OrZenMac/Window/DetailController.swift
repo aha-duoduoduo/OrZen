@@ -362,6 +362,10 @@ final class DetailController: NSViewController {
         }
     }
 
+    #if ORZEN_TEST_HOOKS
+    var textPlace: Double { shown?.scrollView.layer.map { Double(($0.presentation() ?? $0).frame.midX) } ?? 0 }
+    #endif
+
     /// The width the conversation centers in: all of it, or up to where its column clears the
     /// cards (still the full column if it fits, else as wide as fits, down to a narrow one that
     /// goes under the cards).
@@ -419,22 +423,12 @@ private final class DownButton: PressView {
 
     override func layout() {
         super.layout()
-        layer?.shadowPath = CGPath(ellipseIn: bounds, transform: nil)
-        updateShadow()
+        liftOnLight(CGPath(ellipseIn: bounds, transform: nil))
     }
 
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
-        updateShadow()
-    }
-
-    /// On the light ground a pale circle hardly shows: it is lifted by a soft shadow there.
-    private func updateShadow() {
-        let light = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .aqua
-        layer?.shadowColor = NSColor.black.cgColor
-        layer?.shadowOpacity = light ? 0.12 : 0
-        layer?.shadowRadius = 3
-        layer?.shadowOffset = CGSize(width: 0, height: -1)
+        needsLayout = true
     }
 
     override func draw(_ dirtyRect: NSRect) {

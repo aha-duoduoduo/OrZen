@@ -159,7 +159,7 @@ extension TranscriptController {
     }
 
     @objc func userScrolled() {
-        existingQuoteChip?.hide()
+        existingPassageBar?.hide()
         // The person's hand takes over from a glide on its way.
         if place.isMoving { place.set(clip.bounds.origin.y, quietly: true) }
         pinned = isAtBottom
@@ -175,7 +175,7 @@ extension TranscriptController {
 
     @objc func scrolled() {
         syncScroller()
-        placeQuoteChip()
+        placePassageBar()
         lightRail()
         updateAway()
         guard let model, let host else { return }

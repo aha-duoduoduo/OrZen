@@ -84,6 +84,50 @@ struct AttentionTests {
         #expect(notice(Failure(class: "host_restart", message: "Host 已重启"), false) == nil, "重启打断的一轮会自己继续")
     }
 
+    /// The same texts as the push service's own test.
+    @Test func whatAnAgentWroteHasNoMarks() {
+        #expect(AttentionText.plain("""
+            ## 样例改好了
+
+            > 引用的*一句*话，~~旧的~~
+
+
+            - **列宽**：见 [说明](https://example.com/a_(b)_c)
+              * 运行 `npm run a_b*c*`
+            1. ***第一步***
+
+            ![截图](/tmp/a b.png)
+
+            | 名称 | 状态 |
+            |---|:-:|
+            | 表格 | **好了** |
+
+            ---
+            ```sh
+            # 注释
+            ls **/*.ts
+            ```
+            完。
+            """) == "样例改好了\n引用的*一句*话，旧的\n列宽：见 说明\n运行 npm run a_b*c*\n1. 第一步\n名称 · 状态\n表格 · 好了\n# 注释\nls **/*.ts\n完。")
+        for text in ["2**3 和 4**5，长*宽*高，3 * 4 * 5", "src/**/*.ts、test/**/*.ts、*.js、*.md", "__init__.py、snake_case_name、_id、_name", "#12 和 a || b", "看 https://example.com/x_y_z_"] {
+            #expect(AttentionText.plain(text) == text)
+        }
+        let body = { (preview: String) in
+            Attention.ended(failed: false).notice(conversation: conversation(.idle, last: "completed", preview: preview), request: nil, failure: nil, resumes: false)?.body
+        }
+        // An answer the Host cut inside a mark loses what is left of it.
+        for (end, shown) in [("，**重要", "，重要"), ("，**重要*", "，重要"), ("，[说明](https://exa", "，说明"), ("，![图](/tmp/a", "，"), ("，`npm te", "，npm te"), ("，2**10", "，2**10"), ("，长*宽*高、*.ts、__init__.py", "，长*宽*高、*.ts、__init__.py")] {
+            let start = String(repeating: "字", count: 200 - end.utf16.count)
+            #expect(body(start + end) == start + shown)
+        }
+        #expect(body("![图](/tmp/a.png)") == "Done")
+        #expect(body("一\n\n- 二\n- **三**\n四") == "一 二 三", "前三行接成一行")
+        let question = request(["request": "question", "questions": [["id": "q1", "question": "用 **A** 还是 `B`？"]]])
+        #expect(Attention.waiting.notice(conversation: conversation(.waiting), request: question, failure: nil, resumes: false)?.body == "Waiting for your answer\n用 A 还是 B？")
+        let command = request(["request": "permission", "title": "ls `pwd`/**/*.ts"])
+        #expect(Attention.waiting.notice(conversation: conversation(.waiting), request: command, failure: nil, resumes: false)?.body == "Needs your approval\nls `pwd`/**/*.ts", "命令原样")
+    }
+
     /// A notification the push service sends a phone opens the same way as one posted here.
     @Test func routeReadsEitherKind() throws {
         let route = NotificationRoute(hostId: "h1", conversationId: "c1", kind: "request.opened", requestId: "r1")

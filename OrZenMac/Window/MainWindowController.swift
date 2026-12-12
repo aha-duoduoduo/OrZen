@@ -12,7 +12,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
     let ui = WindowState()
     private let split = NSSplitViewController()
     private let detail: DetailController
-    private let cards: CardStackController
+    let cards: CardStackController
     let topBar = TopBar()
     let ground: GroundController
     private var observing: Observing?
@@ -252,6 +252,10 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
     }
 
     @objc func toggleCards(_ sender: Any?) { cards.toggle() }
+    #if ORZEN_TEST_HOOKS
+    /// Where the conversation's middle shows now, on its way or there (`MotionProbe`).
+    var textPlace: Double { detail.textPlace }
+    #endif
     @objc func nextCard(_ sender: Any?) { cards.next() }
     @objc func previousCard(_ sender: Any?) { cards.previous() }
     @objc func toggleTiles(_ sender: Any?) { cards.toggleTiles() }

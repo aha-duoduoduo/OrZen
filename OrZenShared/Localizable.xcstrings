@@ -3530,16 +3530,6 @@
         }
       }
     },
-    "子代理 %lld": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Subagent %lld"
-          }
-        }
-      }
-    },
     "子代理 · %@": {
       "localizations": {
         "en": {
@@ -4345,16 +4335,6 @@
         }
       }
     },
-    "带上下文": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "With Context"
-          }
-        }
-      }
-    },
     "帮助": {
       "localizations": {
         "en": {
@@ -4804,6 +4784,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Copy"
+          }
+        }
+      }
+    },
+    "拷贝表格": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Copy Table"
           }
         }
       }
@@ -5459,6 +5449,26 @@
           "stringUnit": {
             "state": "translated",
             "value": "Side question · from %@"
+          }
+        }
+      }
+    },
+    "旁问与子代理": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Side Questions & Subagents"
+          }
+        }
+      }
+    },
+    "旁问与子代理 %lld": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Side Questions & Subagents %lld"
           }
         }
       }
@@ -6567,12 +6577,12 @@
         }
       }
     },
-    "没有子代理": {
+    "没有旁问和子代理": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "No subagents"
+            "value": "No side questions or subagents"
           }
         }
       }
@@ -8022,16 +8032,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "计划等待确认"
-          }
-        }
-      }
-    },
-    "让 Agent 看到这个对话到上一轮为止的内容": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Let the agent see this conversation up to its last turn"
           }
         }
       }

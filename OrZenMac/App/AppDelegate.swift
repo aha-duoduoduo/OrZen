@@ -93,6 +93,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             }
             #if ORZEN_TEST_HOOKS
             startMotionProbe()
+            CardsCheck.startIfRequested(app: app, cards: window.cards)
             // `-OrZenOpen settings`, `cards` or `sidebar` (closes the sidebar): opens it after launch, for pictures taken where
             // no keyboard or pointer can reach the app (a virtual Mac on another system).
             switch UserDefaults.standard.string(forKey: "OrZenOpen") {
@@ -297,6 +298,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         let saved = (app.selection, app.groupChoices)
         let arguments = ProcessInfo.processInfo.arguments
         let only = arguments.firstIndex(of: "-OrZenMotionHost").flatMap { $0 + 1 < arguments.count ? arguments[$0 + 1] : nil }
+        MotionProbe.cards = ({ [window] in window?.toggleCards(nil) }, { [window] in window?.textPlace ?? 0 })
         MotionProbe.startIfRequested { [app, ui = window.ui] in
             guard let app else { return [] }
             let latest = app.hosts.filter { only == nil || $0.id == only }

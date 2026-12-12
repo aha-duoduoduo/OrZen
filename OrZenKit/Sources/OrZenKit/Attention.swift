@@ -52,13 +52,12 @@ public enum Attention: Equatable, Sendable {
             guard let request else { return AttentionNotice(title: title, body: String(localized: "等你处理", bundle: .module)) }
             return AttentionNotice(title: title, body: Self.waiting(request))
         case .ended(failed: false):
-            let answer = Self.plain(conversation.preview)
             // What the agent wrote for you is the whole of it: the turn's answer went to another
             // conversation.
-            if let alert = conversation.lastTurnAlert, !alert.isEmpty {
-                return AttentionNotice(title: title, body: Self.plain(alert))
+            let told = if let alert = conversation.lastTurnAlert, !alert.isEmpty { Self.plain(alert) } else {
+                Self.plain(conversation.preview, cut: conversation.preview.utf16.count >= Self.previewLength)
             }
-            return AttentionNotice(title: title, body: answer.isEmpty ? String(localized: "已完成", bundle: .module) : answer)
+            return AttentionNotice(title: title, body: told.isEmpty ? String(localized: "已完成", bundle: .module) : told)
         case .ended(failed: true):
             guard let failure else { return AttentionNotice(title: title, body: String(localized: "没有完成", bundle: .module)) }
             switch failure.class {
@@ -92,19 +91,21 @@ public enum Attention: Equatable, Sendable {
                 : String(localized: "子代理“\(from)”需要你的确认", bundle: .module)
         }
         let summary = switch kind {
-        case "question": data["questions"]?.array?.first?["question"]?.string ?? ""
+        case "question": AttentionText.plain(data["questions"]?.array?.first?["question"]?.string ?? "")
         case "plan": ""
         default: data["title"]?.string ?? data["tool"]?.string ?? ""
         }
         return summary.isEmpty ? asked : "\(asked)\n\(summary)"
     }
 
-    /// The first lines of an answer without its markdown marks, for a notification's few lines.
-    static func plain(_ markdown: String) -> String {
-        let lines = markdown.split(separator: "\n").map { TranscriptBuilder.unmarked(String($0)) }
-            .filter { !$0.isEmpty && !$0.hasPrefix("```") }
-        return lines.prefix(3).joined(separator: " ")
+    /// The first lines of what an agent wrote without its markdown marks, for a notification's few
+    /// lines.
+    private static func plain(_ markdown: String, cut: Bool = false) -> String {
+        AttentionText.plain(markdown, cut: cut).split(separator: "\n").prefix(3).joined(separator: " ")
     }
+
+    /// The Host keeps this much of an answer (`previewOf`): one as long was cut there.
+    private static let previewLength = 200
 }
 
 /// A notification's title and body. Where it came from (the machine, the project) is the

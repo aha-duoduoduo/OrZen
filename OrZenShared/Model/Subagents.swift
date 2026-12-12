@@ -1,19 +1,22 @@
 import Foundation
 import OrZenKit
 
-/// One subagent of the open conversation, as its list and its card show it.
+/// One side question or subagent of the open conversation, as its list and its card show it.
 struct AgentEntry: Equatable {
     enum Source: Equatable {
         /// A conversation the Host started for it (delegated work, a team member).
         case conversation(String)
         /// The agent's own subagent, kept as a step of this conversation.
         case step(String)
+        /// A side question about it, a conversation of its own.
+        case aside(String)
 
         /// Stable across refreshes, for lists and decks.
         var key: String {
             switch self {
             case .conversation(let id): "c|\(id)"
             case .step(let id): "s|\(id)"
+            case .aside(let id): "a|\(id)"
             }
         }
     }
@@ -30,57 +33,67 @@ struct AgentEntry: Equatable {
     var now: String
     var glyph: Glyph
     var branch: String?
-    /// Its face, its own in the conversation, and where in its beat it moves.
+    /// Its face, its own in the conversation, and where in its beat it moves. A side question
+    /// shows the side question's mark instead.
     var face: PixelFace
     var seed: Double
-    /// When it started, as the Host wrote it: the cards laid out show the newest first.
-    var startedAt = ""
 
     var id: String {
         switch source {
-        case .conversation(let id), .step(let id): id
+        case .conversation(let id), .step(let id), .aside(let id): id
         }
     }
 
     var key: String { source.key }
+    var isAside: Bool { if case .aside = source { true } else { false } }
 
     var mood: PixelFace.Mood { PixelFace.Mood(glyph) }
     /// Working, or waiting for an answer: stopping it means something.
     var isActive: Bool { glyph == .running || glyph == .awaiting || glyph == .needs }
 }
 
-/// A conversation's subagents, as the Mac's card and the phone's deck list them: the conversations
+/// A conversation's side questions and subagents, as the Mac's card and the phone's deck list them:
+/// the side questions first, as the user cares most for them (2026-12-12), then the conversations
 /// the Host started for it (delegated work, team members) and the agent's own subagents kept as
-/// steps of it, in the order they started, which stays put as they work and finish. `nodes` are
-/// what the Host told of the subagent conversations (`delegate.tree`): what each last answered,
-/// its worktree.
+/// steps of it. Each group lists those at work first, newest started first, so they stay put while
+/// they work; then the rest, the one active last first. `nodes` are what the Host told of the
+/// subagent conversations (`delegate.tree`): what each last answered, its worktree.
 @MainActor
 enum Subagents {
     static func of(_ conversationId: String, on host: HostModel, nodes: [String: TaskNode])
         -> (entries: [AgentEntry], running: Int, children: Set<String>) {
-        let children = host.conversations.values.filter { $0.parentId == conversationId && $0.deletedAt == nil && !$0.isAside }
+        let family = host.conversations.values.filter { $0.parentId == conversationId && $0.deletedAt == nil }
+        let children = family.filter { !$0.isAside }
         let model = host.open(conversationId)
-        var started: [(at: String, entry: AgentEntry)] = children.map { child in
+        let parent = host.conversations[conversationId]
+        let asides: [Ordered] = family.filter(\.isAside).map { aside in
+            let runs = host.runsWith(aside)
+            let entry = AgentEntry(source: .aside(aside.id), title: AsideQuestion.name(of: aside, about: parent), agent: aside.agent,
+                                   model: runs.model, effort: runs.effort, time: TimeText.since(aside.activityAt),
+                                   now: firstLine(aside.preview), glyph: SidebarModel.glyph(aside), branch: nil, face: PixelFace(0), seed: 0)
+            return Ordered(entry: entry, started: aside.createdAt, active: aside.activityAt)
+        }
+        var subagents: [Ordered] = children.map { child in
             let node = nodes[child.id]
             let now = node.map { firstLine($0.result) }.flatMap { $0 == "(no answer)" ? nil : $0 } ?? ""
             let runs = host.runsWith(child)
-            return (child.createdAt, AgentEntry(source: .conversation(child.id), title: child.title, agent: child.agent, model: runs.model,
-                                                effort: runs.effort, time: TimeText.since(child.activityAt), now: now,
-                                                glyph: SidebarModel.glyph(child), branch: node?.worktree?.branch, face: PixelFace(0), seed: 0))
+            let entry = AgentEntry(source: .conversation(child.id), title: child.title, agent: child.agent, model: runs.model,
+                                   effort: runs.effort, time: TimeText.since(child.activityAt), now: now,
+                                   glyph: SidebarModel.glyph(child), branch: node?.worktree?.branch, face: PixelFace(0), seed: 0)
+            return Ordered(entry: entry, started: child.createdAt, active: child.activityAt)
         }
         // Run on each streamed piece while the cards show: only the subagents' records are put in
         // order, and what each said last is found in one pass.
-        let subagents = model.items.values.filter { $0.kind == "subagent" && !$0.deleted }.sorted { $0.position < $1.position }
+        let records = model.items.values.filter { $0.kind == "subagent" && !$0.deleted }.sorted { $0.position < $1.position }
         // What a Codex agent's later calls (waiting for it, writing to it) last reported about it.
         var states: [String: JSONValue] = [:]
-        for item in subagents {
+        for item in records {
             for (agent, state) in item.data["states"]?.object ?? [:] { states[agent] = state }
         }
-        let steps = subagents.filter { isStep($0, in: model) }
+        let steps = records.filter { isStep($0, in: model) }
         let lastSaid = lastAnswers(of: Set(steps.map(\.id)), in: model)
-        let parent = host.conversations[conversationId]
         let parentAgent = parent?.agent ?? ""
-        started += steps.map { item in
+        subagents += steps.map { item in
             let state = item.data["receivers"]?.array?.first?.string.flatMap { states[$0] }
             var running = item.status == "running"
             var failed = item.status == "failed"
@@ -103,21 +116,35 @@ enum Subagents {
             let progress = running ? item.data["progress"]?.string.map(firstLine) : nil
             // Done, how long it took; until then, when it started.
             let time = !running ? item.data["durationMs"]?.double.map { String(localized: "处理了 \(TimeText.duration(milliseconds: $0))") } : nil
-            return (item.createdAt, AgentEntry(source: .step(item.id), title: stepTitle(item), agent: parentAgent, model: modelName,
-                                               effort: item.data["effort"]?.string.map(ComposerSettings.effortName),
-                                               time: time ?? TimeText.since(item.createdAt), now: progress ?? (running && said == nil ? "" : firstLine(output)),
-                                               glyph: running ? .running : failed ? .failed : .done, branch: nil, face: PixelFace(0), seed: 0))
+            let entry = AgentEntry(source: .step(item.id), title: stepTitle(item), agent: parentAgent, model: modelName,
+                                   effort: item.data["effort"]?.string.map(ComposerSettings.effortName),
+                                   time: time ?? TimeText.since(item.createdAt), now: progress ?? (running && said == nil ? "" : firstLine(output)),
+                                   glyph: running ? .running : failed ? .failed : .done, branch: nil, face: PixelFace(0), seed: 0)
+            return Ordered(entry: entry, started: item.createdAt, active: item.completedAt ?? last?.createdAt ?? item.createdAt)
         }
-        started.sort { $0.at < $1.at }
-        let faces = PixelFace.assign(started.map(\.entry.id))
-        let entries = started.map { pair in
-            var entry = pair.entry
+        // Each its face by when it started, so a face stays the subagent's as the list reorders.
+        let faces = PixelFace.assign(subagents.sorted { $0.started < $1.started }.map(\.entry.id))
+        let entries = asides.sorted(by: Ordered.precedes).map(\.entry) + subagents.sorted(by: Ordered.precedes).map { ordered in
+            var entry = ordered.entry
             entry.face = faces[entry.id] ?? PixelFace(0)
             entry.seed = PixelFace.seed(entry.id)
-            entry.startedAt = pair.at
             return entry
         }
-        return (entries, entries.filter(\.isActive).count, Set(children.map(\.id)))
+        return (entries, entries.filter { $0.isActive && !$0.isAside }.count, Set(children.map(\.id)))
+    }
+
+    /// An entry with the times it is listed by.
+    private struct Ordered {
+        var entry: AgentEntry
+        var started: String
+        var active: String
+
+        /// Those at work first, newest started first; then the one active last first.
+        static func precedes(_ a: Ordered, _ b: Ordered) -> Bool {
+            if a.entry.isActive != b.entry.isActive { return a.entry.isActive }
+            let (x, y) = a.entry.isActive ? (a.started, b.started) : (a.active, b.active)
+            return x != y ? x > y : a.started > b.started
+        }
     }
 
     /// The last answer each of these steps gave of its own.

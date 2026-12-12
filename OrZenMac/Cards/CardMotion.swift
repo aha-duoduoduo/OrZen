@@ -121,8 +121,8 @@ enum CardMotion {
         layer.add(spring, forKey: "grow")
     }
 
-    /// Shrinks the view to `scale` of its size about its middle, and keeps it there until it is
-    /// taken away or grows again.
+    /// Shrinks the view to `scale` of its size about its middle, and keeps it there until it grows
+    /// again or is restored.
     static func shrink(_ view: NSView, to scale: CGFloat, duration: CFTimeInterval = 0.22) {
         guard let layer = view.layer else { return }
         let shrink = CABasicAnimation(keyPath: "transform")
@@ -134,6 +134,9 @@ enum CardMotion {
         shrink.isRemovedOnCompletion = false
         layer.add(shrink, forKey: "grow")
     }
+
+    /// Its own size again at once: a card shrunk as the deck was put away is shown later anywhere in it.
+    static func restore(_ view: NSView) { view.layer?.removeAnimation(forKey: "grow") }
 
     /// A scale about the layer's middle, wherever its anchor is.
     private static func scaled(_ layer: CALayer, _ scale: CGFloat) -> CATransform3D {

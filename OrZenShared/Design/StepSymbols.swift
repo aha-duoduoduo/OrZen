@@ -46,8 +46,6 @@ enum StepSymbols {
     static let help = "questionmark.circle"
     /// The one chosen in a list of picks, as the new page's places: a check at the row's end.
     static let chosen = "checkmark"
-    /// Words chosen in the transcript quoted in the composer: the button after them.
-    static let quote = "quote.opening"
     /// A branch: a conversation from one of its turns, a subagent's worktree.
     static let branch = "arrow.triangle.branch"
     /// The list's own button: the phone's at the top of the list, opening its menu.

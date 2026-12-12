@@ -20,4 +20,26 @@ protocol TranscriptActions: AnyObject {
 extension NSView {
     /// The actions of the window this view is in.
     var transcriptActions: TranscriptActions? { window?.windowController as? TranscriptActions }
+
+    /// What a transcript's menu offers before the system's own: a link under the pointer previewed
+    /// on the right, the chosen words quoted in the composer, put into Chinese or asked about on the
+    /// side, the whole answer copied as written.
+    func passageItems(link: String?, passage: String?, answer: String?) -> [NSMenuItem] {
+        var items: [NSMenuItem] = []
+        if let link, let preview = transcriptActions?.previewLink(link) {
+            items.append(ActionItem(String(localized: "在右侧预览")) { preview() })
+        }
+        if let passage, let actions = transcriptActions {
+            items.append(ActionItem(String(localized: "引用")) { actions.quote(passage) })
+            if let translate = actions.translate { items.append(ActionItem(String(localized: "翻译")) { [weak self] in translate(passage, self) }) }
+            items.append(ActionItem(String(localized: "引用并旁问")) { actions.askAside(passage) })
+        }
+        if let answer, !answer.isEmpty {
+            items.append(ActionItem(String(localized: "拷贝整条回答")) {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(answer, forType: .string)
+            })
+        }
+        return items
+    }
 }

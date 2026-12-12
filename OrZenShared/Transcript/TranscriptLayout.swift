@@ -489,17 +489,21 @@ enum CodeMetrics {
 }
 
 /// A table's column widths and row heights: each column as wide as its widest cell when they all
-/// fit. Otherwise, on the Mac, widths are shared by content and cells wrap; on the phone the table
-/// runs past the text column and scrolls sideways, only a long cell wrapping.
+/// fit. Otherwise, on the Mac, the text column's width is shared among them (`shared`) and cells
+/// wrap; on the phone the table runs past the text column and scrolls sideways, only a long cell
+/// wrapping. A column is set to the side the table asks for, its header with it.
 struct TableLayout: @unchecked Sendable {
     static let gutter: CGFloat = 16
     static let padding: CGFloat = 4
 
     var widths: [CGFloat]
     var rows: [(cells: [NSAttributedString], height: CGFloat)]
+    /// Whether the first row is a header.
+    var headed: Bool
     var height: CGFloat { rows.reduce(0) { $0 + $1.height } }
 
-    static func make(alignments: [TableAlignment], header: [[InlineRun]], rows: [[[InlineRun]]], width: CGFloat, measurer: TextMeasurer) -> TableLayout {
+    /// Each cell's text as it is drawn, every row as long as the others.
+    static func cells(header: [[InlineRun]], rows: [[[InlineRun]]]) -> [[NSAttributedString]] {
         let columns = max(header.count, rows.map(\.count).max() ?? 0)
         let headStyle = TextStyles.paragraph(line: Theme.metaLine)
         let cellStyle = TextStyles.paragraph(line: Theme.tableLine)
@@ -509,19 +513,19 @@ struct TableLayout: @unchecked Sendable {
         }
         // A table HTML writes without a header has none, not an empty first row.
         let all = (header.isEmpty ? [] : [header.map { cell($0, head: true) }]) + rows.map { $0.map { cell($0, head: false) } }
-        let filled = all.map { row in row + Array(repeating: NSAttributedString(), count: max(0, columns - row.count)) }
+        return all.map { row in row + Array(repeating: NSAttributedString(), count: max(0, columns - row.count)) }
+    }
+
+    static func make(alignments: [TableAlignment], header: [[InlineRun]], rows: [[[InlineRun]]], width: CGFloat, measurer: TextMeasurer) -> TableLayout {
+        let filled = cells(header: header, rows: rows)
+        let columns = filled.first?.count ?? 0
         var natural = Array(repeating: CGFloat(0), count: columns)
         for row in filled { for (index, text) in row.enumerated() { natural[index] = max(natural[index], measurer.size(text, width: 10_000).width) } }
         // As wide as what it holds, its lines ending a gutter past the last column.
         var widths = natural.map { $0 + gutter }
         if widths.reduce(0, +) > width {
             #if os(macOS)
-            // Shared by content, a narrow column kept at 56 and the others sharing what is left:
-            // the table never runs past the text column (the 56 added to the share overran it).
-            let narrow = natural.map { width * $0 / max(1, natural.reduce(0, +)) < 56 }
-            let kept = CGFloat(narrow.filter { $0 }.count) * 56
-            let rest = zip(natural, narrow).filter { !$1 }.reduce(CGFloat(0)) { $0 + $1.0 }
-            widths = zip(natural, narrow).map { $1 ? 56 : max(56, (width - kept) * $0 / max(1, rest)) }
+            widths = shared(widths, in: width, keep: 160 * Theme.fontScale)
             #else
             // A column wraps past most of the text column's width; if that makes it all fit, the
             // room left goes back to the columns that wrap.
@@ -537,10 +541,38 @@ struct TableLayout: @unchecked Sendable {
         }
         let measured = filled.map { row -> (cells: [NSAttributedString], height: CGFloat) in
             let height = row.enumerated().map { index, text in measurer.size(text, width: widths[index] - gutter).height }.max() ?? 0
-            return (row, max(Theme.tableLine, height) + padding * 2)
+            // To their side only now: measured for its width, text set to the right is as wide as its room.
+            let cells = row.enumerated().map { index, text -> NSAttributedString in
+                guard index < alignments.count, alignments[index] != .leading else { return text }
+                let set = NSMutableAttributedString(attributedString: text)
+                set.align(alignments[index])
+                return set
+            }
+            return (cells, max(Theme.tableLine, height) + padding * 2)
         }
-        return TableLayout(widths: widths, rows: measured)
+        return TableLayout(widths: widths, rows: measured, headed: !header.isEmpty)
     }
+
+    #if os(macOS)
+    /// Columns that do not all fit in `room`: each keeps the width of what it holds (`full`), up to
+    /// `keep`, about ten Chinese characters (the user's choice, 2026-12-12); what is left is shared
+    /// by how much each still lacks. Too many columns for that, `keep` comes down until they fit.
+    private static func shared(_ full: [CGFloat], in room: CGFloat, keep: CGFloat) -> [CGFloat] {
+        var keep = keep
+        if full.reduce(0, { $0 + min($1, keep) }) > room {
+            var left = room, open = CGFloat(full.count)
+            for width in full.sorted() {
+                if width * open >= left { break }
+                left -= width
+                open -= 1
+            }
+            keep = left / open
+        }
+        let kept = full.map { min($0, keep) }
+        let part = max(0, room - kept.reduce(0, +)) / (full.reduce(0, +) - kept.reduce(0, +))
+        return zip(full, kept).map { $1 + ($0 - $1) * part }
+    }
+    #endif
 }
 
 extension TableLayout {
