@@ -19,6 +19,7 @@ import { startHost } from './app.ts';
 import { packageVersion } from './server/version.ts';
 import { loadConfig } from './config.ts';
 import { discover } from './core/loader.ts';
+import { MacApp } from './core/mac-app.ts';
 import { log } from './log.ts';
 import { LauncherLink } from './server/updates.ts';
 import { markLauncherModule } from '../launcher/launcher.ts';
@@ -63,6 +64,7 @@ const host = await startHost({
   config,
   log,
   launcher,
+  app: launcher && MacApp.carrying(),
   // The built-in extensions are found like any others; each can be turned off or replaced.
   extensions: await discover(fileURLToPath(new URL('./extensions', import.meta.url)), 'built-in'),
   agents,

@@ -8,6 +8,7 @@ import { pipeline } from 'node:stream/promises';
 import { fileURLToPath } from 'node:url';
 import { errorText, HostError } from '../contracts/errors.ts';
 import type { Log } from '../contracts/extensions.ts';
+import type { CarryingApp } from '../core/mac-app.ts';
 import { IDENTITY_FILE, identityFile } from '../identity.ts';
 import { type Commit, recordedCommit, sourceCommit } from './version.ts';
 
@@ -30,6 +31,8 @@ const DOWNLOAD_ATTEMPTS = 3;
 /// finish before it switches anyway; and how often it looks.
 const QUIET_WAIT_MS = 10 * 60_000;
 const QUIET_POLL_MS = 2_000;
+/// How often a Host looks whether the Mac app it came with was replaced.
+const APP_POLL_MS = 10_000;
 
 /// Where a Host fetches a version from another Host's source.
 export const BUNDLE_PATH = '/v2/update-bundle';
@@ -151,6 +154,16 @@ export class LauncherLink {
     }
   }
 
+  /// The commit of the version that is current, the one the launcher starts next.
+  commit(): string | null {
+    try {
+      const { current } = JSON.parse(readFileSync(this.statePath, 'utf8')) as { current: string };
+      return recordedCommit(join(dirname(this.statePath), 'versions', current))?.commit ?? null;
+    } catch {
+      return null;
+    }
+  }
+
   onClose(listener: () => void): void {
     this.#closed.push(listener);
   }
@@ -221,8 +234,11 @@ async function kernelFiles(root: string): Promise<Map<string, string>> {
 /// source: stages a new version beside this one with this version's own
 /// `scripts/stage-runtime.ts`. A version that changes nothing but extensions is taken on while the
 /// Host runs (`swap`), under a launcher that can record it; any other one the launcher switches to.
+/// When the Mac app it came with (`app`) is replaced, the Host updates from the new one by itself,
+/// and the version that starts has OrZen Host.app start again too (`startHost`).
 export class Updates {
   #launcher: LauncherLink | null;
+  #app: CarryingApp | null;
   #source: string | null;
   #upstream: Upstream | null;
   #swap: ExtensionSwap | null;
@@ -233,10 +249,14 @@ export class Updates {
   #running: () => number;
   #quietWaitMs: number;
   #quietPollMs: number;
+  #appPollMs: number;
   #status: UpdateStatus = { status: 'idle', id: null };
+  /// The update the replaced app had this Host begin.
+  #followed: string | null = null;
+  #looking: NodeJS.Timeout | null = null;
 
-  constructor({ launcher, source, upstream = null, swap = null, adopted = () => undefined, running = () => 0, log, stallMs = STALL_MS, retryMs = 2_000, quietWaitMs = QUIET_WAIT_MS, quietPollMs = QUIET_POLL_MS }: {
-    launcher: LauncherLink | null; source: string | null; upstream?: Upstream | null;
+  constructor({ launcher, app = null, source, upstream = null, swap = null, adopted = () => undefined, running = () => 0, log, stallMs = STALL_MS, retryMs = 2_000, quietWaitMs = QUIET_WAIT_MS, quietPollMs = QUIET_POLL_MS, appPollMs = APP_POLL_MS }: {
+    launcher: LauncherLink | null; app?: CarryingApp | null; source: string | null; upstream?: Upstream | null;
     swap?: ExtensionSwap | null; adopted?: (directory: string) => void; log: Log;
     /// How many conversations have a turn running: a restart waits for them.
     running?: () => number;
@@ -246,8 +266,10 @@ export class Updates {
     retryMs?: number;
     quietWaitMs?: number;
     quietPollMs?: number;
+    appPollMs?: number;
   }) {
     this.#launcher = launcher;
+    this.#app = app;
     this.#source = source;
     this.#upstream = upstream;
     this.#swap = swap;
@@ -258,6 +280,7 @@ export class Updates {
     this.#running = running;
     this.#quietWaitMs = quietWaitMs;
     this.#quietPollMs = quietPollMs;
+    this.#appPollMs = appPollMs;
   }
 
   /// Run by the launcher with a source to update from: its own, or another machine's.
@@ -290,7 +313,9 @@ export class Updates {
     const source = this.#source;
     if (!launcher) throw new HostError('unsupported', '这个 Host 不是由启动器运行的，不能在使用中更新');
     if (!source && !this.#upstream?.known()) throw new HostError('unsupported', '没有设置更新来源（ORZEN_UPDATE_SOURCE），也不认识有源码的主机');
-    if (this.#status.status === 'staging' || this.#status.status === 'switching') throw new HostError('busy', '已经有一次更新在进行');
+    // The app, opened after the update, asks for what the Host has begun by itself.
+    if (this.#updating && this.#followed && this.#followed === this.#status.id) return { id: this.#followed };
+    if (this.#updating) throw new HostError('busy', '已经有一次更新在进行');
     const id = randomUUID();
     this.#status = { status: 'staging', id };
     this.#log('host.update.staging', { id, source });
@@ -299,7 +324,7 @@ export class Updates {
       const fetched = source ? null : await this.#fetchedTrying(id, root);
       const version = await this.#stage(id, source ?? fetched!, root).finally(() => (fetched ? rm(fetched, { recursive: true, force: true }) : undefined));
       if (await this.#takeOn(id, launcher, version, join(root, 'versions', version))) return;
-      await this.#quiet(id);
+      await this.#quiet(step => { this.#status = { status: 'staging', id, step }; });
       this.#status = { status: 'switching', id };
       this.#log('host.update.switching', { id, version });
       await launcher.switchTo(id, version);
@@ -309,6 +334,53 @@ export class Updates {
       this.#log('host.update.failed', { id, error: message });
     });
     return { id };
+  }
+
+  /// Looks now and then whether the app was replaced, and goes over to it: with an update when the
+  /// new app brings another version, then, when that took no restart, failed or there was none,
+  /// with OrZen Host.app's restart alone.
+  followApp(): void {
+    const app = this.#app;
+    const launcher = this.#launcher;
+    if (!app || !launcher || this.#looking) return;
+    let seen = false;
+    const look = async (): Promise<void> => {
+      if (this.#updating || !(await app.replaced())) {
+        seen = false;
+        return;
+      }
+      // Once more before it acts: an app copied by hand may not be there whole yet.
+      if (!seen) {
+        seen = true;
+        return;
+      }
+      const brought = this.#source ? recordedCommit(this.#source)?.commit : undefined;
+      if (!this.#followed && brought && brought !== launcher.commit()) {
+        this.#followed = this.start().id;
+        return;
+      }
+      await this.#quiet(() => undefined);
+      if (this.#updating || !this.#looking) return;
+      this.#log('host.app.restarting', { reason: 'the app was replaced' });
+      app.restart();
+      this.stop();
+    };
+    const next = () => {
+      this.#looking = setTimeout(() => void look()
+        .catch(error => this.#log('host.app.follow.failed', { error: errorText(error) }))
+        .finally(() => { if (this.#looking) next(); }), this.#appPollMs);
+      this.#looking.unref();
+    };
+    next();
+  }
+
+  stop(): void {
+    if (this.#looking) clearTimeout(this.#looking);
+    this.#looking = null;
+  }
+
+  get #updating(): boolean {
+    return this.#status.status === 'staging' || this.#status.status === 'switching';
   }
 
   /// Takes on a version that changes nothing but extensions: swaps them, and has the launcher
@@ -337,13 +409,15 @@ export class Updates {
 
   /// A restart ends the turns running on this Host (they go on after it, `automation`), so it waits
   /// for them to finish, at most `quietWaitMs`; the version is staged meanwhile and the Host serves.
-  async #quiet(id: string): Promise<void> {
+  async #quiet(waiting: (step: string) => void): Promise<void> {
     const until = Date.now() + this.#quietWaitMs;
+    let said = '';
     for (let running = this.#running(); running > 0 && Date.now() < until; running = this.#running()) {
       const step = `等 ${running} 个对话结束`;
-      if (this.#status.step !== step) {
-        this.#status = { status: 'staging', id, step };
-        this.#log('host.update.waiting', { id, running });
+      if (said !== step) {
+        said = step;
+        waiting(step);
+        this.#log('host.update.waiting', { running });
       }
       await new Promise(resolve => setTimeout(resolve, this.#quietPollMs));
     }

@@ -176,6 +176,10 @@ T3 的用户量很大，它选择的是“中断后准确续接”，而不是�
 
 实测（`scripts/update-e2e.ts` 与 Mac App）：只改了 titles 扩展说明的版本，从点“更新 Host”到显示结果约 2.3 秒，连接不断，启动器没有启动新进程；接着改了内核的版本照常切换，连不上约 0.5 秒；坏版本照常回滚。
 
+### Mac App 换掉以后的重新启动
+
+Mac App 自带的主机，App 被更新换掉后，除了 Host 进程还要整个重新启动 `OrZen Host.app`，否则 macOS 会拒绝它读“文稿”等文件夹。新版本的主机在启动器确认之后、开始服务之前做这件事，和更新合成一次，见 [host-in-app.md](host-in-app.md#app-换掉以后)。
+
 ### 手动回滚
 
 1. 停止服务：Mac `launchctl bootout gui/$(id -u)/<Host 标识>`；Linux `systemctl --user stop orzen-host`。

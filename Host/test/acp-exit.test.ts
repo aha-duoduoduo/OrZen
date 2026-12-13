@@ -109,10 +109,16 @@ test('a conversation whose folder the Host may not read says so before any agent
   }
 });
 
-test('a folder macOS protects: refused, it names the settings page and the restart; unanswered, the question on the screen, asked once', async () => {
+const refuses = async () => { throw Object.assign(new Error('no'), { code: 'EPERM' }); };
+
+test('a folder macOS protects: refused, it names the app and the settings page; unanswered, the question on the screen, asked once', async () => {
   const home = '/Users/me';
-  const check = (open: (path: string) => Promise<void>) => checkFolderAccess(join(home, 'Documents', 'OrZen Chats', 'x'), { home, platform: 'darwin', open, answerMs: 20 });
-  await assert.rejects(check(async () => { throw Object.assign(new Error('no'), { code: 'EPERM' }); }), /“文稿”文件夹。.*文件与文件夹 里允许，按 README 里的命令重新启动 OrZen Host/);
+  const app = { replaced: async () => false };
+  const check = (open: (path: string) => Promise<void>, carried: typeof app | null = app) =>
+    checkFolderAccess(join(home, 'Documents', 'OrZen Chats', 'x'), { home, platform: 'darwin', open, answerMs: 20, app: carried });
+  await assert.rejects(check(refuses), /^Error: OrZen 没有权限读取“文稿”文件夹。.*文件与文件夹 里允许 OrZen，按 README 里的命令重新启动主机/);
+  await assert.rejects(check(refuses, null), /^Error: OrZen Host 没有权限.*里允许 OrZen Host，/, '从源码目录装的，系统里的名字是 OrZen Host');
+  await assert.rejects(check(refuses, { replaced: async () => true }), /OrZen 刚更新，.*自动重新启动/);
   let asked = 0;
   let answer = () => {};
   const waiting = () => { asked += 1; return new Promise<void>(resolve => { answer = resolve; }); };
@@ -122,4 +128,12 @@ test('a folder macOS protects: refused, it names the settings page and the resta
   answer();
   await new Promise(resolve => setImmediate(resolve));
   await check(async () => undefined);
+});
+
+// 0.1.13 read ~/Documents itself first, and kept conversations out of folders OrZen had made there,
+// which macOS lets it read all the same.
+test('a folder macOS lets the Host read is used, though the protected one it is in is refused', async () => {
+  const home = '/Users/me';
+  const own = join(home, 'Documents', 'OrZen Chats', 'x');
+  await checkFolderAccess(own, { home, platform: 'darwin', open: path => (path === own ? Promise.resolve() : refuses()) });
 });

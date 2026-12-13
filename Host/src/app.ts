@@ -20,6 +20,7 @@ import { AttachmentStore } from './workspace/attachments.ts';
 import { Devices, LOOPBACK, routes } from './server/devices.ts';
 import { DeviceSessions } from './server/device-sessions.ts';
 import { Invites } from './server/invites.ts';
+import type { CarryingApp } from './core/mac-app.ts';
 import { Updates, type LauncherLink } from './server/updates.ts';
 import { Machines } from './server/machines/network.ts';
 import { Installs } from './server/machines/install.ts';
@@ -70,10 +71,12 @@ export interface SharedClaude {
 /// Under the launcher (`launcher`), the Host then says it is prepared and waits for the commit
 /// before it serves clients, takes sessions back or runs tasks: a trial the launcher rolls back
 /// has changed nothing but what a new schema migrated.
+/// When the Mac app it came with (`app`) was replaced, it then has OrZen Host.app start again
+/// instead, before anything else goes on: so an update restarts the conversations' turns once.
 /// `processes` are those the agents run in: what the last Host left running ends before this one
 /// takes its conversations back, and none outlives this one's closing.
-export async function startHost({ config, agents, extensions = [], log, version = hostVersion(), launcher = null, remote = null, processes = null }: {
-  config: Config; agents: AgentDriver[]; extensions?: (Extension | FoundExtension)[]; log: Log; version?: string; launcher?: LauncherLink | null;
+export async function startHost({ config, agents, extensions = [], log, version = hostVersion(), launcher = null, app = null, remote = null, processes = null }: {
+  config: Config; agents: AgentDriver[]; extensions?: (Extension | FoundExtension)[]; log: Log; version?: string; launcher?: LauncherLink | null; app?: CarryingApp | null;
   remote?: SharedClaude | null; processes?: AgentProcesses | null;
 }): Promise<Host> {
   const store = new Store(join(config.dataDirectory, 'host.sqlite'));
@@ -140,24 +143,25 @@ export async function startHost({ config, agents, extensions = [], log, version 
   // Apps learn the Host's version and methods from `hello`; when extensions come and go, or the
   // Host takes on a version without a restart, they are told again.
   const announce = () => server.deliver({ all: true }, { type: 'host', host: info, methods: methods.names() });
+  const updates = new Updates({
+    launcher, app, source: config.updateSource, log, running: () => store.runningTurns().length,
+    ...(config.updateSource ? {} : { upstream }),
+    // A version that changes only extensions: its extensions run on this kernel.
+    swap: source => {
+      runOnThisKernel(source);
+      return extensionHost.sync('built-in', scan(join(source, 'extensions'), 'built-in'));
+    },
+    adopted: directory => {
+      info.version = runtimeVersion(directory);
+      announce();
+    }
+  });
   const methods = new Methods({
     info, store, service, agents: drivers, agentOptions, modelChoices,
     // Every device reads the agents again: their models are listed otherwise now.
     agentsChanged: () => server.deliver({ all: true }, { type: 'extension', name: 'agents', event: 'changed', data: null }),
     extensions: extensionHost, tasks, devices, machines, installs, chatRoot: config.chatRoot,
-    updates: new Updates({
-      launcher, source: config.updateSource, log, running: () => store.runningTurns().length,
-      ...(config.updateSource ? {} : { upstream }),
-      // A version that changes only extensions: its extensions run on this kernel.
-      swap: source => {
-        runOnThisKernel(source);
-        return extensionHost.sync('built-in', scan(join(source, 'extensions'), 'built-in'));
-      },
-      adopted: directory => {
-        info.version = runtimeVersion(directory);
-        announce();
-      }
-    }),
+    updates,
     invites,
     // Renamed by the owner: kept with its data, and every app and machine connected told now.
     rename: name => {
@@ -211,14 +215,29 @@ export async function startHost({ config, agents, extensions = [], log, version 
   ]);
   extensionHost.changed = announce;
   const watcher = watchLocalExtensions(localExtensions, extensionHost, log);
+  const step = (name: string, work: Promise<unknown> | undefined) => withTimeout(Promise.resolve(work), CLOSE_STEP_MS)
+    .catch(error => log('host.close.step.failed', { step: name, error: errorText(error) }));
   if (launcher) {
     await launcher.prepared();
     log('host.committed', { version: launcher.version });
+    if (await app?.replaced()) {
+      log('host.app.restarting', { reason: 'the app was replaced before this Host started' });
+      try {
+        watcher.close();
+        await step('connections', server.close());
+        await step('extensions', extensionHost.stop());
+        store.close();
+      } finally {
+        app!.restart();
+      }
+      return new Promise(() => undefined);
+    }
   }
   server.open();
   service.started();
   tasks.start();
   machines.start();
+  updates.followApp();
   const pruning = setInterval(() => {
     store.pruneReceipts(new Date(Date.now() - RECEIPT_LIFETIME_MS));
     store.pruneTasks(new Date(Date.now() - FINISHED_TASK_LIFETIME_MS));
@@ -236,9 +255,8 @@ export async function startHost({ config, agents, extensions = [], log, version 
     machines,
     async close() {
       watcher.close();
+      updates.stop();
       clearInterval(pruning);
-      const step = (name: string, work: Promise<unknown> | undefined) => withTimeout(Promise.resolve(work), CLOSE_STEP_MS)
-        .catch(error => log('host.close.step.failed', { step: name, error: errorText(error) }));
       server.refuse();
       machines.leave();
       // The agents first, with what starts them: the machines they reach or run for are still connected.

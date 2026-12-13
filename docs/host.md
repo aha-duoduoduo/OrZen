@@ -25,7 +25,7 @@ Host 在每台主机上运行编程 Agent，并保存对话。客户端只连接
 
 - 运行环境：Node.js 22.18 以上。Node 直接运行 TypeScript（去掉类型注解），数据库用 Node 自带的 `node:sqlite`。依赖只有 Claude Agent SDK、ACP SDK 与 `ws`；安装时排除可选依赖，不装 SDK 自带的 Claude Code，Host 运行用户自己的 `claude`。
 - 启动：`bin/orzen-host`。macOS 上 `scripts/install-launch-agent.sh` 从仓库暂存一个版本到 `~/Library/Application Support/<Host 文件夹>/runtime/versions/<版本>/`，安装 LaunchAgent `<Host 标识>`（身份设置的 `ORZEN_HOST_ID`），由它运行 `OrZen Host.app`，App 再用 node 运行启动器 `launcher/launcher.ts`，启动器再运行 Host；**安装会停止正在运行的 Host**。VPS 的 `scripts/install-systemd.sh` 相同。LaunchAgent 的进程类型（`ProcessType`）是交互（`Interactive`）：Host 启动的 Agent 是用户正在等待的工作，优先级与在终端里运行时相同；设为后台（`Background`）时，主机繁忙时 Claude Code 启动需要 40 多秒（终端里 3 秒）。
-- 系统权限：macOS 把一个进程控制其他 App、读取文稿等受保护的文件夹、录制屏幕等请求记在 launchd 启动的那个进程名下，它下面的所有进程（启动器、Host、各个 Agent 和它们运行的命令）都算它的。所以 LaunchAgent 运行的是 `OrZen Host.app`（`Host/macos/`，安装脚本用 `build-app.sh` 构建到 `~/Library/Application Support/OrZen Host/`），它一直作为 node 的父进程，转发 launchd 的信号：系统框写“OrZen Host”，允许的权限只属于它，换 node 版本、升级 Agent 都不会丢。它用 Apple Development 证书签名，重新构建后权限仍然有效；每一项权限的说明都是“OrZen 里的智能体发起了这个请求。”。若 launchd 直接运行 node，系统框会写“node”，权限给的是 node 程序本身。系统不记录是哪个对话发起的。
+- 系统权限：macOS 把一个进程控制其他 App、读取文稿等受保护的文件夹、录制屏幕等请求记在 launchd 启动的那个进程名下，它下面的所有进程（启动器、Host、各个 Agent 和它们运行的命令）都算它的。所以 LaunchAgent 运行的是 `OrZen Host.app`（`Host/macos/`，安装脚本用 `build-app.sh` 构建到 `~/Library/Application Support/OrZen Host/`），它一直作为 node 的父进程，转发 launchd 的信号：系统框写“OrZen Host”，允许的权限只属于它，换 node 版本、升级 Agent 都不会丢。它用 Apple Development 证书签名，重新构建后权限仍然有效；每一项权限的说明都是“OrZen 里的智能体发起了这个请求。”。Mac App 自带的那份放在 App 里面，系统把它的权限记在外层 App 名下，框里和设置里写的都是“OrZen”；App 在磁盘上被换掉后它要整个重新启动（[host-in-app.md](host-in-app.md#app-换掉以后)）。若 launchd 直接运行 node，系统框会写“node”，权限给的是 node 程序本身。系统不记录是哪个对话发起的。
 - 更新：在使用中调用 `host.update`。Host 从 `ORZEN_UPDATE_SOURCE`（安装脚本设为仓库的 `Host/`）暂存一个新版本，请启动器切换：启动器停止旧 Host，试运行新版本，新版本准备好之后才确认，试运行退出或超时就回到旧版本（表结构变化时连同数据库）。结果在 `hello.update` 里。目录布局、状态文件、消息与手动回滚见 [host-updates.md](host-updates.md)。启动器本身的更新要重新运行安装脚本。重启后被打断的工作由任务和扩展接着处理。
 - 数据目录：`host.sqlite`（全部记录）、`attachments/`（上传的附件）、`traces/`（打开原始记录时）。
 
@@ -398,9 +398,11 @@ WebSocket 地址 `ws://<主机>:8765/v2/socket`，令牌放在 `Authorization: B
 
 ### 对话的文件夹读不了
 
-打开会话前先读一次对话的文件夹（`core/folder-access.ts`，各家 Agent 都经过这里），读不了就不启动 Agent，在对话里说明原因和去哪里允许。没有项目的对话，文件夹在“文稿”里，macOS 没允许 OrZen Host 时，各家自己的说法都看不懂（OpenCode 是 `uv_cwd`，Pi 只是“已退出”），Codex 和 Antigravity 会照常回答却读不到文件。
+打开会话前先读一次对话的文件夹（`core/folder-access.ts`，各家 Agent 都经过这里），读不了就不启动 Agent，在对话里说明原因和去哪里允许。读的是对话自己的文件夹，不是外面的“文稿”：OrZen 自己新建的文件夹，“文稿”没有允许时也读得了（没有项目的对话用的就是），2026-12-13 的 0.1.13 先读“文稿”，把这些本来能用的对话也拦住了。“文稿”“桌面”“下载”里的用单独的程序（`/bin/ls`）去读，因为没人回答询问时读会一直等，在主机进程里等会占住 Node 仅有的四个文件线程。macOS 没允许时，各家自己的说法都看不懂（OpenCode 是 `uv_cwd`，Pi 只是“已退出”），Codex 和 Antigravity 会照常回答却读不到文件。
 
-2026-12-13 在 macOS 26.6.2 的虚拟机里用一个小程序实测：在“文稿”里新建文件夹不需要权限，也不询问；第一次读才弹出询问，读的调用一直等到用户回答；在弹出的框里点允许马上生效；拒绝过、再改成允许的，正在运行的程序和它之后启动的子进程仍然读不了，整个 OrZen Host 重新启动后才行。所以没回答时（20 秒）提示去主机的屏幕上点允许，拒绝过的提示里写按 README 的命令重新启动 OrZen Host（这样的人很少，不为它加按钮，2026-12-13 用户定）。系统设置里打开那个开关要密码，虚拟机里是直接改权限记录再重启权限服务测的。
+2026-12-13 在 macOS 26.6.2 的虚拟机里用一个小程序实测：在“文稿”里新建文件夹不需要权限，也不询问；第一次读才弹出询问，读的调用一直等到用户回答；在弹出的框里点允许马上生效；拒绝过、再改成允许的，正在运行的程序和它之后启动的子进程仍然读不了，整个 OrZen Host 重新启动后才行。所以没回答时（20 秒）提示去主机的屏幕上点允许，拒绝过的提示里写按 README 的命令重新启动主机（这样的人很少，不为它加按钮，2026-12-13 用户定）。系统设置里打开那个开关要密码，虚拟机里是直接改权限记录再重启权限服务测的。
+
+提示里的名字和系统设置里的一致：App 自带的主机写“OrZen”，从源码目录装的写“OrZen Host”。App 刚换掉、主机还没重新启动时读不了的，提示说明主机会自动重新启动。
 
 ### ACP Agent
 

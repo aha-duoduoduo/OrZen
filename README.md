@@ -122,7 +122,7 @@ Requires Apple silicon, macOS 26 or later, and at least one installed and signed
 1. Download and install **OrZen.dmg** from [Releases](https://github.com/aha-duoduoduo/OrZen/releases/latest). Opening it automatically deploys the bundled Host and discovers your installed agents and existing conversations.
 2. Add more hosts or clients anytime with the install command or a one-time invite link.
 
-If OrZen says OrZen Host can’t read a folder, allow it in System Settings → Privacy & Security → Files & Folders, then restart the Host in Terminal (this interrupts running tasks):
+If OrZen says it can’t read a folder, allow OrZen in System Settings → Privacy & Security → Files & Folders, then restart the Host in Terminal (this interrupts running tasks):
 
 ```bash
 launchctl kickstart -k gui/$(id -u)/com.infinite-explorations.orzen-host

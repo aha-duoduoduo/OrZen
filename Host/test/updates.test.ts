@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
-import { EventEmitter } from 'node:events';
+import { EventEmitter, once } from 'node:events';
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { createServer } from 'node:net';
+import { connect as connectSocket, createServer, type Socket } from 'node:net';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { startHost } from '../src/app.ts';
+import type { CarryingApp } from '../src/core/mac-app.ts';
 import { packageVersion } from '../src/server/version.ts';
 import type { Extension } from '../src/contracts/extensions.ts';
 import { LauncherLink, Updates } from '../src/server/updates.ts';
@@ -220,5 +221,93 @@ test('a download tar cannot unpack fails the update with what tar said, while th
     assert.match((updates.status() as { error?: string }).error ?? '', /解开新版本失败/);
   } finally {
     directory.remove();
+  }
+});
+
+// The Mac app is replaced while its Host runs (a friend's Mac, 2026-12-12): macOS then refuses
+// OrZen Host.app, which an update of the Host alone left running, the folders it had not read.
+test('a Host that starts under a replaced app has the whole of it start again, before it serves anyone or runs a task', async () => {
+  const directory = temporaryDirectory();
+  const ran: string[] = [];
+  const probe: Extension = {
+    name: 'probe',
+    setup(api) {
+      api.tasks.handle('run', async () => { ran.push('run'); return { status: 'done' }; });
+      api.tasks.schedule({ kind: 'run', key: 'once' });
+    }
+  };
+  const channel = new FakeChannel();
+  const config = { ...testConfig(directory.path), port: await freePort() };
+  const start = (app: CarryingApp) => startHost({
+    config, agents: [new FakeDriver()], extensions: [probe], log: () => undefined,
+    version: packageVersion(), launcher: new LauncherLink(channel, join(directory.path, 'state.json'), 'v2'), app
+  });
+  let restarts = 0;
+  let left: Socket | null = null;
+  try {
+    void start({ replaced: async () => true, restart: () => { restarts += 1; } });
+    await waitFor(() => channel.sent.length === 1);
+    assert.equal(restarts, 0, '启动器确认之前不重新启动：确认之前失败的还要退回旧版本');
+    // An app that was refused as it connected again and never closed its side, as one gone to sleep.
+    left = connectSocket({ port: config.port, host: '127.0.0.1', allowHalfOpen: true });
+    left.write('GET /v2/socket HTTP/1.1\r\nHost: x\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: AAAAAAAAAAAAAAAAAAAAAA==\r\n\r\n');
+    assert.match(String((await once(left, 'data'))[0]), /503/);
+    channel.emit('message', { type: 'commit' });
+    await waitFor(() => restarts === 1, 10_000);
+    assert.deepEqual(ran, []);
+
+    // Started again, under the app on disk: it goes on as usual.
+    const starting = start({ replaced: async () => false, restart: () => { restarts += 1; } });
+    await waitFor(() => channel.sent.length === 2);
+    channel.emit('message', { type: 'commit' });
+    const host = await starting;
+    await waitFor(() => ran.length === 1);
+    await host.close();
+    assert.equal(restarts, 1);
+  } finally {
+    left?.destroy();
+    directory.remove();
+  }
+});
+
+test('a running Host goes over to the replaced app by itself: with one update, and without it once conversations are done when there is none or it fails', async () => {
+  for (const [brought, updates] of [['bbbb2222', 1], ['aaaa1111', 0]] as const) {
+    const directory = temporaryDirectory();
+    // Nothing but the commit in it, so that the update fails.
+    const source = join(directory.path, 'source');
+    mkdirSync(source);
+    writeFileSync(join(source, 'build.json'), JSON.stringify({ commit: brought, date: '2026-12-13' }));
+    mkdirSync(join(directory.path, 'versions', 'v1'), { recursive: true });
+    writeFileSync(join(directory.path, 'versions', 'v1', 'build.json'), JSON.stringify({ commit: 'aaaa1111', date: '2026-12-12' }));
+    writeFileSync(join(directory.path, 'state.json'), JSON.stringify({ current: 'v1', previous: [], update: null, last: null }));
+    let replaced = false;
+    let running = 1;
+    let restarts = 0;
+    const events: string[] = [];
+    const host = new Updates({
+      launcher: new LauncherLink(new FakeChannel(), join(directory.path, 'state.json'), 'v1'), source,
+      app: { replaced: async () => replaced, restart: () => { restarts += 1; } },
+      running: () => running, log: event => events.push(event), quietPollMs: 5, appPollMs: 5
+    });
+    try {
+      host.followApp();
+      await new Promise(resolve => setTimeout(resolve, 60));
+      assert.equal(events.length, 0, '没有换过就什么也不做');
+      replaced = true;
+      if (updates) {
+        const { id } = await waitFor(() => host.status().status === 'staging' && host.status()) as { id: string };
+        assert.equal(host.start().id, id, 'App 这时打开，请求更新的就是这一次');
+      }
+      await waitFor(() => events.includes('host.update.waiting'), 10_000);
+      assert.equal(restarts, 0, '等正在运行的对话');
+      running = 0;
+      await waitFor(() => restarts === 1);
+      await new Promise(resolve => setTimeout(resolve, 60));
+      assert.equal(restarts, 1);
+      assert.equal(events.filter(event => event === 'host.update.staging').length, updates);
+    } finally {
+      host.stop();
+      directory.remove();
+    }
   }
 });

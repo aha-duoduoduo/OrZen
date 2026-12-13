@@ -122,7 +122,7 @@ OrZen 的协调模式（类似 Project 模式）把对话本身组织成协作�
 1. 从 [Releases](https://github.com/aha-duoduoduo/OrZen/releases/latest) 下载安装 **OrZen.dmg**，打开后自动部署自带的 Host 并识别本机已安装的 Agent 与已有对话。
 2. 接入更多主机或客户端时，用安装命令或一次性邀请链接即可加入。
 
-提示 OrZen Host 没有权限读取文件夹时，先在“系统设置 → 隐私与安全性 → 文件与文件夹”里允许，再在终端重新启动 Host（正在运行的任务会中断）：
+提示 OrZen 没有权限读取文件夹时，先在“系统设置 → 隐私与安全性 → 文件与文件夹”里允许 OrZen，再在终端重新启动 Host（正在运行的任务会中断）：
 
 ```bash
 launchctl kickstart -k gui/$(id -u)/com.infinite-explorations.orzen-host
