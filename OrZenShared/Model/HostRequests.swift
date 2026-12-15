@@ -122,11 +122,20 @@ extension HostModel {
     }
 
     /// Archived conversations are not in the first sync; the newest come once connected, so the
-    /// sidebar's 归档 can list them.
+    /// sidebar's 归档 can list them: all of them when they changed since, or when one is not here.
     func loadArchived() {
         Task {
-            guard let page: ArchivedPage = try? await connection.request("conversation.archived", ["limit": 200]) else { return }
-            for conversation in page.conversations where conversations[conversation.id] == nil { keep(conversation) }
+            let listed = archivedListing ?? store.loadArchivedListing()
+            let known = listed.flatMap { listed in listed.ids.allSatisfy { conversations[$0] != nil } ? listed.tag : nil } ?? ""
+            let started = ContinuousClock.now
+            guard let answer: Tagged<ArchivedPage> = try? await connection.request("conversation.archived", ["limit": 200, "known": .string(known)]) else { return }
+            if let page = answer.result {
+                for conversation in page.conversations where conversations[conversation.id] == nil { keep(conversation) }
+                saveConversations()
+                archivedListing = answer.tag.map { .init(tag: $0, ids: page.conversations.map(\.id)) }
+                if let archivedListing { store.save(archivedListing) }
+            }
+            Perf.log.info("archived \(answer.result?.conversations.count ?? 0) unchanged=\(answer.result == nil) ms=\(Perf.milliseconds(since: started), format: .fixed(precision: 0))")
             sweepCopies()
         }
     }

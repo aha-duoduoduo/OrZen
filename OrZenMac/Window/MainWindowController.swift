@@ -297,6 +297,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         }
         split.view.addSubview(viewer)
         mediaViewer = viewer
+        gallery.more? { [weak viewer] items in viewer?.grow(to: items) ?? false }
         NSAnimationContext.runAnimationGroup({ context in
             context.duration = Theme.quickDuration
             topBar.animator().alphaValue = 0

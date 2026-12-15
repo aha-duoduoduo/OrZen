@@ -1,6 +1,6 @@
-import type {
-  InlineMedia,
-  AgentDriver, AgentEvent, AgentSession, AgentSettings, AgentTurnInput, StoredAttachment
+import {
+  isCompactCommand,
+  type AgentDriver, type AgentEvent, type AgentSession, type AgentSettings, type InlineMedia, type StoredAttachment
 } from '../contracts/agents.ts';
 import type { Log, SessionAdditions, SessionOpenContext, TurnStartContext } from '../contracts/extensions.ts';
 import type { AttachmentRef, Conversation, Item, ModelUsage, RequestAnswer, Sender, Thread, Turn, TurnInput } from '../contracts/records.ts';
@@ -10,8 +10,7 @@ import { checkFolderAccess } from './folder-access.ts';
 import * as transitions from './transitions/index.ts';
 import type { BackgroundWork, CutConversation, CutState } from './transitions/index.ts';
 import { errorText, HostError, unlessGivenUp } from '../contracts/errors.ts';
-import { shortened } from './sent-files.ts';
-import { isCompactCommand } from '../contracts/agents.ts';
+import { forAgent } from './sent-files.ts';
 
 const FLUSH_INTERVAL_MS = 400;
 const IDLE_CLOSE_MS = 30 * 60_000;
@@ -48,6 +47,8 @@ export interface RunnerDependencies {
   /// The machine running the agent restarted: ends what went on here as this Host's restart does.
   onCut(cut: CutConversation): void;
   onAgentTitled(conversation: Conversation, title: string): void;
+  /// The agent changed the conversation's permission mode by itself.
+  onAgentMode(conversationId: string): void;
   onUsage(conversationId: string, turnId: string, usage: ModelUsage[]): void;
   onRequestOpened(item: Item): void;
   onInlineMedia(item: Item, media: InlineMedia[]): void;
@@ -76,6 +77,8 @@ export class ConversationRunner {
   #revision = 0;
   /// Where the open session was told to compact; null for the agent's own settings.
   #compactAt: number | null = null;
+  /// The permission mode the open session is in; undefined where that is not known.
+  #mode: string | null | undefined;
   #turnId: string | null = null;
   #lastTurnId: string | null = null;
   #outputSeen = false;
@@ -147,8 +150,9 @@ export class ConversationRunner {
 
   /// Opens or resumes the agent's session and sends the turn's message; again, as it is, when the
   /// machine running the agent restarted before it had the message. One that cannot be given by
-  /// `deadline` is given up, and not sent later.
-  async start(turn: Turn, userItem: Item, deadline: number): Promise<void> {
+  /// `deadline` is given up, and not sent later. `branch` makes the native session it goes on in,
+  /// for the first turn of a fork answered before that.
+  async start(turn: Turn, userItem: Item, deadline: number, branch?: () => Promise<void>): Promise<void> {
     this.#clearIdle();
     this.#amid = this.backgroundTasks || this.#settleTimer !== null;
     this.#untold = false;
@@ -162,6 +166,8 @@ export class ConversationRunner {
     try {
       for (;;) {
         try {
+          if (branch) await unlessGivenUp(branch(), starting.signal);
+          branch = undefined;
           return await this.#run(turn, userItem);
         } catch (error) {
           // Cut meanwhile, as the Host closed.
@@ -210,7 +216,7 @@ export class ConversationRunner {
     // The compaction command goes alone: words ahead of it would make it a message.
     const context = isCompactCommand(turn.input.text) ? { text: [], attachments: [] } : added;
     // Changed while the extensions were asked: another session, perhaps, which starts again.
-    if (this.#pendingSettings && !this.#stoppedBy) return this.#run(turn, userItem);
+    if (this.#due() && !this.#stoppedBy) return this.#run(turn, userItem);
     this.#threadIsNew = false;
     // Stopped while its session opened, or while it was opened again: the message does not go.
     if (this.#stoppedBy) return this.#turnEnded({ type: 'turnEnded', status: 'interrupted', failure: null, usage: null, durationMs: null });
@@ -220,7 +226,7 @@ export class ConversationRunner {
       throw new HostError('busy', '主机正在关闭');
     }
     this.#handed = true;
-    await session.send(this.#input(userItem, turn.input, context), this.#starting?.signal);
+    await session.send(forAgent(userItem, turn.input, context, this.#deps.attachmentsFor), this.#starting?.signal);
     // Stopped while it went: the session had nothing to stop when asked.
     if (this.#stoppedBy && this.#turnId === turn.id) void this.interrupt(this.#stoppedBy, this.#closeAfterTurn);
   }
@@ -228,13 +234,19 @@ export class ConversationRunner {
   /// Settings changed while the session opened, which it opened without: they hold for the message
   /// it is about to be given, or it would work in a mode the user had just taken from it.
   async #takeSettings(before: number): Promise<void> {
-    while (this.#pendingSettings && !this.#stoppedBy) {
-      const settings = this.#pendingSettings;
+    for (let settings = this.#due(); settings && !this.#stoppedBy; settings = this.#due()) {
       this.#pendingSettings = null;
-      if (await this.#session!.update(settings) !== 'restart') continue;
+      if (await this.#update(settings) !== 'restart') continue;
       await this.close();
       await this.#ensureSession(before);
     }
+  }
+
+  /// Those, and the conversation's permission mode where the session is in another one. Moved to
+  /// another agent as this one started, the conversation has that agent's mode, for its next turn.
+  #due(): AgentSettings | null {
+    const { agent, permissionMode } = this.#conversation();
+    return agent !== this.#agent || permissionMode === this.#mode ? this.#pendingSettings : { ...this.#pendingSettings, permissionMode };
   }
 
   /// The native session cannot go on, whatever is sent: the conversation's records stand, so the
@@ -277,7 +289,7 @@ export class ConversationRunner {
     const late = Number.isFinite(deadline) ? setTimeout(() => steering.abort(), Math.max(0, deadline - Date.now())) : undefined;
     this.#steering.add(steering);
     try {
-      await this.#session.steer(this.#input(userItem, input, { text: context, attachments: [] }), steering.signal);
+      await this.#session.steer(forAgent(userItem, input, { text: context, attachments: [] }, this.#deps.attachmentsFor), steering.signal);
     } finally {
       clearTimeout(late);
       this.#steering.delete(steering);
@@ -315,11 +327,26 @@ export class ConversationRunner {
   async update(settings: AgentSettings): Promise<void> {
     if (this.#turnId !== null) {
       this.#pendingSettings = { ...this.#pendingSettings, ...settings };
-      if (settings.permissionMode !== undefined) this.#session?.permissionNow?.(settings.permissionMode);
+      if (settings.permissionMode !== undefined) this.permissionNow();
       return;
     }
     if (!this.#session) return;
-    if (await this.#session.update(settings) === 'restart') await this.close();
+    if (await this.#update(settings) === 'restart') await this.close();
+  }
+
+  async #update(settings: AgentSettings): Promise<'applied' | 'restart'> {
+    const result = await this.#session!.update(settings);
+    if (settings.permissionMode !== undefined) this.#mode = settings.permissionMode;
+    return result;
+  }
+
+  /// The session takes on the conversation's permission mode: at once where it can, a running turn
+  /// included; else it closes when idle, and the next turn starts in it.
+  permissionNow(): void {
+    if (this.#session?.permissionNow) {
+      this.#session.permissionNow(this.#conversation().permissionMode);
+      this.#mode = undefined;
+    } else if (this.#turnId === null) void this.close().catch(() => undefined);
   }
 
   responder(itemId: string): ((answer: RequestAnswer) => void) | null {
@@ -406,6 +433,7 @@ export class ConversationRunner {
     this.#agent = agent;
     this.#thread = thread;
     this.#compactAt = compactAt;
+    this.#mode = settings.permissionMode;
     this.#saveThread({});
     if (written) seen(thread.id);
   }
@@ -606,8 +634,10 @@ export class ConversationRunner {
     // The agent changed its own mode (Claude Code entering plan mode): the conversation shows it.
     // Adapters report a mode only when it changes.
     const conversation = this.#conversation();
+    if (event.permissionMode) this.#mode = event.permissionMode;
     if (event.permissionMode && event.permissionMode !== conversation.permissionMode) {
       this.#write(tx => transitions.updateConversation(tx, this.conversationId, { permissionMode: event.permissionMode }));
+      this.#deps.onAgentMode(this.conversationId);
     }
   }
 
@@ -619,17 +649,6 @@ export class ConversationRunner {
     const pending = this.#threadPatch;
     this.#threadPatch = {};
     this.#thread = this.#write(tx => transitions.updateThread(tx, thread.id, pending));
-  }
-
-  /// The message for the agent, after what extensions add: their text, and earlier attachments
-  /// they hand over, which come before the message's own.
-  #input(userItem: Item, input: TurnInput, added: { text: string[]; attachments: AttachmentRef[] } = { text: [], attachments: [] }): AgentTurnInput {
-    const from = (userItem.data.from as Sender | undefined)?.kind;
-    const sent = from === 'agent';
-    const all = [...added.attachments, ...(sent ? input.attachments.map(file => ({ ...file, sent: true as const })) : input.attachments)];
-    const { files, note } = shortened(all.filter(file => file.sent), file => this.#deps.attachmentsFor({ text: '', attachments: [file] })[0]?.path ?? null);
-    const attachments = this.#deps.attachmentsFor({ ...input, attachments: all.filter(file => !file.sent || files.includes(file)) });
-    return { messageId: userItem.id, text: input.text, attachments, context: note ? [...added.text, note] : added.text, fromUser: from === 'user' };
   }
 
   #conversation(): Conversation {

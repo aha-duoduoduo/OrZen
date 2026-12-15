@@ -19,6 +19,7 @@ const MACHINE_OPTION = 'machine';
 export class ClaudeChoice implements AgentDriver {
   readonly id = 'claude-code';
   readonly name = 'Claude Code';
+  readonly askingMode = 'default';
   readonly local: AgentDriver;
   readonly #remote: RemoteDriver;
   /// What is used when nothing was chosen.

@@ -4,12 +4,12 @@
 // bridge makes Pi do (请求授权：改 <文件> or 读 <文件> asks to change or read that file); with 提问 in the prompt, the question extension asks and the run ends
 // with its answer; `sleep N` in the prompt makes the run take N seconds; what follows 思考： is
 // its thinking; with 表格回答, an answer with a table, a list after it and code; with 长回答 in the prompt, the answer is a long one that arrives unevenly, a few
-// characters to a few lines at a time, as a model's and the network's do; with 工作过程 it says what
+// characters to a few lines at a time, as a model's and the network's do; with 连着 N 遍 N of those and of the ones with a table in one; with 工作过程 it says what
 // it does in pieces between two tool calls, then answers; with 发给 <对话>：<内容> it sends that to the
 // conversation through the Host's conversation_send, as an agent does; with 提醒你：<一句> it tells the
 // user that (notify_user), as a coordinator does; with 改设置 <对话>：模型=<id> 强度=<level> it changes what that
 // conversation runs on (team_set_agent), as a coordinator does; with 回话：<一句> it answers
-// with that line alone; with 没有新内容 it says a schedule's turn found nothing (nothing_new); with 先等 N 秒 it does nothing for N seconds first; with 慢启动 N 秒 it takes N seconds to take the message, as an agent opening its session does (Antigravity, 2 to 5); with ORZEN_PI_FORK_SECONDS set, branching a session takes that long, then fails as it does at once without it, so the branch starts fresh; with 中途压缩 it compacts within the turn, as a long one does, and works on until it is stopped; with 几个工具 it makes several calls of different kinds in a row, which the apps fold into one line, then answers; with 一次说完 a long answer arrives whole. The phone's UI tests
+// with that line alone; with 没有新内容 it says a schedule's turn found nothing (nothing_new); with 先等 N 秒 it does nothing for N seconds first; with 慢启动 N 秒 it takes N seconds to take the message, as an agent opening its session does (Antigravity, 2 to 5); with ORZEN_PI_FORK_SECONDS set, branching a session takes that long, then fails as it does at once without it, so the branch starts fresh; with 中途压缩 it compacts within the turn, as a long one does, and works on until it is stopped; with 几个工具 it makes several calls of different kinds in a row, which the apps fold into one line, then answers; with 一次说完 a long answer arrives whole; with 节奏 慢, 中 or 快 a long one arrives evenly, some 30, 90 or 220 characters a second, a little at a time, and with 节奏 阵 a burst a second; with 先做 N 步 it first runs N commands, saying a line every ten, so that the turn is a very long one. The phone's UI tests
 // run on it too (`scripts/ios-ui-test.sh`), so they cost no tokens.
 // The arguments it was started with are reported back in `get_state`, with the model it starts with. In print mode (`-p`) it
 // answers with what follows the last 回答： in the prompt, or a fixed line.
@@ -79,13 +79,27 @@ const tableAnswer = [
 let instant = false;
 
 /// The long answer, a piece at a time: sizes and pauses that change as a model's and the network's do.
-async function streamLong(text = longAnswer): Promise<void> {
+async function streamLong(text = longAnswer, rhythm?: string): Promise<void> {
   if (instant) {
     write({ type: 'message_update', assistantMessageEvent: { type: 'text_delta', contentIndex: 0, delta: text } });
     return;
   }
   let seed = 7;
   const random = () => { seed = (seed * 9301 + 49297) % 233280; return seed / 233280; };
+  const rate = rhythm ? { 慢: 30, 中: 90, 快: 220, 阵: 90 }[rhythm] : undefined;
+  if (rate) {
+    // By the clock, so a late timer does not slow it.
+    const started = performance.now();
+    for (let at = 0, due = 0; at < text.length && !aborted;) {
+      const pause = rhythm === '阵' ? 0.7 + random() * 0.6 : 0.04 + random() * 0.06;
+      const size = Math.max(1, Math.round(rate * pause));
+      write({ type: 'message_update', assistantMessageEvent: { type: 'text_delta', contentIndex: 0, delta: text.slice(at, at + size) } });
+      at += size;
+      due += size / rate;
+      if (at < text.length) await new Promise(resolve => setTimeout(resolve, Math.max(0, due * 1000 - (performance.now() - started))));
+    }
+    return;
+  }
   for (let at = 0; at < text.length && !aborted;) {
     const burst = random() < 0.15;
     const size = burst ? 60 + Math.floor(random() * 90) : 2 + Math.floor(random() * 14);
@@ -138,7 +152,11 @@ async function run(text: string): Promise<void> {
     write({ type: 'agent_settled', aborted });
     return;
   }
+  // 连着 N 遍: long answers and ones with a table and code, one after another in a single answer,
+  // for watching one arrive for a minute.
+  const times = Number(/连着 (\d+) 遍/.exec(text)?.[1] ?? 0);
   const longText = text === '代码复制测试' ? codeCopyAnswer
+    : times ? Array.from({ length: times }, (_, index) => (index % 2 ? tableAnswer : longAnswer)).join('\n\n')
     : text.includes('表格回答') ? tableAnswer : text.includes('长回答') ? longAnswer : null;
   const long = longText !== null;
   write({ type: 'agent_start' });
@@ -179,9 +197,20 @@ async function run(text: string): Promise<void> {
       write({ type: 'tool_execution_end', toolCallId: `call_${runs}_${index}`, toolName, result: { content: [{ type: 'text', text: 'a.txt' }] }, isError: false });
     }
   }
+  const steps = Number(/先做 (\d+) 步/.exec(text)?.[1] ?? 0);
+  for (let step = 0; step < steps && !aborted; step += 1) {
+    if (step % 10 === 9) {
+      write({ type: 'message_start', message: { role: 'assistant', content: [] } });
+      write({ type: 'message_end', message: { role: 'assistant', provider: starting[0], model: starting[1], stopReason: 'toolUse', content: [{ type: 'text', text: `做到第 ${step} 步，接着往下。` }] } });
+    }
+    write({ type: 'tool_execution_start', toolCallId: `step_${runs}_${step}`, toolName: 'bash', args: { command: `echo ${step}` } });
+    write({ type: 'tool_execution_end', toolCallId: `step_${runs}_${step}`, toolName: 'bash', result: { content: [{ type: 'text', text: `${step}\n` }] }, isError: false });
+    // Some 200 a second, already far more than an agent does, so the Host gets to what else it is asked.
+    if (step % 10 === 0) await new Promise(resolve => setTimeout(resolve, 50));
+  }
   write({ type: 'message_start', message: { role: 'assistant', content: [] } });
   if (long) {
-    await streamLong(longText!);
+    await streamLong(longText!, /节奏 ([慢中快阵])/.exec(text)?.[1]);
     write({
       type: 'message_end',
       message: {

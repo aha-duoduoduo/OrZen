@@ -2,7 +2,8 @@ import AppKit
 import OrZenKit
 
 /// A side question about a conversation, on a card of its own, as Claude Code's /btw: asked
-/// without adding to the conversation, its answer coming in as it is written; the agent only reads. Follow-ups go
+/// without adding to the conversation, its answer coming in as it is written; the agent may do
+/// what it may in the conversation, whose permission mode the side question follows. Follow-ups go
 /// to the same side question; another one is another card. Asked in the card's composer
 /// (`CardComposer`), where what the agent asks is asked too.
 @MainActor

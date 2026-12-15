@@ -25,6 +25,16 @@ struct ProtocolFixtureTests {
         #expect(list.agents.first?.permissionModes.first?.name == "默认")
     }
 
+    /// The list as an older Host gives it, with the Host's tag, and the tag alone while nothing changed.
+    @Test func listsSentOnlyAsTheyChange() throws {
+        let older: Tagged<AgentsList> = try load("agents.list.result.json")
+        #expect(older.tag == nil && older.result?.agents.isEmpty == false)
+        let tagged = try JSONDecoder().decode(Tagged<ArchivedPage>.self, from: Data(#"{"conversations": [], "hasMore": false, "tag": "a"}"#.utf8))
+        #expect(tagged.tag == "a" && tagged.result?.conversations.isEmpty == true)
+        let same = try JSONDecoder().decode(Tagged<ArchivedPage>.self, from: Data(#"{"tag": "a", "unchanged": true}"#.utf8))
+        #expect(same.tag == "a" && same.result == nil)
+    }
+
     /// What the settings window reads: extensions with each kind of setting, usage, subagents.
     @Test func settingsAndSubagents() throws {
         let list: ExtensionsList = try load("extensions.list.result.json")

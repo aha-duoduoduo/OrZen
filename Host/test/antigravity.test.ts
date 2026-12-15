@@ -68,6 +68,36 @@ test('the conversation\'s instructions and the Host\'s own tools reach agy as it
   assert.match(opened._meta.antigravity.systemPrompt.append, /回答要简短。/);
 });
 
+test('a fork goes on in a branch of agy\'s own session, cut at its turn even while the conversation runs, in the process that made it', async () => {
+  const log = () => readFileSync(join(directory.path, 'agy.log'), 'utf8').split('\n').filter(Boolean).map(line => JSON.parse(line));
+  const first = await send('甲');
+  await finished(first.turnId);
+  const id = first.conversationId;
+  const second = await send('乙', id);
+  await finished(second.turnId);
+  const running = await send('慢', id);
+  const ask = async (throughTurnId: string) => {
+    const asked = await host.service.send({ requestId: crypto.randomUUID(), from: { kind: 'user' }, fork: { conversationId: id, throughTurnId }, answerWhenRecorded: true, text: '记得什么' });
+    await finished(asked.turnId);
+    return { id: asked.conversationId, answer: texts(asked.conversationId, 'assistant').at(-1)!.data.text };
+  };
+  const asked = await ask(second.turnId);
+  assert.equal(asked.answer, '记得：甲、乙');
+  const [forked, resumed] = [log().findLast(entry => entry.forkSession), log().findLast(entry => entry.resumeSession)];
+  assert.equal(forked.forkSession.messageId, 'step-3');
+  assert.equal(forked.conversation, asked.id, '它的命令知道自己在哪个对话里');
+  assert.equal(resumed.resumeSession.sessionId, 'agy-session-1~2');
+  assert.equal(resumed.pid, forked.pid, '不再启动一次');
+  assert.equal((await ask(first.turnId)).answer, '记得：甲');
+  await send('插话', id);
+  await finished(running.turnId);
+  // Turns from before their messages were recorded: the last one needs none, one before it cannot be cut at.
+  for (const turn of host.store.conversationTurns(id)) host.store.write(tx => tx.putTurn({ ...turn, nativeTurnId: null }));
+  assert.match(String((await ask(running.turnId)).answer), /^记得：甲、乙、/);
+  const unknown = await ask(first.turnId);
+  assert.equal(host.store.latestThread(unknown.id, 'antigravity')!.branchedFrom, null);
+});
+
 test('a question asked as a permission request is a question, answered by the option chosen', async () => {
   const sent = await send('提问');
   const request = await waitFor(() => host.store.pendingRequests(sent.conversationId)[0]);

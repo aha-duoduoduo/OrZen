@@ -26,6 +26,7 @@ import { Machines } from './server/machines/network.ts';
 import { Installs } from './server/machines/install.ts';
 import type { MachineNetwork } from './contracts/machines.ts';
 import { hostVersion, runtimeVersion } from './server/version.ts';
+import { prepareSections } from './server/sections.ts';
 import { errorText, HostError } from './contracts/errors.ts';
 import { withTimeout } from './agents/process.ts';
 import type { AgentProcesses } from './agents/processes.ts';
@@ -79,10 +80,10 @@ export async function startHost({ config, agents, extensions = [], log, version 
   config: Config; agents: AgentDriver[]; extensions?: (Extension | FoundExtension)[]; log: Log; version?: string; launcher?: LauncherLink | null; app?: CarryingApp | null;
   remote?: SharedClaude | null; processes?: AgentProcesses | null;
 }): Promise<Host> {
-  const store = new Store(join(config.dataDirectory, 'host.sqlite'));
+  const drivers = new Map(agents.map(agent => [agent.id, agent]));
+  const store = new Store(join(config.dataDirectory, 'host.sqlite'), agent => drivers.get(agent)?.askingMode ?? null);
   // The name the owner gave it outranks the one it was installed with (`ORZEN_HOST_NAME`) or the system's.
   const info: HostInfo = { id: store.hostId(), name: store.hostName() ?? config.hostName, version, protocol: PROTOCOL_VERSION, platform: process.platform };
-  const drivers = new Map(agents.map(agent => [agent.id, agent]));
   const agentOptions = new AgentOptions(store, drivers);
   agentOptions.apply();
   const modelChoices = new ModelChoices(store, drivers);
@@ -245,6 +246,9 @@ export async function startHost({ config, agents, extensions = [], log, version 
       .catch(error => log('attachments.sweep.failed', { error: errorText(error) }));
   }, 60 * 60_000);
   pruning.unref();
+  let closing = false;
+  // After an update that cuts conversations anew, once the agents and apps are back.
+  setTimeout(() => void prepareSections(store, () => closing).catch(error => log('sections.prepare.failed', { error: errorText(error) })), 3_000).unref();
   return {
     info,
     port: server.port,
@@ -254,6 +258,7 @@ export async function startHost({ config, agents, extensions = [], log, version 
     extensions: extensionHost,
     machines,
     async close() {
+      closing = true;
       watcher.close();
       updates.stop();
       clearInterval(pruning);

@@ -82,16 +82,17 @@ enum Subagents {
                                    glyph: SidebarModel.glyph(child), branch: node?.worktree?.branch, face: PixelFace(0), seed: 0)
             return Ordered(entry: entry, started: child.createdAt, active: child.activityAt)
         }
-        // Run on each streamed piece while the cards show: only the subagents' records are put in
-        // order, and what each said last is found in one pass.
-        let records = model.items.values.filter { $0.kind == "subagent" && !$0.deleted }.sorted { $0.position < $1.position }
+        // Run on each streamed piece while the cards show: the model keeps the subagents' records
+        // and what each said last apart from the rest.
+        host.fetchAgents(of: model)
+        let records = model.agents.values.filter { !$0.deleted }.sorted { $0.position < $1.position }
         // What a Codex agent's later calls (waiting for it, writing to it) last reported about it.
         var states: [String: JSONValue] = [:]
         for item in records {
             for (agent, state) in item.data["states"]?.object ?? [:] { states[agent] = state }
         }
         let steps = records.filter { isStep($0, in: model) }
-        let lastSaid = lastAnswers(of: Set(steps.map(\.id)), in: model)
+        let lastSaid = model.agentsSaid
         let parentAgent = parent?.agent ?? ""
         subagents += steps.map { item in
             let state = item.data["receivers"]?.array?.first?.string.flatMap { states[$0] }
@@ -147,17 +148,6 @@ enum Subagents {
         }
     }
 
-    /// The last answer each of these steps gave of its own.
-    private static func lastAnswers(of steps: Set<String>, in model: ConversationModel) -> [String: Item] {
-        var last: [String: Item] = [:]
-        guard !steps.isEmpty else { return last }
-        for item in model.items.values where item.kind == "assistant" && !item.deleted {
-            guard let step = item.parentId, steps.contains(step) else { continue }
-            if last[step].map({ $0.position < item.position }) ?? true { last[step] = item }
-        }
-        return last
-    }
-
     /// An agent's own subagent's title: the task name Codex gave it, Claude Code's short
     /// description, or else the first line of its task.
     static func stepTitle(_ item: Item) -> String {
@@ -167,7 +157,7 @@ enum Subagents {
 
     /// Whether the agent ran subagents of its own in the conversation, done or not.
     static func hasSteps(in model: ConversationModel) -> Bool {
-        model.items.values.contains { !$0.deleted && isStep($0, in: model) }
+        model.agents.values.contains { !$0.deleted && isStep($0, in: model) } || model.records.outline.contains { ($0.agents ?? 0) > 0 }
     }
 
     /// One of the agent's own subagents, as a step of the conversation. A rewound turn's subagents

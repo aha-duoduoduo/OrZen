@@ -1,5 +1,9 @@
 import AVFoundation
 import Foundation
+import OrZenVoiceCore
+#if os(iOS)
+import UIKit
+#endif
 
 /// One hold of the composer: the microphone into the recognition (`VoiceRecognizers`), the words
 /// so far and then the final words told as they come, and how loud it is for the wave.
@@ -13,6 +17,8 @@ final class VoiceDictation {
     /// 0 to 1, many times a second while listening.
     var onLevel: ((Float) -> Void)?
     var onPhase: ((Phase) -> Void)?
+    /// Non-error status while waiting (e.g. downloading the on-device speech model), nil to clear.
+    var onStatus: ((String?) -> Void)?
     /// Why it could not listen or recognize, in words for the person holding.
     var onFailure: ((String) -> Void)?
 
@@ -21,13 +27,41 @@ final class VoiceDictation {
     private let capture = Capture()
     /// Each hold's own: events from an earlier one, still coming, are dropped.
     private var hold = 0
-    /// The machines a Host's recognition may be on.
-    private weak var app: AppModel?
+    #if os(iOS)
+    private var backgroundTask: UIBackgroundTaskIdentifier = .invalid
+    nonisolated(unsafe) private var observers: [NSObjectProtocol] = []
+    #endif
 
-    init(app: AppModel?) { self.app = app }
+    init() {
+        VoiceRecognizers.prepareBuiltInOnLaunchIfNeeded()
+        #if os(iOS)
+        let center = NotificationCenter.default
+        observers.append(center.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                // Locking the screen or switching apps mid-hold finishes what was already spoken
+                // instead of dropping it, protected by a short iOS background execution task.
+                if self?.phase == .listening { self?.end() }
+            }
+        })
+        observers.append(center.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) { [weak self] note in
+            let raw = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt
+            let began = raw == AVAudioSession.InterruptionType.began.rawValue
+            MainActor.assumeIsolated {
+                if began, self?.phase == .listening { self?.end() }
+            }
+        })
+        #endif
+    }
+
+    deinit {
+        capture.stop(cancelled: true)
+        #if os(iOS)
+        for token in observers { NotificationCenter.default.removeObserver(token) }
+        #endif
+    }
 
     /// Gets ready as a press begins, ahead of the words.
-    func prewarm() { VoiceRecognizers.prewarm(app: app) }
+    func prewarm() { VoiceRecognizers.prewarm() }
 
     /// Starts listening; false when it cannot: the microphone is not allowed (asked the first
     /// time; the hold then ends with the system's question). A microphone that will not open
@@ -51,7 +85,7 @@ final class VoiceDictation {
         hold += 1
         let current = hold
         let recognizer: VoiceRecognizer
-        switch VoiceRecognizers.open(app: app, onEvent: { [weak self] event in self?.take(event, hold: current) }) {
+        switch VoiceRecognizers.open(onEvent: { [weak self] event in self?.take(event, hold: current) }) {
         case .success(let made): recognizer = made
         case .failure(let unavailable):
             onFailure?(unavailable.reason)
@@ -75,6 +109,9 @@ final class VoiceDictation {
     /// Done speaking: the final words follow.
     func end() {
         guard phase == .listening else { return }
+        #if os(iOS)
+        beginBackgroundTaskIfNeeded(for: hold)
+        #endif
         capture.stop()
         set(.finishing)
     }
@@ -89,7 +126,10 @@ final class VoiceDictation {
     private func take(_ event: VoiceEvent, hold: Int) {
         guard hold == self.hold else { return }
         switch event {
+        case .status(let text):
+            onStatus?(text)
         case .partial(let words):
+            onStatus?(nil)
             onWords?(words, false)
         case .final(let words):
             close()
@@ -110,9 +150,35 @@ final class VoiceDictation {
     /// hold is taken.
     private func close() {
         hold += 1
+        onStatus?(nil)
         capture.stop(cancelled: true)
+        #if os(iOS)
+        endBackgroundTask()
+        #endif
         set(.idle)
     }
+
+    #if os(iOS)
+    private func beginBackgroundTaskIfNeeded(for currentHold: Int) {
+        guard backgroundTask == .invalid else { return }
+        backgroundTask = UIApplication.shared.beginBackgroundTask(withName: "OrZenVoiceFinish") { [weak self] in
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    VoiceCustomRuntime.shared.teardown(reason: String(localized: "应用切到后台，识别已中断"))
+                    self.fail(String(localized: "应用切到后台，识别已中断"), hold: currentHold)
+                }
+            }
+        }
+    }
+
+    private func endBackgroundTask() {
+        guard backgroundTask != .invalid else { return }
+        let id = backgroundTask
+        backgroundTask = .invalid
+        UIApplication.shared.endBackgroundTask(id)
+    }
+    #endif
 
     private func set(_ next: Phase) {
         guard next != phase else { return }
@@ -155,8 +221,14 @@ private final class Capture: @unchecked Sendable {
     private func stopNow(cancelled: Bool) {
         recorder?.stop()
         recorder = nil
-        if cancelled { session?.cancel() } else { session?.finish() }
-        session = nil
+        if cancelled {
+            session?.cancel()
+            session = nil
+        } else {
+            // Keep the session retained until close() clears it on final/failure/cancel, so
+            // mid-finish cancellation reaches it and nothing drops prematurely.
+            session?.finish()
+        }
     }
 }
 

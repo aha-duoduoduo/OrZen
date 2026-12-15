@@ -71,9 +71,21 @@ export class Writer {
   }
 
   putConversation(record: Conversation): Conversation {
-    const saved = this.#put(CONVERSATIONS, { ...record, updatedAt: now() });
+    const before = this.read.conversation(record.id);
+    const saved = this.#put(CONVERSATIONS, { ...record, permissionMode: this.#modeOf(record), updatedAt: now() });
     this.#conversations.set(saved.id, saved);
+    if (before && (before.permissionMode !== saved.permissionMode || before.agent !== saved.agent)) {
+      for (const child of this.read.children(saved.id)) if (child.followsPermission) this.putConversation(child);
+    }
     return saved;
+  }
+
+  /// The permission mode the conversation is in: its parent's where it follows it, so whoever reads
+  /// the record has that one. Modes are an agent's own: under a parent on another agent, the one that asks.
+  #modeOf({ followsPermission, parentId, agent, permissionMode }: Conversation): string | null {
+    const parent = followsPermission && parentId ? this.read.conversation(parentId) : null;
+    if (!parent) return permissionMode;
+    return parent.agent === agent ? parent.permissionMode : this.read.askingMode(agent);
   }
 
   putThread(record: Thread): Thread {
@@ -103,6 +115,7 @@ export class Writer {
   removeConversationContent(conversationId: string): void {
     for (const table of ['threads', 'turns', 'items', 'tasks']) this.#run(`DELETE FROM ${table} WHERE conversation_id = ?`, [conversationId]);
     this.#run('DELETE FROM state WHERE owner = ?', [conversationId]);
+    this.read.sections.remove(conversationId);
   }
 
   setState(scope: string, owner: string, key: string, value: unknown): void {

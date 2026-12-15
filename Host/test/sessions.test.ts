@@ -114,7 +114,7 @@ test('a chat\'s agent moves the chat to a project when its turn ends, and goes o
   assert.equal(host.store.conversation(sent.conversationId)!.kind, 'chat', '这一轮结束前不移动');
 
   answered(claude);
-  await waitFor(() => host.store.conversationTurns(sent.conversationId).length === 2);
+  await waitFor(() => claude.latest !== agent && claude.latest.sent.length === 1);
   const moved = host.store.conversation(sent.conversationId)!;
   assert.deepEqual([moved.kind, moved.cwd], ['project', target]);
   const next = claude.latest;
@@ -129,7 +129,7 @@ test('a chat\'s agent moves the chat to a project when its turn ends, and goes o
   const other = join(directory.path, 'Documents', '另一个项目');
   assert.equal((await callTool(next, 'move_to_project', { folder: other, next: '接着做' })).isError, false);
   next.end();
-  await waitFor(() => host.store.conversationTurns(sent.conversationId).length === 3);
+  await waitFor(() => claude.latest !== next && claude.latest.sent.length === 1);
   assert.equal(host.store.conversation(sent.conversationId)!.cwd, other);
   assert.match(claude.latest.sent[0]?.text ?? '', /已从项目 新项目 移到项目[\s\S]*接着做/);
   assert.equal(existsSync(join(target, 'plan.md')), true, '原项目的文件不动');
@@ -177,6 +177,13 @@ test('a conversation is deleted with its children for every device, archived one
   await client.call('conversation.update', { id: kept.conversationId, archived: true });
   const archived = await client.call('conversation.archived', { limit: 10 });
   assert.deepEqual(archived.conversations.map((entry: { id: string }) => entry.id), [kept.conversationId]);
+  assert.equal(archived.tag, undefined, '没有要标记的旧客户端，回答照旧');
+  const tagged = await client.call('conversation.archived', { limit: 10, known: '' });
+  assert.deepEqual(tagged.conversations, archived.conversations);
+  assert.deepEqual(await client.call('conversation.archived', { limit: 10, known: tagged.tag }), { tag: tagged.tag, unchanged: true });
+  await client.call('conversation.update', { id: kept.conversationId, title: '改过名' });
+  const renamed = await client.call('conversation.archived', { limit: 10, known: tagged.tag });
+  assert.deepEqual([renamed.conversations[0].title, renamed.tag !== tagged.tag], ['改过名', true], '变了就重新给全部');
   const read = await client.call('conversation.update', { id: kept.conversationId, read: true });
   assert.equal(read.readAt, read.activityAt);
   const unread = await client.call('conversation.update', { id: kept.conversationId, read: false });

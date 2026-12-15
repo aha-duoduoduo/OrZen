@@ -282,6 +282,21 @@ test('a task that could not be handed to a conversation is not shown as its, and
   assert.equal(codex.sessions.flatMap(session => [...session.sent, ...session.steered]).length, sent);
 });
 
+// A task long done and only waiting for the user was handed on with its first details alone, and the
+// member set out to do it again (2026-12-13).
+test('a task handed on says where it stands and its latest note before its first details', async () => {
+  const lead = await open('claude', 'handed-on', '协调');
+  const first = await open('codex', 'handed-on', '网页');
+  const next = await open('codex', 'handed-on', '官网');
+  first.session.end();
+  next.session.end();
+  const task = JSON.parse(await call(lead.session, 'team_task_add', { title: '换首页', details: '去重写首页', for: first.id }));
+  await call(lead.session, 'team_task_update', { id: task.id, status: 'blocked', note: '已经写好，等用户决定' });
+  await call(lead.session, 'team_task_update', { id: task.id, for: next.id });
+  const given = await waitFor(() => host.store.recentItems(next.id, 20).find(entry => entry.kind === 'user' && String(entry.data.text).startsWith(`任务 ${task.id}`)));
+  assert.match(String(given.data.text), /之前由「网页」负责[^]*受阻[^]*现在不用动手[^]*已经写好，等用户决定[^]*去重写首页/);
+});
+
 // One board came to over 50,000 characters, the finished tasks and all details with it, each time
 // it was listed (2026-12-12).
 test('the board lists what is not done and how it begins; one task is whole by its id', async () => {

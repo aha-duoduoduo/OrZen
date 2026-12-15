@@ -11,18 +11,21 @@ final class SubagentStep {
     private let parent: ConversationModel
     private var listener: UUID?
 
-    init(parent: ConversationModel, stepId: String) {
+    init(host: HostModel, parent: ConversationModel, stepId: String) {
         self.parent = parent
         self.stepId = stepId
         model = ConversationModel(id: parent.id)
         model.readOnly = true
+        host.pin(stepId, in: parent)
         follow()
         listener = parent.listen { [weak self] in self?.follow() }
     }
 
     /// Stops following; the screen showing it is gone.
     func close() {
+        guard listener != nil else { return }
         if let listener { parent.stopListening(listener) }
+        parent.unpin(stepId)
         listener = nil
     }
 

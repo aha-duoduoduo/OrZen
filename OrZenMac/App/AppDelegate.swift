@@ -93,6 +93,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             }
             #if ORZEN_TEST_HOOKS
             startMotionProbe()
+            ScaleProbe.startIfRequested(app)
             CardsCheck.startIfRequested(app: app, cards: window.cards)
             // `-OrZenOpen settings`, `cards` or `sidebar` (closes the sidebar): opens it after launch, for pictures taken where
             // no keyboard or pointer can reach the app (a virtual Mac on another system).

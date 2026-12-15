@@ -128,7 +128,7 @@ function title(step: ToolStep): string {
   const input = step.input;
   switch (step.name) {
     case 'command': return String(input.command ?? '');
-    case 'read': return `Read ${basename(String(input.path ?? ''))}`;
+    case 'read': return who === 'antigravity' ? `File ${String(input.path ?? '')}` : `Read ${basename(String(input.path ?? ''))}`;
     case 'search': return `Search ${String(input.pattern ?? '')}`;
     case 'edit': case 'write': return `Edit ${basename(String(input.path ?? ''))}`;
     case 'web_search': return `Search the web: ${String(input.query ?? '')}`;

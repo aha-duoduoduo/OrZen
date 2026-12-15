@@ -91,6 +91,9 @@ final class HostModel: Identifiable {
     @ObservationIgnored var fetching: Set<String> = []
     @ObservationIgnored var limitsTask: Task<Void, Never>?
     @ObservationIgnored private var agentsTask: Task<Void, Never>?
+    /// The Host's tag of `agents` as they are here, and of the archived conversations.
+    @ObservationIgnored private var agentsTag: String?
+    @ObservationIgnored var archivedListing: SnapshotStore.ArchivedListing?
     @ObservationIgnored private var loading: Pending<LoadedList?>?
     /// Commands by agent and folder, kept 5 minutes as the Host keeps them.
     @ObservationIgnored private var commandLists: [String: (at: Date, commands: [AgentCommand])] = [:]
@@ -160,6 +163,9 @@ final class HostModel: Identifiable {
             }
         }
         connection.onTiming = { method, bytes, reply, decode in
+            #if ORZEN_TEST_HOOKS
+            ScaleProbe.received += bytes
+            #endif
             guard reply + decode > .milliseconds(30) else { return }
             Perf.log.info("request \(method, privacy: .public) \(bytes) bytes reply=\(reply, privacy: .public) decode=\(decode, privacy: .public)")
         }
@@ -185,11 +191,6 @@ final class HostModel: Identifiable {
                 if let data, let encoded = try? JSONEncoder().encode(data), let shared = try? JSONDecoder().decode(SharedPreferences.self, from: encoded) {
                     self.preferences.keep(shared)
                 }
-                return
-            }
-            // A voice input hold's words, from the plugin recognizing it.
-            if name == "voice" {
-                HostVoice.pushed(event, data)
                 return
             }
             // Which models an agent lists was chosen, on this device or another: shown at once.
@@ -509,12 +510,15 @@ final class HostModel: Identifiable {
             while !Task.isCancelled {
                 guard let self else { return }
                 let started = ContinuousClock.now
-                if let list: AgentsList = try? await self.connection.request("agents.list") {
-                    if list.agents != self.agents { self.agents = list.agents }
+                if let answer: Tagged<AgentsList> = try? await self.connection.request("agents.list", ["known": .string(self.agentsTag ?? "")]) {
+                    if let list = answer.result {
+                        self.agentsTag = answer.tag
+                        if list.agents != self.agents { self.agents = list.agents }
+                    }
                     #if os(macOS)
-                    self.rememberUsageWindowAgents(list.agents)
+                    self.rememberUsageWindowAgents(self.agents)
                     #endif
-                    Perf.log.info("agents \(list.agents.count) ms=\(Perf.milliseconds(since: started), format: .fixed(precision: 0))")
+                    Perf.log.info("agents \(self.agents.count) unchanged=\(answer.result == nil) ms=\(Perf.milliseconds(since: started), format: .fixed(precision: 0))")
                 }
                 let waiting = self.agents.isEmpty || self.agents.contains { !$0.available }
                 try? await Task.sleep(for: .seconds(waiting ? 30 : 300))
@@ -560,6 +564,7 @@ final class HostModel: Identifiable {
             guard let model = opened[id] else { continue }
             model.merge(items: items[id] ?? [], turns: turns[id] ?? [], tasks: tasks[id] ?? [], seq: changes.seq)
             fetchTruncated(in: model, items[id] ?? [])
+            refreshOutline(of: model)
             saveCopy(model)
         }
         for conversation in changes.conversations { onConversationChanged?(conversation.id) }
@@ -607,7 +612,7 @@ final class HostModel: Identifiable {
     /// The Host the list kept on this Mac came from.
     private var listedHostKey: String { "orzen.listedHost.\(id)" }
 
-    private func saveConversations() {
+    func saveConversations() {
         store.save(seq: seq, conversations: conversations)
     }
 

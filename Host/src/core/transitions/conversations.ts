@@ -19,6 +19,7 @@ export interface ConversationInput {
   effort: string | null;
   fast?: boolean;
   permissionMode: string | null;
+  followsPermission?: true;
   parentId: string | null;
   origin: Origin;
 }

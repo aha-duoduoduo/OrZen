@@ -16,7 +16,7 @@ struct ExtensionsSection: View {
 
     /// The groups, in order; an extension in none of them, installed later, goes under 其他.
     static let groups: [(title: String, names: [String])] = [
-        (String(localized: "对话"), ["aside", "titles", "translate", "delegate", "handoff", "automation", "idle-compaction", "memory", "media", "moves", "commands", "voice"]),
+        (String(localized: "对话"), ["aside", "titles", "translate", "delegate", "handoff", "automation", "idle-compaction", "memory", "media", "moves", "commands"]),
         (String(localized: "文件"), ["checkpoints", "files", "chats"]),
         (String(localized: "协作与自动化"), ["relay", "keep-awake", "webhooks", "ucu"]),
         (String(localized: "资料"), ["library", "import"])
@@ -29,12 +29,12 @@ struct ExtensionsSection: View {
         "import": String(localized: "导入旧会话"), "keep-awake": String(localized: "保持唤醒"), "library": String(localized: "搜索与分类"), "media": String(localized: "显示图片与文件"),
         "memory": String(localized: "共用项目记忆"), "moves": String(localized: "移动对话"), "relay": String(localized: "对话协作"), "titles": String(localized: "自动标题"),
         "translate": String(localized: "翻译"), "ucu": String(localized: "UCU 请求"), "webhooks": String(localized: "推送"),
-        "idle-compaction": String(localized: "空闲时压缩"), "voice": String(localized: "语音输入")
+        "idle-compaction": String(localized: "空闲时压缩")
     ]
 
     /// What the built-in extensions do, in the app's language; one installed later says it itself.
     static let descriptions = [
-        "aside": String(localized: "在对话旁边问一句，可以带上对话的内容，Agent 只读"),
+        "aside": String(localized: "在对话旁边问一句，可以带上对话的内容，权限和对话一样"),
         "automation": String(localized: "额度恢复后、Host 重启后自动继续；定时与循环发送消息"),
         "chats": String(localized: "告诉 Agent 怎样使用没有项目的聊天文件夹，聊天移到项目后整理原来的文件夹"),
         "checkpoints": String(localized: "每一轮开始与结束时给工作目录拍快照，可以查看改动、还原文件"),
@@ -43,7 +43,6 @@ struct ExtensionsSection: View {
         "files": String(localized: "浏览文件夹，查找、查看与下载工作目录里的文件"),
         "handoff": String(localized: "换 Agent 或会话无法续接时，把新 Agent 没看过的内容补给它"),
         "idle-compaction": String(localized: "对话空闲到 Agent 的缓存快要失效时，先压缩上下文"),
-        "voice": String(localized: "用识别插件把 App 发来的声音转成文字"),
         "import": String(localized: "把各 Agent 原来的会话导入为对话，接着在原会话上继续"),
         "keep-awake": String(localized: "对话在运行或定时任务快到时，阻止 Mac 空闲睡眠"),
         "library": String(localized: "搜索以前对话的标题和消息（Agent 也能用），并给对话分类"),

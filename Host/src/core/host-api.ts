@@ -3,7 +3,7 @@ import * as transitions from './transitions/index.ts';
 import { mkdirSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, join } from 'node:path';
-import type { HostApi, HostEvents, HostReader, SessionOpenContext, TurnStartContext } from '../contracts/extensions.ts';
+import type { HostApi, HostEvents, HostReader, SendInput, SessionOpenContext, TurnStartContext } from '../contracts/extensions.ts';
 import type { AttachmentRef, Conversation, Sender } from '../contracts/records.ts';
 import type { Store } from '../store/store.ts';
 import { agentStatuses } from './agent-options.ts';
@@ -152,12 +152,10 @@ export function hostApi(name: string, extensions: ExtensionHost, options: Extens
     send: input => service.send({
       ...input,
       from: input.asUser?.kind === 'user' ? input.asUser : input.asAgent ? agentSender(store, input.asAgent) : { kind: 'extension', name },
-      origin: { kind: 'extension', name, ...(input.create?.role ? { role: input.create.role } : {}) },
+      origin: { kind: 'extension', name, ...roleOf(input) },
       ext: input.meta === undefined ? {} : { [name]: input.meta }
     }),
     createConversation: (input, title) => service.createConversation(input, title, { kind: 'extension', name }),
-    fork: (conversationId, throughTurnId, options = {}) => service.fork(conversationId, throughTurnId, options.title,
-      { origin: { kind: 'extension', name, ...(options.role ? { role: options.role } : {}) }, permissionMode: options.permissionMode ?? null }),
     interrupt: conversationId => service.interrupt(conversationId, { kind: 'extension', name }),
     rewind: (conversationId, turnId, by, options = {}) => service.rewind(conversationId, turnId, by, options.message, options.first),
     move: (conversationId, cwd, expectedCwd) => service.move(conversationId, cwd, expectedCwd),
@@ -303,4 +301,10 @@ function agentSender(store: Store, sender: string | { machine: string; conversat
   if (typeof sender !== 'string') return { kind: 'agent', conversationId: sender.conversationId, machine: sender.machine };
   if (!store.conversation(sender)) throw new HostError('not_found', '发送方对话不存在');
   return { kind: 'agent', conversationId: sender };
+}
+
+/// What a conversation the message starts is to the extension.
+function roleOf({ create, fork }: SendInput): { role?: string } {
+  const role = create?.role ?? fork?.role;
+  return role ? { role } : {};
 }

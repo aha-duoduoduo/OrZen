@@ -21,8 +21,9 @@ final class PromptRail: NSView {
 
     var onPick: ((String) -> Void)?
     private(set) var marks: [Mark] = []
-    /// Where each mark's message is among the transcript's rows, in order.
-    var rowIndexes: [Int] = []
+    /// Where each mark's message is among the transcript's rows, in order: the row, and how far down
+    /// it, for one in a stretch that is not here.
+    var places: [(row: Int, share: CGFloat)] = []
     /// While finding: its marks would read as where the matches are.
     var suppressed = false
     /// Where the marks center, in its own coordinates: the middle of the whole transcript, so they
@@ -287,7 +288,7 @@ final class PromptRail: NSView {
     override func isAccessibilityElement() -> Bool { false }
 
     /// What a block of an answer says, as plain words; code, tables and pictures say nothing here.
-    static func words(of block: MarkdownBlock) -> String? {
+    nonisolated static func words(of block: MarkdownBlock) -> String? {
         let text: String
         switch block {
         case .paragraph(let runs), .heading(_, let runs), .quote(let runs): text = runs.map(\.text).joined()
@@ -363,100 +364,5 @@ private final class PreviewText: NSView {
         guard answerHeight > 0 else { return }
         answer.draw(with: CGRect(x: Self.padding.left, y: Self.padding.top + Self.questionLine + 4, width: inner, height: answerHeight),
                     options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
-    }
-}
-
-extension TranscriptController {
-    /// The marks follow your messages among the rows built, each with the start of its answer;
-    /// three or more, with room beside the text, show them.
-    func updateRail() {
-        var marks: [PromptRail.Mark] = [], indexes: [Int] = []
-        for (index, row) in rows.enumerated() {
-            if case .user(let message) = row.content {
-                guard !message.text.isEmpty else { continue }
-                marks.append(PromptRail.Mark(id: row.id, text: message.text, answer: ""))
-                indexes.append(index)
-                continue
-            }
-            // The answer's first words in the same turn, enough for the preview's three lines: held
-            // at that length, an answer streaming in stops changing the marks.
-            guard case .block(let block) = row.content, let last = marks.indices.last,
-                  rows[indexes[last]].turnId == row.turnId, marks[last].answer.count < 160,
-                  let words = PromptRail.words(of: block) else { continue }
-            let joined = marks[last].answer.isEmpty ? words : marks[last].answer + " " + words
-            marks[last].answer = String(joined.prefix(160))
-        }
-        let shown = marks.count >= 3
-        rail.rowIndexes = shown ? indexes : []
-        rail.show(shown ? marks : [], current: nil)
-        placeRail()
-        lightRail()
-    }
-
-    /// Down the left margin, between the fades, where Codex has them.
-    func placeRail() {
-        let bounds = scrollView.bounds
-        let margin = (bounds.width - columnWidth) / 2
-        let inset: CGFloat = 14
-        // All of it in sight, there is nowhere to go.
-        let fits = table.frame.height <= clip.bounds.height - insets.top - insets.bottom
-        rail.isHidden = rail.suppressed || rail.marks.isEmpty || margin < inset + PromptRail.column + 8 || fits
-        guard !rail.isHidden else { return }
-        let top = fades.top.upperBound, bottom = bounds.height - fades.bottom.lowerBound
-        let height = max(0, bounds.height - top - bottom)
-        let width = min(PromptRail.column + 12 + PromptRail.previewWidth, bounds.width - inset - 20)
-        rail.frame = CGRect(x: inset, y: scrollView.isFlipped ? top : bottom, width: width, height: height)
-        rail.middle = bounds.height / 2 - top
-    }
-
-    /// The message being read: the last one whose top is above the upper third of the view. Near
-    /// either end the line moves out to that edge, faster than the text, so it passes every
-    /// message's top on the way: the last messages, short, never rose to the upper third, and at the
-    /// very bottom the third from last stayed lit.
-    func lightRail() {
-        guard !rail.isHidden, !rail.marks.isEmpty else { return }
-        if let picked = rail.picked {
-            rail.light(picked)
-            return
-        }
-        let height = clip.bounds.height - insets.top - insets.bottom
-        let scrolled = clip.bounds.origin.y + insets.top
-        // How far the text scrolls in all, and how far along it is from either end.
-        let range = max(1, table.frame.height - height)
-        let fromTop = min(range, max(0, scrolled)), fromBottom = range - fromTop
-        let reach = range < height ? height * fromTop / range : max(min(fromTop, height / 3), height - fromBottom)
-        let line = scrolled + reach
-        // The rows are in order, so their tops are too: halve the range until one is left.
-        let indexes = rail.rowIndexes
-        var low = 0, high = indexes.count - 1, lit = 0
-        while low <= high {
-            let middle = (low + high) / 2
-            if table.rect(ofRow: indexes[middle] + 1).minY <= line { lit = middle; low = middle + 1 } else { high = middle - 1 }
-        }
-        rail.light(lit)
-    }
-
-    /// Glides to one of your messages, its top just under the title's fade.
-    /// The words a quote in your message quotes, brought into view.
-    func jump(toQuote words: String) {
-        guard let index = quotedRow(words) else { return }
-        jump(to: rows[index].id)
-    }
-
-    func jump(to id: String) {
-        guard let index = rows.firstIndex(where: { $0.id == id }) else { return }
-        model?.dropUnread()
-        pinned = false
-        stopGliding()
-        rail.picked = rail.marks.firstIndex { $0.id == id }
-        lightRail()
-        table.tile()
-        let most = max(-insets.top, table.frame.height - clip.bounds.height + insets.bottom)
-        let y = min(most, max(-insets.top, table.rect(ofRow: index + 1).minY - fades.top.upperBound - 8))
-        NSAnimationContext.runAnimationGroup { context in
-            context.duration = 0.3
-            context.timingFunction = CAMediaTimingFunction(controlPoints: 0.2, 0.8, 0.2, 1)
-            clip.animator().setBoundsOrigin(NSPoint(x: 0, y: y))
-        }
     }
 }

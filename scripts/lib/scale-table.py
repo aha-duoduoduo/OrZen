@@ -1,0 +1,68 @@
+"""The results of scripts/scale-check.sh as a table, and what is much slower in the longest
+conversation than in the shortest: exits 1 when something is."""
+import json
+import sys
+
+rows = [json.loads(line) for line in open(sys.argv[1])]
+rows = [row for row in rows if "id" in row]
+if not rows:
+    sys.exit("没有结果")
+
+# One run opens them one after another, and the app keeps the last few open: what each adds tells.
+for row in rows:
+    if "memoryEndMB" in row:
+        row["memoryGrewMB"] = max(0, row["memoryEndMB"] - row["memoryMB"])
+
+
+def at(row, path):
+    for key in path.split("."):
+        row = row.get(key) if isinstance(row, dict) else None
+    return row
+
+
+# What is measured, how it reads, and how much more the longest may take than the shortest before it counts (None: only shown).
+measures = [
+    ("items", "条目", None), ("sections", "段", None), ("openMs", "打开（毫秒）", 60), ("openBytes", "打开下载（字节）", None),
+    ("scroll.frames.p95", "滚动每帧，慢的 5%", 3), ("scroll.late", "滚动掉帧", 10), ("scroll.blank", "滚动时空白的帧", 5), ("scroll.jumps", "滚动时跳动", 0),
+    ("fling.frames.p95", "快速滚动每帧，慢的 5%", 3), ("fling.late", "快速滚动掉帧", 10), ("fling.blank", "快速滚动空白的帧", None), ("fling.jumps", "快速滚动跳动", 0),
+    ("bar.frames.p95", "拖进度条每帧，慢的 5%", 12), ("bar.late", "拖进度条掉帧", 15), ("bar.frames.max", "拖进度条最长一帧（毫秒）", 60), ("bar.held", "拖进度条时最多持有的条目", None),
+    ("bar.again", "拖进度条时放掉后又读过一次的段", None), ("scroll.rounds", "滚动时反复放掉又读回的段", None), ("fling.rounds", "快速滚动时反复放掉又读回的段", None), ("bar.rounds", "拖进度条时反复放掉又读回的段", None),
+    ("middleMs", "跳到中间（毫秒）", 60), ("topMs", "跳到最上面（毫秒）", 60), ("footMs", "回到底部（毫秒）", 60),
+    ("find.firstMs", "查找第一处（毫秒）", None), ("find.allMs", "查找全部（毫秒）", None), ("find.count", "查找处数", None), ("find.nextMs", "下一处（毫秒）", 60),
+    ("sentMs", "发送上屏（毫秒）", 10), ("stepsMs", "五千步用时（毫秒）", None),
+    ("answer.gap.p50", "出字间隔，中位", 15), ("answer.gap.p95", "出字间隔，慢的 5%", 25), ("answer.gap.max", "出字间隔，最长", None),
+    ("answer.build.p95", "整理，慢的 5%", 4), ("answer.main.p95", "主线程，慢的 5%", 3), ("answer.frames.p95", "出字时每帧，慢的 5%", 3), ("answer.late", "出字时掉帧", 10),
+    ("answer.processor", "出字时处理器（%）", 8), ("openTurnMs", "展开一轮（毫秒）", 20),
+    ("returnMs.p50", "切回来，中位（毫秒）", 30), ("returnMs.max", "切回来，最慢（毫秒）", None), ("returnBytes", "切换十次下载（字节）", 200_000),
+    ("away.laid", "离开时仍在整理", None), ("away.stale", "回来第一眼不是最新", None), ("away.moved", "回来时位置移动（点）", None), ("away.grew", "离开时上方多出的高度", None),
+    ("rest.restless", "停手后还在读段或移动的位置", None), ("rest.blank", "停手后一直空白的位置", None), ("pagesOver", "没有释放的正文", None),
+    ("memoryMB", "打开后内存（MB）", None), ("memoryEndMB", "最后内存（MB）", None), ("memoryGrewMB", "期间多用的内存（MB）", 45), ("heightOff", "打开时全长的误差（%）", 3), ("placeOff", "位置误差最大处（%）", 3), ("heldItems", "持有条目", None), ("heightAtOpen", "打开时高度", None), ("heightAtEnd", "最后高度", None),
+]
+
+
+def show(value):
+    return "" if value is None else f"{value:,.1f}" if isinstance(value, float) and value < 1000 else f"{value:,.0f}"
+
+
+print("\t".join(["", *(row["title"] for row in rows)]))
+for path, name, _ in measures:
+    print("\t".join([name, *(show(at(row, path)) for row in rows)]))
+plain = [row for row in rows if "openTurnMs" in row or "scroll" in row]
+# The shortest is all on the device: going somewhere in it fetches nothing, so the next one tells.
+fetched = {"middleMs", "topMs", "find.nextMs"}
+grown = []
+for path, name, room in measures:
+    if room is None or len(plain) < (3 if path in fetched else 2):
+        continue
+    short, long = at(plain[1 if path in fetched else 0], path), at(plain[-1], path)
+    if long is None or short is None:
+        continue
+    if long < 0 or long > short * 1.25 + room:
+        grown.append(f"{name}：{show(short)} → {show(long)}")
+grown += [f"{row['title']}，{name}：{show(at(row, path))}" for path, name, _ in measures if path in ("rest.restless", "rest.blank", "pagesOver", "scroll.rounds", "fling.rounds", "bar.rounds", "away.laid", "away.stale") for row in rows if at(row, path)]
+grown += [f"{row['title']}，回来时位置移动：{show(at(row, 'away.moved'))} 点" for row in rows if not -0.01 <= (at(row, "away.moved") or 0) <= 1.5]
+failed = [f"{row['title']}：{row['error']}" for row in rows if "error" in row]
+if grown or failed:
+    print("随长度变慢，或停手后停不下来：\n  " + "\n  ".join(grown + failed))
+    sys.exit(1)
+print("最长的和最短的一样快")

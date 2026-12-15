@@ -53,11 +53,11 @@ extension HostModel {
         guard model.items.isEmpty, model.seq == 0, isConnected, fetching.insert(id).inserted else { return }
         Task {
             defer { fetching.remove(id) }
-            guard let result: WatchResult = try? await connection.request("conversation.open", ["id": .string(id), "limit": 80]),
+            guard let result: WatchResult = try? await connection.request("conversation.open", ["id": .string(id), "limit": 80, "known": model.known]),
                   model.items.isEmpty, opened[id] === model else { return }
             model.replace(with: result)
             keep(result.conversation)
-            fetchTruncated(in: model, result.items)
+            fetchTruncated(in: model, result.items + (result.sections ?? []).flatMap(\.items))
             saveCopy(model)
         }
     }
@@ -124,8 +124,9 @@ extension HostModel {
         let model = open(id)
         let started = ContinuousClock.now
         let result: WatchResult
+        model.willCatchUp()
         do {
-            result = try await connection.request("conversation.watch", ["id": .string(id), "since": .number(Double(model.seq)), "limit": 80])
+            result = try await connection.request("conversation.watch", ["id": .string(id), "since": .number(Double(model.seq)), "limit": 80, "known": model.known])
         } catch let error as HostErrorBody where error.code == "not_found" {
             if still(self) { gone(id) }
             return false
@@ -136,11 +137,210 @@ extension HostModel {
             gone(id)
             return false
         }
-        model.replace(with: result)
+        // Sections here that changed while this device was away, beside the last ones that came with
+        // the answer: fetched before they are let go, for what is on screen not to go blank.
+        var fresh: [SectionContent] = []
+        if let outline = result.outline, result.mode == "window" {
+            let given = Set((result.sections ?? []).map(\.start))
+            let outdated = model.records.outdated(by: outline, since: model.seq).filter { !given.contains($0) }
+            if !outdated.isEmpty, outdated.count <= 24, let sections = await sections(outdated, of: id), sections.epoch == outline.epoch { fresh = sections.sections }
+            guard still(self) else { return false }
+        }
+        model.replace(with: result, fresh: fresh)
         keep(result.conversation)
-        fetchTruncated(in: model, result.items)
+        fetchTruncated(in: model, result.items + ((result.sections ?? []) + fresh).flatMap { $0.items + $0.around })
+        fetchOpened(in: model, Array(model.items.values))
+        refreshOutline(of: model)
         saveCopy(model)
         return true
+    }
+
+    // MARK: Sections
+
+    /// With their long messages and answers whole, which arrive cut: for what is looked for in them.
+    func wholeSections(_ starts: [Int], of model: ConversationModel) async -> (found: [SectionContent], complete: Bool) {
+        var (found, _, complete) = await readSections(starts, of: model)
+        var missing: Set<Int> = []
+        for (at, section) in found.enumerated() {
+            for (index, item) in section.items.enumerated() where Self.isCut(item) {
+                if let full: ItemResult = try? await connection.request("item.get", ["id": .string(item.id)]) { found[at].items[index].data = full.item.data } else { missing.insert(section.start) }
+            }
+        }
+        return (found.filter { !missing.contains($0.start) }, complete && missing.isEmpty)
+    }
+
+    private static func isCut(_ item: Item) -> Bool {
+        (item.truncated ?? []).contains("text") && (item.kind == "assistant" || item.kind == "user") && item.status != "running"
+    }
+
+    /// The sections these items are in, when they are not here.
+    func sections(of items: [String], in model: ConversationModel) async -> [Int] {
+        var starts: [Int] = []
+        for id in items where model.items[id] == nil {
+            guard let place: PlaceResult = try? await connection.request("conversation.place", ["id": .string(model.id), "itemId": .string(id)]) else { continue }
+            if let start = place.start { starts.append(start) }
+        }
+        return starts
+    }
+
+    private func sections(_ starts: [Int], of id: String) async -> SectionsResult? {
+        try? await connection.request("conversation.sections", ["id": .string(id), "starts": .array(starts.map { .number(Double($0)) })])
+    }
+
+    /// Sections as they are now, from this device where they have not changed since they were read,
+    /// else from the Host; `complete` when all of them came, less those no longer cut so.
+    func readSections(_ starts: [Int], of model: ConversationModel) async -> (found: [SectionContent], seq: Int, complete: Bool) {
+        let started = ContinuousClock.now
+        let id = model.id, epoch = model.records.epoch, store = store.sections
+        let wanted = starts.compactMap { start in
+            model.records.index(at: start).map { model.records.outline[$0] }.flatMap { $0.start == start ? (start, $0.seq) : nil }
+        }
+        // The outline not up to date, a copy may be from before what it does not tell of yet.
+        let upToDate = !model.records.isStale
+        var seq = model.records.outlineSeq
+        var found = !upToDate ? [] : await Task.detached(priority: .userInitiated) { wanted.compactMap { store.load(id, start: $0.0, seq: $0.1) } }.value
+        if found.isEmpty { seq = .max }
+        let here = Set(found.map(\.start))
+        let missing = wanted.map(\.0).filter { !here.contains($0) }
+        var complete = true
+        if !missing.isEmpty {
+            if isConnected, let result = await sections(missing, of: id) {
+                if result.epoch == epoch, model.records.epoch == epoch {
+                    found += result.sections
+                    seq = min(seq, result.seq)
+                    store.save(result.sections, of: id)
+                } else {
+                    model.take([], epoch: result.epoch, seq: result.seq)
+                }
+            } else {
+                complete = false
+            }
+        }
+        #if ORZEN_TEST_HOOKS
+        ScaleProbe.read(starts, of: id)
+        #endif
+        Perf.log.info("sections read=\(here.count) fetched=\(missing.count) ms=\(Perf.milliseconds(since: started), format: .fixed(precision: 0))")
+        return (model.records.epoch == epoch ? found : [], seq, complete)
+    }
+
+    /// Brings sections to the transcript. One fetch at a time; `then` is told after it, to ask for
+    /// what is wanted by then.
+    func fetchSections(_ starts: [Int], of model: ConversationModel, then: @escaping @MainActor () -> Void) {
+        guard !model.fetchingSections, !starts.isEmpty else { return }
+        model.fetchingSections = true
+        Task {
+            let (found, seq, complete) = await readSections(starts, of: model)
+            model.fetchingSections = false
+            if !found.isEmpty {
+                model.take(found, epoch: model.records.epoch, seq: seq)
+                fetchTruncated(in: model, found.flatMap { $0.items + $0.around })
+                fetchOpened(in: model, found.flatMap(\.items))
+            }
+            refreshOutline(of: model)
+            // Not reached: asked again as the text moves, or once connected.
+            if complete { then() }
+        }
+    }
+
+    /// Where the sections start that may hold these words; nil when the Host was not reached.
+    func sections(holding words: String, in model: ConversationModel) async -> [Int]? {
+        let found: FindResult? = try? await connection.request("conversation.find", ["id": .string(model.id), "text": .string(words)])
+        return found?.starts
+    }
+
+    func sections(showingMediaIn model: ConversationModel) async -> [Int] {
+        let found: FindResult? = try? await connection.request("conversation.media", ["id": .string(model.id)])
+        return found?.starts ?? []
+    }
+
+    /// Asks for what changed of the sections: when something in one not here changed, when the last
+    /// has come to hold more than one should, or when the Host had yet to cut the conversation as it
+    /// was opened. A burst of changes asks once.
+    func refreshOutline(of model: ConversationModel) {
+        guard offers("conversation.outline"), isConnected, !model.readOnly, !model.fetchingOutline,
+              !model.records.isSectioned || model.records.isStale || model.records.tailCount > 200 else { return }
+        model.fetchingOutline = true
+        Task {
+            defer { model.fetchingOutline = false }
+            if model.records.isSectioned { try? await Task.sleep(for: .seconds(1)) }
+            guard opened[model.id] === model,
+                  let outline: SectionOutline = try? await connection.request("conversation.outline", ["id": .string(model.id), "known": model.known]) else { return }
+            if model.records.begins(outline) { return model.cut(outline) }
+            // Some newest items, which need not begin where a section does: the last ones whole.
+            guard let result: WatchResult = try? await connection.request("conversation.open", ["id": .string(model.id), "limit": 80, "known": model.known]),
+                  opened[model.id] === model, !model.records.isSectioned, result.conversation.deletedAt == nil else { return }
+            model.replace(with: result)
+            fetchTruncated(in: model, (result.sections ?? []).flatMap { $0.items + $0.around })
+            saveCopy(model)
+        }
+    }
+
+    /// The agent's own subagents, those of sections not here with them: for the list of them.
+    func fetchAgents(of model: ConversationModel) {
+        guard offers("conversation.subagents"), isConnected, !model.readOnly, !model.agentsListed, model.records.outline.contains(where: { ($0.agents ?? 0) > 0 }),
+              fetching.insert("agents|\(model.id)").inserted else { return }
+        Task {
+            defer { fetching.remove("agents|\(model.id)") }
+            guard let result: SubagentsResult = try? await connection.request("conversation.subagents", ["id": .string(model.id)]) else { return }
+            model.take(agents: result.agents)
+        }
+    }
+
+    /// What was sent in a conversation, the newest first, on from what is here as far as it was
+    /// listed: more of it is asked for as `reached` nears its end.
+    func promptsSent(in model: ConversationModel, beyond reached: Int) -> [String] {
+        let records = model.records
+        // The sections at the end that are here with nothing missing between them.
+        let from = records.layout.spaces.last.map(\.end) ?? .min
+        var sent = model.items.values.filter { $0.kind == "user" && $0.position >= from && !$0.text.isEmpty }.sorted { $0.position > $1.position }.map(\.text)
+        let older = model.sentBefore.filter { $0.position < from }
+        sent += older.map(\.text)
+        if from > .min, reached + 20 > sent.count, offers("conversation.prompts"), isConnected, fetching.insert("sent|\(model.id)").inserted {
+            let before = older.last?.position ?? from
+            Task {
+                defer { fetching.remove("sent|\(model.id)") }
+                guard let result: PromptsResult = try? await connection.request("conversation.prompts", [
+                    "id": .string(model.id), "before": .number(Double(before)), "limit": 100]) else { return }
+                model.sentBefore = older + result.prompts
+            }
+        }
+        return sent
+    }
+
+    /// Where the first turn is that ended after the last read (`ConversationModel.unread`).
+    func firstUnread(in model: ConversationModel) async -> PlaceResult? {
+        guard let unread = model.unread else { return nil }
+        let format = Date.ISO8601FormatStyle(includingFractionalSeconds: true)
+        return try? await connection.request("conversation.place", ["id": .string(model.id),
+            "after": .string(unread.after?.formatted(format) ?? ""), "until": .string(unread.until.formatted(format))])
+    }
+
+    /// The steps of an item opened to see them, a subagent's.
+    func fetchInner(of itemId: String, in model: ConversationModel) {
+        guard !model.records.holdsInner(of: itemId), fetching.insert("inner|\(itemId)").inserted else { return }
+        Task {
+            defer { fetching.remove("inner|\(itemId)") }
+            guard let result: InnerResult = try? await connection.request("conversation.inner", ["itemId": .string(itemId)]) else { return }
+            model.take(inner: result.items, of: itemId)
+            fetchTruncated(in: model, result.items)
+        }
+    }
+
+    /// The steps of items open in the transcript, as their section comes back.
+    private func fetchOpened(in model: ConversationModel, _ items: [Item]) {
+        for item in items where item.inner == true && model.openedSteps.contains(item.id) { fetchInner(of: item.id, in: model) }
+    }
+
+    /// A subagent of its agent's, with all it did: for the page it is read on.
+    func pin(_ stepId: String, in model: ConversationModel) {
+        guard let item = model.items[stepId] ?? model.agents[stepId] else { return }
+        model.pin(item, inner: [])
+        guard offers("conversation.inner") else { return }
+        Task {
+            guard let result: InnerResult = try? await connection.request("conversation.inner", ["itemId": .string(stepId)]) else { return }
+            model.pin(item, inner: result.items)
+            fetchTruncated(in: model, result.items)
+        }
     }
 
     /// Saves where the transcript was left, with the newest items.
@@ -150,7 +350,7 @@ extension HostModel {
     }
 
     func loadHistory(_ id: String) {
-        guard let model = opened[id], model.hasMoreBefore, !model.loadingHistory, let first = model.firstPosition else { return }
+        guard !offers("conversation.sections"), let model = opened[id], model.hasMoreBefore, !model.loadingHistory, let first = model.firstPosition else { return }
         let window = model.windows
         model.historyLoad = Task {
             defer { model.historyLoad = nil }
@@ -168,8 +368,10 @@ extension HostModel {
     /// rebuilt once and the scroller changes once, unless the reader reaches the top first. A page
     /// already on its way goes in first, and the rest is read from where it ends; what was read for
     /// records taken whole since is dropped, and read again from the new ones.
+    /// Only from a Host that does not cut conversations: one that does is asked for what is near the
+    /// screen (`TranscriptSections`).
     func loadAllHistory(_ id: String) async {
-        guard let model = opened[id] else { return }
+        guard !offers("conversation.sections"), let model = opened[id] else { return }
         // Each load lets go of `historyLoad` before it ends, so this never finds a finished one.
         while let running = model.historyLoad { await running.value }
         guard model.hasMoreBefore, model.firstPosition != nil else { return }
@@ -230,7 +432,7 @@ extension HostModel {
     /// Replies and messages over 16 KB arrive cut, from the newest window, history or a change;
     /// the full text is fetched for reading, once while it is on its way.
     func fetchTruncated(in model: ConversationModel, _ items: [Item]) {
-        for item in items where (item.truncated ?? []).contains("text") && (item.kind == "assistant" || item.kind == "user") && item.status != "running" {
+        for item in items where Self.isCut(item) {
             guard fetching.insert(item.id).inserted else { continue }
             Task {
                 defer { fetching.remove(item.id) }

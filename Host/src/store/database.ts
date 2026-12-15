@@ -77,6 +77,18 @@ const MIGRATIONS = [
   UPDATE turns SET data = json_set(data, '$.startedAt', NULL, '$.completedAt', NULL),
     seq = COALESCE((SELECT CAST(value AS INTEGER) FROM meta WHERE key = 'seq'), seq)
     WHERE json_extract(data, '$.imported') = 1 AND json_extract(data, '$.agent') = 'antigravity';
+  `,
+  // Where each conversation is cut into sections (`sections.ts`): an index, made again when it is
+  // lost. The others find a turn's first items, the steps inside one and a conversation's subagents
+  // without reading the rest.
+  `
+  CREATE TABLE sections (
+    conversation_id TEXT NOT NULL, start INTEGER NOT NULL, seq INTEGER NOT NULL, data TEXT NOT NULL,
+    PRIMARY KEY (conversation_id, start)
+  ) WITHOUT ROWID;
+  CREATE INDEX items_parent ON items (parent_id) WHERE parent_id IS NOT NULL;
+  CREATE INDEX items_turn_top ON items (turn_id, position, kind) WHERE parent_id IS NULL AND deleted = 0;
+  CREATE INDEX items_subagents ON items (conversation_id, position) WHERE kind = 'subagent' AND parent_id IS NULL;
   `
 ];
 

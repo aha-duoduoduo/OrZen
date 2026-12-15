@@ -86,7 +86,11 @@ export class ConversationRequests {
       store.write(tx => transitions.resolveRequest(tx, request.id, 'expired'));
       throw new HostError('expired', '该请求已失效');
     }
-    store.write(tx => transitions.resolveRequest(tx, request.id, 'answered', answer, by));
+    store.write(tx => {
+      transitions.resolveRequest(tx, request.id, 'answered', answer, by);
+      // Chosen with a plan's approval, it is the conversation's own from here.
+      if ('permissionMode' in answer && answer.permissionMode) transitions.updateConversation(tx, request.conversationId, { permissionMode: answer.permissionMode, followsPermission: undefined });
+    });
     runner.answered(request.id);
     responder(answer);
     // Words with a denial say what to do instead: an agent that cannot take them with it gets

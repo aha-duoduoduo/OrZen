@@ -16,14 +16,16 @@ final class ComposerVoice: NSObject {
     private var spoken: NSRange?
     /// What the words took the place of, back if they are dropped.
     private var replaced = ""
-    /// Esc, watched for while it listens.
+    /// Esc, watched for while it listens or finishes.
     private var escape: Any?
     /// The wave goes once the last ring is out.
     private var hideWave: DispatchWorkItem?
+    /// Whether `notice` is currently displaying a persistent status (e.g. model download).
+    private var showingStatus = false
 
     init(composer: ComposerView) {
         self.composer = composer
-        dictation = VoiceDictation(app: composer.app)
+        dictation = VoiceDictation()
         super.init()
         composer.field.onHold = { [weak self] hold in self?.held(hold) ?? false }
         waveView.isHidden = true
@@ -33,6 +35,7 @@ final class ComposerVoice: NSObject {
         dictation.onWords = { [weak self] words, final in self?.put(words, final: final) }
         dictation.onLevel = { [weak self] level in self?.waveView.wave.set(level: level) }
         dictation.onPhase = { [weak self] phase in self?.follow(phase) }
+        dictation.onStatus = { [weak self] status in self?.showStatus(status) }
         dictation.onFailure = { [weak self] reason in self?.show(reason) }
     }
 
@@ -76,7 +79,7 @@ final class ComposerVoice: NSObject {
     private func watchEscape(_ on: Bool) {
         if on, escape == nil {
             escape = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-                guard event.keyCode == 53, let self, self.dictation.phase == .listening else { return event }
+                guard event.keyCode == 53, let self, self.dictation.phase != .idle else { return event }
                 self.cancel()
                 return nil
             }
@@ -120,7 +123,7 @@ final class ComposerVoice: NSObject {
             waveView.wave.set(listening: true)
             startLink()
         case .finishing, .idle:
-            watchEscape(false)
+            watchEscape(phase == .finishing)
             waveView.wave.set(listening: false)
             let hide = DispatchWorkItem { [weak self] in
                 guard let self, self.dictation.phase != .listening else { return }
@@ -162,20 +165,38 @@ final class ComposerVoice: NSObject {
         return color
     }
 
-    // MARK: Failures
+    // MARK: Failures & Status
+
+    private func showStatus(_ text: String?) {
+        guard let composer else { return }
+        guard let text, !text.isEmpty else {
+            guard showingStatus else { return }
+            showingStatus = false
+            NSAnimationContext.runAnimationGroup { $0.duration = 0.25; notice.animator().alphaValue = 0 }
+            return
+        }
+        showingStatus = true
+        placeNotice(text, in: composer)
+        notice.animator().alphaValue = 1
+    }
 
     private func show(_ reason: String) {
         guard let composer else { return }
-        notice.stringValue = reason
-        let size = notice.fittingTextSize
-        let width = min(size.width + 24, composer.bounds.width)
-        notice.frame = CGRect(x: composer.surface.frame.minX, y: composer.surface.frame.minY - size.height - 22, width: width, height: size.height + 12)
+        showingStatus = false
+        placeNotice(reason, in: composer)
         notice.animator().alphaValue = 1
         let shown = reason
         DispatchQueue.main.asyncAfter(deadline: .now() + 4) { [weak self] in
-            guard let self, self.notice.stringValue == shown else { return }
+            guard let self, !self.showingStatus, self.notice.stringValue == shown else { return }
             NSAnimationContext.runAnimationGroup { $0.duration = 0.3; self.notice.animator().alphaValue = 0 }
         }
+    }
+
+    private func placeNotice(_ text: String, in composer: ComposerView) {
+        notice.stringValue = text
+        let size = notice.fittingTextSize
+        let width = min(size.width + 24, composer.bounds.width)
+        notice.frame = CGRect(x: composer.surface.frame.minX, y: composer.surface.frame.minY - size.height - 22, width: width, height: size.height + 12)
     }
 }
 

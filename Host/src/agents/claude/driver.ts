@@ -68,6 +68,7 @@ interface ClaudeDriverOptions {
 export class ClaudeDriver implements AgentDriver {
   readonly id = 'claude-code';
   readonly name = 'Claude Code';
+  readonly askingMode = 'default';
   readonly capabilities: AgentCapabilities = { history: true, declineReason: true, compactAt: true, idleCompaction: CLAUDE_IDLE_COMPACTION, titles: true, tellsRead: true };
   readonly options = OPTIONS;
   readonly nativeConfig: NativeConfig;

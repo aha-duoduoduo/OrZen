@@ -17,6 +17,15 @@ public enum RowContent: Sendable, Equatable {
     case actions(AnswerActions)
     /// Where a branched conversation left the one it came from.
     case fork(ForkMark)
+    /// A section not held, by its start: blank, as high as its rows.
+    case space(Blank)
+}
+
+public struct Blank: Sendable, Equatable {
+    /// Where its section starts.
+    public var start: Int
+    /// The turns with a part in it whose work is in sight.
+    public var open: [String]
 }
 
 public struct AnswerActions: Sendable, Equatable {

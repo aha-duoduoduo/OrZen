@@ -4,6 +4,7 @@ import type {
   Attachment, ChangeSet, Conversation, Item, Task, Thread, Turn
 } from '../contracts/records.ts';
 import { openDatabase } from './database.ts';
+import { SectionIndex } from './sections.ts';
 import { Writer } from './writer.ts';
 import type { ConversationEvidence, ConversationOutline } from '../contracts/extensions.ts';
 
@@ -25,11 +26,24 @@ const LIVE = `json_extract(data, '$.deletedAt') IS NULL`;
 export class Store {
   readonly #db: DatabaseSync;
   readonly #path: string;
+  /// An agent's permission mode that asks first (`AgentDriver.askingMode`).
+  readonly askingMode: (agent: string) => string | null;
   #statements = new Map<string, StatementSync>();
   #listeners = new Set<(changes: ChangeSet) => void>();
   #writing = false;
+  /// Where each conversation is cut into sections; not itself a record, so nothing is published
+  /// of it and no sequence number goes up.
+  readonly sections = new SectionIndex({
+    all: (sql, values) => this.#statement(sql).all(...values) as Row[],
+    run: (sql, values) => this.#run(sql, values),
+    transaction: body => {
+      this.#db.exec('BEGIN IMMEDIATE');
+      try { body(); this.#db.exec('COMMIT'); } catch (error) { this.#db.exec('ROLLBACK'); throw error; }
+    }
+  });
 
-  constructor(path: string) {
+  constructor(path: string, askingMode: (agent: string) => string | null = () => null) {
+    this.askingMode = askingMode;
     this.#path = path;
     this.#db = openDatabase(path);
     if (this.#meta('seq') === null) this.#setMeta('seq', '0');
@@ -235,21 +249,22 @@ export class Store {
     return this.#one('SELECT data, seq FROM turns WHERE id = ?', [id]);
   }
 
+  /// Found by their status, few in all: by conversation, every turn of a long one was read.
   openTurns(conversationId: string): Turn[] {
     return this.#all(
-      `SELECT data, seq FROM turns WHERE conversation_id = ? AND status IN ('queued', 'running') ORDER BY position`,
+      `SELECT data, seq FROM turns INDEXED BY turns_status WHERE conversation_id = ? AND status IN ('queued', 'running') ORDER BY position`,
       [conversationId]
     );
   }
 
   /// The conversation's running turn; it runs one at a time.
   runningTurn(conversationId: string): Turn | null {
-    return this.#one(`SELECT data, seq FROM turns WHERE conversation_id = ? AND status = 'running' ORDER BY position LIMIT 1`, [conversationId]);
+    return this.#one(`SELECT data, seq FROM turns INDEXED BY turns_status WHERE conversation_id = ? AND status = 'running' ORDER BY position LIMIT 1`, [conversationId]);
   }
 
   /// The first of the conversation's queued turns: the one to start next.
   nextQueued(conversationId: string): Turn | null {
-    return this.#one(`SELECT data, seq FROM turns WHERE conversation_id = ? AND status = 'queued' ORDER BY position LIMIT 1`, [conversationId]);
+    return this.#one(`SELECT data, seq FROM turns INDEXED BY turns_status WHERE conversation_id = ? AND status = 'queued' ORDER BY position LIMIT 1`, [conversationId]);
   }
 
   runningTurns(): Turn[] {
@@ -291,6 +306,11 @@ export class Store {
 
   item(id: string): Item | null {
     return this.#one('SELECT data, seq FROM items WHERE id = ?', [id]);
+  }
+
+  /// The first item of a turn.
+  firstItem(turnId: string): Item | null {
+    return this.#one('SELECT data, seq FROM items WHERE turn_id = ? AND parent_id IS NULL AND deleted = 0 ORDER BY position LIMIT 1', [turnId]);
   }
 
   itemByNativeId(conversationId: string, nativeId: string): Item | null {
@@ -384,6 +404,64 @@ export class Store {
     return conversationId
       ? this.#all(`SELECT data, seq FROM items INDEXED BY items_pending WHERE conversation_id = ? AND kind = 'request' AND status = 'pending' ORDER BY position`, [conversationId])
       : this.#all(`SELECT data, seq FROM items INDEXED BY items_pending WHERE kind = 'request' AND status = 'pending'`, []);
+  }
+
+  /// The subagents the agent started itself in turns still standing, and what each said last.
+  subagents(conversationId: string): { item: Item; said: Item | null }[] {
+    return this.#all<Item>(`SELECT i.data, i.seq FROM items i LEFT JOIN turns t ON t.id = i.turn_id
+      WHERE i.conversation_id = ? AND i.kind = 'subagent' AND i.parent_id IS NULL AND i.deleted = 0 AND json_extract(t.data, '$.reverted') IS NULL
+      ORDER BY i.position`, [conversationId]).map(item => ({
+      item,
+      said: this.#one(`SELECT data, seq FROM items INDEXED BY items_parent WHERE parent_id = ? AND kind = 'assistant' AND deleted = 0 ORDER BY position DESC LIMIT 1`, [item.id])
+    }));
+  }
+
+  /// The steps inside an item, those inside them too, by position.
+  innerItems(itemId: string): Item[] {
+    return this.#all(`WITH RECURSIVE inside(id) AS (
+        SELECT id FROM items INDEXED BY items_parent WHERE parent_id = ?
+        UNION ALL SELECT i.id FROM items i INDEXED BY items_parent JOIN inside ON i.parent_id = inside.id)
+      SELECT data, seq FROM items WHERE id IN (SELECT id FROM inside) AND deleted = 0 ORDER BY position`, [itemId]);
+  }
+
+  /// The messages sent, newest first, before `position`, each with its turn's answer; `typed`, only
+  /// those the user typed, of turns still standing.
+  prompts(conversationId: string, before: number, limit: number, typed: boolean): { item: Item; answer: string }[] {
+    const only = typed ? `AND COALESCE(json_extract(data, '$.data.from.kind'), 'user') = 'user' AND json_extract(data, '$.data.from.via') IS NULL
+      AND NOT EXISTS (SELECT 1 FROM turns t WHERE t.id = items.turn_id AND json_extract(t.data, '$.reverted') IS NOT NULL)` : '';
+    return this.#all<Item>(`SELECT data, seq FROM items WHERE conversation_id = ? AND position < ? AND kind = 'user' AND deleted = 0 AND parent_id IS NULL
+      AND trim(COALESCE(json_extract(data, '$.data.text'), '')) != '' ${only}
+      ORDER BY position DESC LIMIT ?`, [conversationId, before, limit]).map(item => {
+      const answer = typed && item.turnId ? this.#statement(`SELECT substr(json_extract(data, '$.data.text'), 1, 400) AS text FROM items
+        WHERE turn_id = ? AND parent_id IS NULL AND deleted = 0 AND kind = 'assistant' AND COALESCE(json_extract(data, '$.data.phase'), '') != 'commentary'
+        ORDER BY position DESC LIMIT 1`).get(item.turnId) as Row | undefined : undefined;
+      return { item, answer: typeof answer?.text === 'string' ? answer.text : '' };
+    });
+  }
+
+  /// The first turn that ended after `after` and by `until`, of those still standing.
+  firstEnded(conversationId: string, after: string, until: string): string | null {
+    const row = this.#statement(`SELECT id FROM turns WHERE conversation_id = ? AND json_extract(data, '$.completedAt') > ? AND json_extract(data, '$.completedAt') <= ?
+      AND json_extract(data, '$.reverted') IS NULL AND json_extract(data, '$.status') != 'cancelled' ORDER BY position LIMIT 1`)
+      .get(conversationId, after, until) as Row | undefined;
+    return row ? String(row.id) : null;
+  }
+
+  hasAttachments(conversationId: string, from: number, to: number): boolean {
+    return this.#statement(`SELECT 1 FROM items WHERE conversation_id = ? AND position >= ? AND position < ? AND kind = 'user' AND parent_id IS NULL AND deleted = 0
+      AND json_array_length(data, '$.data.attachments') > 0 LIMIT 1`).get(conversationId, from, to) !== undefined;
+  }
+
+  /// What can be searched of a conversation from `from` up to `to`: messages, answers, plans, notices
+  /// a turn may have for its answer, and what turns told the user.
+  words(conversationId: string, from: number, to: number): string[] {
+    return (this.#statement(`SELECT json_extract(data, '$.data.text') AS text FROM items WHERE conversation_id = ? AND position >= ? AND position < ?
+      AND kind IN ('user', 'assistant', 'notice', 'plan') AND parent_id IS NULL AND deleted = 0
+      UNION ALL SELECT json_extract(data, '$.data.plan') FROM items WHERE conversation_id = ? AND position >= ? AND position < ?
+      AND kind IN ('plan', 'request') AND parent_id IS NULL AND deleted = 0
+      UNION ALL SELECT json_extract(t.data, '$.alert') FROM turns t WHERE t.id IN (SELECT turn_id FROM items WHERE conversation_id = ? AND position >= ? AND position < ?)
+      AND json_extract(t.data, '$.alert') IS NOT NULL`)
+      .all(conversationId, from, to, conversationId, from, to, conversationId, from, to) as Row[]).flatMap(row => typeof row.text === 'string' ? [row.text] : []);
   }
 
   nextItemPosition(conversationId: string): number {

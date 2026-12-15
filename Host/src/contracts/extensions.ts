@@ -85,6 +85,8 @@ export interface NewConversation {
   /// For a conversation an extension starts under another one.
   parentId?: string | null;
   role?: string;
+  /// In the parent's permission mode, not `permissionMode` (`Conversation.followsPermission`).
+  followsPermission?: boolean;
 }
 
 export interface SendInput {
@@ -92,6 +94,13 @@ export interface SendInput {
   requestId: string;
   conversationId?: string | null;
   create?: NewConversation | null;
+  /// In a new child of a conversation, with its history up to and including the turn, each native
+  /// session branched there, following its permission mode (`Conversation.followsPermission`).
+  fork?: { conversationId: string; throughTurnId: string; role?: string } | null;
+  /// One that starts a conversation is answered once its turn is recorded, not once the agent has
+  /// started: a client opens it at once, its message in it. A start that then fails shows as its
+  /// turn's failure.
+  answerWhenRecorded?: boolean;
   text: string;
   attachmentIds?: string[];
   delivery?: 'auto' | 'queue' | 'steer';
@@ -370,9 +379,6 @@ export interface HostApi {
   send(input: SendInput): Promise<SendResult>;
   /// A conversation with no message yet, named `title`: a place for what the extension asks.
   createConversation(input: NewConversation, title: string): Promise<Conversation>;
-  /// A child of the conversation with its history up to and including the turn, its native
-  /// session branched there, started by this extension, in the given permission mode.
-  fork(conversationId: string, throughTurnId: string, options?: { title?: string; role?: string; permissionMode?: string | null }): Promise<Conversation>;
   interrupt(conversationId: string): Promise<void>;
   /// Goes back to before a turn, as `conversation.rewind` does, for `by`; `message` is sent next.
   /// `first` runs under the conversation's lock once nothing runs in it, before it goes back; when

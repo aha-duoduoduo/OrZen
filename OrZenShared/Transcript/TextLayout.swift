@@ -28,6 +28,21 @@ final class TextMeasurer {
         return CGSize(width: ceil(used.maxX), height: ceil(used.height))
     }
 
+    func lines(_ text: NSAttributedString, width: CGFloat) -> [TextLine] {
+        _ = size(text, width: width)
+        return Self.lines(container)
+    }
+
+    static func lines(_ container: NSTextContainer) -> [TextLine] {
+        guard let layout = container.layoutManager else { return [] }
+        var lines: [TextLine] = []
+        layout.enumerateLineFragments(forGlyphRange: layout.glyphRange(for: container)) { fragment, used, _, glyphs, _ in
+            let end = NSMaxRange(layout.characterRange(forGlyphRange: glyphs, actualGlyphRange: nil))
+            lines.append(TextLine(end: end, foot: fragment.maxY, height: fragment.height, width: used.maxX))
+        }
+        return lines
+    }
+
     #if os(macOS)
     /// The width of the widest piece of `text` a line cannot break inside.
     func longestWord(_ text: NSAttributedString) -> CGFloat {
@@ -98,11 +113,11 @@ typealias ChosenTextLayout = NSLayoutManager
 /// words of code, each link's line, the tints of a change's lines, and the bars beside quotes.
 enum TextDecorations {
     static func draw(_ storage: NSTextStorage, layout: NSLayoutManager, container: NSTextContainer, origin: CGPoint, width: CGFloat,
-                     scale: CGFloat, in rect: CGRect) {
-        guard storage.length > 0 else { return }
-        let whole = NSRange(location: 0, length: storage.length)
-        InlineCode.fill(storage, layout: layout, container: container, origin: origin, in: rect)
-        underlineLinks(storage, layout: layout, container: container, origin: origin, scale: scale, in: rect)
+                     scale: CGFloat, upTo end: Int? = nil, in rect: CGRect) {
+        let whole = NSRange(location: 0, length: min(storage.length, end ?? storage.length))
+        guard whole.length > 0 else { return }
+        InlineCode.fill(storage, layout: layout, container: container, origin: origin, in: whole, rect)
+        underlineLinks(storage, layout: layout, container: container, origin: origin, scale: scale, in: whole, rect)
         storage.enumerateAttribute(TextStyles.tintKey, in: whole) { value, range, _ in
             guard let tint = value as? PlatformColor else { return }
             let glyphs = layout.glyphRange(forCharacterRange: range, actualCharacterRange: nil)
@@ -126,8 +141,8 @@ enum TextDecorations {
     /// Each link's line, 3 under its baseline: below the strokes of Chinese characters, which reach
     /// down to where the font puts an underline, and the line is what sets a link apart.
     private static func underlineLinks(_ storage: NSTextStorage, layout: NSLayoutManager, container: NSTextContainer, origin: CGPoint,
-                                       scale: CGFloat, in rect: CGRect) {
-        storage.enumerateAttribute(TextStyles.linkKey, in: NSRange(location: 0, length: storage.length)) { value, range, _ in
+                                       scale: CGFloat, in whole: NSRange, _ rect: CGRect) {
+        storage.enumerateAttribute(TextStyles.linkKey, in: whole) { value, range, _ in
             // A changed file's line is a link without the line: its look says what it is.
             // A quote in your message too: its bar says what it is.
             let link = (value as? URL)?.absoluteString ?? (value as? String) ?? ""
@@ -150,8 +165,7 @@ enum TextDecorations {
 enum InlineCode {
     /// Fills each code run's box on every line it spans: as tall as its letters and a little more,
     /// centered where the line's glyphs sit, kept inside the text's width.
-    static func fill(_ storage: NSTextStorage, layout: NSLayoutManager, container: NSTextContainer, origin: CGPoint, in rect: CGRect) {
-        let whole = NSRange(location: 0, length: storage.length)
+    static func fill(_ storage: NSTextStorage, layout: NSLayoutManager, container: NSTextContainer, origin: CGPoint, in whole: NSRange, _ rect: CGRect) {
         let padding = TextStyles.codePadding
         storage.enumerateAttribute(TextStyles.codeKey, in: whole) { value, range, _ in
             guard value != nil, let font = storage.attribute(.font, at: range.location, effectiveRange: nil) as? PlatformFont else { return }

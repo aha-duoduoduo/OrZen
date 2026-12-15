@@ -42,7 +42,7 @@ export const ENGLISH: Record<string, string> = {
   '这台主机': 'This Host',
 
   // Extensions: what each does, and its settings.
-  '在对话旁边问一句：可以带上对话的内容，Agent 只读，不进对话列表': 'Ask a side question beside a conversation, with its context if you like; the agent only reads',
+  '在对话旁边问一句：可以带上对话的内容，权限和对话一样，不进对话列表': 'Ask a side question beside a conversation, with its context if you like and its permissions',
   '用模型给新对话起标题': 'Names new conversations with a model',
   '起标题用的模型': 'Models for Titles',
   '自动时用对话所在 Harness 自己的': 'Automatic uses the conversation’s own harness',
@@ -384,13 +384,6 @@ export const ENGLISH: Record<string, string> = {
   '已有连接': 'Already connected',
   '密钥的格式不对': 'The key isn’t in the right format',
 
-  // Voice input.
-  '这台主机没有识别插件': 'This host has no recognition plugin',
-  '识别插件没有及时结束': 'The recognition plugin didn’t finish in time',
-  '缺少语音会话': 'The voice session is missing',
-  '语音输入要从应用的连接发起': 'Voice input has to start from the app’s connection',
-  '被终止': 'killed',
-
   // Settings that are checked.
   '模板名': 'template name',
   '模板内容': 'template content',
@@ -528,6 +521,7 @@ export const ENGLISH_PATTERNS: [string, string, true?][] = [
   ['{} 不能在这里登录', '{} can’t sign in here'],
   ['{} 不能单独生成文字', '{} can’t write text on its own'],
   ['{} 不能列出会话', '{} can’t list sessions'],
+  ['这一版的 {} 不能分支会话', 'This version of {} can’t branch sessions'],
   ['{} 不能导入会话', '{} can’t import sessions'],
   ['没有 {} 这个 Agent', 'No agent named {}'],
   ['{} 没有选项', '{} has no options'],

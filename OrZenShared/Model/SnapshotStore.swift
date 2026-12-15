@@ -4,7 +4,7 @@ import OrZenKit
 /// The local copy of what a Host last sent, so the window shows the sidebar and the open
 /// conversation before the connection is up. The list is in `ConversationList`'s binary form; each
 /// conversation's items are JSON.
-/// A file's newest version waits half a second as what makes it, then is made and written once, on
+/// A file's newest version waits (the list half a second, a conversation five) as what makes it, then is made and written once, on
 /// the store's queue: a conversation being written changes many times a second, and each version
 /// used to be sorted on the main thread and encoded before the burst was coalesced. What waits is
 /// written before the app stops (`Device.leavingNotification`).
@@ -22,9 +22,15 @@ final class SnapshotStore: @unchecked Sendable {
         /// Work the Host will still do by itself; none in copies kept before they were.
         var tasks: [HostTask]?
         var scrollAnchor: ScrollAnchor?
+        /// Of a conversation that is cut, all its sections and the records of those it opens with, in
+        /// place of `items`, and how high the rows of the others are.
+        var outline: SectionOutline?
+        var sections: [SectionContent]?
+        var heights: SectionHeights?
     }
 
     private let folder: URL
+    let sections: SectionStore
     private let queue = DispatchQueue(label: "orzen.snapshots", qos: .utility)
     /// By file, what makes its newest version; only read and changed on `queue`.
     private var pending: [String: @Sendable () -> Data?] = [:]
@@ -41,6 +47,7 @@ final class SnapshotStore: @unchecked Sendable {
 
     init(hostKey: String) {
         folder = Self.folder(hostKey)
+        sections = SectionStore(machine: folder)
         try? FileManager.default.createDirectory(at: folder.appendingPathComponent("c"), withIntermediateDirectories: true)
         leaving = NotificationCenter.default.addObserver(forName: Device.leavingNotification, object: nil, queue: nil) { [weak self] _ in
             self?.flush()
@@ -66,12 +73,22 @@ final class SnapshotStore: @unchecked Sendable {
 
     func loadConversation(_ id: String) -> ConversationSnapshot? { load("c/\(id).json") }
 
+    /// The archived conversations as the Host last listed them, and the tag it gave with them: they
+    /// are in the list kept here, so only a change of them is sent again.
+    struct ArchivedListing: Codable, Sendable {
+        var tag: String
+        var ids: [String]
+    }
+
+    func loadArchivedListing() -> ArchivedListing? { load("archived.json") }
+    func save(_ listing: ArchivedListing) { save(as: "archived.json") { try? JSONEncoder().encode(listing) } }
+
     func save(seq: Int, conversations: [String: Conversation]) {
         save(as: "conversations.bin") { ConversationList.encode(seq: seq, Array(conversations.values)) }
     }
 
     func save(_ snapshot: @escaping @Sendable () -> ConversationSnapshot, id: String) {
-        save(as: "c/\(id).json") {
+        save(as: "c/\(id).json", after: 5) {
             do { return try JSONEncoder().encode(snapshot()) } catch {
                 Perf.log.error("copy of \(id, privacy: .public) not encoded: \(error.localizedDescription, privacy: .public)")
                 return nil
@@ -81,6 +98,7 @@ final class SnapshotStore: @unchecked Sendable {
     /// A conversation's copy, and its write waiting to happen: a write left waiting would put
     /// the copy back after it went.
     func remove(_ id: String) {
+        sections.remove(id)
         let name = "c/\(id).json"
         let url = folder.appendingPathComponent(name)
         queue.async {
@@ -91,6 +109,8 @@ final class SnapshotStore: @unchecked Sendable {
 
     /// The copies of conversations other than these.
     func prune(keeping ids: Set<String>) {
+        sections.prune(keeping: ids)
+        SectionStore.trim()
         let folder = folder.appendingPathComponent("c")
         queue.async {
             for name in (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? [] where name.hasSuffix(".json") {
@@ -106,14 +126,14 @@ final class SnapshotStore: @unchecked Sendable {
         return try? JSONDecoder().decode(T.self, from: data)
     }
 
-    /// The latest version per file wins; a burst of changes is made and written once, half a second
-    /// after the first.
-    private func save(as name: String, make: @escaping @Sendable () -> Data?) {
+    /// The latest version per file wins; a burst of changes is made and written once, this long after
+    /// the first. What is missing of an older copy comes from the Host as it is shown.
+    private func save(as name: String, after seconds: Double = 0.5, make: @escaping @Sendable () -> Data?) {
         queue.async {
             let first = self.pending[name] == nil
             self.pending[name] = make
             guard first else { return }
-            self.queue.asyncAfter(deadline: .now() + 0.5) { self.write(name) }
+            self.queue.asyncAfter(deadline: .now() + seconds) { self.write(name) }
         }
     }
 

@@ -14,7 +14,7 @@ import { errorText } from '../../contracts/errors.ts';
 /// neither, so `~/.codex/config.toml` decides, as in a terminal.
 export const PERMISSION_MODE_NAMES: PermissionMode[] = [
   { id: 'default', name: '按 Codex 设置', description: '使用这台主机上 Codex 自己的设置' },
-  { id: 'read-only', name: '只读', description: '只能读取文件，修改和运行命令前先问你', changes: 'ask' },
+  { id: 'read-only', name: '只读', description: '只能读取文件，修改和运行命令前先问你' },
   { id: 'auto', name: '工作目录内自动', description: '在工作目录内直接修改和运行命令，超出范围时问你' },
   { id: 'full-access', name: '完全放开', description: '不再询问，可以访问整台主机' }
 ];

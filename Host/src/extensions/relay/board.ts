@@ -169,15 +169,15 @@ export class Board {
     }
     task.updatedAt = new Date().toISOString();
     this.#save(cwd, tasks);
-    if (handed) await this.#handOrUndo(cwd, task, handed, by, was);
+    if (handed) await this.#handOrUndo(cwd, task, handed, by, was, null, true);
     if (task.status !== before && (task.status === 'done' || task.status === 'blocked')) await this.#settled(cwd, task, self);
     return task;
   }
 
   /// Hands the task over; when it could not be sent, the board says again who had it before.
-  async #handOrUndo(cwd: string, task: Task, to: Conversation, by: { conversation: Conversation } | { user: MethodContext }, was: Pick<Task, 'for' | 'owner'>, compact: { keep: string | null } | null = null): Promise<void> {
+  async #handOrUndo(cwd: string, task: Task, to: Conversation, by: { conversation: Conversation } | { user: MethodContext }, was: Pick<Task, 'for' | 'owner'>, compact: { keep: string | null } | null = null, moved = false): Promise<void> {
     try {
-      await this.#hand(task, to, by, compact);
+      await this.#hand(task, to, by, compact, moved ? was : null);
     } catch (error) {
       const tasks = this.tasks(cwd);
       const kept = tasks.find(entry => entry.id === task.id);
@@ -190,8 +190,8 @@ export class Board {
     }
   }
 
-  async #hand(task: Task, to: Conversation, by: { conversation: Conversation } | { user: MethodContext }, compact: { keep: string | null } | null = null): Promise<void> {
-    const text = `任务 ${task.id}：${task.title}${task.details ? `\n\n${task.details}` : ''}${task.release ? `\n\n属于版本：${task.release}` : ''}`;
+  async #hand(task: Task, to: Conversation, by: { conversation: Conversation } | { user: MethodContext }, compact: { keep: string | null } | null = null, moved: Pick<Task, 'for' | 'owner'> | null = null): Promise<void> {
+    const text = handedText(task, moved ? this.#name(moved.owner ?? moved.for) : null, !!moved);
     if ('conversation' in by) {
       // Compacted first only within the coordinator's own project.
       if (to.id !== by.conversation.id) await this.#messaging.send(by.conversation, to, text, compact && to.cwd === by.conversation.cwd ? { compact } : {});
@@ -259,6 +259,18 @@ export class Board {
   #name(id: string | null): string | null {
     return id ? this.#host.read.conversation(id)?.title ?? id : null;
   }
+}
+
+/// What the conversation a task is for is sent. One handed on says first where it stands: its details
+/// are from when it was added, and a member given only those set out to do again what was long done
+/// (2026-12-13).
+function handedText(task: Task, before: string | null, moved: boolean): string {
+  const release = task.release ? `\n\n属于版本：${task.release}` : '';
+  const head = `任务 ${task.id}：${task.title}`;
+  if (!moved) return `${head}${task.details ? `\n\n${task.details}` : ''}${release}`;
+  const rest = task.status === 'blocked' ? '，正在等待。现在不用动手，等通知再开始' : task.status === 'done' ? '，不用再做' : '';
+  const state = `这个任务改由你负责${before ? `，之前由「${before}」负责` : ''}。现在的状态：${STATUS_NAMES[task.status]}${rest}。`;
+  return `${head}\n\n${state}${task.note ? `\n\n最新备注：${task.note}` : ''}${release}${task.details ? `\n\n当初的说明（和上面的状态、备注不一致时，以上面的为准）：\n${task.details}` : ''}`;
 }
 
 function opening(text: string): string {

@@ -94,6 +94,10 @@ export interface Conversation {
   readAt: string | null;
   /// Set when the conversation was deleted; what remains tells clients to drop it.
   deletedAt: string | null;
+  /// Its permission mode is its parent's, whatever changes that (`Writer.putConversation`), until
+  /// one is chosen here or it is given another agent: a side question, whose card has no place to
+  /// choose it (the user's choice, 2026-12-14). Each turn starts in it.
+  followsPermission?: true;
   /// The conversation and turn this one was branched from, keeping everything up to that turn.
   forkedFrom: { conversationId: string; turnId: string } | null;
   /// Where its agent compacts, set for this conversation, in tokens; 0 where the agent's own

@@ -72,7 +72,7 @@ extension TranscriptController {
         case .image, .video, .pdf:
             guard let controller = table.window?.windowController as? MainWindowController else { return }
             let table = self.table
-            controller.showMedia(MediaGallery.of(rows, host: host?.id, scope: imageScope, webAllowed: remoteAllowed, opening: item), context: mediaContext) { [weak table] shown in
+            controller.showMedia(gallery(opening: item), context: mediaContext) { [weak table] shown in
                 guard let table else { return nil }
                 let visible = table.rows(in: table.visibleRect)
                 for index in visible.lowerBound..<visible.upperBound {

@@ -41,14 +41,15 @@ extension TranscriptController {
     /// in between. Rows on screen that did not change keep their views. `rising`: rows the agent
     /// added between others in a short conversation take their room from above; rows the person
     /// opened unfold below. The table's rows start with the spacer: a row's own index plus one.
-    func update(from previous: [TranscriptRow], heights previousHeights: [String: CGFloat], rising: Bool, easing: Bool = false) {
+    func update(from previous: [TranscriptRow], heights previousHeights: [CGFloat], indexes: [String: Int], rising: Bool, easing: Bool = false) {
         for view in appearing { view.alphaValue = 1 }
         appearing = []
-        let changes = RowChanges(from: previous, heights: previousHeights, to: rows)
-        let removed = IndexSet(integersIn: (changes.removed.lowerBound + 1)..<(changes.removed.upperBound + 1))
-        let inserted = IndexSet(integersIn: (changes.inserted.lowerBound + 1)..<(changes.inserted.upperBound + 1))
+        let changes = RowChanges(from: previous, heights: previousHeights, to: rows, indexes: indexes)
+        var removed = changes.removed, inserted = changes.inserted
+        removed.shift(startingAt: 0, by: 1)
+        inserted.shift(startingAt: 0, by: 1)
         // A row changes when what it shows does, or its height does (a picture that arrived).
-        let changed = IndexSet(changes.changed(heights: heights).map { $0 + 1 })
+        let changed = IndexSet(changes.changed(heights: rowHeights, blanks: rowPlaces.blanks).map { $0 + 1 })
         // Rows opening between others in a short conversation (a turn's steps, a step's output):
         // their room comes out of the space above, so what is above moves up over a moment and what
         // is below stays; they appear in the room once it is there, never over the rows below.
@@ -129,8 +130,10 @@ extension TranscriptController {
     /// the rows' own heights, lay far above or below the last row. Asked where each row is, it
     /// measures them all now (asking for the last row's place, or noting every row's height as
     /// changed, still left estimates); the heights are already worked out, so 1,300 rows take
-    /// under a millisecond.
+    /// under a millisecond. With the last row where the heights put it, none is an estimate.
     func measureAllRows() {
+        let last = table.rect(ofRow: table.numberOfRows - 1).maxY
+        if abs(last - height(ofRow: 0) - rowHeights.reduce(0, +)) < 0.1 { return }
         for row in 0..<table.numberOfRows { _ = table.rect(ofRow: row) }
     }
 }

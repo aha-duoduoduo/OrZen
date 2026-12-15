@@ -2,7 +2,7 @@
 
 [简体中文](TRADEMARKS.zh-CN.md)
 
-The code of OrZen is under the [MIT License](LICENSE): you may use, change and share it freely. The MIT License covers the code, not the name or the logo. "OrZen" and the OrZen logo (the rounded square split by a soft curve, in `Brand/` and the app icon) are trademarks of infinite Explorations LLC.
+The code of OrZen is under the [MIT License](LICENSE): you may use, change and share it freely. The MIT License covers the code, not the name or the logo. "OrZen" and the OrZen logo (the rounded square split by a soft curve, in `Brand/` and the app icon) belong to the OrZen project.
 
 ## What you may do
 

@@ -5,7 +5,7 @@ import { dirname, join } from 'node:path';
 import type { SessionConfigOption } from '@agentclientprotocol/sdk';
 import type {
   AgentCapabilities, AgentDriver, AgentEvent, AgentModel, AgentProgram, AgentSession, AgentStatus,
-  AgentTrace, GenerateInput, HistoryReadOptions, LimitsRead, NativeConfig, NativeHistory, NativeSessionSummary,
+  AgentTrace, BranchInput, BranchResult, GenerateInput, HistoryReadOptions, LimitsRead, NativeConfig, NativeHistory, NativeSessionSummary,
   OpenSessionOptions, PermissionMode, SessionListing, UsageLimits
 } from '../../contracts/agents.ts';
 import type { SettingSpec } from '../../contracts/extensions.ts';
@@ -13,6 +13,7 @@ import { defaultPermissionOption } from '../permissions.ts';
 import type { Log } from '../../contracts/extensions.ts';
 import { ProbeCache, withSignIn } from '../status.ts';
 import { AcpHistory, excludeFolders } from './history.ts';
+import { AcpBranches } from './branches.ts';
 import { AcpSession, connectAgent, type AcpAgentConfig, type AcpHistorySource, type AcpSessionInfo } from './session.ts';
 import { errorText } from '../../contracts/errors.ts';
 import { withTimeout } from '../process.ts';
@@ -50,12 +51,15 @@ export class AcpDriver implements AgentDriver {
   #efforts = new Map<string, string[]>();
   #probe = new ProbeCache(() => this.#initialize(), probe => probe.available);
   #history: AcpHistorySource;
+  #branches: AcpBranches | null = null;
   /// Whether this Host has opened its session to learn the models, which it does once a process
   /// while none are known, and again for a new version.
   #learned = false;
 
   readonly capabilities: AgentCapabilities = {};
   readonly program?: AgentProgram;
+  readonly askingMode?: string;
+  readonly branch?: (input: BranchInput) => Promise<BranchResult>;
   readonly limits?: (options?: LimitsRead) => Promise<UsageLimits | null>;
   readonly signedIn?: () => Promise<boolean | null>;
   readonly nativeConfig?: NativeConfig;
@@ -67,6 +71,11 @@ export class AcpDriver implements AgentDriver {
     this.#config = config;
     this.#options = options;
     this.#history = config.history ?? new AcpHistory(config, options);
+    if (config.flavor?.askingMode) this.askingMode = config.flavor.askingMode;
+    if (config.flavor?.forkAfter) {
+      const branches = this.#branches = new AcpBranches(config, options);
+      this.branch = input => branches.branch(input);
+    }
     if (config.program) this.program = config.program;
     if (config.limits) {
       const read = config.limits;
@@ -143,6 +152,7 @@ export class AcpDriver implements AgentDriver {
   }
 
   stop(): Promise<void> {
+    this.#branches?.stop();
     return this.#history.stop();
   }
 
@@ -155,7 +165,7 @@ export class AcpDriver implements AgentDriver {
       ...(this.#options.onProcess ? { onProcess: this.#options.onProcess } : {}),
       ...(this.#options.dataDirectory ? { instructionsFolder: join(this.#options.dataDirectory, 'acp', 'instructions') } : {}),
       onInfo: info => this.#remember(info)
-    });
+    }, this.#branches?.take(options));
   }
 
   /// A report with no models keeps the ones known, with their efforts: agy 1.5.25 reports none

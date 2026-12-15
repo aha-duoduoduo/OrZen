@@ -3,8 +3,9 @@
 // with to $FAKE_AGY_LOG. A message with 提问 asks through a permission request with an
 // `interaction_` ID; 步骤 reports a checklist by the `update_steps` tool; 慢 waits for a message
 // sent during the turn, which agy takes as one more prompt, and both prompts answer once that
-// work is done; 验证 answers as agy does while the account is to be verified. FAKE_AGY_SIGNED_OUT=1 refuses sessions as agy does before a sign-in.
-import { appendFileSync, existsSync } from 'node:fs';
+// work is done; 记得 answers with every message its session was told, as it is after a fork cut at a
+// message (1.5.29: `_meta.jetbrains.air.fork.messageId`); 验证 answers as agy does while the account is to be verified. FAKE_AGY_SIGNED_OUT=1 refuses sessions as agy does before a sign-in.
+import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { Readable, Writable } from 'node:stream';
 import { AgentSideConnection, ndJsonStream, RequestError, type SessionConfigOption } from '@agentclientprotocol/sdk';
 
@@ -16,6 +17,12 @@ const options = (): SessionConfigOption[] => process.env.FAKE_AGY_NO_MODELS === 
   { id: 'model', name: 'Model', category: 'model', type: 'select', currentValue: model, options: Object.keys(EFFORTS).map(value => ({ value, name: value })) },
   { id: 'thinking', name: 'Thinking', category: 'thought_level', type: 'select', currentValue: EFFORTS[model]![0]!, options: EFFORTS[model]!.map(value => ({ value, name: value })) }
 ];
+/// What each session was told, with the message that answered it, kept beside the log for the other processes.
+const told = (): Record<string, { text: string; messageId: string }[]> => {
+  const file = `${process.env.FAKE_AGY_LOG}.sessions`;
+  return existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : {};
+};
+const tell = (sessionId: string, turns: { text: string; messageId: string }[]) => writeFileSync(`${process.env.FAKE_AGY_LOG}.sessions`, JSON.stringify({ ...told(), [sessionId]: turns }));
 /// The prompt waiting for a message sent mid-turn.
 let waiting: ((text: string) => void) | null = null;
 
@@ -39,7 +46,7 @@ new AgentSideConnection(client => ({
     agentInfo: { name: 'Antigravity ACP Server', version: '1.5.19' },
     agentCapabilities: {
       ...(hasHistory ? { loadSession: true } : {}),
-      sessionCapabilities: { resume: {}, ...(hasHistory ? { list: {}, load: {}, close: {} } : {}), ...(process.env.FAKE_AGY_DELETE === '1' ? { delete: {} } : {}) },
+      sessionCapabilities: { resume: {}, fork: {}, ...(hasHistory ? { list: {}, load: {}, close: {} } : {}), ...(process.env.FAKE_AGY_DELETE === '1' ? { delete: {} } : {}) },
       promptCapabilities: { image: true },
       _meta: { antigravity: { systemPrompt: { append: true } } }
     },
@@ -51,8 +58,18 @@ new AgentSideConnection(client => ({
     return { sessionId: 'agy-session-1', configOptions: options(), modes: { currentModeId: 'default', availableModes: [{ id: 'default', name: 'Default' }, { id: 'plan', name: 'Plan' }] } };
   },
   resumeSession: async params => {
-    log({ resumeSession: { sessionId: params.sessionId, cwd: params.cwd } });
+    log({ resumeSession: { sessionId: params.sessionId, cwd: params.cwd }, pid: process.pid });
     return { configOptions: options() };
+  },
+  unstable_forkSession: async params => {
+    const turns = told()[params.sessionId] ?? [];
+    const { messageId } = (params._meta as { jetbrains?: { air?: { fork?: { messageId?: string } } } } | undefined)?.jetbrains?.air?.fork ?? {};
+    const cut = messageId === undefined ? turns.length : turns.findIndex(turn => turn.messageId === messageId) + 1;
+    if (messageId !== undefined && !cut) throw RequestError.invalidParams(undefined, `fork point message "${messageId}" is not a message of this agent`);
+    const sessionId = `${params.sessionId}~${cut}`;
+    tell(sessionId, turns.slice(0, cut));
+    log({ forkSession: { sessionId: params.sessionId, messageId: messageId ?? null }, pid: process.pid, conversation: process.env.ORZEN_CONVERSATION_ID });
+    return { sessionId, configOptions: options() };
   },
   listSessions: async params => {
     if (process.env.FAKE_AGY_SIGNED_OUT === '1') throw RequestError.authRequired();
@@ -129,7 +146,10 @@ new AgentSideConnection(client => ({
   cancel: async () => undefined,
   prompt: async params => {
     const text = params.prompt.flatMap(block => block.type === 'text' ? [block.text] : []).join('\n');
-    const say = (words: string) => client.sessionUpdate({ sessionId: params.sessionId, update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: words } } });
+    const before = told()[params.sessionId] ?? [];
+    const messageId = `step-${before.length * 2 + 1}`;
+    tell(params.sessionId, [...before, { text, messageId }]);
+    const say = (words: string) => client.sessionUpdate({ sessionId: params.sessionId, update: { sessionUpdate: 'agent_message_chunk', messageId, content: { type: 'text', text: words } } });
     if (waiting) {
       // agy takes a prompt sent during a turn into it.
       waiting(text);
@@ -177,6 +197,8 @@ new AgentSideConnection(client => ({
         options: [{ optionId: 'allow', name: 'Allow', kind: 'allow_once' }, { optionId: 'deny', name: 'Deny', kind: 'reject_once' }]
       });
       await say(`审批：${answer.outcome.outcome === 'selected' ? answer.outcome.optionId : '取消'}`);
+    } else if (text.includes('记得')) {
+      await say(`记得：${before.map(turn => turn.text).join('、')}`);
     } else if (text.includes('验证')) {
       // What 1.5.17 answers while Google wants the account verified.
       await say('\n⚠ Verification Required\n');

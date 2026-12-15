@@ -15,9 +15,9 @@ extension TranscriptBuilder {
     /// folded into its line as an exchange is; from the user's message on, `appendReplied`.
     func appendSplit(_ group: [Item], at typed: Item, turnId: String, turn: Turn?, defaultAgent: String, children: [String: [Item]],
                              previousAgent: inout (agent: String, model: String?)?, into rows: inout [TranscriptRow]) {
-        let head = TurnParts(group.filter { $0.position < typed.position }, turn: turn, builder: self)
+        let head = TurnParts(group.filter { $0.position < typed.position }, turn: turn, builder: self, to: typed.position)
         appendLeading(head, turnId: turnId, into: &rows)
-        if exchangeSource(head)?.opened == true { appendWork(head, turnId: turnId, children: children, ends: false, into: &rows) }
+        if exchangeSource(head)?.opened == true { appendWork(head, turnId: turnId, children: children, upTo: typed.position, into: &rows) }
         appendReplied(group, at: typed, turnId: turnId, turn: turn, defaultAgent: defaultAgent, children: children, previousAgent: &previousAgent, into: &rows)
     }
 
@@ -27,9 +27,12 @@ extension TranscriptBuilder {
     func appendReplied(_ group: [Item], at typed: Item, turnId: String, turn: Turn?, defaultAgent: String, children: [String: [Item]],
                                previousAgent: inout (agent: String, model: String?)?, into rows: inout [TranscriptRow]) {
         let whole = TurnParts(group, turn: turn, builder: self)
+        // Blanks in what came before it, folded.
+        _ = feed.take(inside: turnId, before: typed.position)
         let after = group.filter { $0.position >= typed.position }
-        appendItems(after.filter { $0.kind != "error" }, turnId: turnId, turn: turn, defaultAgent: defaultAgent, children: children, own: true,
+        appendItems(after.filter { $0.kind != "error" }, turnId: turnId, turn: turn, defaultAgent: defaultAgent, children: children, from: typed.position,
                     previousAgent: &previousAgent, into: &rows)
+        guard !whole.hidesEnd else { return }
         let model = turn?.model.map { modelName($0, turn?.agent ?? defaultAgent) ?? $0 }
         for failure in whole.failures {
             push(&rows, TranscriptRow(id: failure.id, gap: .item, content: .notice(notice(failure, model: model)), turnId: turnId))
@@ -61,7 +64,7 @@ extension TranscriptBuilder {
         }
         let key = "exchanges:\(firstTurn)"
         let line = fromLine(sources, key: key)
-        push(&rows, TranscriptRow(id: key, gap: .exchange, content: .step(line), turnId: nil))
+        if !hidesStart(firstTurn) { push(&rows, TranscriptRow(id: key, gap: .exchange, content: .step(line), turnId: nil)) }
         guard line.opened else {
             // What the last one told the user, or how it went wrong, stays in sight; from a message
             // the user typed into it on, all of it.
@@ -71,6 +74,7 @@ extension TranscriptBuilder {
                                      previousAgent: &previousAgent, into: &rows)
             }
             let parts = TurnParts(last.items, turn: turn, builder: self)
+            guard !parts.hidesEnd else { return }
             let model = turn.model.map { modelName($0, turn.agent ?? defaultAgent) ?? $0 }
             for failure in parts.failures {
                 push(&rows, TranscriptRow(id: failure.id, gap: .item, content: .notice(notice(failure, model: model)), turnId: turnId))
@@ -126,7 +130,7 @@ extension TranscriptBuilder {
     private func answeredBefore(_ parts: TurnParts) -> [JSONValue]? {
         guard let turn = parts.turn, let from = parts.users.first?.data["from"], from["kind"]?.string == "agent",
               parts.users.allSatisfy({ $0.data["from"] == from }) else { return nil }
-        let atOnce = parts.rest.contains { item in
+        let atOnce = parts.omitted.parts.contains { $0.part.replied == true } || parts.rest.contains { item in
             item.status == "completed" && ["tool", "name"].contains { item.data[$0]?.string?.hasSuffix("conversation_reply") == true }
         }
         switch turn.ext?["relay"]?["kind"]?.string {
@@ -180,6 +184,7 @@ extension TranscriptBuilder {
     /// its work as well, are one line, as a coordinator's exchanges in a row are; opened, each of
     /// them in its box.
     func appendLeading(_ parts: TurnParts, turnId: String, into rows: inout [TranscriptRow]) {
+        guard !parts.hidesStart else { return }
         let messages = leading(parts)
         var index = 0
         while index < messages.count {

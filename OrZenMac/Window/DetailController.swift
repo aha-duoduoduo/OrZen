@@ -112,14 +112,14 @@ final class DetailController: NSViewController {
         place()
         findBar.focus()
         // Empty too: the transcript knows the bar is open (its message marks step aside).
-        shown.find(findBar.query)
+        shown.searching(findBar.query)
     }
 
     private func makeFindBar() -> FindBar {
         if let findBar { return findBar }
         let bar = FindBar()
         bar.isHidden = true
-        bar.onQuery = { [weak self] query in self?.shown?.find(query) }
+        bar.onQuery = { [weak self] query in self?.shown?.searching(query) }
         bar.onMove = { [weak self] step in self?.shown?.moveMatch(step) }
         bar.onClose = { [weak self] in self?.closeFind() }
         view.addSubview(bar)
@@ -130,7 +130,7 @@ final class DetailController: NSViewController {
     private func closeFind() {
         guard let findBar, !findBar.isHidden else { return }
         findBar.isHidden = true
-        shown?.find(nil)
+        shown?.searching(nil)
         shown?.onMatches = nil
         place()
         composer.focus()
@@ -192,6 +192,7 @@ final class DetailController: NSViewController {
             arriving = nil
             if shown != nil { crossFade(); settle() }
             shown?.scrollView.isHidden = true
+            shown?.isPutAway = true
             shown?.onAway = nil
             shown = nil
             showDown(false, animated: false)
@@ -228,6 +229,7 @@ final class DetailController: NSViewController {
         closeFind()
         if let old = shown {
             old.keepPlace()
+            old.isPutAway = true
             old.onAway = nil
             // Clear at once, hidden after the frame: hiding goes through all its views, about a
             // millisecond of the click.
@@ -242,6 +244,7 @@ final class DetailController: NSViewController {
         transcript.stopPreparing()
         transcript.scrollView.alphaValue = 1
         transcript.scrollView.isHidden = false
+        transcript.isPutAway = false
         transcript.cameIntoView()
         transcript.onAway = { [weak self] away in self?.showDown(away, animated: true) }
         showDown(transcript.isAway, animated: false)
@@ -292,6 +295,7 @@ final class DetailController: NSViewController {
         settle()
         host.prefetch(id)
         let transcript = transcript(for: id, ahead: true)
+        transcript.isPutAway = true
         transcript.scrollView.frame = transcriptFrame
         transcript.setInsets(transcriptInsets, fades: fades)
         transcript.bind(model: host.open(id), host: host, app: app, agentsKey: host.agents.map(\.id).joined(separator: ","), ahead: true)

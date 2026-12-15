@@ -9,6 +9,9 @@ struct PromptRecall {
     /// What was put in the field, to tell it from a draft.
     private var shown: String?
 
+    /// How many prompts back it has gone.
+    var reached: Int { index ?? 0 }
+
     /// The text for the field, or nil when the key is not for recalling. `atEdge`: the caret is on
     /// the field's first line going up, its last going down.
     mutating func step(up: Bool, prompts: [String], text: String, atEdge: Bool) -> String? {

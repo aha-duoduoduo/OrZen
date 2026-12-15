@@ -33,6 +33,8 @@ test('names, order and hiding are OrZen\'s: the agent is given its own ids, and 
   try {
     const client = await connect(host.port);
     const listed = async () => (await client.call('agents.list')).agents[0];
+    const { tag } = await client.call('agents.list', { known: '' });
+    assert.deepEqual(await client.call('agents.list', { known: tag }), { tag, unchanged: true }, '没变就不再给整张表');
     const before = await send({});
     const own = await send({ model: 'a/one' });
     assert.equal(before.opened, null, '没设置过时不指定模型');
@@ -44,6 +46,7 @@ test('names, order and hiding are OrZen\'s: the agent is given its own ids, and 
     });
     await waitFor(() => client.pushed.some(message => message.name === 'agents' && message.event === 'changed'));
     const agent = await listed();
+    assert.deepEqual((await client.call('agents.list', { known: tag })).agents[0], agent, '改过模型，拿到新的');
     assert.deepEqual(agent.models.map((model: AgentModel) => [model.id, model.name, model.default ?? false]),
       [['b/three', '三号', true], ['a/two', 'a/two', false]], '自己的默认没勾选时用勾选里的第一个');
     assert.deepEqual(agent.hiddenModels.map((model: AgentModel) => [model.id, model.name]), [['a/one', '一号']], '没勾选的仍有名字');

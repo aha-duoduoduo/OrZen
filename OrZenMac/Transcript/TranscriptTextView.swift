@@ -15,12 +15,16 @@ final class TranscriptTextView: NSTextView {
     /// the view does not hold its container.
     private var shown: MeasuredText?
     private var held: LaidOutText?
+    /// The last lines, while an answer comes in at them: drawn over this in a view of their own.
+    private var arriving: ArrivingText?
+    private lazy var arrivingLines = ArrivingLines()
 
     /// Shows a row's measured text: taking over the layout the build made, when it made one,
     /// else setting the text, which lays it out here, at the width it was measured at.
     func show(_ measured: MeasuredText?) {
         guard measured !== shown || measured == nil else { return }
         shown = measured
+        show(arriving: nil)
         if let laidOut = measured?.take() {
             // Off the last text first: its container, let go while still pointing here, would
             // take the view with it.
@@ -39,6 +43,25 @@ final class TranscriptTextView: NSTextView {
         needsDisplay = true
     }
 
+    /// The words not in full yet, of an answer coming in here; nil when all of it shows.
+    func show(arriving words: ArrivingWords?) {
+        guard words != nil || arriving != nil, let container = textContainer else { return }
+        let was = arriving?.frame.minY
+        arriving = words.flatMap { ArrivingText($0, in: container, width: bounds.width) }
+        arrivingLines.show(arriving, container, in: self)
+        guard was != arriving?.frame.minY else { return }
+        let from = min(was ?? .infinity, arriving?.frame.minY ?? .infinity)
+        setNeedsDisplay(NSRect(x: 0, y: from, width: bounds.width, height: max(0, bounds.height - from)))
+    }
+
+    override func draw(_ rect: NSRect) {
+        guard let arriving else { return super.draw(rect) }
+        NSGraphicsContext.saveGraphicsState()
+        NSRect(x: 0, y: 0, width: bounds.width, height: arriving.frame.minY).clip()
+        super.draw(rect)
+        NSGraphicsContext.restoreGraphicsState()
+    }
+
     override func clicked(onLink link: Any, at charIndex: Int) {
         // A quote in your message: back to the words it quotes.
         if let words = QuoteLink.parse((link as? URL)?.absoluteString ?? (link as? String) ?? "") {
@@ -54,7 +77,7 @@ final class TranscriptTextView: NSTextView {
         drawBehind?(rect)
         guard let storage = textStorage, let layout = layoutManager, let container = textContainer, storage.length > 0 else { return }
         TextDecorations.draw(storage, layout: layout, container: container, origin: textContainerOrigin, width: bounds.width,
-                             scale: window?.backingScaleFactor ?? 2, in: rect)
+                             scale: window?.backingScaleFactor ?? 2, upTo: arriving?.end, in: rect)
         drawMarks(in: rect)
     }
 
@@ -145,8 +168,8 @@ final class TranscriptTextView: NSTextView {
     /// A passage over several rows copies whole; within this text, its words: plain text, no
     /// fonts or colors to paste elsewhere.
     override func copy(_ sender: Any?) {
-        let chosen = selectedRange()
-        guard let passage = transcriptSelection?.passage() ?? chosenWords(chosen) else { return }
+        if transcriptSelection?.copyPassage() == true { return }
+        guard let passage = chosenWords(selectedRange()) else { return }
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(passage.withoutRoomMark, forType: .string)
     }

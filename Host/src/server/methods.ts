@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import { homedir } from 'node:os';
 import type { AgentDriver } from '../contracts/agents.ts';
@@ -12,6 +13,7 @@ import type { ConversationPatch, ConversationService } from '../core/service.ts'
 import type { TaskRunner } from '../core/tasks.ts';
 import type { Store } from '../store/store.ts';
 import { languageOf, type Language } from '../contracts/language.ts';
+import { knownOutline, lastSections, sectionMethods, wireOutline } from './sections.ts';
 import { wireItem, wireTask } from './wire.ts';
 import { HostError } from '../contracts/errors.ts';
 import type { Access, Devices } from './devices.ts';
@@ -60,6 +62,15 @@ export interface MethodDependencies {
   chatRoot: string;
   /// Gives this Host a new name, which every app and machine shows.
   rename: (name: string) => HostInfo;
+}
+
+/// An answer asked for again and again, mostly the same: a client that sends `known`, the tag it
+/// was given with the last one (or an empty one), gets only the tag back while nothing changed. One
+/// that sends none, older than this, gets the answer as it always was.
+function unlessKnown(params: Record<string, unknown>, answer: object): object {
+  if (typeof params.known !== 'string') return answer;
+  const tag = createHash('sha256').update(JSON.stringify(answer)).digest('base64url').slice(0, 22);
+  return params.known === tag ? { tag, unchanged: true } : { ...answer, tag };
 }
 
 /// The protocol's methods: the kernel's own, then those extensions registered. Each decodes its
@@ -183,7 +194,7 @@ function kernelMethods(
       return machines.state();
     },
 
-    'agents.list': async () => ({ agents: (await modelChoices.statuses()).map(status => {
+    'agents.list': async params => unlessKnown(params, { agents: (await modelChoices.statuses()).map(status => {
       const options = agentOptions.describe(status.id);
       return options.length ? { ...status, options } : status;
     }) }),
@@ -255,6 +266,8 @@ function kernelMethods(
       return { seq, conversations: params.previews === false ? conversations.map(({ preview: _, ...rest }) => rest) : conversations };
     },
 
+    ...sectionMethods(store),
+
     'conversation.open': params => openConversation(store, params),
 
     'conversation.watch': (params, connection) => {
@@ -306,12 +319,13 @@ function kernelMethods(
       return null;
     },
 
-    /// Archived conversations, a page at a time: pass the last one's `activityAt` as `before`.
+    /// Archived conversations, a page at a time: pass the last one's `activityAt` as `before`, and
+    /// `known` to hear only that it did not change.
     'conversation.archived': params => {
       // At least one: a page of none would always have more.
       const limit = Math.max(1, Math.min(integer(params.limit, 50), 200));
       const conversations = store.archivedConversations(optional(params.before) ?? null, limit);
-      return { conversations, hasMore: conversations.length === limit };
+      return unlessKnown(params, { conversations, hasMore: conversations.length === limit });
     },
 
     'message.send': (params, connection) => service.send({
@@ -368,20 +382,36 @@ function kernelMethods(
 
 /// A conversation's state for a client: the changes after `since` when they are few, otherwise
 /// the latest window of items.
+/// With `known` (what the app has of the outline, empty for none), what changed of it comes too,
+/// and a window is whole sections rather than items (`sections.ts`). A conversation whose sections
+/// are still to be made opens by items, and the app asks for the outline next.
 function openConversation(store: Store, params: Record<string, unknown>) {
   const id = string(params.id, 'id');
   const conversation = store.conversation(id);
   if (!conversation) throw new HostError('not_found', '对话不存在');
   const seq = store.seq;
   const since = integer(params.since, 0);
-  if (since > 0) {
+  const known = knownOutline(params.known);
+  const outline = known && store.sections.outline(id, seq, known);
+  // What an app holds that has not had the sections yet is some newest items, which need not begin
+  // where a section does: it gets the last sections whole.
+  if (since > 0 && !(known?.epoch === '' && outline?.sections.length)) {
     const items = store.itemsSince(id, since, MAX_DELTA_ITEMS + 1);
     if (items.length <= MAX_DELTA_ITEMS) {
       return {
         seq, mode: 'delta', conversation, items: items.map(wireItem),
-        turns: store.turnsSince(id, since), tasks: store.tasksSince(id, since).map(wireTask)
+        turns: store.turnsSince(id, since), tasks: store.tasksSince(id, since).map(wireTask), ...(outline ? { outline: wireOutline(outline) } : {})
       };
     }
+  }
+  if (outline) {
+    const held = new Set<string>();
+    const sections = lastSections(store, id, outline.keep ? store.sections.outline(id, seq)!.sections : outline.sections);
+    for (const section of sections) for (const item of section.items) held.add(item.id);
+    return {
+      seq, mode: 'window', conversation, items: [], turns: store.openTurns(id), outline: wireOutline(outline), sections,
+      requests: store.pendingRequests(id).filter(request => !held.has(request.id)).map(wireItem), tasks: store.openTasks(id).map(wireTask)
+    };
   }
   const items = store.recentItems(id, Math.min(integer(params.limit, WINDOW), MAX_WINDOW));
   const first = items[0];

@@ -2,7 +2,7 @@
 
 [English](TRADEMARKS.md)
 
-OrZen 的代码使用 [MIT 许可证](LICENSE)：可以自由使用、修改和分享。MIT 许可证只管代码，不包括名字和标志。“OrZen”和 OrZen 的标志（被一道柔和弯缝分成两半的圆角方形，见 `Brand/` 和 App 图标）是 infinite Explorations LLC 的商标。
+OrZen 的代码使用 [MIT 许可证](LICENSE)：可以自由使用、修改和分享。MIT 许可证只管代码，不包括名字和标志。“OrZen”和 OrZen 的标志（被一道柔和弯缝分成两半的圆角方形，见 `Brand/` 和 App 图标）属于 OrZen 项目。
 
 ## 可以做的
 

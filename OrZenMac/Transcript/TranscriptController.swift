@@ -39,6 +39,12 @@ final class TranscriptController: TranscriptRows, NSTableViewDataSource, NSTable
     lazy var place = Glide(0) { [weak self] in self?.placeMoved() }
     /// The rows' height, without the space above, as last measured.
     var contentHeight: CGFloat = 0
+    /// How much of their foot the space above was worked out without (`StreamPacer.lift`).
+    var shownLift: CGFloat = 0
+    /// The reader's hand is scrolling, or the scrolling it began goes on.
+    var scrolling = false
+    /// Changes that came while nobody sees the window, until they are laid out.
+    private var unseenChange: Timer?
     /// Text chosen across rows.
     private(set) lazy var selection = TranscriptSelection(controller: self)
     /// Under chosen words, what can be done with them; made the first time words are chosen.
@@ -69,25 +75,12 @@ final class TranscriptController: TranscriptRows, NSTableViewDataSource, NSTable
     private var preparing = 0
     /// Your messages down the right margin of a long conversation.
     let rail = PromptRail()
+    var far = FarPrompts()
     /// The scroll bar down the right edge: the app's own, thinner than the system's.
     let thumb = ScrollThumb()
     private var agentsKey = ""
-    /// A place kept further up than the local copy reaches: gone back to once the history that
-    /// holds it arrives, unless the reader has scrolled by then.
-    var pendingAnchor: OnScreen?
-    /// What the find bar is looking for, and every place it occurs: the row and which occurrence
-    /// in it. Kept up to date as rows change, and older history arrives.
-    var findQuery: String?
-    var matches: [(row: Int, occurrence: Int)] = []
-    var currentMatch = 0
-    /// How often the query occurs in each row, while the row shows the same (`matchAgain`).
-    var findCounts: [String: (content: RowContent, count: Int)] = [:]
-    /// The number of matches and which one is shown, after each change.
-    var onMatches: ((_ count: Int, _ current: Int) -> Void)?
     /// The turn under the pointer: its answer's actions show.
     var hoveredTurn: String?
-    /// New words of an arriving answer fade in.
-    let wordFade = StreamFade()
     /// Your message's row while it flies in from the composer: its bubble waits out of sight.
     var flying: String? { didSet { if flying != oldValue { holdFlying() } } }
 
@@ -121,9 +114,11 @@ final class TranscriptController: TranscriptRows, NSTableViewDataSource, NSTable
         NotificationCenter.default.addObserver(self, selector: #selector(scrolled), name: NSView.boundsDidChangeNotification, object: scrollView.contentView)
         NotificationCenter.default.addObserver(self, selector: #selector(resized), name: NSView.frameDidChangeNotification, object: scrollView)
         NotificationCenter.default.addObserver(self, selector: #selector(userScrolled), name: NSScrollView.didLiveScrollNotification, object: scrollView)
-        NotificationCenter.default.addObserver(self, selector: #selector(userScrolled), name: NSScrollView.didEndLiveScrollNotification, object: scrollView)
+        NotificationCenter.default.addObserver(self, selector: #selector(scrollingEnded), name: NSScrollView.didEndLiveScrollNotification, object: scrollView)
         NotificationCenter.default.addObserver(self, selector: #selector(sightChanged), name: NSWindow.didMiniaturizeNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(sightChanged), name: NSWindow.didDeminiaturizeNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(sightChanged), name: NSApplication.didHideNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(sightChanged), name: NSApplication.didUnhideNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(fontScaleChanged), name: FontScale.didChangeNotification, object: nil)
         NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(sightChanged), name: NSWorkspace.activeSpaceDidChangeNotification, object: nil)
 
@@ -133,7 +128,8 @@ final class TranscriptController: TranscriptRows, NSTableViewDataSource, NSTable
         thumb.onDrag = { [weak self] value in self?.drag(to: value) }
         table.addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
                                              owner: self, userInfo: nil))
-        wordFade.views = { [weak self] ids in self?.textViews(ids) ?? [] }
+        wordFade.view = table
+        wordFade.draw = { [weak self] ids, now in self?.drawWords(of: ids, at: now) }
         #if ORZEN_TEST_HOOKS
         // A test in the background picks from the menu of the last of your messages by the item's
         // title, posted as `orzen.test.messageMenu`: the menu itself takes the keyboard while open.
@@ -153,16 +149,6 @@ final class TranscriptController: TranscriptRows, NSTableViewDataSource, NSTable
         NSApp.sendAction(action, to: item.target, from: item)
     }
     #endif
-
-    /// The text views on screen of these rows.
-    private func textViews(_ ids: Set<String>) -> [(id: String, text: TranscriptTextView)] {
-        let visible = table.rows(in: table.visibleRect)
-        var views: [(id: String, text: TranscriptTextView)] = []
-        for index in visible.location..<NSMaxRange(visible) where index > 0 && index <= rows.count && ids.contains(rows[index - 1].id) {
-            if let cell = table.view(atColumn: 0, row: index, makeIfNecessary: false) as? TextCell { views.append((rows[index - 1].id, cell.textView)) }
-        }
-        return views
-    }
 
     // MARK: The pointer over an answer
 
@@ -227,9 +213,9 @@ final class TranscriptController: TranscriptRows, NSTableViewDataSource, NSTable
             return
         }
         early = nil
+        far = FarPrompts()
         change(to: model)
         wordFade.reset()
-        pendingAnchor = nil
         if ahead {
             pinned = model.scrollAnchor?.atBottom ?? true
             rowsAhead = true
@@ -292,10 +278,10 @@ final class TranscriptController: TranscriptRows, NSTableViewDataSource, NSTable
         let anchor = initial ? model?.scrollAnchor.map(OnScreen.init) : holding ?? onScreen()
         // Before the rows change: a table getting shorter pulls the place up with it.
         let origin = clip.bounds.origin.y
-        let oldFoot = foot
+        let oldFoot = contentHeight + spacer - clip.bounds.height + insets.bottom
         let oldSpacer = spacer
         let previous = rows
-        let previousHeights = heights
+        let previousHeights = rowHeights, previousBlanks = rowPlaces.blanks
         // Words changing language are rewritten in place: what shows now is kept as a picture
         // to go ahead of the new words.
         let rewritten = rewriting
@@ -304,27 +290,29 @@ final class TranscriptController: TranscriptRows, NSTableViewDataSource, NSTable
         columnWidth = prepared.width
         fontScale = prepared.fontScale
         keep(prepared)
-        wordFade.note(rows, indexes: prepared.rowIndexes, texts: texts, live: pacer.live, initial: quiet, in: table)
-        let matchMoved = findQuery != nil ? matchAgain() : []
+        wordFade.take(prepared.path)
+        // Before the table takes the rows, so every one made for the build is marked as it should be.
+        let matchShown = found.current
+        noteFound()
         // The Host's record took the place of the message shown while it went: the flight goes on to it.
         if let flying, index(of: flying) == nil { self.flying = model?.recordOf[flying] }
         // Rewrapping or inserting above the reader moves the visible range before its anchor is
         // restored. Keep the table hidden across both changes so it makes only the final views.
-        let above = !initial && rows.count > previous.count && previous.first.map { first in rows.first?.id != first.id } == true
+        let above = !initial && (previousBlanks.map(\.start) != rowPlaces.blanks.map(\.start) || rows.count > previous.count && previous.first?.id != rows.first?.id)
         let temporarilyHidden = (above || rewrapped) && !table.isHidden
         if temporarilyHidden { table.isHidden = true }
         defer { if temporarilyHidden { table.isHidden = false } }
         if initial || rewrapped {
             table.reloadData()
         } else {
-            update(from: previous, heights: previousHeights, rising: holding == nil && !quiet, easing: !before.isEmpty)
+            update(from: previous, heights: previousHeights, indexes: prepared.rowIndexes, rising: holding == nil && !quiet, easing: !before.isEmpty)
         }
         measureAllRows()
         if !before.isEmpty { rewrite(rewritten, from: before) }
         showWaiting()
         let following = pinned && holding == nil
         updateSpacer(easing: !quiet && !rewrapped, keep: !initial && !following)
-        if initial, !pinned, let anchor, !anchor.rows.contains(where: { index(of: $0.id) != nil }), model?.hasMoreBefore == true {
+        if initial, !pinned, let anchor, !anchor.rows.contains(where: { index(of: $0.id) != nil }), model?.hasMoreBefore == true || model?.records.isSectioned == true {
             pendingAnchor = anchor
         }
         if following {
@@ -346,7 +334,10 @@ final class TranscriptController: TranscriptRows, NSTableViewDataSource, NSTable
             pinned = isAtBottom
             updateAway()
         }
-        if findQuery != nil { remark(matchMoved) }
+        if found.query != nil {
+            if matchShown != found.current { markFound(Set([matchShown, found.current].compactMap { $0?.row })) }
+            goOn()
+        }
         scrollToUnread()
         if rowsAhead, !rows.isEmpty {
             rowsAhead = false
@@ -360,6 +351,8 @@ final class TranscriptController: TranscriptRows, NSTableViewDataSource, NSTable
             self.onFirstRows = nil
             onFirstRows()
         }
+        sectionsBuilt()
+        fetchFarPrompts()
     }
 
     /// What is on screen; a change that takes the top row away keeps the next one where it was.
@@ -375,8 +368,31 @@ final class TranscriptController: TranscriptRows, NSTableViewDataSource, NSTable
             }
         }
         if shown.isEmpty, let last = rows.last { shown = [(last.id, 0)] }
-        return OnScreen(rows: shown, turnId: index(of: shown[0].id).flatMap { rows[$0].turnId }, atBottom: isAtBottom)
+        let first = index(of: shown[0].id)
+        return OnScreen(rows: shown, turnId: first.flatMap { rows[$0].turnId }, atBottom: isAtBottom,
+                        section: first.flatMap { share(ofRow: $0, offset: shown[0].offset) })
     }
+
+    override func visibleRows() -> VisibleRows? {
+        let height = clip.bounds.height - insets.top - insets.bottom
+        guard !rows.isEmpty, height > 0, !scrollView.isHidden else { return nil }
+        let visible = table.rows(in: NSRect(x: 0, y: clip.bounds.origin.y + insets.top, width: 1, height: height))
+        guard visible.length > 0 else { return nil }
+        // The table's first row is the space above.
+        let first = max(0, visible.location - 1)
+        return VisibleRows(rows: first..<max(first, min(rows.count, NSMaxRange(visible) - 1)), height: height)
+    }
+
+    override func topRowIndex() -> Int { visibleRows()?.rows.lowerBound ?? 0 }
+
+    override var isMoving: Bool {
+        #if ORZEN_TEST_HOOKS
+        if ScaleProbe.isMoving { return true }
+        #endif
+        return scrolling || place.isMoving || flying != nil
+    }
+
+    override var chosenRows: ClosedRange<Int>? { selection.chosenRows }
 
     override func onScreen(row id: String) -> OnScreen? {
         guard let index = index(of: id) else { return onScreen() }
@@ -392,13 +408,32 @@ final class TranscriptController: TranscriptRows, NSTableViewDataSource, NSTable
     /// count the main window covered while the person looked at it, and no answer moved in.
     override var isSeen: Bool {
         guard let window = scrollView.window, !scrollView.isHiddenOrHasHiddenAncestor, scrollView.alphaValue > 0 else { return false }
+        #if ORZEN_TEST_HOOKS
+        if ScaleProbe.isOn { return true }
+        #endif
         return window.isVisible && !window.isMiniaturized && window.isOnActiveSpace && !NSApp.isHidden
     }
 
     /// The window put away, the app hidden, another space in front: what is on its way shows in full.
     @objc private func sightChanged(_ note: Notification) {
-        if note.name == NSWindow.didMiniaturizeNotification, (note.object as? NSWindow) !== scrollView.window { return }
-        if !isSeen { leftSight() }
+        if let window = note.object as? NSWindow, window !== scrollView.window { return }
+        if !isSeen { leftSight() } else if unseenChange != nil { buildUnseen() }
+    }
+
+    /// Nobody sees the window: what comes is laid out once a second, and as it is seen again.
+    override func recordsChanged() {
+        #if ORZEN_TEST_HOOKS
+        if ScaleProbe.isOn { return scheduleBuild() }
+        #endif
+        guard let window = scrollView.window, !isSeen, window.isMiniaturized || NSApp.isHidden || !window.isOnActiveSpace else { return scheduleBuild() }
+        guard unseenChange == nil else { return }
+        unseenChange = Timer.scheduledTimer(withTimeInterval: 1, repeats: false) { [weak self] _ in MainActor.assumeIsolated { self?.buildUnseen() } }
+    }
+
+    private func buildUnseen() {
+        unseenChange?.invalidate()
+        unseenChange = nil
+        scheduleBuild()
     }
 
     @objc private func fontScaleChanged() {
@@ -448,7 +483,7 @@ final class TranscriptController: TranscriptRows, NSTableViewDataSource, NSTable
 
     /// A table row's height: the space above, or a row's.
     func height(ofRow index: Int) -> CGFloat {
-        index > 0 ? height(of: rows[index - 1]) : shownSpacer.value
+        index > 0 ? rowHeights[index - 1] : max(1, (shownSpacer.value * pixelScale).rounded() / pixelScale)
     }
 
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row index: Int) -> NSView? {
@@ -457,15 +492,10 @@ final class TranscriptController: TranscriptRows, NSTableViewDataSource, NSTable
         let cell = makeCell(row, at: index, tableView)
         cell.faded = row.faded
         selection.apply(to: cell, tableRow: index)
-        if let query = findQuery {
-            let current = matches.indices.contains(currentMatch) && matches[currentMatch].row == index - 1 ? matches[currentMatch].occurrence : nil
-            cell.highlight(query, current: current)
-        } else {
-            cell.highlight(nil, current: nil)
-        }
+        cell.highlight(found.query, current: found.current?.row == row.id ? found.current?.occurrence : nil)
         if let bubble = cell as? BubbleCell { bubble.held = row.id == flying }
         // After the marks of a search, which take the passing colors away.
-        if let text = cell as? TextCell { wordFade.paint(row.id, text.textView) }
+        if let text = cell as? TextCell { text.textView.show(arriving: wordFade.shown(row.id)) }
         return cell
     }
 

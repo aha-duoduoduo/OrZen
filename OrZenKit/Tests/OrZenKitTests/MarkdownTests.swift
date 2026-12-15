@@ -186,4 +186,19 @@ struct MarkdownTests {
         #expect(header.count == 2 && rows.count == 1 && depth == 1)
         #expect(last.map(\.marker) == ["3."])
     }
+
+    /// An answer still being written, shown up to any character: no row that showed goes again, as
+    /// when a heading's sign or a table's first line showed as text until the rest came (2026-12-14).
+    @Test func streamedRowsStay() {
+        let answer = "先看数字。\n\n## 数字\n\n- 甲\n- 乙\n\n1. 丙\n2. 丁\n\n> 引用\n\n| 甲 | 乙 |\n| --- | --- |\n| 1 | 2 |\n| 3 | 4 |\n\n```js\nlet a = 1\n```\n\n---\n\n完"
+        var shown = 0
+        for end in answer.indices {
+            let blocks = MarkdownBlocks.parse(String(StreamedMarks.whole(answer[..<end])))
+            #expect(blocks.count >= shown, "\(answer[..<end].suffix(12))")
+            for block in blocks {
+                if case .paragraph(let runs) = block { #expect(!runs.map(\.text).joined().contains("|")) }
+            }
+            shown = blocks.count
+        }
+    }
 }

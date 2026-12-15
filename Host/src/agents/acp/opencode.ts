@@ -16,8 +16,9 @@ import type { AcpAgentConfig } from './session.ts';
 export const openCodeFlavor: AcpFlavor = {
   modes: {
     build: { name: '直接动手', description: '按 OpenCode 自己的权限设置修改文件、运行命令' },
-    plan: { name: '先出计划', description: '只读和计划，不修改文件', changes: 'never' }
+    plan: { name: '先出计划', description: '只读和计划，不修改文件' }
   },
+  askingMode: 'plan',
   // With its own config's `small_model`, or the title agent's model (1.19.3).
   namesSessions: 'list',
   choosesModels: true,

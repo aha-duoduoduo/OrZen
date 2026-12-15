@@ -121,6 +121,7 @@ test('work an agent went on with in the background is named to it when a restart
   const woken = host.store.latestTurn(sent.conversationId)!;
   assert.deepEqual(woken.ext.automation, { reason: 'background' });
   assert.equal(woken.continuesTurn, sent.turnId);
+  await waitFor(() => driver.latest.sent.at(-1)?.text !== '长任务');
   assert.match(driver.latest.sent.at(-1)?.text ?? '', /后台运行的这些工作被中断了[\s\S]*- 跑完整测试/);
 });
 

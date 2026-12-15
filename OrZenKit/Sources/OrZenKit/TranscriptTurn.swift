@@ -28,12 +28,21 @@ extension TranscriptBuilder {
         let workEnd: Int
         /// What folds away: the steps, what was said besides the answer, the messages within the work.
         let hidden: Int
+        /// Of a turn held in part, whether the rows at its beginning and at its end are in a blank.
+        let hidesStart: Bool
+        let hidesEnd: Bool
+        let omitted: OmittedWork
 
-        init(_ group: [Item], turn: Turn?, builder: TranscriptBuilder) {
+        /// `from`, `to`: the stretch of the turn the group is, when not all of it.
+        init(_ group: [Item], turn: Turn?, builder: TranscriptBuilder, from: Int = .min, to: Int = .max) {
+            let omitted = OmittedWork(parts: (group.first?.turnId).flatMap { builder.feed.layout.omitted[$0] }?.filter { $0.end > from && $0.start < to } ?? [])
+            self.omitted = omitted
+            hidesStart = omitted.hidesStart || (from > .min && omitted.parts.first.map { $0.start <= from } ?? false)
+            hidesEnd = omitted.hidesEnd
             self.turn = turn
             let running = turn?.isRunning == true
             let rest = group.filter { $0.kind != "user" }
-            let started = rest.first?.position ?? Int.max
+            let started = min(rest.first?.position ?? .max, omitted.started)
             let users = group.filter { $0.kind == "user" }
             self.running = running
             self.rest = rest
@@ -43,7 +52,7 @@ extension TranscriptBuilder {
             // The answer is the last reply text, unless the agent kept working after it: what stays in
             // sight under the work once that folds. An empty reply says nothing and answers nothing, as
             // a question Codex asks without waiting is, its card saying it.
-            var answerIndex = rest.lastIndex {
+            var answerIndex = hidesEnd ? nil : rest.lastIndex {
                 $0.kind == "assistant" && $0.data["phase"]?.string != "commentary" && !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             }
             if let index = answerIndex, running, rest[(index + 1)...].contains(where: builder.isStep) { answerIndex = nil }
@@ -92,21 +101,23 @@ extension TranscriptBuilder {
                     && !asked.contains(item.id)
             }
             // A turn that ends on a note and says nothing, as a command does (`/reload`, `/context`),
-            // has the note for its answer: in sight, in full.
-            if answer == nil, !running, let last = steps.last, last.kind == "notice", !last.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            // has the note for its answer: in sight, in full; not when it said more on its way after it.
+            let said = rest.filter { $0.kind == "assistant" && !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+            if answer == nil, !running, !hidesEnd, let last = steps.last, last.kind == "notice", !last.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+               said.last.map({ $0.position < last.position }) ?? true {
                 answer = steps.removeLast()
             }
             self.answer = answer
             self.steps = steps
-            let said = rest.filter { $0.kind == "assistant" && !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
             self.said = said
             // Messages you sent while it worked are part of the work, folded with it, all of them in a
             // turn with no answer; one sent after the answer came too late for it and stays in sight.
             let joined = users.filter { $0.position > started }
             self.joined = joined
-            let workEnd = answer?.position ?? Int.max
+            let hiddenAnswer = running ? nil : omitted.answered
+            let workEnd = answer?.position ?? hiddenAnswer ?? Int.max
             self.workEnd = workEnd
-            hidden = steps.count + said.filter { $0.id != answer?.id }.count + joined.filter { $0.position < workEnd }.count
+            hidden = steps.count + omitted.steps - (hiddenAnswer == nil ? 0 : 1) + said.filter { $0.id != answer?.id }.count + joined.filter { $0.position < workEnd }.count
         }
     }
 
@@ -149,19 +160,26 @@ extension TranscriptBuilder {
     /// The work in sight, in the order it happened: what the agent said, as it said it; the steps
     /// between folded into a line; a message you sent while it worked where you sent it. A
     /// message after the last of the work came too late for it, and follows a stop.
-    /// `ends`: false for the part of an exchange before a message the user typed into it, which
-    /// the turn goes on from.
-    func appendWork(_ parts: TurnParts, turnId: String, children: [String: [Item]], answered: Notice? = nil, ends: Bool = true,
+    /// `upTo`: for the part of an exchange before a message the user typed into it, which the turn
+    /// goes on from, where that message is.
+    func appendWork(_ parts: TurnParts, turnId: String, children: [String: [Item]], answered: Notice? = nil, upTo: Int? = nil,
                             into rows: inout [TranscriptRow]) {
+        let ends = upTo == nil
         let note = parts.answer.map { $0.kind == "assistant" ? [] : [$0] } ?? []
         let flow = (parts.said + parts.steps + parts.joined + note).sorted { $0.position < $1.position }
-        let lastWork = flow.last { $0.kind != "user" }?.position ?? parts.started
+        let lastWork = parts.hidesEnd ? Int.max : flow.last { $0.kind != "user" }?.position ?? parts.started
         var batch: [Item] = []
         func flush(live: Bool) {
             appendSteps(batch, live: live, turnId: turnId, children: children, verdicts: parts.verdicts, into: &rows)
             batch = []
         }
-        for item in flow where !(ends && item.kind == "user" && item.position > lastWork) {
+        func blanks(before position: Int) {
+            guard feed.hasSpace(inside: turnId, before: position) else { return }
+            flush(live: false)
+            for space in feed.take(inside: turnId, before: position) { appendSpace(space, into: &rows) }
+        }
+        for item in flow where !(ends && item.kind == "user" && item.position > lastWork) && !(!feed.isEmpty && feed.isOmitted(item)) {
+            blanks(before: feed.position(item))
             if item.kind == "user" {
                 flush(live: false)
                 appendUser(item, parts, turnId: turnId, into: &rows)
@@ -189,8 +207,9 @@ extension TranscriptBuilder {
             }
         }
         // While the turn runs, its last steps follow what it does now.
-        flush(live: parts.running && ends)
-        guard ends else { return }
+        flush(live: parts.running && ends && !parts.hidesEnd)
+        if let upTo { blanks(before: upTo) }
+        guard ends, !parts.hidesEnd else { return }
         // It ended without a word, as after `nothing_new`: what became of it stands at the end.
         if parts.answer?.kind != "assistant" { appendAnswerLine(answered, turnId: turnId, into: &rows) }
         appendPlan(parts, turnId: turnId, into: &rows)
@@ -214,7 +233,7 @@ extension TranscriptBuilder {
             actions = found
         }
         var changes: (summary: Summary, item: Item)?
-        for summary in summaries(parts.rest) {
+        for summary in summaries(parts.rest, omitted: parts.omitted) {
             if actions != nil, summary.icon != .agents, let key = summary.key, let item = parts.rest.first(where: { $0.id == key }), item.kind == "x.checkpoints.turn" {
                 changes = (summary, item)
                 continue

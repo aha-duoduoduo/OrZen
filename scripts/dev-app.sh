@@ -97,7 +97,7 @@ if [ -n "$fresh" ]; then
     "$HOME/Library/Saved Application State/$test_id.savedState"
   # Its items in the login keychain (OrZenShared/Model/Keychain.swift): the tokens Hosts gave it, its
   # device key, its push secret. One goes at each call.
-  for kind in machine device push owner; do
+  for kind in machine device push owner voice; do
     while security delete-generic-password -s "$test_id.$kind" >/dev/null 2>&1; do :; done
   done
 fi

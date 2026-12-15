@@ -31,14 +31,18 @@ export const antigravityFlavor: AcpFlavor = {
   // 1.5.0 takes a prompt sent during a turn into it; 1.4 queued it.
   steersWithPrompt: initialized => atLeast(initialized.agentInfo?.version, [1, 5, 0]),
   httpMcp: true,
+  // Since 1.5.28, by its release notes; nothing in `initialize` says so, and an unknown form of it
+  // is ignored, the whole session forked (1.5.29, 2026-12-14). Earlier ones name no messages.
+  forkAfter: messageId => ({ jetbrains: { air: { fork: { messageId } } } }),
   // 1.5.18 answered “/compact Keep the code word.” as a message, searching and all (2026-11-27).
   compactAlone: true,
   modes: {
-    default: { name: '逐项确认', description: '修改文件、运行命令前先问你', changes: 'ask' },
+    default: { name: '逐项确认', description: '修改文件、运行命令前先问你' },
     'accept-edits': { name: '自动接受修改', description: '直接修改工作目录里的文件，运行命令前先问你' },
     auto: { name: '自动判断', description: '修改文件和安全的命令直接执行，不可撤销的操作先问你' },
-    plan: { name: '先出计划', description: '先仔细计划再动手', changes: 'never' }
+    plan: { name: '先出计划', description: '先仔细计划再动手' }
   },
+  askingMode: 'default',
   // It has no mode that asks nothing: as T3 Code does, the session asks as in its default and OrZen
   // allows what it asks (2026-11-26, the user's question). Its official --dangerously-skip-permissions
   // does the same for the whole process, which a change of mode mid-conversation could not undo;

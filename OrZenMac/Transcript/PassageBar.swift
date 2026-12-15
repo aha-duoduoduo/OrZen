@@ -142,14 +142,16 @@ extension TranscriptController {
     }
 
     /// Does what the bar says with the chosen words, and lets go of them.
-    func takeChosen(_ action: (TranscriptActions, String) -> Void) {
+    func takeChosen(_ action: @escaping (TranscriptActions, String) -> Void) {
         passageBar.hide()
         let texts = visibleWords()
         guard let chosen = texts.first(where: \.hasChosen), let passage = chosen.quotable(),
               let actions = chosen.transcriptActions else { return }
-        action(actions, passage)
-        selection.clear()
-        for text in texts where text.hasChosen { text.choose(nil, runsOn: false) }
+        selection.whole(passage) { [weak self] passage in
+            action(actions, passage)
+            self?.selection.clear()
+            for text in self?.visibleWords() ?? [] where text.hasChosen { text.choose(nil, runsOn: false) }
+        }
     }
 
     /// Kept at its place in the text as the text moves.

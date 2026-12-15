@@ -5,6 +5,7 @@ public enum HostMethods {
     public static let used: Set<String> = [
         "agents.commands", "agents.configure", "agents.list", "agents.models", "agents.setModels", "aside.ask", "attachments.hold", "checkpoints.diff", "checkpoints.restore", "checkpoints.startOver",
         "commands.recent", "conversation.archived", "conversation.delete", "conversation.fork", "conversation.history", "conversation.move", "conversation.open",
+        "conversation.find", "conversation.inner", "conversation.media", "conversation.outline", "conversation.place", "conversation.prompts", "conversation.sections", "conversation.subagents",
         "conversation.rewind", "conversation.unwatch", "conversation.update", "conversation.watch",
         "delegate.cleanup", "delegate.merge", "delegate.stop", "delegate.tree",
         "devices.invite", "devices.list", "extensions.configure", "extensions.disable", "extensions.enable", "extensions.list",
@@ -16,7 +17,7 @@ public enum HostMethods {
         "queue.remove", "queue.resume", "relay.setRole", "relay.team", "relay.updateTask", "request.respond", "requests.list", "task.cancel", "titles.regenerate",
         "translate.batch", "translate.text", "tunnel.status", "turn.interrupt",
         "conversation.rewindPreview", "files.icon", "files.iconChecked", "files.keep", "files.write", "host.latest", "host.rename", "host.update", "host.updateStatus", "library.searchPage",
-        "usage.conversations", "usage.day", "usage.summary", "voice.audio", "voice.cancel", "voice.end", "voice.plugins", "voice.start", "webhooks.follow",
+        "usage.conversations", "usage.day", "usage.summary", "webhooks.follow",
     ]
 
     /// The methods the app uses that this Host should have and does not, sorted.

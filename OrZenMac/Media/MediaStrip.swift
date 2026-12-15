@@ -46,14 +46,23 @@ final class ThumbnailStrip: NSView {
         scroll.hasHorizontalScroller = false
         scroll.documentView = content
         addSubview(scroll)
-        for (index, item) in items.enumerated() {
-            let tile = ThumbnailTile(item: item)
-            tile.action = { [weak self] in self?.onPick?(index) }
-            tiles.append(tile)
-            content.addSubview(tile)
-        }
+        show(items)
     }
     required init?(coder: NSCoder) { fatalError() }
+
+    func show(_ items: [MediaItem]) {
+        let before = Dictionary(tiles.map { ($0.item.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let kept = Set(items.map(\.id))
+        for tile in tiles where !kept.contains(tile.item.id) { tile.removeFromSuperview() }
+        tiles = []
+        for (index, item) in items.enumerated() {
+            let tile = before[item.id] ?? ThumbnailTile(item: item)
+            tile.action = { [weak self] in self?.onPick?(index) }
+            tiles.append(tile)
+            if tile.superview == nil { content.addSubview(tile) }
+        }
+        needsLayout = true
+    }
 
     var fittingWidth: CGFloat { CGFloat(tiles.count) * (Self.tile + 6) - 6 + 20 }
 
@@ -84,7 +93,7 @@ final class ThumbnailStrip: NSView {
 
 final class ThumbnailTile: PressView {
     var isCurrent = false { didSet { if isCurrent != oldValue { needsDisplay = true } } }
-    private let item: MediaItem
+    let item: MediaItem
     private var picture: NSImage?
     private var asked = false
 

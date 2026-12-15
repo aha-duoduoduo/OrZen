@@ -26,9 +26,12 @@ export function stable(value: unknown, dataDirectory: string, ids: Map<string, s
   return JSON.parse(text);
 }
 
-export function check(name: string, value: unknown): void {
+/// `compact`: a large sample, a record of its lists to a line.
+export function check(name: string, value: unknown, { compact = false } = {}): void {
   const path = join(FIXTURES, `${name}.json`);
-  const text = `${JSON.stringify(value, null, 2)}\n`;
+  const text = compact
+    ? `{\n${Object.entries(value as object).map(([key, part]) => `${JSON.stringify(key)}: ${Array.isArray(part) ? `[\n${part.map(entry => JSON.stringify(entry)).join(',\n')}\n]` : JSON.stringify(part)}`).join(',\n')}\n}\n`
+    : `${JSON.stringify(value, null, 2)}\n`;
   if (process.env.UPDATE_FIXTURES === '1') {
     mkdirSync(FIXTURES, { recursive: true });
     writeFileSync(path, text);

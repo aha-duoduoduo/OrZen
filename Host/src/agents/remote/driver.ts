@@ -69,6 +69,7 @@ export class RemoteDriver implements AgentDriver {
   readonly id = AGENT;
   readonly options = [defaultPermissionOption(CLAUDE_PERMISSION_MODES, 'bypassPermissions'), ...compactionOptions()];
   readonly name = 'Claude Code';
+  readonly askingMode = 'default';
   readonly capabilities: AgentCapabilities = { history: true, declineReason: true, compactAt: true, idleCompaction: CLAUDE_IDLE_COMPACTION, tellsRead: true };
   #options: RemoteDriverOptions;
   #machines: MachineNetwork | null = null;

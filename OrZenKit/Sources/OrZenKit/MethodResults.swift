@@ -160,6 +160,69 @@ public struct WatchResult: Codable, Sendable {
     public var requests: [Item]?
     public var tasks: [HostTask]?
     public var hasMoreBefore: Bool?
+    /// What changed of the sections since the outline the app has; none from a Host that does not cut
+    /// conversations, or has yet to cut this one.
+    public var outline: SectionOutline?
+    /// In a window, the sections it opens with, in place of `items`.
+    public var sections: [SectionContent]?
+}
+
+/// Sections asked for, as of `seq` (`conversation.sections`).
+public struct SectionsResult: Codable, Sendable {
+    public var epoch: String
+    public var seq: Int
+    public var sections: [SectionContent]
+}
+
+/// Where the sections that may hold some words start (`conversation.find`), or show pictures
+/// and the like (`conversation.media`).
+public struct FindResult: Codable, Sendable { public var starts: [Int] }
+
+/// The section an item or a turn is in (`conversation.place`).
+public struct PlaceResult: Codable, Sendable {
+    public var start: Int?
+    public var position: Int
+    public var turnId: String?
+}
+
+/// The steps inside an item (`conversation.inner`).
+public struct InnerResult: Codable, Sendable { public var items: [Item] }
+
+/// The subagents an agent started itself, each with what it said last (`conversation.subagents`).
+public struct SubagentsResult: Codable, Sendable {
+    public struct Entry: Codable, Sendable {
+        public var item: Item
+        public var said: Item?
+    }
+    public var agents: [Entry]
+}
+
+/// Messages sent, newest first; with only those the user typed, each with the start of its answer
+/// (`conversation.prompts`).
+public struct PromptsResult: Codable, Sendable {
+    public struct Prompt: Codable, Sendable, Equatable {
+        public var id: String
+        public var turnId: String?
+        public var position: Int
+        public var text: String
+        public var answer: String
+    }
+    public var prompts: [Prompt]
+}
+
+/// An answer asked for with `known`, the tag given with the one held (or an empty one): `result` is nil
+/// while the Host has nothing else to tell. A Host older than this gives all of it and no tag.
+public struct Tagged<Result: Decodable & Sendable>: Decodable, Sendable {
+    public var tag: String?
+    public var result: Result?
+
+    private enum CodingKeys: String, CodingKey { case tag, unchanged }
+
+    public init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        tag = try values.decodeIfPresent(String.self, forKey: .tag)
+        result = try values.decodeIfPresent(Bool.self, forKey: .unchanged) == true ? nil : Result(from: decoder)
+    }
 }
 
 public struct ArchivedPage: Codable, Sendable {

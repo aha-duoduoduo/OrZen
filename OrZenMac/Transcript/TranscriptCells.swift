@@ -171,6 +171,7 @@ extension TranscriptController {
             cell.onOpen = { [weak self] in self?.openConversation(mark.conversationId) }
             cell.place(gap: gap, width: columnWidth)
             return cell
+        case .space: return reuse(SpacerCell.self, tableView)
         }
     }
 

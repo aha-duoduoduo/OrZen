@@ -44,13 +44,14 @@ interface PiDriverOptions {
 /// named `provider/model`.
 const PERMISSION_MODES: PermissionMode[] = [
   { id: 'default', name: '直接执行', description: 'Pi 默认不询问，工具直接执行' },
-  { id: 'ask', name: '逐项确认', description: '修改文件、运行命令前先问你', changes: 'ask' }
+  { id: 'ask', name: '逐项确认', description: '修改文件、运行命令前先问你' }
 ];
 
 export class PiDriver implements AgentDriver {
   readonly id = 'pi';
   readonly options = [defaultPermissionOption(PERMISSION_MODES, 'default')];
   readonly name = 'Pi';
+  readonly askingMode = 'ask';
   readonly capabilities: AgentCapabilities = { history: true };
   #options: PiDriverOptions;
   #executable: string | null = null;

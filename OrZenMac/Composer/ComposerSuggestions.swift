@@ -82,7 +82,7 @@ extension ComposerView {
     /// What you sent in this conversation, the newest first, for ↑ and ↓ (`PromptRecall`).
     func recallPrompt(up: Bool) -> Bool {
         guard let model else { return false }
-        let prompts = model.items.values.filter { $0.kind == "user" && !$0.text.isEmpty }.sorted { $0.position > $1.position }.map(\.text)
+        let prompts = host?.promptsSent(in: model, beyond: recall.reached) ?? []
         guard let text = recall.step(up: up, prompts: prompts, text: field.text, atEdge: field.caretOn(firstLine: up)) else { return false }
         field.text = text
         field.moveCaretToEnd()

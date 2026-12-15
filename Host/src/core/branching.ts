@@ -3,12 +3,12 @@ import { isAbsolute, resolve } from 'node:path';
 import type { Attachment, AttachmentRef } from '../contracts/records.ts';
 import type { AgentDriver, NativeHistory } from '../contracts/agents.ts';
 import type { Log } from '../contracts/extensions.ts';
-import type { Conversation, Sender, Thread, Turn } from '../contracts/records.ts';
+import type { Conversation, Origin, Sender, Thread, Turn } from '../contracts/records.ts';
 import type { Store } from '../store/store.ts';
 import { worktreeRepository } from './repository.ts';
 import type { HostEventEmitter } from './service.ts';
 import * as transitions from './transitions/index.ts';
-import type { BranchedThread, ForkChild } from './transitions/index.ts';
+import type { BranchedThread } from './transitions/index.ts';
 import { errorText, HostError } from '../contracts/errors.ts';
 
 // Rewinding, forking and importing: conversations made from turns that already ran, with each
@@ -37,23 +37,48 @@ export class ConversationBranches {
   async revert(conversation: Conversation, target: Turn, by: Sender): Promise<Turn[]> {
     const { store } = this.#deps;
     const kept = transitions.effectiveTurns(store.conversationTurns(conversation.id)).filter(turn => turn.position < target.position);
-    const threads = await branchThreads(this.#deps, kept, conversation.cwd, store.latestThreads(conversation.id));
+    const threads = await branchThreads(this.#deps, kept, conversation, store.latestThreads(conversation.id));
     return store.write(tx => transitions.rewind(tx, conversation.id, target, by, threads));
   }
 
   /// A new conversation with this one's history up to and including a turn; this one stays as it is.
-  async fork(conversationId: string, throughTurnId: string, title?: string, child?: ForkChild): Promise<Conversation> {
+  async fork(conversationId: string, throughTurnId: string, title?: string): Promise<Conversation> {
+    const { source, through, kept } = this.#forkable(conversationId, throughTurnId);
+    const threads = await branchThreads(this.#deps, kept, source, null);
+    const fork = this.#deps.store.write(tx => {
+      const fork = transitions.forkConversation(tx, source, through, transitions.titleOf(title ?? '') || source.title);
+      transitions.attachBranches(tx, fork.id, threads);
+      return fork;
+    });
+    this.#deps.events.emit('conversationForked', fork, source);
+    return fork;
+  }
+
+  /// The same as a child of the conversation, there at once: `branch` then gives it its native
+  /// sessions, before its first turn runs (Antigravity takes 2 seconds, Pi half of one).
+  forkChild(conversationId: string, throughTurnId: string, origin: Origin): { fork: Conversation; branch: () => Promise<void> } {
     const { store, events } = this.#deps;
+    const { source, through, kept } = this.#forkable(conversationId, throughTurnId);
+    const fork = store.write(tx => transitions.forkConversation(tx, source, through, source.title, origin));
+    events.emit('conversationForked', fork, source);
+    return {
+      fork,
+      branch: async () => {
+        const threads = await branchThreads(this.#deps, kept, { id: fork.id, cwd: source.cwd }, null);
+        store.write(tx => transitions.attachBranches(tx, fork.id, threads));
+      }
+    };
+  }
+
+  #forkable(conversationId: string, throughTurnId: string): { source: Conversation; through: Turn; kept: Turn[] } {
+    const { store } = this.#deps;
     const source = store.conversation(conversationId);
     if (!source) throw new HostError('not_found', '对话不存在');
     const through = store.turn(throughTurnId);
     if (!through || through.conversationId !== conversationId) throw new HostError('not_found', '轮次不存在');
     const kept = transitions.effectiveTurns(store.conversationTurns(conversationId)).filter(turn => turn.position <= through.position);
     if (!kept.some(turn => turn.id === through.id)) throw new HostError('invalid', '只能从已完成且未回退的一轮分支');
-    const threads = await branchThreads(this.#deps, kept, source.cwd, null);
-    const fork = store.write(tx => transitions.forkConversation(tx, source, through, transitions.titleOf(title ?? '') || source.title, threads, child));
-    events.emit('conversationForked', fork, source);
-    return fork;
+    return { source, through, kept };
   }
 
   /// A native session becomes a conversation that continues it, unless one already holds it.
@@ -124,9 +149,10 @@ async function importedInputs(history: NativeHistory, keep: (name: string, mimeT
 
 /// Native sessions for what `kept` leaves: for each agent, a branch of the session that ran its
 /// last kept turn, cut there. During a rewind (`current` holds each agent's latest session), a
-/// session that already ends there stays, and an agent with no kept turn starts fresh.
+/// session that already ends there stays, and an agent with no kept turn starts fresh. `next` goes
+/// on in them: the conversation rewound, or a fork there already.
 async function branchThreads(
-  { store, agents, log }: BranchingDependencies, kept: Turn[], cwd: string, current: Thread[] | null
+  { store, agents, log }: BranchingDependencies, kept: Turn[], next: Pick<Conversation, 'id' | 'cwd'>, current: Thread[] | null
 ): Promise<BranchedThread[]> {
   const lastByAgent = new Map<string, Turn>();
   for (const turn of kept) if (turn.agent && turn.threadId) lastByAgent.set(turn.agent, turn);
@@ -149,7 +175,7 @@ async function branchThreads(
       continue;
     }
     try {
-      const branched = await driver.branch({ nativeId: source.nativeId, cwd, turns: ran, keep });
+      const branched = await driver.branch({ nativeId: source.nativeId, conversationId: next.id, cwd: next.cwd, turns: ran, keep });
       const cut = ran[branched.kept - 1];
       branches.push({
         agent, nativeId: branched.nativeId, model: source.model,

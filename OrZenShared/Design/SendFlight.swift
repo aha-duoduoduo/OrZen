@@ -5,17 +5,23 @@ import QuartzCore
 /// and fly to where the message now shows, a bubble's fill coming in behind them on the way. The
 /// words wrap as the field had them, then as the bubble has them: one fades into the other while
 /// they fly. The bubble's place is asked for at every frame, so the flight lands where it is as
-/// the conversation moves under it; when the conversation jumps, the words catch up over a few
-/// frames rather than jump with it. They wait where they were, as they were, until the bubble
-/// shows (a new conversation's first message: until the Host has made the conversation and it
-/// opens), and leave from there. Each app draws it; this says where and how much of each.
+/// the conversation moves under it; on the Mac, when the conversation jumps, the words catch up
+/// over a few frames rather than jump with it. They leave as the bubble shows: at once, or for a
+/// new conversation's first message once the Host has made the conversation and it opens, waiting
+/// until then where they were, as they were. Each app draws it; this says where and how much of each.
 final class SendFlight {
-    static let duration: CFTimeInterval = 0.48
+    private let duration: CFTimeInterval
     /// Quick to leave, settling into place: CSS's `cubic-bezier(.2, .9, .25, 1)`.
     private static let curve = CubicBezier(0.2, 0.9, 0.25, 1)
+    /// The same for an animation the system runs.
+    static var timing: CAMediaTimingFunction { CAMediaTimingFunction(controlPoints: 0.2, 0.9, 0.25, 1) }
+    /// The parts of the way in which the fill comes in, the words as the field had them go and the
+    /// bubble's come.
+    static let fillPart = 0...0.4, oldPart = 0...0.3, newPart = 0.2...0.5
 
     /// How quickly the words catch up with where they should be, a share of the way each second.
     private static let catchUp: Double = 18
+    private let catchesUp: Bool
     /// How long the words wait for their bubble before they give up and go.
     private static let patience: CFTimeInterval = 8
 
@@ -23,7 +29,7 @@ final class SendFlight {
     let source: CGRect
     private let created: CFTimeInterval
     /// When they left for the bubble, which they do once it shows.
-    private var start: CFTimeInterval?
+    private(set) var start: CFTimeInterval?
     /// Where the bubble was last: one gone from sight on the way is landed on where it was.
     private var target: CGRect?
     /// Where they were drawn last, and when.
@@ -31,8 +37,10 @@ final class SendFlight {
     private var last: CFTimeInterval = 0
     private var settled = false
 
-    init(source: CGRect, at now: CFTimeInterval) {
+    init(source: CGRect, at now: CFTimeInterval, duration: CFTimeInterval = 0.48, catchesUp: Bool = true) {
         self.source = source
+        self.duration = duration
+        self.catchesUp = catchesUp
         created = now
     }
 
@@ -46,7 +54,7 @@ final class SendFlight {
     }
 
     /// Its time is up and the words are where the bubble is.
-    func isOver(at now: CFTimeInterval) -> Bool { start.map { now - $0 >= Self.duration } == true && settled }
+    func isOver(at now: CFTimeInterval) -> Bool { start.map { now - $0 >= duration } == true && settled }
 
     /// The bubble never showed.
     func gaveUp(at now: CFTimeInterval) -> Bool { start == nil && now - created > Self.patience }
@@ -58,7 +66,7 @@ final class SendFlight {
         if start == nil { start = now }
         var look = place(at: now, target: target)
         let wanted = look.frame
-        if let shown {
+        if catchesUp, let shown {
             let share = CGFloat(min(1, max(0, now - last) * Self.catchUp))
             func near(_ a: CGFloat, _ b: CGFloat) -> CGFloat { a + (b - a) * share }
             look.frame = CGRect(x: near(shown.minX, wanted.minX), y: near(shown.minY, wanted.minY),
@@ -72,13 +80,13 @@ final class SendFlight {
     }
 
     private func place(at now: CFTimeInterval, target to: CGRect) -> Look {
-        let time = min(1, max(0, (now - (start ?? now)) / Self.duration))
+        let time = min(1, max(0, (now - (start ?? now)) / duration))
         let move = Self.curve.value(at: time)
         func mix(_ a: CGFloat, _ b: CGFloat) -> CGFloat { a + (b - a) * move }
         let frame = CGRect(x: mix(source.minX, to.minX), y: mix(source.minY, to.minY),
                            width: mix(source.width, to.width), height: mix(source.height, to.height))
-        func ramp(_ from: Double, _ to: Double) -> CGFloat { CGFloat(min(1, max(0, (time - from) / (to - from)))) }
-        return Look(frame: frame, fill: ramp(0, 0.4), old: 1 - ramp(0, 0.3), new: ramp(0.2, 0.5))
+        func ramp(_ part: ClosedRange<Double>) -> CGFloat { CGFloat(min(1, max(0, (time - part.lowerBound) / (part.upperBound - part.lowerBound)))) }
+        return Look(frame: frame, fill: ramp(Self.fillPart), old: 1 - ramp(Self.oldPart), new: ramp(Self.newPart))
     }
 }
 

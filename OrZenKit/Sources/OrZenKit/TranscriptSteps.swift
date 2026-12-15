@@ -103,8 +103,8 @@ extension TranscriptBuilder {
         let inner = (children[item.id] ?? []).filter { !Self.shownAsRequest.contains($0.data["tool"]?.string ?? "") }
         let (before, after) = details(item)
         line.depth = depth
-        line.opens = !before.isEmpty || !after.isEmpty || !inner.isEmpty
-        line.opensWhenCut = inner.isEmpty && fitsItsLine(item)
+        line.opens = !before.isEmpty || !after.isEmpty || !inner.isEmpty || item.inner == true
+        line.opensWhenCut = inner.isEmpty && item.inner != true && fitsItsLine(item)
         line.opened = line.opens && openedSteps.contains(item.id)
         if rowId != nil { line.key = item.id }
         push(&rows, TranscriptRow(id: rowId ?? item.id, gap: .step, content: .step(line), turnId: turnId))
@@ -201,6 +201,9 @@ extension TranscriptBuilder {
     func shortPaths(_ command: String) -> String {
         var text = command
         if !cwd.isEmpty { text = text.replacingOccurrences(of: cwd + "/", with: "") }
+        // Looked for first: a turn's lines are worded again at each step of it, and matching the
+        // pattern took most of that (2026-12-14).
+        guard text.contains("/Users/") || text.contains("/home/") || text.contains("/root/") else { return text }
         return text.replacing(/(^|[\s"'=(:])(?:\/Users\/(?!Shared\/)[^\/\s"']+|\/home\/[^\/\s"']+|\/root)\//) { "\($0.output.1)~/" }
     }
 

@@ -57,12 +57,18 @@ final class TranscriptSelection {
         return anchor.id != focus.id
     }
 
+    /// The rows the passage runs over.
+    var chosenRows: ClosedRange<Int>? {
+        guard let controller, let a = anchor.flatMap({ controller.index(of: $0.id) }), let f = focus.flatMap({ controller.index(of: $0.id) }) else { return nil }
+        return min(a, f)...max(a, f)
+    }
+
     // MARK: Rows
 
     private var table: NSTableView? { controller?.table }
 
     /// The table's first row is a spacer; the transcript's rows follow it.
-    private func tableRow(_ id: String) -> Int? { controller?.rows.firstIndex { $0.id == id }.map { $0 + 1 } }
+    private func tableRow(_ id: String) -> Int? { controller?.index(of: id).map { $0 + 1 } }
 
     private func row(atTableRow index: Int) -> TranscriptRow? {
         guard let controller, index > 0, index - 1 < controller.rows.count else { return nil }
@@ -102,6 +108,7 @@ final class TranscriptSelection {
         guard let row = row(atTableRow: index), Self.takesPart(row) else { return false }
         let local = view.convert(event.locationInWindow, from: nil)
         let start = End(id: row.id, index: view.place(at: local))
+        controller?.chosenCame = nil
         let extending = event.modifierFlags.contains(.shift) && anchor != nil
         if !extending { anchor = start }
         focus = start
@@ -177,12 +184,32 @@ final class TranscriptSelection {
     func clear() {
         controller?.existingPassageBar?.hide()
         guard anchor != nil else { return }
+        controller?.chosenCame = nil
         anchor = nil
         focus = nil
         applyVisible()
     }
 
     // MARK: Copying
+
+    /// Copies the passage, once the rows it runs over are all here; false when nothing is chosen
+    /// over several.
+    func copyPassage() -> Bool {
+        guard let passage = passage() else { return false }
+        whole(passage) { passage in
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(passage.withoutRoomMark, forType: .string)
+        }
+        return true
+    }
+
+    /// Does something with the chosen passage, `passage` as it is now: once the rows it runs over
+    /// are all here, or not at all when other words are chosen by then.
+    func whole(_ passage: String, then: @escaping (String) -> Void) {
+        guard let controller, spansRows, let chosen = chosenRows, chosen.contains(where: { controller.blank(controller.rows[$0]) != nil }) else { return then(passage) }
+        controller.chosenCame = { [weak self] in then(self?.passage() ?? passage) }
+        controller.sectionsMoved()
+    }
 
     /// The passage as text: each row's part, a blank line between, a list's entries and a
     /// table's rows as Markdown writes them (`Passage`).

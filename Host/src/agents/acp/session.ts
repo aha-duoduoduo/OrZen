@@ -98,13 +98,26 @@ function supportsSteering(initialized: InitializeResponse): boolean {
   return steering?.supported === true;
 }
 
+/// An agent's process and the connection to it.
+export interface AcpConnection {
+  child: ChildProcessWithoutNullStreams;
+  connection: ClientSideConnection;
+  initialized: InitializeResponse;
+  exit: AcpExit;
+}
+
+/// The agent as it starts for a conversation: its processes say which.
+export function forConversation(config: AcpAgentConfig, conversationId: string): AcpAgentConfig {
+  return { ...config, env: { ...config.env, [CONVERSATION_VARIABLE]: conversationId } };
+}
+
 /// Starts the agent's process and connects to it over stdio. `exit` tells why it ended, if it does.
 export async function connectAgent(
   config: AcpAgentConfig,
   cwd: string,
   dependencies: Pick<AcpSessionDependencies, 'environment' | 'hostVersion' | 'log' | 'onProcess'>,
   client: (connection: ClientSideConnection) => ClientHandlers
-): Promise<{ child: ChildProcessWithoutNullStreams; connection: ClientSideConnection; initialized: InitializeResponse; exit: AcpExit }> {
+): Promise<AcpConnection> {
   const child = spawn(config.command, config.args, {
     cwd,
     env: { ...(await dependencies.environment()), ...config.env },
@@ -151,7 +164,7 @@ async function launchInstructions(config: AcpAgentConfig, options: OpenSessionOp
   return { ...config, args: [...config.args, ...args], env: { ...config.env, ...env } };
 }
 
-interface ClientHandlers {
+export interface ClientHandlers {
   requestPermission(params: RequestPermissionRequest): Promise<RequestPermissionResponse>;
   sessionUpdate(params: SessionNotification): Promise<void>;
 }
@@ -176,6 +189,8 @@ export class AcpSession implements AgentSession {
   #requests = 0;
   #prompting = false;
   #cancelled = false;
+  /// The last message of the turn, by the agent's id, for a flavor that forks after one.
+  #lastMessage: string | null = null;
   /// Its process ended, and the Host was told.
   #left = false;
   /// The turn's prompts still unanswered: the first, and those that steered it.
@@ -218,14 +233,15 @@ export class AcpSession implements AgentSession {
     config: AcpAgentConfig,
     options: OpenSessionOptions,
     emit: (event: AgentEvent) => void,
-    dependencies: AcpSessionDependencies
+    dependencies: AcpSessionDependencies,
+    /// Already running, with the session to resume in it (`AcpBranches`).
+    held: (AcpConnection & { client: ClientHandlers }) | null = null
   ): Promise<AcpSession> {
     let session: AcpSession | null = null;
     const early: SessionNotification[] = [];
     const trace = dependencies.trace;
     const launched = await launchInstructions(config, options, dependencies.instructionsFolder);
-    const withConversation = { ...launched ?? config, env: { ...(launched ?? config).env, [CONVERSATION_VARIABLE]: options.conversationId } };
-    const { child, connection, initialized, exit } = await connectAgent(withConversation, options.cwd, dependencies, () => ({
+    const handlers: ClientHandlers = {
       requestPermission: params => {
         trace?.('in', { requestPermission: params });
         return session ? session.#permission(params) : Promise.resolve({ outcome: { outcome: 'cancelled' } });
@@ -235,7 +251,9 @@ export class AcpSession implements AgentSession {
         if (session) session.#update(params);
         else early.push(params);
       }
-    }));
+    };
+    if (held) Object.assign(held.client, handlers);
+    const { child, connection, initialized, exit } = held ?? await connectAgent(forConversation(launched ?? config, options.conversationId), options.cwd, dependencies, () => handlers);
     const flavor = config.flavor;
     const capabilities = initialized.agentCapabilities ?? {};
     const sessionCapabilities = capabilities.sessionCapabilities ?? {};
@@ -323,6 +341,7 @@ export class AcpSession implements AgentSession {
   async send(input: AgentTurnInput): Promise<void> {
     this.#prompting = true;
     this.#cancelled = false;
+    this.#lastMessage = null;
     this.#prompts = 0;
     this.#said = [];
     this.#mapper.beginTurn();
@@ -369,7 +388,7 @@ export class AcpSession implements AgentSession {
         const status = response.stopReason === 'cancelled' || this.#cancelled ? 'interrupted'
           : response.stopReason === 'refusal' || said ? 'failed' : 'completed';
         this.#emit({
-          type: 'turnEnded', status, usage: this.#usage(response), durationMs: null,
+          type: 'turnEnded', status, usage: this.#usage(response), durationMs: null, nativeTurnId: this.#lastMessage,
           failure: said ? { ...said, code: null }
             : status === 'failed' ? { class: 'refused', message: '模型拒绝了这个请求', code: 'refusal' } : null
         });
@@ -381,7 +400,7 @@ export class AcpSession implements AgentSession {
         this.#endTurn();
         const explained = this.#flavor?.explain?.(error);
         this.#emit({
-          type: 'turnEnded', status: this.#cancelled ? 'interrupted' : 'failed', usage: null, durationMs: null,
+          type: 'turnEnded', status: this.#cancelled ? 'interrupted' : 'failed', usage: null, durationMs: null, nativeTurnId: this.#lastMessage,
           failure: this.#cancelled ? null : {
             class: explained?.class ?? 'provider',
             message: explained?.message ?? (error instanceof Error ? error.message : String(error?.message ?? error)),
@@ -504,6 +523,7 @@ export class AcpSession implements AgentSession {
 
   #update(notification: SessionNotification): void {
     if (notification.sessionId !== this.nativeId) return;
+    if (this.#flavor?.forkAfter && notification.update.sessionUpdate === 'agent_message_chunk') this.#lastMessage = notification.update.messageId ?? this.#lastMessage;
     const questions = this.#flavor?.asks?.(notification.update);
     if (questions?.length && 'toolCallId' in notification.update) {
       // The agent goes on without the answer; the Host sends it as the user's next message.

@@ -43,6 +43,7 @@ interface CodexDriverOptions {
 export class CodexDriver implements AgentDriver {
   readonly id = 'codex';
   readonly name = 'Codex';
+  readonly askingMode = 'read-only';
   readonly options = [defaultPermissionOption(PERMISSION_MODE_NAMES, 'full-access'), ...compactionOptions()];
   readonly capabilities: AgentCapabilities = { history: true, compactAt: true, idleCompaction: CODEX_IDLE_COMPACTION };
   #options: CodexDriverOptions;

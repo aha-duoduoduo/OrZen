@@ -39,6 +39,8 @@ public struct TranscriptBuilder {
     public var showsQueued = false
     /// The queue holds after a stop or a failure: its messages wait with no turn running.
     public var queueHeld = false
+    /// Where the blanks go of a conversation held in part, as rows are made.
+    var feed = SpaceFeed(HeldLayout())
 
     public init(cwd: String, agentName: @escaping (String) -> String, modelName: @escaping (String?, String) -> String?,
                 toggled: Set<String>, openedSteps: Set<String> = [], markdown: @escaping (Item) -> [MarkdownBlock]) {
@@ -55,8 +57,15 @@ public struct TranscriptBuilder {
         "reasoning", "plan", "todo", "command", "file_change", "search", "web", "subagent", "tool", "compaction", "notice"
     ]
 
-    /// `resume`: the conversation's task waiting to send its last turn on, if any.
-    public func rows(items: [Item], turns: [String: Turn], defaultAgent: String, resume: HostTask? = nil) -> [TranscriptRow] {
+    /// `resume`: the conversation's task waiting to send its last turn on, if any. `layout`: what is
+    /// not among the items, of a conversation held in part.
+    public func rows(items: [Item], turns: [String: Turn], defaultAgent: String, resume: HostTask? = nil, layout: HeldLayout = HeldLayout()) -> [TranscriptRow] {
+        var builder = self
+        builder.feed = SpaceFeed(layout)
+        return builder.made(items: items, turns: turns, defaultAgent: defaultAgent, resume: resume)
+    }
+
+    private func made(items: [Item], turns: [String: Turn], defaultAgent: String, resume: HostTask?) -> [TranscriptRow] {
         var previousAgent: (agent: String, model: String?)?
         let shown = items.filter { !$0.deleted && $0.parentId == nil }.sorted { $0.position < $1.position }
         // A request outside any turn, an extension's or a subagent's passed up, is not the work of
@@ -67,24 +76,37 @@ public struct TranscriptBuilder {
         for item in items where !item.deleted { if let parent = item.parentId { children[parent, default: []].append(item) } }
         for key in children.keys { children[key]?.sort { $0.position < $1.position } }
         var groups: [(turnId: String?, items: [Item])] = []
+        var groupOf: [String: Int] = [:]
         for item in visible {
             if let last = groups.last, last.turnId != nil, last.turnId == item.turnId || (item.turnId == nil && (item.kind == "request" || item.kind.hasPrefix("x."))) {
                 groups[groups.count - 1].items.append(item)
-            } else if item.kind.hasPrefix("x."), let turnId = item.turnId, let own = groups.lastIndex(where: { $0.turnId == turnId }) {
-                // What an extension notes of a turn once it has ended, its changed files, can come
-                // after the next turn has begun: it stays with its own turn rather than splitting
-                // the next in two.
+            } else if let turnId = item.turnId, let own = groupOf[turnId] {
+                // What is noted of a turn once it has ended, its changed files, can come after the
+                // next turn has begun: it stays with its own turn rather than splitting the next in two.
                 groups[own].items.append(item)
             } else {
+                if let turnId = item.turnId { groupOf[turnId] = groups.count }
                 groups.append((item.turnId, [item]))
             }
+        }
+        for group in groups { if let turnId = group.turnId, feed.layout.omitted[turnId] != nil, isOpen(group.items, turn: turns[turnId]) { feed.open.insert(turnId) } }
+        let firsts = feed.isEmpty ? [] : groups.map { feed.first(of: $0.items) }
+        /// The groups from here on up to the next blank.
+        func together(from index: Int) -> ArraySlice<(turnId: String?, items: [Item])> {
+            guard !feed.isEmpty, let end = (index + 1..<max(index + 1, groups.count)).first(where: { firsts[$0].map(feed.hasSpace(before:)) ?? false }) else { return groups[index...] }
+            return groups[index..<end]
         }
         var rows: [TranscriptRow] = []
         var index = 0
         while index < groups.count {
             let turn = groups[index].turnId.flatMap { turns[$0] }
+            if !feed.isEmpty {
+                guard let first = firsts[index] else { index += 1; continue }
+                appendSpaces(before: first, previousAgent: &previousAgent, into: &rows)
+            }
+            let together = together(from: index)
             // Exchanges one after another, in a coordinator: one line, opened to theirs.
-            let exchanges = exchangeRun(groups[index...], turns: turns)
+            let exchanges = exchangeRun(together, turns: turns)
             if exchanges.count > 1 {
                 appendExchanges(exchanges, turns: turns, defaultAgent: defaultAgent, children: children, previousAgent: &previousAgent, into: &rows)
                 index += exchanges.count
@@ -94,7 +116,7 @@ public struct TranscriptBuilder {
                 append(group: groups[index].items, turnId: groups[index].turnId, turn: turn, defaultAgent: defaultAgent, children: children,
                        previousAgent: &previousAgent, into: &rows)
                 // Where a branch left the conversation it came from: under the last turn it copied.
-                if let origin = forkedFrom, let copied = turn?.copiedFrom, copied.turnId == origin.turnId {
+                if let origin = forkedFrom, let copied = turn?.copiedFrom, copied.turnId == origin.turnId, !hidesEnd(groups[index].turnId) {
                     push(&rows, TranscriptRow(id: "fork:\(origin.conversationId)", gap: .exchange,
                                               content: .fork(ForkMark(conversationId: origin.conversationId)), turnId: nil))
                 }
@@ -103,14 +125,16 @@ public struct TranscriptBuilder {
             }
             // A run of rewound turns: one line, and once it is opened the turns themselves, faded.
             var run: [(turnId: String?, items: [Item])] = []
-            while index < groups.count, groups[index].turnId.flatMap({ turns[$0] })?.isReverted == true {
+            while index < together.endIndex, groups[index].turnId.flatMap({ turns[$0] })?.isReverted == true {
                 run.append(groups[index])
                 index += 1
             }
             let key = "reverted:\(first)"
             let open = toggled.contains(key)
-            push(&rows, TranscriptRow(id: key, gap: .exchange,
-                                      content: .reverted(RevertedTurns(key: key, count: Set(run.compactMap(\.turnId)).count, expanded: open)), turnId: nil))
+            if !hidesStart(first) {
+                push(&rows, TranscriptRow(id: key, gap: .exchange,
+                                          content: .reverted(RevertedTurns(key: key, count: Set(run.compactMap(\.turnId)).count, expanded: open)), turnId: nil))
+            }
             guard open else { continue }
             let start = rows.count
             for group in run {
@@ -119,9 +143,15 @@ public struct TranscriptBuilder {
             }
             for row in start..<rows.count { rows[row].faded = true }
         }
+        appendSpaces(before: .max, previousAgent: &previousAgent, into: &rows)
         appendQueued(turns, into: &rows)
-        // The last answer's actions stay in sight on the Mac.
-        if let last = rows.lastIndex(where: { if case .actions = $0.content { true } else { false } }), case .actions(var actions) = rows[last].content {
+        // The last answer's actions stay in sight on the Mac; in a blank, they are not here.
+        if let last = rows.lastIndex(where: { row in
+            switch row.content {
+            case .actions, .space: true
+            default: false
+            }
+        }), case .actions(var actions) = rows[last].content {
             actions.last = true
             rows[last].content = .actions(actions)
         }
@@ -144,6 +174,18 @@ public struct TranscriptBuilder {
         return rows
     }
 
+    /// The row of a message just sent from here, the last of the conversation and in no turn yet, as
+    /// the whole build has it: made alone, to show at once however long the conversation is.
+    public static func sentRow(_ item: Item, after last: TranscriptRow) -> TranscriptRow? {
+        let builder = TranscriptBuilder(cwd: "", agentName: { $0 }, modelName: { model, _ in model }, toggled: [], markdown: { _ in [] })
+        var rows = [last]
+        for row in builder.rows(items: [item], turns: [:], defaultAgent: "") { builder.push(&rows, row) }
+        return rows.count == 2 ? rows[1] : nil
+    }
+
+    func hidesStart(_ turnId: String?) -> Bool { turnId.flatMap { feed.layout.omitted[$0] }?.first?.first == true }
+    func hidesEnd(_ turnId: String?) -> Bool { turnId.flatMap { feed.layout.omitted[$0] }?.last?.last == true }
+
     /// A group's rows; the coordinator's changes to what the conversation runs on, made while the
     /// turn ran or after it, follow them.
     func append(group: [Item], turnId: String?, turn: Turn?, defaultAgent: String, children: [String: [Item]],
@@ -153,6 +195,7 @@ public struct TranscriptBuilder {
         if !own.isEmpty {
             appendItems(own, turnId: turnId, turn: turn, defaultAgent: defaultAgent, children: children, previousAgent: &previousAgent, into: &rows)
         }
+        guard !hidesEnd(turnId) else { return }
         for change in changes { appendSettingsChange(change, into: &rows) }
     }
 
@@ -181,9 +224,9 @@ public struct TranscriptBuilder {
         push(&rows, TranscriptRow(id: "\(key)#detail", gap: .step, content: .detail(detail), turnId: nil))
     }
 
-    /// `own`: part of a turn laid out as one the user started (`appendReplied`): not folded as an
+    /// `from`: from there on, part of a turn laid out as one the user started (`appendReplied`): not folded as an
     /// exchange, and what the turn told the user shows outside it.
-    func appendItems(_ group: [Item], turnId: String?, turn: Turn?, defaultAgent: String, children: [String: [Item]], own: Bool = false,
+    func appendItems(_ group: [Item], turnId: String?, turn: Turn?, defaultAgent: String, children: [String: [Item]], from typedAt: Int? = nil,
                              previousAgent: inout (agent: String, model: String?)?, into rows: inout [TranscriptRow]) {
         guard let turnId else {
             for item in group {
@@ -195,11 +238,12 @@ public struct TranscriptBuilder {
             }
             return
         }
+        let own = typedAt != nil
         if !own, let typed = typed(in: group, turn: turn) {
             return appendSplit(group, at: typed, turnId: turnId, turn: turn, defaultAgent: defaultAgent, children: children,
                                previousAgent: &previousAgent, into: &rows)
         }
-        let parts = TurnParts(group, turn: turn, builder: self)
+        let parts = TurnParts(group, turn: turn, builder: self, from: typedAt ?? .min)
         // The turn's own messages first; one sent while it ran stands where it was sent.
         appendLeading(parts, turnId: turnId, into: &rows)
         let agent = turn?.agent ?? defaultAgent
@@ -208,6 +252,7 @@ public struct TranscriptBuilder {
         // user still in sight.
         let exchange = own ? nil : exchangeSource(parts)
         if let exchange, !exchange.opened {
+            guard !parts.hidesEnd else { return }
             let model = turn?.model.map { modelName($0, agent) ?? $0 }
             for failure in parts.failures {
                 push(&rows, TranscriptRow(id: failure.id, gap: .item, content: .notice(notice(failure, model: model)), turnId: turnId))
@@ -215,12 +260,12 @@ public struct TranscriptBuilder {
             return appendAlert(parts, turnId: turnId, into: &rows)
         }
         let open = parts.running != toggled.contains(turnId)
-        if turn != nil || parts.hidden > 0 || parts.answer != nil {
+        if !parts.hidesStart, turn != nil || parts.hidden > 0 || parts.answer != nil {
             appendHeader(parts, turnId: turnId, agent: agent, open: open, previousAgent: &previousAgent, into: &rows)
         }
         if open {
             appendWork(parts, turnId: turnId, children: children, answered: exchange?.answered, into: &rows)
-        } else {
+        } else if !parts.hidesEnd {
             appendPlan(parts, turnId: turnId, into: &rows)
             if parts.answer?.kind != "assistant" { appendAnswerLine(exchange?.answered, turnId: turnId, into: &rows) }
             if let answer = parts.answer { appendAnswer(answer, turnId: turnId, answered: exchange?.answered, into: &rows) }
@@ -229,6 +274,7 @@ public struct TranscriptBuilder {
             appendStop(parts, turnId: turnId, into: &rows)
             for user in parts.joined where user.position > parts.workEnd { appendUser(user, parts, turnId: turnId, into: &rows) }
         }
+        guard !parts.hidesEnd else { return }
         appendAfterWork(parts, turnId: turnId, agent: agent, children: children, into: &rows)
         if !own { appendAlert(parts, turnId: turnId, into: &rows) }
     }
@@ -236,6 +282,10 @@ public struct TranscriptBuilder {
     /// Settles a row's gap from what it follows, so spacing is decided in one place.
     func push(_ rows: inout [TranscriptRow], _ row: TranscriptRow) {
         var row = row
+        if case .space = row.content {
+            rows.append(row)
+            return
+        }
         guard let previous = rows.last else {
             row.gap = .none
             rows.append(row)

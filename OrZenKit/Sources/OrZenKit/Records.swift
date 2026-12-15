@@ -282,12 +282,17 @@ public struct Item: Codable, Sendable, Equatable, Identifiable, Hashable {
     public var deleted: Bool
     public var truncated: [String]?
     public var seq: Int
+    /// It has steps of its own (a subagent's), which the Host gives when it is opened
+    /// (`conversation.inner`).
+    public var inner: Bool?
+    /// Of no turn, the one it stands in, when that is held without the part it is in.
+    public var of: String?
 
     public var text: String { data["text"]?.string ?? "" }
 
     enum CodingKeys: String, CodingKey {
         case id, conversationId, turnId, parentId, position, kind, status, data, createdAt, completedAt, deleted,
-             truncated, seq
+             truncated, seq, inner, of
     }
 
     public init(from decoder: Decoder) throws {
@@ -305,6 +310,8 @@ public struct Item: Codable, Sendable, Equatable, Identifiable, Hashable {
         deleted = try c.decodeIfPresent(Bool.self, forKey: .deleted) ?? false
         truncated = try c.decodeIfPresent([String].self, forKey: .truncated)
         seq = try c.decodeIfPresent(Int.self, forKey: .seq) ?? 0
+        inner = try c.decodeIfPresent(Bool.self, forKey: .inner)
+        of = try c.decodeIfPresent(String.self, forKey: .of)
     }
 
     public init(id: String, conversationId: String, turnId: String?, parentId: String? = nil, position: Int,

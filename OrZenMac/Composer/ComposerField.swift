@@ -529,7 +529,7 @@ final class ComposerTextView: NSTextView {
     override func drawBackground(in rect: NSRect) {
         super.drawBackground(in: rect)
         if let storage = textStorage, let layout = layoutManager, let container = textContainer {
-            InlineCode.fill(storage, layout: layout, container: container, origin: textContainerOrigin, in: rect)
+            InlineCode.fill(storage, layout: layout, container: container, origin: textContainerOrigin, in: NSRange(location: 0, length: storage.length), rect)
         }
     }
 

@@ -168,12 +168,7 @@ final class TableGrid: NSView, NSMenuItemValidation {
     // MARK: Copying
 
     @objc func copy(_ sender: Any?) {
-        if let passage = selection?.passage() {
-            NSPasteboard.general.clearContents()
-            NSPasteboard.general.setString(passage, forType: .string)
-        } else if let chosen {
-            words?.copy(chosen)
-        }
+        if selection?.copyPassage() != true, let chosen { words?.copy(chosen) }
     }
 
     override func selectAll(_ sender: Any?) {

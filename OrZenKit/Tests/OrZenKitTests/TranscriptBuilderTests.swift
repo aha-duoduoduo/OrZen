@@ -689,6 +689,27 @@ struct TranscriptBuilderTests {
         #expect(line.counts.first?.count == 3 && line.more == 1 && line.failed == 2)
     }
 
+    /// Reading a file says the file, whatever the agent calls it (as agy 1.5.29 and Pi send it): it
+    /// read as a search with "68 个" found, the file's lines counted. A search stays one.
+    @Test func readingAFileSaysTheFile() throws {
+        let output = "Showing lines 1 to 3 of 3\n1: a\n2: b\n3: c"
+        let file = item("s1", "search", position: 1, [
+            "tool": "File /work/app/src/form.ts", "title": "File /work/app/src/form.ts", "path": "/work/app/src/form.ts",
+            "input": ["Path": "/work/app/src/form.ts", "StartLine": 1, "EndLine": 3], "output": .string(output)
+        ])
+        let pi = item("s2", "search", position: 2, ["tool": "read", "path": "/work/app/b.swift", "input": ["path": "/work/app/b.swift"], "output": "a\nb"])
+        let web = item("s3", "search", position: 3, [
+            "tool": "\"glass\" on Web", "title": "\"glass\" on Web", "pattern": "glass", "input": ["query": "glass"], "output": "a\nb"
+        ])
+        let list = item("s4", "search", position: 4, ["tool": "ls", "path": "/work/app", "input": ["path": "/work/app"], "output": "a\nb"])
+        let grep = item("s5", "search", position: 5, ["tool": "Grep", "pattern": "glass", "path": "/work/app", "output": "a\nb"])
+        let lines = [file, pi, web, list, grep].map { builder().step($0) }
+        #expect(lines.map(\.icon) == [.read, .read, .web, .find, .search])
+        #expect(lines.prefix(3).map(\.what) == ["form.ts", "b.swift", "glass"])
+        #expect(lines.prefix(3).allSatisfy { $0.after.isEmpty } && !lines[3].after.isEmpty && !lines[4].after.isEmpty)
+        #expect(builder().summary(of: [file, pi, web]).counts.map(\.icon) == [.read, .web])
+    }
+
     /// Bold written the Chinese way, a mark before its closing stars and a word right after them,
     /// is bold; code keeps its stars.
     @Test func boldEndingInAMarkIsBold() {

@@ -19,9 +19,12 @@ extension TranscriptBuilder {
             if after.isEmpty, let seconds = Self.seconds(item), seconds >= 5 { after = TimeText.clock(seconds: seconds) }
             return Step(glyph: glyph, icon: .command, what: Self.shortCommand(shortPaths(command)), monospace: true, after: after)
         case "search":
-            if tool == "Read" {
-                let file = data["path"]?.string ?? input?["file_path"]?.string ?? ""
+            if let file = Self.fileRead(data) {
                 return Step(glyph: glyph, icon: MediaKind.of(file) == .image ? .image : .read, what: Self.name(file))
+            }
+            // Antigravity (agy 1.5.29, 2026-12) gives its web search as a search, titled “"…" on Web”.
+            if let query = input?["query"]?.string, tool.hasSuffix(" on Web") {
+                return Step(glyph: glyph, icon: .web, what: query)
             }
             let pattern = data["pattern"]?.string ?? input?["pattern"]?.string ?? input?["path"]?.string ?? ""
             let matches = data["output"]?.string.map { $0.split(separator: "\n").count } ?? 0
@@ -177,6 +180,18 @@ extension TranscriptBuilder {
         return max(0, to.timeIntervalSince(from))
     }
 
+    /// The file a `search` step read, "" while its path has not come; nil for one that searched.
+    /// Agents name the step differently ("Read", Pi's "read", the title "File …" from Antigravity
+    /// and OpenCode), so a path without anything looked for tells it.
+    static func fileRead(_ data: JSONValue) -> String? {
+        let input = data["input"], tool = data["tool"]?.string?.lowercased() ?? ""
+        let path = data["path"]?.string ?? input?["file_path"]?.string
+        if ["read", "notebookread"].contains(tool) { return path ?? "" }
+        guard let path, !["ls", "find", "glob", "grep"].contains(tool),
+              data["pattern"]?.string == nil, input?["pattern"]?.string == nil, input?["query"]?.string == nil else { return nil }
+        return path
+    }
+
     /// A file by its name only: where it is shows once the step is opened.
     static func name(_ path: String) -> String {
         let name = (path as NSString).lastPathComponent
@@ -201,6 +216,7 @@ extension TranscriptBuilder {
         // Paths by their last part; web addresses stay whole.
         let path = /[\w.~@+\-$]*(?:\/[\w.@+\-]+)+/
         let words = line.split(separator: " ", omittingEmptySubsequences: false).map { word -> String in
+            guard word.contains("/") else { return String(word) }
             var text = Substring(word)
             // The marks that end a command or an argument stay after the path's name.
             var end = ""
@@ -282,14 +298,14 @@ extension TranscriptBuilder {
             counts[icon, default: 0] += amount
         }
         for item in steps {
-            let data = item.data, tool = data["tool"]?.string ?? ""
+            let data = item.data
             let line = step(item)
             if line.glyph == .failed, item.kind != "request" { failed += 1 }
             switch item.kind {
             case "reasoning", "request": continue
-            case "search" where tool == "Read":
-                let file = data["path"]?.string ?? data["input"]?["file_path"]?.string ?? item.id
-                if read.insert(file).inserted { count(.read) }
+            case "search" where Self.fileRead(data) != nil:
+                let file = Self.fileRead(data) ?? ""
+                if read.insert(file.isEmpty ? item.id : file).inserted { count(.read) }
             case "file_change":
                 let changes = data["changes"]?.array ?? []
                 let paths = changes.compactMap { $0["path"]?.string }.filter { !Self.isPlanFile($0) }
@@ -359,7 +375,7 @@ extension TranscriptBuilder {
         text.replacingOccurrences(of: #"(?<=\p{Han})(?=[A-Za-z0-9])|(?<=[A-Za-z0-9])(?=\p{Han})"#, with: " ", options: .regularExpression)
     }
 
-    func summaries(_ items: [Item]) -> [Summary] {
+    func summaries(_ items: [Item], omitted: OmittedWork) -> [Summary] {
         var result: [Summary] = []
         let agents = items.filter(Self.startsSubagent)
         let running = agents.filter { $0.status == "running" || $0.data["display"]?["status"]?.string == "running" }.count
@@ -393,8 +409,8 @@ extension TranscriptBuilder {
             result.append(summary)
             return result
         }
-        var paths = Set<String>()
-        var added = 0, removed = 0
+        var paths = Set(omitted.parts.flatMap(\.part.paths))
+        var added = omitted.parts.reduce(0) { $0 + $1.part.added }, removed = omitted.parts.reduce(0) { $0 + $1.part.removed }
         for item in items where item.kind == "file_change" && item.status == "completed" {
             let changes = item.data["changes"]?.array ?? []
             for change in changes { if let path = change["path"]?.string, !Self.isPlanFile(path) { paths.insert(path) } }

@@ -59,7 +59,8 @@ Host 在每台主机上运行编程 Agent，并保存对话。客户端只连接
 - `scripts/background-e2e.ts`：真实 Pi 与 Claude Code，现造的脚本：长脚本转后台并在结束时唤醒，毫秒写的 `timeout` 不卡住模型，卡住的脚本由模型查看后结束，Pi 与 Claude Code 派 Pi 子代理拿到最终答案，父代理查看、结束并让子代理继续，关闭后没有残留进程。
 - `scripts/replay-e2e.ts`：真实 Claude、Codex 与 Pi，现造的对话：历史写进原生会话后接着用工具，切回只补缺少的部分，压缩后切换（Codex 的加密摘要转成文字），回退到切换之前。
 - `scripts/orchestration-e2e.ts`：真实 Claude、Codex 与 Pi，检查中途换 Agent 的上下文交接、Codex 委派 Claude 子代理（包括子代理的权限请求在 Codex 的对话里确认）、Claude 委派 Pi 上的模型、Claude 开一个带角色的 Codex 对话并收到它的回答。
-- `scripts/branching-e2e.ts`：真实 Claude、Codex 与 Pi 各自记两个暗号，回退掉第二个后只记得第一个，编辑后重来、从第一轮分出新对话也各自正确，并确认用的是 Agent 的原生分支；Claude 另外写文件后连同文件回退。
+- `scripts/aside-e2e.ts`：旁问，真实 Antigravity、Claude Code、Codex 与 Pi（`E2E_AGENTS` 选）：问题在半秒内显示、用 Agent 的原生分支、主对话运行时问也只带已经结束的内容、沿用并跟着主对话的权限；打印各段用时。
+- `scripts/branching-e2e.ts`：真实 Claude、Codex、Pi 与 Antigravity 各自记两个暗号，回退掉第二个后只记得第一个，编辑后重来、从第一轮分出新对话也各自正确，并确认用的是 Agent 的原生分支；Claude 另外写文件后连同文件回退。
 - `scripts/features-e2e.ts`：三个 Agent 的单次生成与模型起的标题、按工作目录的命令、`/compact` 后仍记得内容（Pi 会话太短时 Pi 不压缩并说明）、删除对话后导入原生会话并接着做、运行时 `caffeinate` 阻止睡眠、Pi 网关余额、Host 重启后 Pi 新旧回答各自保留。
 - `scripts/continues-e2e.ts`：真实 Claude Code（Haiku）在后台命令运行时结束的一轮，以及用 CronCreate 给自己约了两分钟后唤醒的一轮，都记为 `continues: "background"`，从这时到它自己开始一轮之间一直是“空闲、后台在运行”，没有空档；那一轮结束时为 `null`。
 - `scripts/steer-e2e.ts`：真实 Claude Code（Haiku），在读文件、短命令、长命令、子代理、几个操作排队、给别的对话发消息、等用户回答、外接工具一直不结束时各加入一条消息，看操作有没有做完、消息等了多久、Claude 有没有照做（约 3 分钟；`ONLY=` 选几项）。
@@ -81,7 +82,7 @@ Host 在每台主机上运行编程 Agent，并保存对话。客户端只连接
 | `src/core/branching.ts` | 回退、分支与导入（`ConversationBranches`），为每个 Agent 做原生分支 |
 | `src/core/requests.ts` | 向用户的请求与回答的去向：交给提问的 Agent 或扩展，没有等待的提问按消息回答（`ConversationRequests`） |
 | `src/core/service.ts` | 对话操作：发送、插话、排队、停止、修改设置、回退；回答请求、分支与导入交给上面两个文件 |
-| `src/core/sent-files.ts` | 别的对话发来的文字文件：短的照附件交给 Agent，长的只给名字、位置和开头 |
+| `src/core/sent-files.ts` | 一条消息交给 Agent 时的样子（扩展加的内容、附件）；别的对话发来的文字文件：短的照附件交给 Agent，长的只给名字、位置和开头 |
 | `src/core/cut-turns.ts` | 被重启打断的轮次：有没有别的一轮接着做，没有就通知等它的一方 |
 | `src/core/sessions.ts` | 删除对话与把对话移到别的文件夹，各 Agent 的原生会话跟着删除或移动；对话移到别的主机时的导出与按原编号写入（转换在 `transitions/transfer.ts`） |
 | `src/core/agent-options.ts` | 适配器声明的选项：保存、检查、交给适配器 |
@@ -112,6 +113,7 @@ Host 在每台主机上运行编程 Agent，并保存对话。客户端只连接
 | `items` | `conversation_id`、`turn_id`、`parent_id`、`position`、`native_id`、`kind`、`status`、`deleted` | 时间线上的一切：消息、工具、请求、提示、扩展条目 |
 | `tasks` | `kind`、`conversation_id`、`status`、`due_at`、`key`（唯一） | 必须完成或定时执行的事 |
 | `state` | `scope`、`owner`、`key` | 扩展按命名空间保存的数据 |
+| `sections` | `conversation_id`、`start` | 对话怎样切成段、每段的概况（[长对话：按段存取](app-architecture.md#长对话按段存取)）。只是索引，从轮次和条目算出：没有、规则的版本不同或读不出时重新建，丢了不丢内容 |
 | `receipts`、`attachments`、`meta` | | 命令回执（去重，保留 24 小时）、附件、Host 编号与序号 |
 
 每次写入在一个事务里完成，事务内改动的行带同一个新序号 `seq`；提交后这些行作为一组变化推送。客户端记住最后的序号，重连时只取更大的部分。条目的删除只做标记（`deleted`）；删除对话时，它的轮次、条目、原生会话、任务与扩展数据都删除，对话记录只留下带 `deletedAt` 的标记，增量同步也能传达删除。
@@ -240,7 +242,8 @@ host.send      以扩展、某个对话的 Agent（asAgent，另一台主机上�
 host.machines  用户的其他主机：列出、按名字找、等连上，调用对方同名扩展注册的方法（call/note），注册给对方调用的方法（handle），上线、离线、重启事件
 host.delete / host.exportConversation / host.receiveConversation / host.attachmentPath
                删除顶层对话；导出整个对话（含子对话）去另一台主机；按原编号写入另一台主机导出的对话；附件在这台主机上的文件
-host.fork      把对话到某一轮为止分出为它的子对话（原生会话在同一处分支），由这个扩展发起，可指定权限模式
+host.send      带 fork 时把对话到某一轮为止分出为它的子对话，在里面发这条消息：子对话和这一轮先记下，
+               原生会话在同一处分支、打开会话都算这一轮的启动；权限模式跟着原对话
 host.generate  用某个 Agent 的模型单次生成文字（不保存会话）
 host.setTitle  给对话起标题（不替换有人改过的）
 host.nativeSessions / host.importSession  列出某个 Agent 的原生会话；把一个原生会话导入为对话
@@ -306,7 +309,14 @@ WebSocket 地址 `ws://<主机>:8765/v2/socket`，令牌放在 `Authorization: B
 | `agents.detect` | | 首次启动用：这台主机上运行的每个 Agent 装了没有（`installed`、`version`）、登录没有（`signedIn`，没装或看不出时为 `null`；Claude Code 读它的登录，Codex 读账号，Pi 看有没有能用的模型，Antigravity 看它的登录文件或钥匙串里的登录项），以及 UCU（`~/.local/bin/ucu`）装了没有。这家的 Mac 桌面 App 在、命令行工具却没装或没登录时带 `setup`：`missing`（`program` 或 `signIn`）和官方的安装、登录命令（`install`、`signIn`）；没装命令行工具、但有桌面 App 的也列出。只读，不安装、不开始登录；别的主机运行的 Agent 不列 |
 | `agents.commands` | `agent`、`cwd?` | 这个 Agent 在某个工作目录下的斜杠命令，包括项目自己的 Skill（带 `skill: true`：Claude Code 是 SDK 没标 `builtin` 的命令，Codex 是 `skills/list` 列出的，Pi 是 `source` 为 `skill` 的）；不给 `cwd`（闲聊、没选目录的新对话）时在闲聊总目录下取，Codex 不给目录就不列 Skill；输入框里以 `/名字` 开头的消息由 Agent 执行 |
 | `sync` | `since`、`previews?` | `since` 之后变化的对话摘要（0 表示全部未归档、未删除的），之后持续推送。带 `deletedAt` 的是已删除的对话，客户端移除它。`previews: false` 不带每个对话最后回答的开头（列表用不到，约占第一次同步的三分之一） |
-| `conversation.watch` | `id`、`since`、`limit` | 开始查看：变化不超过 500 条时返回增量（`mode: "delta"`），否则返回最近 `limit` 条（默认 60，`mode: "window"`）、近期与未完成的轮次、窗口之外仍在等待的请求、未完成的任务 |
+| `conversation.watch` | `id`、`since`、`limit`、`known?` | 开始查看：变化不超过 500 条时返回增量（`mode: "delta"`），否则返回最近 `limit` 条（默认 60，`mode: "window"`）、近期与未完成的轮次、窗口之外仍在等待的请求、未完成的任务 |
+| `conversation.outline` | `id`、`known?` | 对话的段：`epoch`（重新切过就换）、`seq`、`sections`（每段的概况），`keep` 是 App 手里前多少段没变。`known` 是 App 手里那份的 `{epoch, since}`；`conversation.watch` 与 `conversation.open` 带它时，回答里有同样的 `outline`，`window` 时另有最后几段的内容 `sections`，不再有 `items` |
+| `conversation.sections` | `id`、`starts` | 这些段的内容（一次最多 24 段）：`items`、`turns`，以及切成几部分的长轮次里每一部分都要的条目 `around`；子代理的步骤不在内，只在条目上标 `inner`。已经不是段开头的略过 |
+| `conversation.inner` | `itemId` | 一个条目里的全部步骤（子代理的） |
+| `conversation.find`、`conversation.media` | `id`、`text` | 可能含有这些字、可能有图片视频的段的开头；App 取来再核对 |
+| `conversation.place` | `id`、`turnId` 或 `itemId`，或 `after`、`until` | 一轮或一个条目在哪一段、什么位置；后一种是这段时间里第一个结束的一轮（点通知时从哪里读起） |
+| `conversation.prompts` | `id`、`before?`、`limit?`、`typed?` | 你发过的消息与它们的回答的开头，从新到旧：输入框向上翻、Mac 左侧的标记 |
+| `conversation.subagents` | `id` | Agent 自带的全部子代理与各自最后说的话 |
 | `conversation.unwatch` / `conversation.open` | `id` | 停止查看 / 只读取不查看 |
 | `conversation.history` | `id`、`before`、`limit` | `position` 之前的更早条目，及这些条目所在的轮次（`turns`） |
 | `conversation.update` | `id`、`title`、`pinned`、`archived`、`read`、`agent`、`model`、`effort`、`permissionMode`、`notifications` | 修改；会话开着时设置立即生效；`agent` 只能在空闲时修改。`notifications` 是这个对话的通知设置：`default`（去掉设置）、`needs_you`（只通知需要用户的：请求、失败、`notify_user`）、`off`，随 Webhook 事件发出。`read: true` 把 `readAt` 记为当前的 `activityAt`，`read: false` 清空 `readAt`（标为未读），所有设备同步；没有 `readAt` 或 `activityAt` 晚于 `readAt` 即为未读 |
@@ -330,7 +340,7 @@ WebSocket 地址 `ws://<主机>:8765/v2/socket`，令牌放在 `Authorization: B
 `message.send`：
 
 - `requestId` 由客户端生成；同一个 `requestId` 重发直接返回第一次的结果，不会重复运行。
-- 新对话不传 `conversationId`，传 `create: {agent, kind, cwd?, model?, effort?, permissionMode?}`；对话与第一轮在同一次调用里创建。`chat` 由 Host 在聊天根目录下建立 `日期-随机编号` 文件夹。新对话在对话、第一轮和这条消息记下后就回复，不等 Agent 启动（启动可能要一两秒），App 随即打开它，消息已在正文里；之后启动失败的，记为这一轮失败。扩展在 Host 内部建的对话（子代理、团队成员、旁问）仍在 Agent 启动后才返回。
+- 新对话不传 `conversationId`，传 `create: {agent, kind, cwd?, model?, effort?, permissionMode?}`；对话与第一轮在同一次调用里创建。`chat` 由 Host 在聊天根目录下建立 `日期-随机编号` 文件夹。新对话在对话、第一轮和这条消息记下后就回复，不等 Agent 启动（启动可能要一两秒），App 随即打开它，消息已在正文里；之后启动失败的，记为这一轮失败。扩展在 Host 内部建的对话（子代理、团队成员）仍在 Agent 启动后才返回；旁问和新对话一样，记下就返回。
 - 没有运行中的一轮时直接开始（`delivery: "started"`）。正在运行时：`delivery` 为 `queue` 则排队（`queued`），为 `steer` 则插入当前一轮（`steered`），为 `auto`（默认）则在 Agent 支持插话时插话，否则排队。一轮结束后 Host 按顺序开始下一条排队消息；被停止的一轮会暂停队列，直到 `queue.resume` 或再次发送；暂停的队列里最后一条消息被取消后，暂停随之解除。
 
 附件走 HTTP：`POST /v2/attachments?conversationId=<可选>`，请求体是文件内容，`Content-Type` 为文件类型，`X-File-Name` 为 URL 编码的文件名，单个不超过 1 GB（几分钟的视频；上传不设超时，经远程路线的大文件要传很久）；下载支持 Range 与 HEAD，令牌也可放在 `?token=`；返回的编号放进 `attachmentIds`。`GET /v2/attachments/<编号>` 下载。`GET /healthz` 不需要令牌，返回主机编号、名称、版本与协议版本。由启动器运行时，确认之前所有 HTTP 与 WebSocket 请求回 503，`/healthz` 回 503 与 `"status": "starting"`。
@@ -341,11 +351,11 @@ WebSocket 地址 `ws://<主机>:8765/v2/socket`，令牌放在 `Authorization: B
 
 适配器把 Agent 的输出转成统一事件：条目的新建与更新（已归入统一种类）、流式文字、请求与取消、一轮结束（状态、失败、按模型的用量、耗时）、信息（模型、权限模式、上下文用量）、适配器状态、会话结束。
 
-**默认权限：** Claude Code、Codex、Pi 都有选项 `defaultPermissionMode`（Mac 设置里每个 Harness 的“默认权限”，按主机保存），新对话、导入的对话和换 Agent 时没有指定权限就用它。初始值是完全放开：Claude Code 的 `bypassPermissions`、Codex 的 `full-access`、Pi 的 `default`。子代理换 Agent 时同样用它；旁问仍明确用只读模式。已有对话保持原来的权限。
+**默认权限：** Claude Code、Codex、Pi 都有选项 `defaultPermissionMode`（Mac 设置里每个 Harness 的“默认权限”，按主机保存），新对话、导入的对话和换 Agent 时没有指定权限就用它。初始值是完全放开：Claude Code 的 `bypassPermissions`、Codex 的 `full-access`、Pi 的 `default`。子代理换 Agent 时同样用它；旁问跟着原对话的权限（见 aside 一节）。已有对话保持原来的权限。
 
 适配器可以声明选项（`AgentDriver.options`，与扩展的设置同一种格式），说明它在这台主机上怎样运行 Agent，例如 Claude Code 的客户端名。Host 把值存在 `state`（`host` / `agent-options`），启动时与修改时交给适配器的 `configure`；`agents.list` 的每个 Agent 带 `options`（说明与当前值），`agents.configure({agent, values})` 修改（只限主令牌和你的设备，`null` 恢复默认），App 按通用的设置表单显示。
 
-权限模式可以带 `changes`：`never` 表示这个模式不改文件、不运行命令（只读与计划），`ask` 表示做之前先问；aside 据此挑只读的模式。模型可以带 `light`，表示又快又便宜、适合起标题这类小事，titles 据此挑模型。模型可以带 `runs`，表示它现在代表列表里的另一个模型：Claude Code 的“默认”按它的说明开头的模型名（“Opus 5.5 · …”）标成 `opus`，App 据此显示实际的模型。
+模型可以带 `light`，表示又快又便宜、适合起标题这类小事，titles 据此挑模型。模型可以带 `runs`，表示它现在代表列表里的另一个模型：Claude Code 的“默认”按它的说明开头的模型名（“Opus 5.5 · …”）标成 `opus`，App 据此显示实际的模型。
 
 能力声明（没有声明的按不支持处理）：`history`（打开会话时写入历史，写好后发 `historyWritten`）。`import`（能列出并导入这台主机上的原生会话）由 Host 按适配器有没有 `listSessions` 与 `readSession` 填写，App 的“导入旧会话”只列这些 Agent。
 
@@ -445,10 +455,11 @@ WebSocket 地址 `ws://<主机>:8765/v2/socket`，令牌放在 `Authorization: B
   - 对话说明：它不认标准的 `systemPrompt`，用握手里声明的扩展字段 `_meta.antigravity.systemPrompt.append`，新建和续接会话时都带上。
 - 另外：它的步骤清单只以 `update_steps` 工具调用出现，转成任务清单，这个工具调用本身不显示；它只报告当前模型的思考档位，驱动按模型记下各自的档位（所有 ACP Agent 都这样）。
 - 登录后实测（1.5.17）：模型 11 个（Gemini 4 Neon、Carbon、Argon、Hydrogen，三个 Gemini Pro 编排模型，Gemini 3.8 Flash，Claude Sonnet 4.6、Claude Opus 4.6 思考版，GPT-OSS 120B），思考强度低、中、高、额外，权限模式默认、接受编辑、自动、计划；新建会话约 1.9 秒；命令有目标、压缩、定时、浏览器、计划等。
+- 权限实测（1.5.29，2026-12-14）：“逐项确认”改工作目录里外的文件、运行命令都先问；“自动接受修改”只有工作目录里的文件直接改，外面的文件和命令照样先问。两种方式下，系统临时目录（`$TMPDIR`）里的文件它都不问，所以试权限时项目不要放在那里，否则像是“逐项确认”没生效。
 - 历史导入：1.5.19 在握手里声明 `sessionCapabilities.list`、`loadSession` 与 `close`，走通用 ACP 历史导入。列出会话时跳过 OrZen 读额度专用的 `acp/antigravity-quota` 目录，并还原路径里的百分号编码（如 `%20`）；重放 `ask_question` 时仍隐藏原工具调用、保留写出的问题正文，避免历史里少了提问内容。导入后用 `session/resume` 接着原会话继续。
 - 额度：协议和命令行子命令不提供额度，它自己的 `/usage` 命令（别名 `/quota`）提供。Host 在自己数据目录下的空文件夹里运行官方 `agy -p /usage --output-format json`：这是它的无界面模式执行自己的命令，不发给模型、不耗额度、不留对话（输出里 `conversation_id` 为空、`num_turns` 和 Token 都是 0；1.5.19 与 1.5.23 实测，连读二十次额度不变），读 `command.data.groups` 里每组的 `buckets`：`window`（`weekly`、`5h`）、`remaining_fraction`、`reset_time`（没用过的窗口是 `1970-01-01T00:00:00Z`，当作没有刷新时间）（`agents/acp/antigravity-quota.ts`）。不需要 tmux，也不看界面，界面改版不影响。输出里没有账号，所以额度不带账号。谷歌的服务由命令行自己访问，Host 不取登录凭据、不调接口、不借用别的客户端身份。读一次约 4 秒，最多等 90 秒，每 10 分钟读一次（和 Claude Code 读额度相同），读失败或超时记日志、10 分钟后再试。读到的结果连同读取时间存在数据目录的 `acp/antigravity-limits.json`：读失败时、Host 重启后都先用它，所以圈不会消失。窗口有几个用几个：Starter 账号的 Gemini 组只有每周窗口，Claude 与 GPT 组有 5 小时和每周。Gemini 的窗口是账号的窗口（侧边栏的圈），Claude 与 GPT 那组以组名显示。以前的 Host 在这个文件夹里开过它的交互界面，留下的会话仍不列入导入。
 - 其他主机：其他主机的 Host 不借用装了 agy 的主机来运行它。Claude Code 能在别的主机上用，是因为它有公开的选项关掉自带的文件与命令工具、换成那台主机经 OrZen 传来的工具；agy 的公开文档没有这种选项，照样跑会读写运行它的主机的文件，而不是发起对话的那台。
-- 不支持的：后台唤醒（一轮结束后它自己继续的工作）、子代理详情（只能读它的私有数据库，Host 不读）；不用它的无界面模式生成标题或委派。协议里不能回退对话，回退与分支和其他 ACP Agent 一样以文字交接。
+- 不支持的：后台唤醒（一轮结束后它自己继续的工作）、子代理详情（只能读它的私有数据库，Host 不读）；不用它的无界面模式生成标题或委派。回退、分出新对话和带上下文的旁问用它自己的分支（见 [branching.md](branching.md#agent-一侧)）。
 
 与 T3 Code 接入方式的对照（只用谷歌认可的做法）：
 
@@ -519,7 +530,11 @@ OpenCode 和 DeepSeek Harness 能接几百个模型，用户在 Mac 设置的 Ha
 
 ### aside
 
-旁问，像 Claude Code 的 `/btw`：在对话旁边问一句，不进主对话。`aside.ask({conversationId, text, context?, requestId?})`：带上下文（默认）时把对话在最近结束且未回退的一轮分出，原生会话在那里分支，Agent 看得到之前的全部内容；`context: false` 或对话还没有结束的一轮时，在同一个文件夹新建空对话。两种都是原对话的子对话（`origin` 为 `{kind: "extension", name: "aside", role: "aside"}`），所以对话列表、搜索与通知不显示它，删除原对话时一起删除；权限模式取这个 Agent 只读的那一种（Codex 的 `read-only`、Claude Code 的 `plan`、Pi 的 `ask`）。返回与 `message.send` 相同；追问直接向旁问对话 `message.send`。
+旁问，像 Claude Code 的 `/btw`：在对话旁边问一句，不进主对话。`aside.ask({conversationId, text, context?, requestId?})`：带上下文（默认）时把对话在最近结束且未回退的一轮分出，原生会话在那里分支，Agent 看得到之前的全部内容；`context: false` 或对话还没有结束的一轮时，在同一个文件夹新建空对话。两种都是原对话的子对话（`origin` 为 `{kind: "extension", name: "aside", role: "aside"}`），所以对话列表、搜索与通知不显示它，删除原对话时一起删除；返回与 `message.send` 相同，问题和这一轮一记下就返回，App 马上显示；原生会话的分支和打开在这之后，起不来算这一轮失败（2026-12-14 以前要等 Agent 打开会话才返回，Antigravity 约 2 秒，这段时间卡片是空的）。
+
+权限完全沿用原对话，也可以改文件：原对话完全放开，旁问就不询问；原对话逐项确认，旁问也逐项确认。卡片上没有改权限的地方，所以原对话换了权限（用户换的，或 Agent 自己离开计划模式），旁问跟着换（对话记录里的 `followsPermission`）；用户把旁问在主区域打开、给它选过权限（在计划审批里选的也算）或换过 Agent 的，从此用自己的。跟随的权限不由各处分别传过去：写对话记录只有一个入口（`Writer.putConversation`），在同一次写入里从原对话算出；每一轮开始时，会话实际的权限和记录不同就先换好再发消息。原对话换成了另一家 Agent 时，旁问用自己那家会逐项询问的模式（各驱动的 `askingMode`）。正在运行的一轮和其他对话一样：能当场换的当场换，不能的下一轮生效。旁问和原对话可能同时改同一个文件，不提醒也不限制。这些是用户 2026-12-14 定的；在那之前旁问固定用只读或计划模式，那时问过的旁问保持原样。
+
+追问直接向旁问对话 `message.send`。
 
 ### automation
 

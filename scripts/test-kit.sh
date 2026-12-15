@@ -3,6 +3,8 @@
 #   scripts/test-kit.sh              all of them
 #   scripts/test-kit.sh <filter>…    only the suites or tests whose names match, as swift test --filter
 source "$(dirname "$0")/lib/checks.sh"
+link_from_main OrZenKit/Vendor
+"$root/scripts/fetch-onnxruntime.sh"
 new_log kit
 filters=()
 for filter in "$@"; do filters+=(--filter "$filter"); done

@@ -17,6 +17,23 @@
           }
         }
       }
+    },
+    "NSSpeechRecognitionUsageDescription": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Turns your speech into text on this Mac while you hold the message field."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "按住输入框说话时，在设备上把语音识别成文字。"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

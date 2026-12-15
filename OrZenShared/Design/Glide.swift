@@ -7,6 +7,35 @@ import UIKit
 typealias GlideView = UIView
 #endif
 
+extension CADisplayLink {
+    #if os(macOS)
+    /// Every frame of the screen a view is on. The screen's, not the view's: a view's stops while
+    /// other windows cover its own, also a clear one the person looks through, and the text then
+    /// stood and leaped (macOS 27, 2026-12-14).
+    @MainActor static func onScreen(of view: NSView, target: Any, selector: Selector) -> CADisplayLink {
+        let link = (view.window?.screen ?? .main)?.displayLink(target: target, selector: selector) ?? view.displayLink(target: target, selector: selector)
+        #if ORZEN_TEST_HOOKS
+        // Another rate than the screen's, to see that what moves goes as fast at any (`scripts/scale-check.sh`).
+        let rate = Float(UserDefaults.standard.integer(forKey: "OrZenFrameRate"))
+        if rate > 0 { link.preferredFrameRateRange = CAFrameRateRange(minimum: rate, maximum: rate, preferred: rate) }
+        #endif
+        return link
+    }
+    #else
+    @MainActor static func onScreen(of view: UIView, target: Any, selector: Selector) -> CADisplayLink {
+        CADisplayLink(target: target, selector: selector).atFullRate()
+    }
+
+    /// Called at every frame a 120 Hz display shows: left to itself the system runs a link at 60, and
+    /// what moves the whole screen then moves in visible steps. Saving power, or hot, it is 60 all the
+    /// same, so nothing counts on it.
+    func atFullRate() -> CADisplayLink {
+        preferredFrameRateRange = CAFrameRateRange(minimum: 80, maximum: 120, preferred: 120)
+        return self
+    }
+    #endif
+}
+
 /// A length that follows where it is told to go, a frame at a time on the display's clock, as a
 /// spring that comes to rest without bouncing, telling its owner at each step. The space above a
 /// short conversation's rows: changed frame by frame it moves the rows as one, so none passes over
@@ -21,13 +50,16 @@ final class Glide: NSObject {
     private var velocity: CGFloat = 0
     private var last: CFTimeInterval = 0
     /// About how long it takes to come to rest.
-    private let response: CGFloat
+    var response: CGFloat
+    /// The longest a frame is counted for: one that took longer is made up for by the next few.
+    private let longestStep: CGFloat
     private var link: CADisplayLink?
     private let step: () -> Void
 
-    init(_ value: CGFloat, response: CGFloat = 0.3, step: @escaping () -> Void) {
+    init(_ value: CGFloat, response: CGFloat = 0.3, longestStep: CGFloat = 1.0 / 30, step: @escaping () -> Void) {
         self.value = value
         self.response = response
+        self.longestStep = longestStep
         self.step = step
     }
 
@@ -54,18 +86,14 @@ final class Glide: NSObject {
         self.target = target
         guard link == nil else { return }
         last = CACurrentMediaTime()
-        #if os(macOS)
-        let link = view.displayLink(target: self, selector: #selector(frame(_:)))
-        #else
-        let link = CADisplayLink(target: self, selector: #selector(frame(_:)))
-        #endif
+        let link = CADisplayLink.onScreen(of: view, target: self, selector: #selector(frame(_:)))
         link.add(to: .main, forMode: .common)
         self.link = link
     }
 
     /// A critically damped spring, stepped exactly over the frame's time.
     @objc private func frame(_ link: CADisplayLink) {
-        let dt = CGFloat(min(1.0 / 30, max(0, link.targetTimestamp - last)))
+        let dt = CGFloat(min(longestStep, max(0, link.targetTimestamp - last)))
         last = link.targetTimestamp
         Self.spring(&value, &velocity, to: target, response: response, over: dt)
         if abs(value - target) < 0.25, abs(velocity) < 2 {

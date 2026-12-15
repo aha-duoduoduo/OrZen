@@ -192,7 +192,7 @@ private struct GeneralSection: View {
             }
         }
         SectionLabelText(text: String(localized: "语音输入"))
-        SettingsCard { VoiceSettingsRows(app: model.app) }
+        SettingsCard { VoiceSettingsRows() }
         SettingsNote(text: String(localized: "按住输入框说话，松开结束，按 Esc 取消"))
         SectionLabelText(text: String(localized: "打开方式"))
         SettingsCard {

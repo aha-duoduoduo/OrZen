@@ -68,6 +68,8 @@ final class StateDotLayer: CAShapeLayer {
     /// A disc alone, as a group's row lists its conversations: no hole, no hand; a running one
     /// still breathes. What more there is to see shows once the group is opened.
     private(set) var plain = false
+    /// Out of sight: its motions stop, taken up where the others are once it shows again.
+    var rests = false
 
     override init() {
         super.init()
@@ -89,8 +91,8 @@ final class StateDotLayer: CAShapeLayer {
 
     /// The motions for the state shown, again: a layer leaving the screen can lose them.
     @MainActor func animate() {
-        if dot == .running { Breath.start(self) } else { Breath.stop(self) }
-        if dot == .awaiting, !plain, !Breath.still {
+        if dot == .running, !rests { Breath.start(self) } else { Breath.stop(self) }
+        if dot == .awaiting, !plain, !rests, !Breath.still {
             guard animation(forKey: "sweep") == nil else { return }
             // Every hand in step, wherever it shows.
             let now = CACurrentMediaTime()

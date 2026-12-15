@@ -60,11 +60,13 @@ link_from_main() {
   done
 }
 
-# The app links the tunnel's library: from the main checkout in a worktree, built when there is none.
+# The app links the tunnel's library and ONNX Runtime: from the main checkout in a worktree,
+# built or fetched when there is none.
 
 app_libraries() {
-  link_from_main Tunnel/dist
+  link_from_main Tunnel/dist OrZenKit/Vendor
   [ -d "$root/Tunnel/dist/OrZenTunnel.xcframework" ] || "$root/scripts/build-tunnel.sh" app
+  "$root/scripts/fetch-onnxruntime.sh"
 }
 
 # The app builds (Mac and phone), one at a time on this Mac: on 2026-11-29 four Mac builds at once

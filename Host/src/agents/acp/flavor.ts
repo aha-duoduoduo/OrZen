@@ -15,8 +15,10 @@ export interface AcpFlavor {
   /// A message sent during a turn is taken into it as one more `session/prompt`; that turn's
   /// prompts all answer when the work they joined is done.
   steersWithPrompt?(initialized: InitializeResponse): boolean;
-  /// Its own modes in the user's words, and how each treats changes, by id.
-  modes?: Record<string, Pick<PermissionMode, 'name' | 'description' | 'changes'>>;
+  /// Its own modes in the user's words, by id.
+  modes?: Record<string, Pick<PermissionMode, 'name' | 'description'>>;
+  /// Which of them asks first, else only plans (`AgentDriver.askingMode`).
+  askingMode?: string;
   /// A mode of OrZen's beside the agent's own, for one that has none that asks nothing (T3 Code's
   /// way): the session runs in `native`, and every tool's permission request is allowed as it
   /// comes; questions still go to the user. `native` null: an agent with no modes, whose session
@@ -25,6 +27,9 @@ export interface AcpFlavor {
   /// It names a new session from its first message: in a `session_info_update` as the turn runs
   /// ('update'), or only in what `session/list` says once the turn is done ('list').
   namesSessions?: 'update' | 'list';
+  /// It forks a session after the turn a message of its is in, the message named by this `_meta`
+  /// of `session/fork`. Such an agent's conversations are branched with it.
+  forkAfter?(messageId: string): Record<string, unknown>;
   /// Its `/compact` takes nothing after it: words there reach the model as a message.
   compactAlone?: boolean;
   /// It offers models of many providers: the user chooses in OrZen which ones it lists.

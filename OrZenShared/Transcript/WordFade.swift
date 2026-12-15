@@ -1,98 +1,101 @@
 import Foundation
 import OrZenKit
 
-/// When each new word of an arriving answer fades in, as Claude's desktop app has it: each word
-/// from clear to its color over `duration`, evenly, a little after the one before it (`stagger`
-/// per character), never more than `maxAhead` after it arrived. What lies between two words (a
-/// space, a stop) comes with the word before it. Each app draws the words as bright as this says.
+/// When each word of an arriving answer fades in: as the place the answer shows up to comes to it
+/// (`StreamPacer`), from clear to its color over `duration`, evenly. What lies between two words (a
+/// space, a stop) comes with the word before it. Words laid out further on do not show yet.
 @MainActor
 final class WordFade {
     static let duration: CFTimeInterval = 0.2
-    static let stagger: CFTimeInterval = 0.0025
-    static let maxAhead: CFTimeInterval = 0.6
 
     private struct Word {
+        var row: String
         var range: NSRange
-        var start: CFTimeInterval
+        /// Where it starts in the answer (`AnswerPath`).
+        var place: Int
+        var start: CFTimeInterval = 0
     }
 
-    /// Each row's text as last shown, and the words fading in.
-    private var shown: [String: MeasuredText] = [:]
-    private var fading: [String: [Word]] = [:]
-    /// When the last word given a start starts.
-    private var lastStart: CFTimeInterval = 0
+    private var answer: String?
+    private var fading: [Word] = []
+    /// The words to come, and how long each row of them is.
+    private var waiting: [Word] = []
+    private var lengths: [String: Int] = [:]
+    /// The answer's words up to here have come, or are coming.
+    private var lit = 0
 
     /// The rows with words fading in.
-    var rows: Set<String> { Set(fading.keys) }
+    var rows: Set<String> { Set(fading.map(\.row)) }
     var isEmpty: Bool { fading.isEmpty }
 
-    /// Another conversation: nothing of it fades.
+    /// Another conversation, or all of it at once: nothing fades.
     func reset() {
-        shown = [:]
-        fading = [:]
+        answer = nil
+        fading = []
+        waiting = []
+        lengths = [:]
     }
 
-    /// The rows of a build: words that `live` answers gained since the last one fade in.
-    /// `initial`: a conversation's first rows, which show as they are; `still`: the system asks for
-    /// less motion, and nothing fades.
-    /// Only the live answers' rows are read, found by their ids (`TranscriptBuilder.appendText`
-    /// numbers an answer's blocks from 0): every build of a 500-turn conversation reading every
-    /// row took 3 ms of the main thread (2026-12-04).
-    func note(_ rows: [TranscriptRow], indexes: [String: Int], texts: [String: MeasuredText], live: Set<String>, initial: Bool, still: Bool,
-              now: CFTimeInterval) {
-        let before = shown
-        shown = texts
-        fading = fading.filter { id, _ in texts[id] != nil }
-        guard !initial, !live.isEmpty, !still else { return }
-        for item in live {
-            var block = 0
-            while let index = indexes["\(item)#\(block)"] {
-                block += 1
-                let row = rows[index]
-                guard case .block(let content) = row.content, Self.isText(content), let measured = texts[row.id], before[row.id] !== measured else { continue }
-                let text = measured.text.string, earlier = before[row.id]?.text.string ?? ""
-                let old = earlier.utf16.count, new = text.utf16.count
-                // Words rewritten, as emphasis closing, show as they are.
-                guard new > old, text.hasPrefix(earlier) else { continue }
-                add(NSRange(location: old, length: new - old), of: text as NSString, row: row.id, now: now)
+    /// The answer as laid out now, shown up to `place`: what is further on waits. What had come
+    /// stays as it is, also when marks closing changed the words.
+    func take(_ path: AnswerPath, shownTo place: Double) {
+        if answer != path.answer {
+            reset()
+            answer = path.answer
+            lit = Int(place)
+        }
+        waiting = []
+        lengths = [:]
+        for block in path.blocks {
+            guard let words = block.words else { continue }
+            let text = words as NSString
+            lengths[block.row] = text.length
+            let from = max(0, lit - block.start)
+            guard from < text.length else { continue }
+            var starts = [from]
+            text.enumerateSubstrings(in: NSRange(location: from, length: text.length - from), options: [.byWords, .substringNotRequired]) { _, word, _, _ in
+                if word.location > from { starts.append(word.location) }
+            }
+            for (index, start) in starts.enumerated() {
+                let end = index + 1 < starts.count ? starts[index + 1] : text.length
+                waiting.append(Word(row: block.row, range: NSRange(location: start, length: end - start), place: block.start + start))
             }
         }
     }
 
-    private func add(_ range: NSRange, of text: NSString, row: String, now: CFTimeInterval) {
-        var starts: [Int] = [range.location]
-        text.enumerateSubstrings(in: range, options: [.byWords, .substringNotRequired]) { _, word, _, _ in
-            if word.location > range.location { starts.append(word.location) }
+    /// The answer shows up to `place` from now on.
+    func light(to place: Double, at now: CFTimeInterval) {
+        let come = waiting.prefix { Double($0.place) < place }
+        guard let last = come.last else { return }
+        lit = last.place + last.range.length
+        for var word in come {
+            word.start = now
+            fading.append(word)
         }
-        let base = max(now, lastStart)
-        var words: [Word] = []
-        for (index, start) in starts.enumerated() {
-            let end = index + 1 < starts.count ? starts[index + 1] : NSMaxRange(range)
-            let begins = min(base + Double(start - range.location) * Self.stagger, now + Self.maxAhead)
-            words.append(Word(range: NSRange(location: start, length: end - start), start: begins))
-        }
-        lastStart = min(base + Double(range.length) * Self.stagger, now + Self.maxAhead)
-        fading[row, default: []].append(contentsOf: words)
+        waiting.removeFirst(come.count)
     }
 
-    /// A row's fading words and how much of each shows, 0 to 1; nil when none of it fades.
-    func words(_ id: String, at now: CFTimeInterval) -> [(range: NSRange, shown: CGFloat)]? {
-        fading[id].map { words in words.map { ($0.range, CGFloat(min(1, max(0, (now - $0.start) / Self.duration)))) } }
+    /// A row's words that do not show in full and how much of each does, 0 to 1; those still to
+    /// come last, as one. Nil when all of it shows.
+    func words(_ id: String, at now: CFTimeInterval) -> ArrivingWords? {
+        var words = fading.filter { $0.row == id }.map { ($0.range, CGFloat(min(1, max(0, (now - $0.start) / Self.duration)))) }
+        if let first = waiting.first(where: { $0.row == id })?.range.location, let length = lengths[id] {
+            words.append((NSRange(location: first, length: length - first), 0))
+        }
+        return words.isEmpty ? nil : words
     }
+
+    #if ORZEN_TEST_HOOKS
+    /// How many characters laid out do not show yet, a half-faded one a half.
+    func hidden(at now: CFTimeInterval) -> Double {
+        Set(fading.map(\.row)).union(waiting.map(\.row)).reduce(0) { total, row in
+            (words(row, at: now) ?? []).reduce(total) { $0 + Double($1.range.length) * (1 - Double($1.shown)) }
+        }
+    }
+    #endif
 
     /// Words in full now are no longer fading.
     func prune(at now: CFTimeInterval) {
-        fading = fading.compactMapValues { words in
-            let left = words.filter { now - $0.start < Self.duration }
-            return left.isEmpty ? nil : left
-        }
-    }
-
-    /// The blocks a row shows as text.
-    private static func isText(_ block: MarkdownBlock) -> Bool {
-        switch block {
-        case .paragraph, .heading, .list, .quote: true
-        case .code, .table, .math, .media, .rule: false
-        }
+        fading.removeAll { now - $0.start >= Self.duration }
     }
 }

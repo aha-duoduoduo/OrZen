@@ -53,14 +53,14 @@ export function rewind(tx: Writer, conversationId: string, from: Turn, by: Sende
   return dropped;
 }
 
-/// A new conversation with this one's turns up to and including `through`, copied, and native
-/// sessions branched at the same point.
-export function forkConversation(tx: Writer, source: Conversation, through: Turn, title: string, threads: BranchedThread[],
-  child?: ForkChild): Conversation {
+/// A new conversation with this one's turns up to and including `through`, copied; its native
+/// sessions are still to come (`attachBranches`). `child`: under it, started by an extension, and
+/// in its permission mode.
+export function forkConversation(tx: Writer, source: Conversation, through: Turn, title: string, child?: Origin): Conversation {
   const created = createConversation(tx, {
     title, kind: source.kind, cwd: source.cwd, agent: source.agent, model: source.model, effort: source.effort,
     ...(source.fast ? { fast: true } : {}),
-    permissionMode: child ? child.permissionMode : source.permissionMode, parentId: child ? source.id : null, origin: child?.origin ?? { kind: 'user' }
+    permissionMode: source.permissionMode, ...(child ? { followsPermission: true } : {}), parentId: child ? source.id : null, origin: child ?? { kind: 'user' }
   });
   const turns = effectiveTurns(tx.read.conversationTurns(source.id)).filter(entry => entry.position <= through.position);
   const turnIds = new Map(turns.map(entry => [entry.id, newId()]));
@@ -76,21 +76,9 @@ export function forkConversation(tx: Writer, source: Conversation, through: Turn
       parentId: item.parentId ? itemIds.get(item.parentId) ?? null : null, data: copiedData(item)
     }, time));
   }
-  // A copied turn belongs to the fork's own session that has seen it: the branch of the session
-  // it ran in, cut at or after it. One no session of the fork has seen belongs to none, so that
-  // the source's session, and its later turns, never count as the fork's.
-  const branched = threads.map(thread => ({
-    thread: putBranchedThread(tx, created.id, { ...thread, ...(thread.unread ? { unread: thread.unread.flatMap(id => itemIds.get(id) ?? []) } : {}) }),
-    from: thread.branchedFrom
-  }));
-  const sessionOf = (entry: Turn) => {
-    const own = branched.find(({ from }) => from && from.threadId === entry.threadId);
-    const cut = own?.from ? tx.read.turn(own.from.turnId) : null;
-    return own && cut && entry.position <= cut.position ? own.thread.id : null;
-  };
   for (const entry of turns) {
     tx.putTurn({
-      ...entry, id: turnIds.get(entry.id)!, conversationId: created.id, threadId: sessionOf(entry), copiedFrom: { conversationId: source.id, turnId: entry.id },
+      ...entry, id: turnIds.get(entry.id)!, conversationId: created.id, threadId: null, copiedFrom: { conversationId: source.id, turnId: entry.id },
       userItemId: entry.userItemId ? itemIds.get(entry.userItemId) ?? null : null
     });
   }
@@ -98,10 +86,22 @@ export function forkConversation(tx: Writer, source: Conversation, through: Turn
   return settleSummary(tx, created.id, now());
 }
 
-/// A fork an extension makes under the conversation it comes from, in a mode of its own.
-export interface ForkChild {
-  origin: Origin;
-  permissionMode: string | null;
+/// The native sessions a fork goes on in, branched where it was cut. A copied turn belongs to the
+/// one that has seen it: the branch of the session it ran in, cut at or after it. One no session
+/// of the fork has seen belongs to none, so that the source's session, and its later turns, never
+/// count as the fork's.
+export function attachBranches(tx: Writer, forkId: string, threads: BranchedThread[]): void {
+  const copies = new Map(tx.read.conversationItems(forkId).map(item => [item.data.copiedFrom, item.id]));
+  const branched = threads.map(thread => ({
+    thread: putBranchedThread(tx, forkId, { ...thread, ...(thread.unread ? { unread: thread.unread.flatMap(id => copies.get(id) ?? []) } : {}) }),
+    from: thread.branchedFrom
+  }));
+  for (const entry of tx.read.conversationTurns(forkId)) {
+    const ranIn = entry.copiedFrom && tx.read.turn(entry.copiedFrom.turnId)?.threadId;
+    const own = ranIn && branched.find(({ from }) => from?.threadId === ranIn);
+    const cut = own && own.from && tx.read.turn(own.from.turnId);
+    if (own && cut && entry.position <= cut.position) tx.putTurn({ ...entry, threadId: own.thread.id });
+  }
 }
 
 /// A native session read back becomes a conversation that continues it: its turns and items as

@@ -63,6 +63,8 @@ export interface AgentCapabilities {
 /// A branch of a native session: it keeps the first `keep` of the turns the session ran.
 export interface BranchInput {
   nativeId: string;
+  /// The conversation that goes on in the branch; the one it comes from, for a fork not there yet.
+  conversationId: string;
   cwd: string;
   /// The turns this native session ran, in order, each with the anchor the adapter recorded.
   turns: Turn[];
@@ -232,9 +234,6 @@ export interface PermissionMode {
   id: string;
   name: string;
   description: string | null;
-  /// How the mode treats changing files and running commands: it never does (it reads and plans),
-  /// or it asks first. Absent when it does them on its own, or the adapter cannot tell.
-  changes?: 'never' | 'ask';
 }
 
 export interface AgentStatus {
@@ -587,6 +586,9 @@ export interface AgentDriver {
   /// The model its own settings start a new session with, when a session has shown it, for an
   /// agent with `capabilities.modelChoice`.
   ownModel?(): string | null;
+  /// Its permission mode that asks before it changes files or runs commands, else one that only
+  /// plans; none where it has neither.
+  readonly askingMode?: string;
   open(options: OpenSessionOptions, listener: (event: AgentEvent) => void): Promise<AgentSession>;
   /// The account's usage limits, for agents that can read them. `fresh` reads them now, where the
   /// agent would otherwise answer with a recent read it keeps.

@@ -19,7 +19,7 @@ import { renameModels } from './renamed-models.ts';
 import { ConversationPlaces, type MoveResult } from './sessions.ts';
 import * as transitions from './transitions/index.ts';
 import { errorText, HostError } from '../contracts/errors.ts';
-import { AGENT_ERRORS, titleFrom } from './titles.ts';
+import { restoreErrorTitles, titleFrom } from './titles.ts';
 import { CutTurns } from './cut-turns.ts';
 import { compactionPoint, idleCompactAfter } from './compaction.ts';
 
@@ -47,9 +47,6 @@ export interface SendParams extends SendInput {
   origin?: Origin;
   /// Data kept on the turn, under extension names.
   ext?: Record<string, unknown>;
-  /// A new conversation is answered once its first turn is recorded, not once its agent has
-  /// started: a client opens it at once, its message in it.
-  answerWhenRecorded?: boolean;
 }
 
 export interface RewindResult {
@@ -74,7 +71,6 @@ export interface ConversationPatch {
   /// `default` takes the setting away.
   notifications?: NotificationSetting | 'default';
 }
-
 
 export interface ServiceOptions {
   /// The permission mode a conversation of this agent starts in when it is not given one.
@@ -147,25 +143,13 @@ export class ConversationService {
   /// As the Host starts: puts back titles that were an agent's error, ends what the last run left
   /// running, and says it did.
   started(): void {
-    this.#restoreErrorTitles();
+    restoreErrorTitles(this.#store, body => this.#write(body));
     this.recover();
     this.#options.events.emit('recovered');
     // Messages the last run had not given to their agents yet.
     const waiting = this.#store.state<string[]>('host', '', REQUEUED) ?? [];
     if (waiting.length) this.#write(tx => tx.setState('host', '', REQUEUED, null));
     for (const id of waiting) void this.#mutex.run(id, () => this.#startNext(id));
-  }
-
-  /// Titles a model "wrote" that were its error, from before such an answer counted as a failure
-  /// (2026-12-04): each goes back to the one cut from the first message. None are made since, so
-  /// only the first start finds any; looking takes some 20 ms for 536 conversations.
-  #restoreErrorTitles(): void {
-    const errors = [...this.#store.conversationCatalog()]
-      .filter(outline => outline.titleSource === 'generated' && AGENT_ERRORS.some(error => error.test(outline.title)));
-    if (!errors.length) return;
-    this.#write(tx => {
-      for (const outline of errors) transitions.updateConversation(tx, outline.id, { title: titleFrom(outline.firstMessage ?? ''), titleSource: 'auto' });
-    });
   }
 
   /// Ends what the last run of the Host left running, or what one conversation's agent did on a
@@ -212,7 +196,8 @@ export class ConversationService {
   async #sendOnce(params: SendParams): Promise<SendResult> {
     const deadline = Date.now() + HAND_OVER_MS;
     const input = this.#input(params);
-    const created = params.conversationId ? null : await this.#create(params, input.text);
+    const forked = params.fork ? this.#branches.forkChild(params.fork.conversationId, params.fork.throughTurnId, params.origin ?? { kind: 'user' }) : null;
+    const created = forked?.fork ?? (params.conversationId ? null : await this.#create(params, input.text));
     const conversationId = params.conversationId ?? created!.id;
     // Answered early, a start that then fails shows as its turn's failure, as for any turn.
     const result = await new Promise<SendResult>((resolve, reject) => {
@@ -222,7 +207,7 @@ export class ConversationService {
         this.#store.saveReceipt(params.requestId, recorded);
         if (created && params.answerWhenRecorded) resolve(recorded);
       };
-      this.#mutex.run(conversationId, () => this.#send(conversationId, input, params, recorded, deadline)).then(resolve, reject);
+      this.#mutex.run(conversationId, () => this.#send(conversationId, input, params, recorded, deadline, forked?.branch)).then(resolve, reject);
     });
     this.#store.saveReceipt(params.requestId, result);
     return result;
@@ -299,6 +284,7 @@ export class ConversationService {
         if (patch[key] !== undefined) changes[key] = settings[key] = patch[key];
       }
       if (fallback) changes.model = settings.model = fallback;
+      if (switching || patch.permissionMode !== undefined) changes.followsPermission = undefined;
       // Absent is the standard speed.
       if (patch.fast !== undefined) changes.fast = (settings.fast = patch.fast === true) || undefined;
       // The next turn's session takes it: the runner opens one where it differs.
@@ -309,6 +295,7 @@ export class ConversationService {
         changes.compactAt = patch.compactAt ?? undefined;
       }
       const updated = this.#write(tx => transitions.updateConversation(tx, conversationId, changes));
+      if (updated.permissionMode !== conversation.permissionMode) this.#permissionNow(conversationId);
       // Another agent while a turn runs takes over at the next turn: the runner opens its session then.
       if (runner && (patch.archived || (switching && !runner.busy))) await runner.close();
       else if (runner && !switching && Object.keys(settings).length) await runner.update(settings);
@@ -318,6 +305,15 @@ export class ConversationService {
       }
       return updated;
     });
+  }
+
+  /// What follows its permission mode takes it on as its own session does (`runner.update`).
+  #permissionNow(conversationId: string): void {
+    for (const child of this.#store.children(conversationId)) {
+      if (!child.followsPermission) continue;
+      this.#runners.get(child.id)?.permissionNow();
+      this.#permissionNow(child.id);
+    }
   }
 
   /// Deletes a conversation with its subagents and team members, with their native sessions.
@@ -397,8 +393,8 @@ export class ConversationService {
   }
 
   /// A new conversation with this one's history up to and including a turn; this one stays as it is.
-  fork(conversationId: string, throughTurnId: string, title?: string, child?: transitions.ForkChild): Promise<Conversation> {
-    return this.#branches.fork(conversationId, throughTurnId, title, child);
+  fork(conversationId: string, throughTurnId: string, title?: string): Promise<Conversation> {
+    return this.#branches.fork(conversationId, throughTurnId, title);
   }
 
   /// A native session becomes a conversation that continues it, unless one already holds it.
@@ -508,7 +504,7 @@ export class ConversationService {
     return from.conversationId !== turn.conversationId && this.#store.conversation(from.conversationId)?.parentId !== turn.conversationId;
   }
 
-  async #send(conversationId: string, input: TurnInput, params: SendParams, recorded?: (result: SendResult) => void, deadline?: number): Promise<SendResult> {
+  async #send(conversationId: string, input: TurnInput, params: SendParams, recorded?: (result: SendResult) => void, deadline?: number, branch?: () => Promise<void>): Promise<SendResult> {
     if (this.#stopping) throw new HostError('busy', '主机正在关闭');
     const conversation = this.#require(conversationId);
     if (this.#places.leaving(conversationId)) throw new HostError('busy', '这个对话正在移到别的主机，移好后在那台主机上接着发');
@@ -539,16 +535,16 @@ export class ConversationService {
     }
     const turn = this.#write(tx => transitions.queueTurn(tx, conversationId, input, params.from, params.ext, { continuesTurn: params.continuesTurn, quiet: params.quiet, answersSender: params.answersSender }));
     const result: SendResult = { conversationId, turnId: turn.id, delivery: 'started' };
-    await this.#start(runner, turn.id, 'started', () => recorded?.(result), deadline);
+    await this.#start(runner, turn.id, 'started', () => recorded?.(result), deadline, branch);
     return result;
   }
 
   /// `recorded`: the turn is running and its message in, the agent yet to take it, until `deadline`.
-  async #start(runner: ConversationRunner, turnId: string, delivery: 'started' | 'queued', recorded?: () => void, deadline = Date.now() + HAND_OVER_MS): Promise<void> {
+  async #start(runner: ConversationRunner, turnId: string, delivery: 'started' | 'queued', recorded?: () => void, deadline = Date.now() + HAND_OVER_MS, branch?: () => Promise<void>): Promise<void> {
     const { turn, userItem } = this.#write(tx => transitions.startTurn(tx, turnId, delivery));
     recorded?.();
     try {
-      await runner.start(turn, userItem, deadline);
+      await runner.start(turn, userItem, deadline, branch);
     } catch (error) {
       const message = errorText(error);
       this.#options.log('turn.start.failed', { conversationId: turn.conversationId, error: message });
@@ -587,6 +583,7 @@ export class ConversationService {
       onCut: cut => this.recover(cut),
       onInlineMedia: (item, media) => events.emit('inlineMedia', item, media),
       onBackgroundEnded: conversation => { if (!this.#stopping) events.emit('backgroundEnded', conversation); }, // Closing, `recovered` tells.
+      onAgentMode: id => this.#permissionNow(id),
       onAgentTitled: (conversation, title) => events.emit('agentTitled', conversation, title),
       onTurnEnded: turn => {
         this.#turnEnded(turn);
@@ -636,7 +633,7 @@ export class ConversationService {
     return this.#write(tx => transitions.createConversation(tx, {
       title: titleFrom(text), kind: create.kind, cwd, ...(project ? { project } : {}), agent: driver.id,
       model, effort: create.effort ?? null, permissionMode: create.permissionMode ?? this.#options.defaultPermission?.(driver.id) ?? null,
-      ...(create.fast ? { fast: true } : {}),
+      ...(create.fast ? { fast: true } : {}), ...(create.followsPermission ? { followsPermission: true } : {}),
       parentId: create.parentId ?? null, origin: params.origin ?? { kind: 'user' }
     }));
   }

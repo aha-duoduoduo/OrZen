@@ -107,7 +107,7 @@ final class SubagentController: NSViewController, CardContent {
             transcript.bind(model: host.open(id), host: host, app: app, agentsKey: agentsKey)
             composer?.follow(host.conversations[id])
         case .step(let conversationId, let item):
-            let step = step ?? SubagentStep(parent: host.open(conversationId), stepId: item)
+            let step = step ?? SubagentStep(host: host, parent: host.open(conversationId), stepId: item)
             self.step = step
             transcript.bind(model: step.model, host: host, app: app, agentsKey: agentsKey)
         }

@@ -28,5 +28,4 @@ coverage/
 *.key
 /Tunnel/dist
 /Host/tunnel
-/Voice/dist
-/Voice/target/
+/OrZenKit/Vendor

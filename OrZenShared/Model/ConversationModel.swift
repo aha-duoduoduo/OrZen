@@ -7,13 +7,34 @@ import OrZenKit
 @MainActor @Observable
 final class ConversationModel {
     let id: String
-    private(set) var items: [String: Item] = [:]
-    private(set) var turns: [String: Turn] = [:]
+    /// What of the conversation is on this device: the sections near the screen and the last ones.
+    private(set) var records = HeldRecords()
+    var items: [String: Item] { records.items }
+    var turns: [String: Turn] { records.turns }
+    /// The agent's own subagents, wherever in the conversation they ran, and what each said last;
+    /// `agentsListed` once the Host has listed those of sections not here.
+    private(set) var agents: [String: Item] = [:]
+    private(set) var agentsSaid: [String: Item] = [:]
+    @ObservationIgnored private(set) var agentsListed = false
+    /// How high the rows of sections not here are, or were.
+    @ObservationIgnored var heights = SectionHeights()
+    /// What was sent before the sections at the end that are here, newest first, as far back as it
+    /// was asked for (`HostModel.promptsSent`).
+    @ObservationIgnored var sentBefore: [PromptsResult.Prompt] = []
+    /// Sections being fetched, and asks that only one of goes out at a time (`HostModel`).
+    @ObservationIgnored var fetchingSections = false
+    @ObservationIgnored var fetchingOutline = false
     /// Work the Host will do for this conversation by itself, such as sending a turn on once a
     /// limit lifts.
     private(set) var tasks: [String: HostTask] = [:]
     private(set) var revision = 0
-    @ObservationIgnored var seq = 0
+    /// The answer whose words alone have come since `otherRevision`, the last one anything else changed at.
+    private(set) var wordsOf: String?
+    private(set) var otherRevision = 0
+    /// Everything up to here has been taken. It moves with the changes that come only while none is
+    /// missing before them: after time away, not until the Host has given what came in between.
+    @ObservationIgnored private(set) var seq = 0
+    @ObservationIgnored private var isBehind = true
     @ObservationIgnored var hasMoreBefore = false
     /// Where the run of records loaded here starts, what history asks before: a request still
     /// waiting from further back comes with the newest window, but the records between are not here.
@@ -57,6 +78,15 @@ final class ConversationModel {
     @ObservationIgnored private(set) var catchUps = 0
 
     @ObservationIgnored private var listeners: [UUID: () -> Void] = [:]
+    @ObservationIgnored private var sentListeners: [UUID: (String) -> Void] = [:]
+    /// What would otherwise be looked for among all the records, ten thousand in a long conversation,
+    /// several times as a message goes: the requests and the messages on their way, by id, and how
+    /// far the positions go.
+    @ObservationIgnored private var requestIds: Set<String> = []
+    @ObservationIgnored private var sendingIds: Set<String> = []
+    @ObservationIgnored private var lastPosition = 0
+    /// The latest turn with a model, by Harness.
+    @ObservationIgnored private var modelTurns: [String: String] = [:]
     @ObservationIgnored private var notifying = false
 
     init(id: String) { self.id = id }
@@ -65,7 +95,8 @@ final class ConversationModel {
     /// The requests waiting, in order, agents' and extensions': the composer asks the first, and
     /// counts them.
     var waitingRequests: [Item] {
-        items.values.filter { $0.kind == "request" && $0.status == "pending" && !$0.deleted }.sorted { $0.position < $1.position }
+        let items = items
+        return requestIds.compactMap { items[$0] }.filter { $0.status == "pending" && !$0.deleted }.sorted { $0.position < $1.position }
     }
     /// The first of them when an agent asked it: what words written in the composer reply to, and
     /// ⌘↩ allows.
@@ -75,24 +106,70 @@ final class ConversationModel {
     /// The model its latest turn in this Harness ran, as the agent resolved it: what an agent's
     /// own default turned out to be.
     func lastModel(harness: String) -> String? {
-        turns.values.filter { $0.model != nil && $0.agent == harness }.max { $0.position < $1.position }?.model
+        let turns = turns
+        if let id = modelTurns[harness], let model = turns[id]?.model { return model }
+        return turns.values.filter { $0.model != nil && $0.agent == harness }.max { $0.position < $1.position }?.model
+            ?? records.outline.last { $0.agent == harness && $0.model != nil }?.model
     }
 
-    func listen(_ action: @escaping () -> Void) -> UUID {
+    /// `sent` is told at once, before `showSending` returns, the id a message sent from here shows by.
+    func listen(sent: ((String) -> Void)? = nil, _ action: @escaping () -> Void) -> UUID {
         let id = UUID()
         listeners[id] = action
+        sentListeners[id] = sent
         return id
     }
-    func stopListening(_ id: UUID) { listeners[id] = nil }
+    func stopListening(_ id: UUID) {
+        listeners[id] = nil
+        sentListeners[id] = nil
+        kept[id] = nil
+    }
+
+    /// The sections each transcript of this conversation is keeping, by its listener: one shown twice
+    /// (a card of it over another page) is read once, and one let go only when neither needs it.
+    @ObservationIgnored private var kept: [UUID: Set<Int>] = [:]
+
+    func keep(_ starts: Set<Int>, for listener: UUID?, besides: Bool = false) {
+        guard let listener, listeners[listener] != nil else { return }
+        kept[listener] = besides ? starts.union(kept[listener] ?? []) : starts
+    }
+
+    /// Those held that no transcript keeps, without the last ones, which always stay.
+    var sectionsNotKept: Set<Int> {
+        kept.values.reduce(records.held.subtracting(records.lastSections(holding: 80))) { $0.subtracting($1) }
+    }
+
+    private func noted(turns records: some Sequence<Turn>) {
+        for turn in records where turn.model != nil {
+            guard let agent = turn.agent, (modelTurns[agent].flatMap { turns[$0]?.position } ?? .min) <= turn.position else { continue }
+            modelTurns[agent] = turn.id
+        }
+    }
+
+    private func noted(_ records: some Sequence<Item>) {
+        for item in records {
+            if item.kind == "request" { requestIds.insert(item.id) }
+            if item.kind == "subagent", item.parentId == nil, (agents[item.id]?.seq ?? .min) <= item.seq { agents[item.id] = item }
+            if item.kind == "assistant", !item.deleted, let step = item.parentId, (agentsSaid[step]?.position ?? .min) <= item.position { agentsSaid[step] = item }
+            lastPosition = max(lastPosition, item.position)
+        }
+    }
 
     func restore(_ snapshot: SnapshotStore.ConversationSnapshot) {
         guard items.isEmpty else { return }
-        items = Dictionary(snapshot.items.map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
-        turns = Dictionary(snapshot.turns.map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
+        if let outline = snapshot.outline {
+            records.install(outline, snapshot.sections ?? [], turns: snapshot.turns, since: 0)
+            for item in snapshot.items { records.merge(items: [item], turns: []) }
+            heights = snapshot.heights ?? SectionHeights()
+        } else {
+            records.replace(items: snapshot.items, turns: snapshot.turns)
+            loadedFrom = snapshot.items.map(\.position).min()
+        }
+        noted(Array(items.values))
+        noted(turns: snapshot.turns)
         tasks = Dictionary((snapshot.tasks ?? []).map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
         seq = snapshot.seq
         hasMoreBefore = snapshot.hasMoreBefore
-        loadedFrom = snapshot.items.map(\.position).min()
         scrollAnchor = snapshot.scrollAnchor
         changed()
     }
@@ -100,85 +177,153 @@ final class ConversationModel {
     /// Its copy for this device, as it is now: made later and off the main thread, once for a
     /// burst of changes (`SnapshotStore`); taking the records is only taking their dictionaries.
     var snapshot: @Sendable () -> SnapshotStore.ConversationSnapshot {
-        let items = items, turns = turns, tasks = tasks, seq = seq, hasMoreBefore = hasMoreBefore, loadedFrom = loadedFrom
-        let scrollAnchor = scrollAnchor
+        let records = records, tasks = tasks, seq = seq, hasMoreBefore = hasMoreBefore, loadedFrom = loadedFrom
+        let scrollAnchor = scrollAnchor, heights = heights
         return {
-            Self.snapshot(items: items, turns: turns, tasks: tasks, seq: seq, hasMoreBefore: hasMoreBefore, loadedFrom: loadedFrom,
-                          scrollAnchor: scrollAnchor)
+            Self.snapshot(records, tasks: tasks, seq: seq, hasMoreBefore: hasMoreBefore, loadedFrom: loadedFrom, scrollAnchor: scrollAnchor, heights: heights)
         }
     }
 
-    nonisolated private static func snapshot(items: [String: Item], turns: [String: Turn], tasks: [String: HostTask], seq: Int,
-                                             hasMoreBefore: Bool, loadedFrom: Int?, scrollAnchor: ScrollAnchor?) -> SnapshotStore.ConversationSnapshot {
-        // The newest 300 items are enough to open instantly; older ones come from history. A place
-        // kept further up keeps the items from its turn on (at most 2,000), so it opens there again.
-        let sorted = items.values.filter { !isSending($0.id) && $0.position >= (loadedFrom ?? .min) }.sorted { $0.position < $1.position }
+    nonisolated private static func snapshot(_ records: HeldRecords, tasks: [String: HostTask], seq: Int, hasMoreBefore: Bool, loadedFrom: Int?,
+                                             scrollAnchor: ScrollAnchor?, heights: SectionHeights) -> SnapshotStore.ConversationSnapshot {
+        // Turns waiting in the queue have no items yet, and work the Host will do by itself, such
+        // as going on once a limit lifts, is only sent again when it changes.
+        let waiting = tasks.values.filter { $0.status == "scheduled" || $0.status == "running" }
+        let open = records.turns.values.filter { $0.isQueued || $0.isRunning }
+        if records.isSectioned {
+            // The last sections, enough to open at the foot instantly, and those around a place kept
+            // further up; the rest are kept apart as they are fetched (`SectionStore`).
+            var kept = Set(records.lastSections(holding: 80))
+            if let anchor = scrollAnchor, !anchor.atBottom {
+                let place = anchor.section ?? anchor.turnId.flatMap { records.sections(of: $0) }.map { records.outline[$0.lowerBound].start }
+                if let index = place.flatMap({ records.index(at: $0) }) {
+                    kept.formUnion(records.outline[max(0, index - 1)...min(records.outline.count - 1, index + 1)].map(\.start))
+                }
+            }
+            return .init(seq: seq, hasMoreBefore: false, items: [], turns: Array(open), tasks: Array(waiting), scrollAnchor: scrollAnchor,
+                         outline: SectionOutline(epoch: records.epoch, seq: records.outlineSeq, keep: 0, sections: records.outline),
+                         sections: kept.sorted().compactMap { records.content(of: $0, without: isSending) }, heights: heights)
+        }
+        // From a Host that does not cut conversations, the newest 300 items are enough to open
+        // instantly. A place kept further up keeps the items from its turn on (at most 2,000).
+        let sorted = records.items.values.filter { !isSending($0.id) && $0.position >= (loadedFrom ?? .min) }.sorted { $0.position < $1.position }
         var count = 300
         if let anchor = scrollAnchor, !anchor.atBottom, let turn = anchor.turnId,
            let first = sorted.firstIndex(where: { $0.turnId == turn }) {
             count = min(2000, max(count, sorted.count - first))
         }
         let recent = sorted.suffix(count)
-        let kept = Set(recent.compactMap(\.turnId))
-        // Turns waiting in the queue have no items yet, and work the Host will do by itself, such
-        // as going on once a limit lifts, is only sent again when it changes.
+        let inside = Set(recent.compactMap(\.turnId))
         return .init(seq: seq, hasMoreBefore: hasMoreBefore || recent.count < sorted.count, items: Array(recent),
-                     turns: turns.values.filter { kept.contains($0.id) || $0.isQueued },
-                     tasks: tasks.values.filter { $0.status == "scheduled" || $0.status == "running" }, scrollAnchor: scrollAnchor)
+                     turns: records.turns.values.filter { inside.contains($0.id) || $0.isQueued }, tasks: Array(waiting), scrollAnchor: scrollAnchor)
     }
 
-    func replace(with watch: WatchResult) {
+    /// What came since `seq` is being asked for: changes may arrive before the answer.
+    func willCatchUp() { isBehind = true }
+
+    /// `fresh`: sections on screen that changed since the records here, fetched with the window so
+    /// that they do not go blank meanwhile.
+    func replace(with watch: WatchResult, fresh: [SectionContent] = []) {
         catchUps += 1
+        isBehind = false
         if watch.mode == "delta" {
             merge(items: watch.items + (watch.requests ?? []), turns: watch.turns, tasks: watch.tasks ?? [], seq: watch.seq)
+            if let outline = watch.outline { cut(outline) }
             return
         }
         // The window was read off the main thread: changes that came meanwhile are newer, and stay.
         let since = watch.seq
-        var nextItems = Dictionary((watch.items + (watch.requests ?? [])).map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
-        for item in items.values where Self.isSending(item.id) || item.seq > since || (nextItems[item.id].map { item.seq > $0.seq } ?? false) {
-            nextItems[item.id] = item
-        }
-        var nextTurns = Dictionary(watch.turns.map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
-        for turn in turns.values where turn.seq > since || (nextTurns[turn.id].map { turn.seq > $0.seq } ?? false) { nextTurns[turn.id] = turn }
         var nextTasks = Dictionary((watch.tasks ?? []).map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
         for task in tasks.values where (task.seq ?? 0) > since { nextTasks[task.id] = task }
-        items = nextItems
-        recorded(watch.items)
-        turns = nextTurns
         tasks = nextTasks
+        let arrived = watch.items + (watch.sections ?? []).flatMap(\.items) + (watch.requests ?? [])
+        if let outline = watch.outline {
+            records.install(outline, (watch.sections ?? []) + fresh, turns: watch.turns, since: seq)
+            records.merge(items: watch.requests ?? [], turns: [])
+            hasMoreBefore = false
+            loadedFrom = nil
+        } else {
+            records.renew(items: watch.items + (watch.requests ?? []), turns: watch.turns, since: since)
+            hasMoreBefore = watch.hasMoreBefore ?? false
+            loadedFrom = watch.items.map(\.position).min()
+        }
+        noted(arrived)
+        recorded(arrived)
+        noted(turns: watch.turns)
         seq = max(seq, since)
-        hasMoreBefore = watch.hasMoreBefore ?? false
-        loadedFrom = watch.items.map(\.position).min()
         windows += 1
         changed()
     }
 
     func merge(items newItems: [Item], turns newTurns: [Turn], tasks newTasks: [HostTask] = [], seq newSeq: Int) {
-        guard !newItems.isEmpty || !newTurns.isEmpty || !newTasks.isEmpty else { seq = max(seq, newSeq); return }
+        if !isBehind { seq = max(seq, newSeq) }
+        guard !newItems.isEmpty || !newTurns.isEmpty || !newTasks.isEmpty else { return }
         // A record older than the one here came the long way round, a subscription's answer read
         // after the changes behind it: the newer one stays.
         for task in newTasks where (tasks[task.id]?.seq ?? 0) <= (task.seq ?? .max) { tasks[task.id] = task }
-        for item in newItems {
-            guard let current = items[item.id] else {
-                items[item.id] = item
-                continue
-            }
-            guard current.seq <= item.seq else { continue }
-            // A streamed reply can be ahead of the stored record; keep the longer text until it catches up.
-            if item.status == "running", current.text.utf16.count > item.text.utf16.count, current.text.hasPrefix(item.text),
-               case .object(var data) = item.data {
-                var incoming = item
-                data["text"] = .string(current.text)
-                incoming.data = .object(data)
-                items[item.id] = incoming
-            } else {
-                items[item.id] = item
-            }
-        }
+        noted(newItems)
+        records.merge(items: newItems, turns: newTurns)
         recorded(newItems)
-        for turn in newTurns where (turns[turn.id]?.seq ?? .min) <= turn.seq { turns[turn.id] = turn }
-        seq = max(seq, newSeq)
+        noted(turns: newTurns)
+        changed()
+    }
+
+    // MARK: Sections
+
+    /// What this device has of the outline, for the Host to tell what changed of it since.
+    var known: JSONValue { ["epoch": .string(records.epoch), "since": .number(Double(records.outlineSeq))] }
+
+    /// The conversation's sections as the Host has them cut now.
+    func cut(_ outline: SectionOutline) {
+        records.update(outline)
+        hasMoreBefore = false
+        loadedFrom = nil
+        changed()
+    }
+
+    /// Sections asked for, near the screen; `seq`, what the Host had when they were read.
+    func take(_ sections: [SectionContent], epoch: String, seq: Int) {
+        records.take(sections, epoch: epoch, seq: seq)
+        noted(sections.flatMap(\.items))
+        noted(turns: sections.flatMap(\.turns))
+        changed()
+    }
+
+    /// Sections far from the screen let go, their rows as high as they were.
+    func drop(_ starts: Set<Int>) {
+        records.drop(starts)
+        #if ORZEN_TEST_HOOKS
+        ScaleProbe.letGo(starts, of: id)
+        #endif
+        requestIds = requestIds.filter { items[$0] != nil }
+        changed()
+    }
+
+    /// The subagents it ran, as the Host lists them.
+    func take(agents listed: [SubagentsResult.Entry]) {
+        for entry in listed {
+            if (agents[entry.item.id]?.seq ?? .min) <= entry.item.seq { agents[entry.item.id] = entry.item }
+            if let said = entry.said, (agentsSaid[entry.item.id]?.position ?? .min) <= said.position { agentsSaid[entry.item.id] = said }
+        }
+        agentsListed = true
+        changed()
+    }
+
+    /// A subagent read on a page of its own (`SubagentStep`).
+    func pin(_ item: Item, inner: [Item]) {
+        records.pin(item, inner: inner)
+        noted(inner)
+        changed()
+    }
+
+    func unpin(_ id: String) {
+        records.unpin(id)
+        changed()
+    }
+
+    func take(inner: [Item], of id: String) {
+        records.take(inner: inner, of: id)
+        noted(inner)
         changed()
     }
 
@@ -190,15 +335,19 @@ final class ConversationModel {
     func showSending(_ text: String, attachments: [AttachmentRef]) -> String {
         let id = Self.sendingPrefix + UUID().uuidString
         let files: [JSONValue] = attachments.map { .object(["id": .string($0.id), "name": .string($0.name), "mimeType": .string($0.mimeType), "size": .number(Double($0.size))]) }
-        let position = (items.values.map(\.position).max() ?? 0) + 1
-        items[id] = Item(id: id, conversationId: self.id, turnId: id, position: position, kind: "user", status: "completed",
-                         data: .object(["text": .string(text), "attachments": .array(files)]))
+        lastPosition += 1
+        sendingIds.insert(id)
+        records.add(local: Item(id: id, conversationId: self.id, turnId: id, position: lastPosition, kind: "user", status: "completed",
+                                data: .object(["text": .string(text), "attachments": .array(files)])))
         changed()
+        for listener in sentListeners.values { listener(id) }
         return id
     }
 
     func dropSending(_ id: String) {
-        guard items.removeValue(forKey: id) != nil else { return }
+        guard items[id] != nil else { return }
+        records.remove(id)
+        sendingIds.remove(id)
         changed()
     }
 
@@ -211,9 +360,10 @@ final class ConversationModel {
 
     /// The Host's records of messages sent from here take their place.
     private func recorded(_ arrived: [Item]) {
-        for item in arrived where item.kind == "user" {
-            if let local = items.values.first(where: { Self.isSending($0.id) && $0.text == item.text }) {
-                items[local.id] = nil
+        for item in arrived where item.kind == "user" && !sendingIds.isEmpty {
+            if let local = sendingIds.compactMap({ items[$0] }).first(where: { $0.text == item.text }) {
+                records.remove(local.id)
+                sendingIds.remove(local.id)
                 recordOf[local.id] = item.id
             }
         }
@@ -231,8 +381,9 @@ final class ConversationModel {
     /// Older items and their turns, all at once: one rebuild of the transcript, one change of the
     /// scroller. What is here already is as new or newer.
     func prepend(_ older: [Item], turns olderTurns: [Turn], hasMoreBefore more: Bool) {
-        for item in older where items[item.id] == nil { items[item.id] = item }
-        for turn in olderTurns where turns[turn.id] == nil { turns[turn.id] = turn }
+        records.prepend(items: older, turns: olderTurns)
+        noted(older)
+        noted(turns: olderTurns)
         if let first = older.map(\.position).min() { loadedFrom = min(loadedFrom ?? first, first) }
         hasMoreBefore = more
         changed()
@@ -241,13 +392,15 @@ final class ConversationModel {
     /// Streamed text. `offset` counts UTF-16 units, as the Host's JavaScript strings do; a piece
     /// that does not continue the local text waits for the next stored record.
     func apply(_ delta: Delta) {
-        guard var item = items[delta.itemId], case .object(var data) = item.data else { return }
+        // What a subagent not opened writes, for the list of them.
+        guard var item = items[delta.itemId] ?? agentsSaid.values.first(where: { $0.id == delta.itemId }), case .object(var data) = item.data else { return }
         let text = data["text"]?.string ?? ""
         guard text.utf16.count == delta.offset else { return }
         data["text"] = .string(text + delta.text)
         item.data = .object(data)
-        items[delta.itemId] = item
-        changed()
+        records.set(item)
+        if let step = item.parentId, agentsSaid[step]?.id == item.id { agentsSaid[step] = item }
+        changed(words: item.id)
     }
 
     /// These records in place of what it held: a subagent's, taken from its conversation.
@@ -255,15 +408,17 @@ final class ConversationModel {
         let nextItems = Dictionary(newItems.map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
         let nextTurns = Dictionary(newTurns.map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
         guard nextItems != items || nextTurns != turns else { return }
-        items = nextItems
-        turns = nextTurns
+        records.replace(items: newItems, turns: newTurns)
+        noted(newItems)
+        noted(turns: newTurns)
         changed()
     }
 
     /// An item fetched whole: unless a newer record of it came meanwhile.
     func replaceItem(_ item: Item) {
         guard (items[item.id]?.seq ?? .min) <= item.seq else { return }
-        items[item.id] = item
+        records.set(item)
+        noted(CollectionOfOne(item))
         changed()
     }
 
@@ -320,7 +475,9 @@ final class ConversationModel {
         changed()
     }
 
-    private func changed() {
+    private func changed(words: String? = nil) {
+        if words == nil || words != wordsOf { otherRevision = words == nil ? revision + 1 : revision }
+        wordsOf = words
         revision += 1
         guard !notifying else { return }
         notifying = true
@@ -339,6 +496,8 @@ struct ScrollAnchor: Codable, Sendable {
     var turnId: String?
     var offset: CGFloat
     var atBottom: Bool
+    /// The section it is in, of a conversation that is cut.
+    var section: Int?
 }
 
 extension Conversation {

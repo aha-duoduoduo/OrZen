@@ -101,11 +101,20 @@ struct MediaGallery {
     var start: Int
     /// Takes one out of what waits to be sent, from the viewer of the composer's files.
     var remove: ((MediaItem) -> Void)?
+    /// Looks for what the conversation shows in the stretches that are not here; `found`, told of all
+    /// there is as more is read, says whether it is still wanted.
+    var more: ((_ found: @escaping @MainActor ([MediaItem]) -> Bool) -> Void)?
 }
 
 extension MediaGallery {
     /// Everything a conversation's rows show that the viewer shows, in their order, opened at `item`.
     static func of(_ rows: [TranscriptRow], host: String?, scope: String, webAllowed: Set<String>, opening item: MediaItem) -> MediaGallery {
+        var items = Self.items(of: rows, host: host, scope: scope, webAllowed: webAllowed)
+        if !items.contains(where: { $0.id == item.id }) { items.append(item) }
+        return MediaGallery(items: items, start: items.firstIndex { $0.id == item.id } ?? 0)
+    }
+
+    static func items(of rows: [TranscriptRow], host: String?, scope: String, webAllowed: Set<String>) -> [MediaItem] {
         var items: [MediaItem] = []
         var seen = Set<String>()
         func add(_ item: MediaItem) {
@@ -124,8 +133,7 @@ extension MediaGallery {
                 break
             }
         }
-        add(item)
-        return MediaGallery(items: items, start: items.firstIndex { $0.id == item.id } ?? 0)
+        return items
     }
 }
 

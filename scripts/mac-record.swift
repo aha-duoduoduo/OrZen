@@ -8,7 +8,9 @@ import ScreenCaptureKit
 // A connection to the window server, which ScreenCaptureKit needs and a command line tool lacks.
 _ = NSApplication.shared
 
-final class Done: NSObject, SCRecordingOutputDelegate {
+final class Done: NSObject, SCRecordingOutputDelegate, @unchecked Sendable {
+    nonisolated(unsafe) var isWritten = false
+    func recordingOutputDidFinishRecording(_ output: SCRecordingOutput) { isWritten = true }
     func recordingOutput(_ output: SCRecordingOutput, didFailWithError error: any Error) {
         FileHandle.standardError.write("recording failed: \(error)\n".data(using: .utf8)!)
     }
@@ -42,4 +44,7 @@ try stream.addRecordingOutput(SCRecordingOutput(configuration: recording, delega
 try await stream.startCapture()
 try await Task.sleep(for: .seconds(seconds))
 try await stream.stopCapture()
+// The file is written after the capture has stopped: leaving at once left none (macOS 27.2).
+for _ in 0..<50 where !done.isWritten { try await Task.sleep(for: .milliseconds(100)) }
+guard done.isWritten else { FileHandle.standardError.write("没有录成\n".data(using: .utf8)!); exit(1) }
 print("recorded \(seconds) s of window \(id)")

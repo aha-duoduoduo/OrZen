@@ -1,5 +1,6 @@
 import { closeSync, openSync, readSync } from 'node:fs';
-import type { AttachmentRef } from '../contracts/records.ts';
+import type { AgentTurnInput, StoredAttachment } from '../contracts/agents.ts';
+import type { AttachmentRef, Item, Sender, TurnInput } from '../contracts/records.ts';
 
 // Text files another conversation sent with its message. Claude Code puts a mentioned file's whole
 // text into the context, where every later call reads it again: 20 test logs cost 110,000 bytes
@@ -15,9 +16,19 @@ const WHOLE_TOTAL = 16_000;
 const OPENING_LINES = 3;
 const OPENING_LINE = 160;
 
+/// The message for the agent, after what extensions add: their text, and earlier attachments
+/// they hand over, which come before the message's own.
+export function forAgent(userItem: Item, input: TurnInput, added: { text: string[]; attachments: AttachmentRef[] }, stored: (input: TurnInput) => StoredAttachment[]): AgentTurnInput {
+  const from = (userItem.data.from as Sender | undefined)?.kind;
+  const all = [...added.attachments, ...(from === 'agent' ? input.attachments.map(file => ({ ...file, sent: true as const })) : input.attachments)];
+  const { files, note } = shortened(all.filter(file => file.sent), file => stored({ text: '', attachments: [file] })[0]?.path ?? null);
+  const attachments = stored({ ...input, attachments: all.filter(file => !file.sent || files.includes(file)) });
+  return { messageId: userItem.id, text: input.text, attachments, context: note ? [...added.text, note] : added.text, fromUser: from === 'user' };
+}
+
 /// The files that go with the message, and what it says of the ones left out, if any. `pathOf`
 /// gives where this machine keeps one.
-export function shortened(files: AttachmentRef[], pathOf: (file: AttachmentRef) => string | null): { files: AttachmentRef[]; note: string | null } {
+function shortened(files: AttachmentRef[], pathOf: (file: AttachmentRef) => string | null): { files: AttachmentRef[]; note: string | null } {
   const whole: AttachmentRef[] = [];
   const told: string[] = [];
   let total = 0;

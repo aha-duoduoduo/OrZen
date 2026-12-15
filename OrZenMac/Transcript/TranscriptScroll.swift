@@ -37,28 +37,38 @@ extension TranscriptController {
 
     var clip: NSClipView { scrollView.contentView }
 
-    /// The table's height once the space above is where it is going.
-    var settledHeight: CGFloat { contentHeight + spacer }
+    /// The table's height once the space above is where it is going, as far as it is followed: an
+    /// answer arriving is laid out a little ahead of what shows of it (`StreamPacer.lift`).
+    var settledHeight: CGFloat { contentHeight - pacer.lift + spacer }
 
     var isAtBottom: Bool {
         let maxY = settledHeight - clip.bounds.height + insets.bottom
         return clip.bounds.origin.y >= maxY - 8
     }
 
-    /// The place with the last row at the bottom of the view.
+    /// The place with the last row, as far as it is followed, at the bottom of the view.
     var foot: CGFloat { max(-insets.top, settledHeight - clip.bounds.height + insets.bottom) }
+
+    /// The insets with the room an answer's next line opens under the rows.
+    var roomyInsets: NSEdgeInsets {
+        var roomy = insets
+        roomy.bottom += pacer.room
+        return roomy
+    }
 
     /// Following the foot. The foot as it was: there at once. What came in at the foot glides into
     /// view from where the old foot was on screen, so rows that changed above it (a turn's work
     /// folding as it ends, history arriving) move out of sight without moving what is read. What
     /// left the foot lets the rows above settle down.
-    func followFoot(previous: [TranscriptRow], heights previousHeights: [String: CGFloat], origin: CGFloat, oldFoot: CGFloat, oldSpacer: CGFloat) {
+    func followFoot(previous: [TranscriptRow], heights previousHeights: [CGFloat], origin: CGFloat, oldFoot: CGFloat, oldSpacer: CGFloat) {
         guard let last = previous.last, let index = index(of: last.id) else { return glideToBottom(from: origin) }
-        if index == rows.count - 1, rows[index] == last, previousHeights[last.id] == heights[last.id] { return scrollToBottom() }
+        if index == rows.count - 1, rows[index] == last, previousHeights.last == rowHeights.last {
+            return place.isMoving ? glideToBottom(from: origin) : scrollToBottom()
+        }
         // A short conversation's rows move with the space above them; the place stays at the top.
         guard spacer <= 1, oldSpacer <= 1 else { return glideToBottom(from: origin) }
         table.tile()
-        let bottom = table.rect(ofRow: index + 1).minY + onPixels(previousHeights[last.id] ?? heights[last.id] ?? 0)
+        let bottom = table.rect(ofRow: index + 1).minY + (previousHeights.last ?? 0)
         let shift = bottom - clip.bounds.height + insets.bottom - oldFoot
         if abs(shift) > 0.5 {
             place.shift(by: shift)
@@ -86,13 +96,17 @@ extension TranscriptController {
         table.tile()
         let y = max(-insets.top, settledHeight - clip.bounds.height + insets.bottom)
         if y < origin - 0.5 { return settle(from: origin, to: y) }
-        guard y > clip.bounds.origin.y + 0.5 else { return scrollToBottom() }
+        // Right behind an answer arriving it goes on at the speed it has.
+        guard y > clip.bounds.origin.y + 0.5 || place.isMoving && pacer.live != nil else { return scrollToBottom() }
         if !place.isMoving { place.set(clip.bounds.origin.y, quietly: true) }
+        if scrollView.contentInsets.bottom < roomyInsets.bottom { scrollView.contentInsets = roomyInsets }
+        place.response = following
         place.follow(y, in: table)
     }
 
     func placeMoved() {
-        clip.scroll(to: NSPoint(x: 0, y: place.value))
+        let pixels = pixelScale
+        clip.scroll(to: NSPoint(x: 0, y: (place.value * pixels).rounded() / pixels))
         // At rest, the room held under the rows for a settle goes.
         if !place.isMoving { releaseHeldRoom() }
     }
@@ -119,16 +133,20 @@ extension TranscriptController {
     }
 
     func settle(from origin: CGFloat, to foot: CGFloat) {
-        var held = insets
+        var held = roomyInsets
         held.bottom += max(0, origin - foot)
         scrollView.contentInsets = held
         clip.scroll(to: NSPoint(x: 0, y: origin))
         if !place.isMoving { place.set(origin, quietly: true) }
+        place.response = following
         place.follow(foot, in: table)
     }
 
+    /// The spring to the foot: slower while an answer comes, which the place it shows up to makes up for.
+    private var following: CGFloat { pacer.live == nil ? 0.3 : StreamPacer.response }
+
     func releaseHeldRoom() {
-        if scrollView.contentInsets.bottom != insets.bottom { scrollView.contentInsets = insets }
+        if scrollView.contentInsets.bottom != roomyInsets.bottom { scrollView.contentInsets = roomyInsets }
     }
 
     /// A jump elsewhere (a match, a step, one of your messages) takes over from a glide on its
@@ -158,7 +176,16 @@ extension TranscriptController {
         updateAway()
     }
 
+    @objc func scrollingEnded() {
+        userScrolled()
+        scrolling = false
+        sectionsMoved()
+        fetchFarPrompts()
+        if rail.marks.count >= FarPrompts.most { updateRail() }
+    }
+
     @objc func userScrolled() {
+        scrolling = true
         existingPassageBar?.hide()
         // The person's hand takes over from a glide on its way.
         if place.isMoving { place.set(clip.bounds.origin.y, quietly: true) }
@@ -178,6 +205,7 @@ extension TranscriptController {
         placePassageBar()
         lightRail()
         updateAway()
+        sectionsMoved()
         guard let model, let host else { return }
         guard model.hasMoreBefore else {
             #if ORZEN_TEST_HOOKS
@@ -249,6 +277,8 @@ extension TranscriptController {
         place.set(y, quietly: true)
         clip.scroll(to: NSPoint(x: 0, y: y))
         userScrolled()
+        // The thumb tells of no end.
+        scrolling = false
     }
 
     /// The scroll thumb's column, left whole by the fades; the text column never reaches it.
@@ -284,7 +314,7 @@ extension TranscriptController {
     /// The space above the rows that keeps a short conversation at the bottom; nil once the rows
     /// fill the view.
     func shortSpacer() -> CGFloat? {
-        let content = rows.indices.reduce(CGFloat(0)) { $0 + height(ofRow: $1 + 1) }
+        let content = rowHeights.reduce(0, +) - pacer.lift
         let available = scrollView.bounds.height - insets.top - insets.bottom
         return available - content > 1 ? available - content : nil
     }
@@ -298,18 +328,20 @@ extension TranscriptController {
     /// `keep`: not following the foot, the rows on screen keep their places. The space above still
     /// fills a view the rows no longer fill, but does not give way to rows that opened below.
     func updateSpacer(easing: Bool = false, keep: Bool = false) {
-        let content = rows.indices.reduce(CGFloat(0)) { $0 + height(ofRow: $1 + 1) }
+        let content = rowHeights.reduce(0, +)
         let available = scrollView.bounds.height - insets.top - insets.bottom
         // More space than the rows need, kept while they did not follow the foot: it goes at once
         // as they follow it again, nothing on screen moving for it.
-        let overfull = spacer > 1 && spacer + contentHeight > available + 0.5
+        let overfull = spacer > 1 && spacer + contentHeight - shownLift > available + 0.5
         contentHeight = content
+        shownLift = pacer.lift
         updateAway()
-        var next = max(1, available - content)
+        var next = max(1, available - content + pacer.lift)
         if keep { next = max(next, spacer) }
         guard abs(next - spacer) > 0.5 else { return }
         spacer = next
         guard easing, !overfull else { return shownSpacer.set(next) }
+        shownSpacer.response = following
         shownSpacer.follow(next, in: table)
     }
 

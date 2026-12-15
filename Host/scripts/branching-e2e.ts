@@ -1,14 +1,16 @@
-// End-to-end check of going back, editing a message and forking, with the real Claude Code, Codex
-// and Pi on this machine. Each agent remembers codewords; after a rewind it must not know the one
+// End-to-end check of going back, editing a message and forking, with the real Claude Code, Codex,
+// Pi and Antigravity on this machine. Each agent remembers codewords; after a rewind it must not know the one
 // that was set aside, and the Host must have branched the agent's own session rather than handed
 // the history over. Claude also writes a file, which the snapshots put back. Uses cheap models.
 //
-//   [ORZEN_CODEX_PATH=/path/to/codex] [E2E_AGENTS=claude-code,codex,pi] node --disable-warning=ExperimentalWarning scripts/branching-e2e.ts
+//   [ORZEN_CODEX_PATH=/path/to/codex] [E2E_AGENTS=claude-code,codex,pi,antigravity] node --disable-warning=ExperimentalWarning scripts/branching-e2e.ts
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { existsSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { antigravityAgent } from '../src/agents/acp/antigravity.ts';
+import { AcpDriver } from '../src/agents/acp/driver.ts';
 import { ClaudeDriver } from '../src/agents/claude/driver.ts';
 import { CodexDriver } from '../src/agents/codex/driver.ts';
 import { loginEnvironment } from '../src/agents/login-environment.ts';
@@ -22,15 +24,17 @@ import { e2eConfig, ended, runE2E, step, turn } from './e2e-client.ts';
 const LIST = 'List every codeword I have asked you to remember in this conversation, comma separated, and nothing else.';
 
 await runE2E('branching', {
-  start: ({ root, project, token, log }) => {
+  start: async ({ root, project, token, log }) => {
     const environment = loginEnvironment();
+    const antigravity = await antigravityAgent(environment, { dataDirectory: root, log });
     return startHost({
       config: e2eConfig(root, project, token),
       log,
       agents: [
         new ClaudeDriver({ executablePath: null, dataDirectory: root, environment, log }),
         new CodexDriver({ executablePath: process.env.ORZEN_CODEX_PATH ?? null, environment, hostVersion: hostVersion(), log }),
-        new PiDriver({ executablePath: null, environment, log })
+        new PiDriver({ executablePath: null, environment, log }),
+        ...(antigravity ? [new AcpDriver(antigravity, { environment, hostVersion: hostVersion(), dataDirectory: root, log })] : [])
       ],
       extensions: [handoff(), checkpoints()]
     });
@@ -45,9 +49,10 @@ await runE2E('branching', {
     const settings: Record<string, { model: string | null; effort: string | null; permissionMode: string | null }> = {
       'claude-code': { model: process.env.E2E_MODEL ?? 'haiku', effort: null, permissionMode: 'acceptEdits' },
       codex: { model: codexModel, effort: 'low', permissionMode: null },
-      pi: { model: process.env.E2E_PI_MODEL ?? 'newapi/deepseek-v4-flash', effort: null, permissionMode: null }
+      pi: { model: process.env.E2E_PI_MODEL ?? 'newapi/deepseek-v4-flash', effort: null, permissionMode: null },
+      antigravity: { model: null, effort: null, permissionMode: null }
     };
-    const wanted = (process.env.E2E_AGENTS ?? 'claude-code,codex,pi').split(',');
+    const wanted = (process.env.E2E_AGENTS ?? 'claude-code,codex,pi,antigravity').split(',');
 
     const run = (conversationId: string, text: string) => turn(client, { conversationId, text }, { timeoutMs: 300_000 });
     const codewords = (answer: string) => ['ALPHA', 'BETA', 'GAMMA'].filter(word => answer.toUpperCase().includes(word));

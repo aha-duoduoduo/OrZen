@@ -84,6 +84,41 @@ final class MediaViewer: NSView {
     required init?(coder: NSCoder) { fatalError() }
     override var isFlipped: Bool { true }
 
+    /// The most found while it could not grow yet.
+    private var coming: [MediaItem]?
+
+    /// More of what the conversation shows was found: what is shown stays, the rest takes its place
+    /// around it. False once the viewer is closing.
+    func grow(to items: [MediaItem]) -> Bool {
+        guard !closing else { return false }
+        let shown = gallery.items[index].id
+        guard items.count != gallery.items.count, let at = items.firstIndex(where: { $0.id == shown }) else { return true }
+        // Under the fingers, or on its way: once it rests.
+        guard !swiping, track.layer?.animationKeys()?.isEmpty != false, !track.isHidden else {
+            let waits = coming != nil
+            coming = items
+            if !waits {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
+                    guard let self, let items = coming else { return }
+                    coming = nil
+                    _ = grow(to: items)
+                }
+            }
+            return true
+        }
+        var kept: [Int: any MediaPage] = [:]
+        for (old, page) in pages {
+            if let now = items.firstIndex(where: { $0.id == gallery.items[old].id }), abs(now - at) <= 1 { kept[now] = page } else { page.showing(false); page.removeFromSuperview() }
+        }
+        pages = kept
+        coming = nil
+        gallery.items = items
+        index = at
+        strip.show(items)
+        show(animated: false)
+        return true
+    }
+
     // MARK: Opening and closing
 
     func open() {

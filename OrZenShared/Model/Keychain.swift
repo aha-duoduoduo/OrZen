@@ -10,6 +10,7 @@ struct Keychain: Sendable {
     static let machines = Keychain(service: "machine")
     static let push = Keychain(service: "push")
     static let device = Keychain(service: "device")
+    static let voice = Keychain(service: "voice")
     /// Carried by iCloud Keychain to the owner's other devices: the Mac's keychain group is the one
     /// the phone's app has (`OrZenMac/OrZen.entitlements`). A build signed without it cannot write
     /// one, and keeps them on this Mac.
