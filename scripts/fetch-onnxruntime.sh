@@ -6,11 +6,12 @@ set -euo pipefail
 root="${1:-$(cd "$(dirname "$0")/.." && pwd)}"
 version="1.30.0"
 # Bump layout suffix when fixing framework packaging so existing checkouts auto-repair without manual deletion.
-layout_stamp="${version}-2"
+layout_stamp="${version}-3"
 base_url="https://github.com/csukuangfj/onnxruntime-libs/releases/download/v${version}"
 macos_zip="onnxruntime-macos-static-xcframework-${version}.xcframework.zip"
 macos_sha="c8bc9147b56e6fe87593ae8cea57cfa84cce96e7759fb5d4d4b521a26fc96226"
 ios_zip="onnxruntime-ios-static-xcframework-${version}.xcframework.zip"
+ios_minimum="26.0"
 ios_sha="8ea4e5d0534af8caf29e314d06e425dcc69bd7d24ab19c10fc0f15049fd664d9"
 
 dest="$root/OrZenKit/Vendor/onnxruntime.xcframework"
@@ -94,6 +95,13 @@ unzip -q "$cache/$macos_zip" -d "$work/macos"
 unzip -q "$cache/$ios_zip" -d "$work/ios"
 prune_broken_symlinks "$work/macos"
 prune_broken_symlinks "$work/ios"
+
+# Xcode embeds the iOS slice as a dynamic framework linked for the app's iOS 26; the upstream
+# Info.plist says 13.0, and App Store Connect rejects the upload for it ("does not support the
+# minimum OS Version", 2026-12-15, 0.1.15).
+for slice in ios-arm64 ios-arm64_x86_64-simulator; do
+  plutil -replace MinimumOSVersion -string "$ios_minimum" "$work/ios/onnxruntime.xcframework/$slice/onnxruntime.framework/Info.plist"
+done
 
 staging="$work/onnxruntime.xcframework"
 xcodebuild -create-xcframework \

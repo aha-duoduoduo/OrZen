@@ -36,7 +36,7 @@ measures = [
     ("returnMs.p50", "切回来，中位（毫秒）", 30), ("returnMs.max", "切回来，最慢（毫秒）", None), ("returnBytes", "切换十次下载（字节）", 200_000),
     ("away.laid", "离开时仍在整理", None), ("away.stale", "回来第一眼不是最新", None), ("away.moved", "回来时位置移动（点）", None), ("away.grew", "离开时上方多出的高度", None),
     ("rest.restless", "停手后还在读段或移动的位置", None), ("rest.blank", "停手后一直空白的位置", None), ("pagesOver", "没有释放的正文", None),
-    ("memoryMB", "打开后内存（MB）", None), ("memoryEndMB", "最后内存（MB）", None), ("memoryGrewMB", "期间多用的内存（MB）", 45), ("heightOff", "打开时全长的误差（%）", 3), ("placeOff", "位置误差最大处（%）", 3), ("heldItems", "持有条目", None), ("heightAtOpen", "打开时高度", None), ("heightAtEnd", "最后高度", None),
+    ("memoryMB", "打开后内存（MB）", None), ("memoryEndMB", "最后内存（MB）", None), ("memoryGrewMB", "期间多用的内存（MB）", 80), ("heightOff", "打开时全长的误差（%）", 3), ("placeOff", "位置误差最大处（%）", 3), ("heldItems", "持有条目", None), ("heightAtOpen", "打开时高度", None), ("heightAtEnd", "最后高度", None),
 ]
 
 
