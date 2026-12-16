@@ -34,13 +34,17 @@ start_again() {
 }
 trap 'scripts/dev-app.sh --quit > /dev/null 2>&1 || true; kill "$host_pid" ${logger:+"$logger"} 2> /dev/null || true; [ -n "${ORZEN_SCALE_KEEP:-}" ] || rm -rf "${data:?}"' EXIT
 start_again
-if [ -f "$data/ids" ]; then scale_ids=$(cat "$data/ids"); else scale_world; echo "$scale_ids" > "$data/ids"; fi
+read -ra _asked <<< "${ORZEN_SCALE_ITEMS:-500 10000 100000}"
+asked="${_asked[*]}"
+# What was made for one kind of run is kept apart from what another needs: answers alone make one short conversation.
+world="$data/ids-$([ -n "$answers" ] && echo answers || echo "${asked// /-}")"
+if [ -f "$world" ]; then scale_ids=$(cat "$world"); else scale_world; echo "$scale_ids" > "$world"; fi
 follow_log "$test_id" env
 scripts/dev-app.sh --fresh --perf -OrZenLocalHost "ws://127.0.0.1:$ORZEN_PORT/v2/socket" -OrZenScaleProbe "$results" -OrZenScaleConversations "$scale_ids" -OrZenScaleAnswers "${answers:-all}" ${ORZEN_FRAME_RATE:+-OrZenFrameRate "$ORZEN_FRAME_RATE"}
 copy="$root/DerivedData.noindex/dev/Build/Products/Release/OrZen.app/Contents/MacOS/OrZen"
 pid=$(ps -axo pid=,comm= | awk -v copy="$copy" '$2 == copy { print $1 }')
 measured
 failed=0
-[ -n "$answers" ] || python3 scripts/lib/scale-table.py "$results" || failed=1
+[ -n "$answers" ] || python3 scripts/lib/scale-table.py "$results" "$asked" || failed=1
 python3 scripts/lib/arrive-table.py "$folder" || failed=1
 exit $failed

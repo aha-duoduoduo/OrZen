@@ -13,6 +13,7 @@ public final class OpenAISpeechSession: VoiceRecognition, @unchecked Sendable {
     private var uploadTask: Task<Void, Never>?
     private var finished = false
     private var cancelled = false
+    private var toldFull = false
 
     public init(
         sampleRate: Double,
@@ -37,10 +38,14 @@ public final class OpenAISpeechSession: VoiceRecognition, @unchecked Sendable {
     }
 
     public func push(_ samples: UnsafePointer<Float>, count: Int) {
-        lock.withLock {
-            guard !finished, !cancelled, let framer else { return }
+        let full: Bool = lock.withLock {
+            guard !finished, !cancelled, let framer else { return false }
             _ = try? framer.push(samples, count: count)
+            guard framer.isFull, !toldFull else { return false }
+            toldFull = true
+            return true
         }
+        if full { emit(.full) }
     }
 
     public func finish() {

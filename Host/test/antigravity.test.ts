@@ -1,14 +1,15 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
 import { chmodSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, test } from 'node:test';
-import { antigravityFlavor, antigravitySignedIn } from '../src/agents/acp/antigravity.ts';
+import { antigravityFlavor, antigravityProgram, antigravitySignedIn } from '../src/agents/acp/antigravity.ts';
 import { AntigravityQuota, parseUsage } from '../src/agents/acp/antigravity-quota.ts';
 import { AcpDriver } from '../src/agents/acp/driver.ts';
+import { isSummaryFolder } from '../src/agents/acp/summary.ts';
 import type { Host } from '../src/app.ts';
 import type { Extension } from '../src/contracts/extensions.ts';
 import type { Question } from '../src/contracts/records.ts';
+import { handoff } from '../src/extensions/handoff/index.ts';
 import { importer } from '../src/extensions/import/index.ts';
 import { relay } from '../src/extensions/relay/index.ts';
 import { callTool, connect, FakeDriver, temporaryDirectory, testHost, waitFor } from './helpers.ts';
@@ -178,6 +179,141 @@ test('a quota that ran out fails the turn with when it is back, also after what 
   within(line('2d3h'), 183_600);
   assert.equal(back('⚠ Individual quota reached. Please upgrade your subscription'), null);
   assert.equal(said('⚠ Individual quota reached 是它的原话。\n额度现在够用。'), null);
+  // Real third-party model limit message (Claude on Antigravity, 2026-12-16).
+  const thirdParty = '⚠ 5-hour third-party usage limit reached. Switch to Gemini models or wait for your limit to reset. Resets in 4h31m55s.';
+  within(thirdParty, 4 * 3600 + 31 * 60 + 55);
+  within(`写了一半。\n${thirdParty}\n`, 4 * 3600 + 31 * 60 + 55);
+  assert.equal(back('⚠ 5-hour third-party usage limit reached. Switch to Gemini models or wait for your limit to reset.'), null);
+  assert.equal(said(`${thirdParty}\n已经切回 Gemini 了。`), null);
+});
+
+test('checking Antigravity\'s version disables auto-update', async () => {
+  const agy = join(directory.path, 'agy-ver');
+  writeFileSync(agy, '#!/bin/sh\n[ "$*" = "--version" ] && [ "$AGY_CLI_DISABLE_AUTO_UPDATE" = true ] && echo "1.5.29" || exit 9\n', { mode: 0o755 });
+  const program = antigravityProgram(agy, async () => process.env);
+  assert.equal(await program.version(), '1.5.29');
+});
+
+test('handoff from a long Antigravity conversation asks a read-only fork to summarize, leaves the original untouched, and hides the fork from import', async () => {
+  await host.close();
+  const root = join(directory.path, 'workspaces');
+  const projectDir = join(root, 'project-a');
+  mkdirSync(projectDir, { recursive: true });
+  driver = antigravity({ FAKE_AGY_HISTORY_ROOT: root, FAKE_AGY_SUMMARY_TRIES_TOOL: '1' });
+  const claude = new FakeDriver('claude-code');
+  claude.capabilities.history = true;
+  host = await testHost(directory.path, [driver, claude], [handoff(), importer()]);
+  host.extensions.configure('handoff', { replayTokens: 100 });
+
+  const first = await host.service.send({
+    requestId: crypto.randomUUID(), from: { kind: 'user' },
+    create: { agent: 'antigravity', kind: 'project', cwd: projectDir },
+    text: `暗号 EMERALD-42 ${'甲'.repeat(400)}`
+  });
+  await finished(first.turnId);
+  const second = await send(`第二轮 ${'乙'.repeat(400)}`, first.conversationId);
+  await finished(second.turnId);
+
+  await host.service.update(first.conversationId, { agent: 'claude-code' });
+  const handed = await send('接手继续', first.conversationId);
+  const entries = claude.latest.options.history ?? [];
+  const text = entries.map(entry => (entry.type === 'tool' ? entry.output : entry.text)).join('\n');
+  assert.match(text, /A summary antigravity(?: \([^)]+\))? wrote of its context/);
+  assert.match(text, /复述：.*暗号 EMERALD-42/);
+  claude.latest.end();
+  await finished(handed.turnId);
+
+  const handoffItem = host.store.turnItems(handed.turnId, 'x.handoff.context')[0];
+  assert.equal(handoffItem?.data.summary, 'antigravity');
+
+  // The summary fork ran in asking mode, refused tool permissions, asked low effort, and never touched the original session.
+  const log = readFileSync(join(directory.path, 'agy.log'), 'utf8').split('\n').filter(Boolean).map(line => JSON.parse(line));
+  const forked = log.findLast(entry => entry.forkSession);
+  assert.ok(isSummaryFolder(forked.forkSession.cwd, 'antigravity'));
+  assert.equal(log.findLast(entry => entry.mode)?.mode, 'default');
+  assert.deepEqual(log.findLast(entry => entry.summaryToolOutcome)?.summaryToolOutcome, { outcome: 'selected', optionId: 'reject' });
+  assert.ok(log.some(entry => entry.configOption?.id === 'thinking' && entry.configOption?.value === 'low'));
+
+  // Original Antigravity session still has only its own two turns, not the summary prompt.
+  const sessions = JSON.parse(readFileSync(join(directory.path, 'agy.log.sessions'), 'utf8')) as Record<string, { text: string }[]>;
+  assert.equal(sessions['agy-session-1']?.length, 2);
+  assert.ok(!sessions['agy-session-1']?.some(turn => turn.text.includes('Another AI agent takes this conversation over')));
+
+  // The summary fork lives under acp/antigravity-summary and never appears in "Import old sessions".
+  const client = await connect(host.port);
+  try {
+    const candidates = await client.call('import.candidates', { agent: 'antigravity', limit: 20 });
+    assert.ok(!candidates.sessions.some((s: { nativeId: string }) => s.nativeId.includes('~')));
+  } finally {
+    client.socket.close();
+  }
+
+  // Without a data directory, silentCompaction stays off instead of falling back to $TMPDIR.
+  const withoutData = new AcpDriver({ id: 'antigravity', name: 'Antigravity', command: join(directory.path, 'agy'), args: ['acp'], env: {}, flavor: antigravityFlavor },
+    { environment: async () => process.env, hostVersion: 'test', log: () => undefined });
+  assert.equal(withoutData.capabilities.silentCompaction, undefined);
+  assert.equal(withoutData.compactionSummary, undefined);
+});
+
+test('a slow Antigravity summary times out within budget, delivers the turn with truncated text, and is skipped on retry', async () => {
+  await host.close();
+  driver = antigravity({ FAKE_AGY_SUMMARY_DELAY_MS: '5000' });
+  const claude = new FakeDriver('claude-code');
+  const codex = new FakeDriver('codex');
+  claude.capabilities.history = true;
+  codex.capabilities.history = true;
+  host = await testHost(directory.path, [driver, claude, codex], [handoff({ summaryTimeoutMs: 400 })]);
+  host.extensions.configure('handoff', { replayTokens: 100 });
+
+  const first = await send(`暗号 TOPAZ-88 ${'戊'.repeat(400)}`);
+  await finished(first.turnId);
+  const second = await send(`第二轮 ${'己'.repeat(400)}`, first.conversationId);
+  await finished(second.turnId);
+
+  await host.service.update(first.conversationId, { agent: 'claude-code' });
+  const began = Date.now();
+  const handed = await send('接手继续', first.conversationId);
+  const elapsed = Date.now() - began;
+  assert.ok(elapsed < 3_000, `超时后应立即退回文字并后台清理，实际耗时 ${elapsed}ms`);
+  const entries = claude.latest.options.history ?? [];
+  const text = entries.map(entry => (entry.type === 'tool' ? entry.output : entry.text)).join('\n');
+  assert.doesNotMatch(text, /A summary antigravity/);
+  assert.match(text, /What happened, cut short/);
+  claude.latest.end();
+  assert.equal((await finished(handed.turnId)).status, 'completed');
+  assert.equal(host.store.turnItems(handed.turnId, 'x.handoff.context')[0]?.data.summary, null);
+
+  // Another handoff of the same state (such as after a retry) skips summarizing at once.
+  const forksBefore = readFileSync(join(directory.path, 'agy.log'), 'utf8').split('\n').filter(line => line.includes('"forkSession"')).length;
+  await host.service.update(first.conversationId, { agent: 'codex' });
+  const retry = await send('换人再试', first.conversationId);
+  codex.latest.end();
+  assert.equal((await finished(retry.turnId)).status, 'completed');
+  const forksAfter = readFileSync(join(directory.path, 'agy.log'), 'utf8').split('\n').filter(line => line.includes('"forkSession"')).length;
+  assert.equal(forksAfter, forksBefore, '已记录跳过的复述不再重复尝试');
+});
+
+test('a long Antigravity conversation that invoked subagents falls back to truncated text without failing handoff', async () => {
+  await host.close();
+  driver = antigravity();
+  const claude = new FakeDriver('claude-code');
+  claude.capabilities.history = true;
+  host = await testHost(directory.path, [driver, claude], [handoff()]);
+  host.extensions.configure('handoff', { replayTokens: 100 });
+
+  const first = await send(`用过子代理 暗号 SAPPHIRE-9 ${'丙'.repeat(400)}`);
+  await finished(first.turnId);
+  const second = await send(`第二轮 ${'丁'.repeat(400)}`, first.conversationId);
+  await finished(second.turnId);
+
+  await host.service.update(first.conversationId, { agent: 'claude-code' });
+  const handed = await send('接手', first.conversationId);
+  const entries = claude.latest.options.history ?? [];
+  const text = entries.map(entry => (entry.type === 'tool' ? entry.output : entry.text)).join('\n');
+  assert.doesNotMatch(text, /A summary antigravity/);
+  claude.latest.end();
+  await finished(handed.turnId);
+  assert.equal(host.store.turnItems(handed.turnId, 'x.handoff.context')[0]?.data.summary, null);
 });
 
 test('after a restart the models, their efforts and the modes are there before any session runs', async () => {
@@ -371,17 +507,19 @@ function usage(groups: { name: string; buckets: { window: string; remaining_frac
   };
 }
 
-// 0.1.7 took a Mac signed in by agy 1.5.19, with no sign-in file, as signed out, and turned it off.
-test('a Mac whose agy keeps its sign-in in the keychain alone is signed in', { skip: process.platform !== 'darwin' }, async () => {
-  const home = join(directory.path, 'home');
-  const keychain = join(home, 'Library', 'Keychains', 'login.keychain-db');
-  mkdirSync(join(home, 'Library', 'Keychains'), { recursive: true });
-  const security = (...args: string[]) => execFileSync('/usr/bin/security', args, { env: { ...process.env, HOME: home }, stdio: 'ignore' });
-  security('create-keychain', '-p', 'meaningless', keychain);
-  security('list-keychains', '-d', 'user', '-s', keychain);
-  assert.equal(await antigravitySignedIn({ ...process.env, HOME: home }), false);
-  security('add-generic-password', '-s', 'gemini', '-a', 'antigravity', '-w', 'meaningless', keychain);
-  assert.equal(await antigravitySignedIn({ ...process.env, HOME: home }), true);
+// 0.1.7 took a Mac signed in by agy 1.5.19, with no sign-in file, as signed out; 0.1.15 one signed in
+// by 1.5.32, with neither the file nor the keychain item (GitHub issue #4). agy says it itself
+// since 1.5.28; older versions do not run the command and stay unknown.
+test('whether agy is signed in is what `agy login --status` says from 1.5.28 on, never updating itself to say it', async () => {
+  const agy = join(directory.path, 'agy');
+  const exit = join(directory.path, 'exit');
+  const ran = join(directory.path, 'ran');
+  writeFileSync(agy, `#!/bin/sh\necho ran >> "${ran}"\n[ "$*" = "login --status" ] && [ "$AGY_CLI_DISABLE_AUTO_UPDATE" = true ] || exit 9\nexit $(cat "${exit}")\n`, { mode: 0o755 });
+  const signedIn = async (code: number, version?: string | null) => { writeFileSync(exit, String(code)); return antigravitySignedIn(agy, process.env, version); };
+  assert.equal(await signedIn(1, '1.5.27'), null, '1.5.28 以前不运行 login --status');
+  assert.equal(readFileSync(exit, 'utf8'), '1');
+  assert.throws(() => readFileSync(ran, 'utf8'), /ENOENT/, '旧版本没有执行命令');
+  assert.deepEqual([await signedIn(0, '1.5.28'), await signedIn(1, '1.5.29'), await signedIn(2)], [true, false, null]);
 });
 
 test('its /usage gives Gemini\'s windows as the account\'s and the other group\'s by its name', () => {
@@ -395,8 +533,9 @@ test('its /usage gives Gemini\'s windows as the account\'s and the other group\'
       { window: '5h', remaining_fraction: 1, reset_time: '1970-01-01T00:00:00Z' }
     ] }
   ]), new Date('2026-11-25T12:00:00Z'))!;
-  assert.deepEqual(limits.windows.map(window => [window.id, window.usedPercent, window.windowMinutes, window.model ?? null]), [
-    ['gemini-5h', 0.33, 300, null], ['gemini-week', 19.5, 10080, null], ['others-5h', 0, 300, 'Claude 与 GPT 5 小时'], ['others-week', 0, 10080, 'Claude 与 GPT 每周']
+  assert.deepEqual(limits.windows.map(window => [window.id, window.usedPercent, window.windowMinutes, window.model ?? null, window.group ?? null]), [
+    ['gemini-5h', 0.33, 300, null, 'gemini'], ['gemini-week', 19.5, 10080, null, 'gemini'],
+    ['others-5h', 0, 300, 'Claude 与 GPT 5 小时', 'non-gemini'], ['others-week', 0, 10080, 'Claude 与 GPT 每周', 'non-gemini']
   ]);
   assert.equal(limits.windows[0]!.resetsAt, '2026-11-25T16:24:00.000Z');
   // An unused window refreshes at no time it says.

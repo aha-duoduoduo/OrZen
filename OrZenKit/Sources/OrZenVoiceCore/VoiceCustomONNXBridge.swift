@@ -70,8 +70,24 @@ final class VoiceNativeONNXRegistry: @unchecked Sendable {
         let readBytesFn: @convention(block) (String, JSValue, JSValue) -> JSValue = { [weak self] path, offVal, lenVal in
             guard let cur = JSContext.current() else { return JSValue() }
             guard let sandbox = self?.sandbox else { throwJS("该服务未配置模型目录"); return JSValue(undefinedIn: cur) }
-            let off: Int64? = (offVal.isUndefined || offVal.isNull || !offVal.isNumber) ? nil : Int64(offVal.toDouble())
-            let len: Int? = (lenVal.isUndefined || lenVal.isNull || !lenVal.isNumber) ? nil : Int(lenVal.toDouble())
+            let off: Int64?
+            if offVal.isUndefined || offVal.isNull {
+                off = nil
+            } else if let parsed = Self.finiteInt64(offVal) {
+                off = parsed
+            } else {
+                throwJS("无效的读取偏移")
+                return JSValue(undefinedIn: cur)
+            }
+            let len: Int?
+            if lenVal.isUndefined || lenVal.isNull {
+                len = nil
+            } else if let parsed = Self.finiteInt(lenVal) {
+                len = parsed
+            } else {
+                throwJS("无效的读取长度")
+                return JSValue(undefinedIn: cur)
+            }
             do {
                 let data = try sandbox.readBytes(path, offset: off, length: len)
                 return VoiceJSBytes.makeUint8Array(data, in: cur)
@@ -102,14 +118,22 @@ final class VoiceNativeONNXRegistry: @unchecked Sendable {
             do { try sandbox.remove(path) }
             catch { throwJS(Self.msg(error)) }
         }
-        let copySliceFn: @convention(block) (String, Double, Double, String, Bool) -> Double = { [weak self] src, off, len, dst, append in
+        let copySliceFn: @convention(block) (String, JSValue, JSValue, String, Bool) -> Double = { [weak self] src, offVal, lenVal, dst, append in
             guard let sandbox = self?.sandbox else { throwJS("该服务未配置模型目录"); return -1 }
-            do { return Double(try sandbox.copySlice(srcRel: src, offset: Int64(off), length: Int64(len), dstRel: dst, append: append)) }
+            guard let off = Self.finiteInt64(offVal), let len = Self.finiteInt64(lenVal) else {
+                throwJS("无效的文件拷贝偏移或长度")
+                return -1
+            }
+            do { return Double(try sandbox.copySlice(srcRel: src, offset: off, length: len, dstRel: dst, append: append)) }
             catch { throwJS(Self.msg(error)); return -1 }
         }
-        let transposeInt8Fn: @convention(block) (String, Double, Int, Int, String, Bool) -> Double = { [weak self] src, off, rows, cols, dst, append in
+        let transposeInt8Fn: @convention(block) (String, JSValue, JSValue, JSValue, String, Bool) -> Double = { [weak self] src, offVal, rowsVal, colsVal, dst, append in
             guard let sandbox = self?.sandbox else { throwJS("该服务未配置模型目录"); return -1 }
-            do { return Double(try sandbox.transposeInt8(srcRel: src, offset: Int64(off), rows: rows, cols: cols, dstRel: dst, append: append)) }
+            guard let off = Self.finiteInt64(offVal), let rows = Self.finiteInt(rowsVal), let cols = Self.finiteInt(colsVal) else {
+                throwJS("无效的矩阵转置参数")
+                return -1
+            }
+            do { return Double(try sandbox.transposeInt8(srcRel: src, offset: off, rows: rows, cols: cols, dstRel: dst, append: append)) }
             catch { throwJS(Self.msg(error)); return -1 }
         }
         let extractZipFn: @convention(block) (String, String, JSValue) -> Any = { [weak self] src, dst, filterVal in
@@ -136,22 +160,36 @@ final class VoiceNativeONNXRegistry: @unchecked Sendable {
     }
 
     private func installAudioFeatureBridges(in ctx: JSContext) {
+        let throwJS: (String) -> Void = { msg in
+            guard let cur = JSContext.current() else { return }
+            cur.exception = JSValue(newErrorFromMessage: msg, in: cur)
+        }
+
         let createFbank: @convention(block) (JSValue) -> Int = { [weak self] opts in
             guard let self else { return 0 }
-            let sr = Self.intProp(opts, "sampleRate") ?? 16_000
-            let win = Self.intProp(opts, "winSamples") ?? 400
-            let hop = Self.intProp(opts, "hopSamples") ?? 160
-            let nfft = Self.intProp(opts, "nFft") ?? 512
-            let mels = Self.intProp(opts, "numMelBins") ?? 39
-            let energy = Self.boolProp(opts, "appendEnergy") ?? true
-            let pre = Self.doubleProp(opts, "preemphasis") ?? 0.97
-            let cms = Self.intProp(opts, "cmsWindow") ?? 50
-            let id = self.allocID()
-            self.fbanks[id] = VoiceHTKFbank(
-                sampleRate: sr, winSamples: win, hopSamples: hop, nFft: nfft,
-                numMelBins: mels, appendEnergy: energy, preemphasis: pre, cmsWindow: cms
-            )
-            return id
+            do {
+                let sr = try Self.strictIntProp(opts, "sampleRate", default: 16_000)
+                let win = try Self.strictIntProp(opts, "winSamples", default: 400)
+                let hop = try Self.strictIntProp(opts, "hopSamples", default: 160)
+                let nfft = try Self.strictIntProp(opts, "nFft", default: 512)
+                let mels = try Self.strictIntProp(opts, "numMelBins", default: 39)
+                let energy = Self.boolProp(opts, "appendEnergy") ?? true
+                let pre = try Self.strictFiniteDoubleProp(opts, "preemphasis", default: 0.97)
+                let cms = try Self.strictIntProp(opts, "cmsWindow", default: 50)
+                try VoiceHTKFbank.validate(
+                    sampleRate: sr, winSamples: win, hopSamples: hop, nFft: nfft,
+                    numMelBins: mels, preemphasis: pre, cmsWindow: cms
+                )
+                let id = self.allocID()
+                self.fbanks[id] = VoiceHTKFbank(
+                    sampleRate: sr, winSamples: win, hopSamples: hop, nFft: nfft,
+                    numMelBins: mels, appendEnergy: energy, preemphasis: pre, cmsWindow: cms
+                )
+                return id
+            } catch {
+                throwJS(Self.msg(error))
+                return 0
+            }
         }
         let pushFbank: @convention(block) (Int, JSValue) -> JSValue = { [weak self] id, pcmVal in
             guard let cur = JSContext.current(), let fb = self?.fbanks[id] else { return JSValue(nullIn: JSContext.current()) }
@@ -176,19 +214,25 @@ final class VoiceNativeONNXRegistry: @unchecked Sendable {
         let whisperMel: @convention(block) (JSValue, JSValue) -> JSValue = { pcmVal, opts in
             guard let cur = JSContext.current() else { return JSValue() }
             let data = VoiceJSBytes.readData(from: pcmVal) ?? Data()
-            let sr = Self.intProp(opts, "sampleRate") ?? 16_000
-            let nfft = Self.intProp(opts, "nFft") ?? 400
-            let hop = Self.intProp(opts, "hopSamples") ?? 160
-            let mels = Self.intProp(opts, "numMelBins") ?? 128
-            let norm = Self.boolProp(opts, "normalize") ?? true
-            let (features, numFrames) = VoiceWhisperMel.extract(
-                pcmBytes: data, sampleRate: sr, nFft: nfft, hopSamples: hop, numMelBins: mels, normalize: norm
-            )
-            let obj = JSValue(newObjectIn: cur)!
-            obj.setObject(numFrames, forKeyedSubscript: "numFrames" as NSString)
-            obj.setObject(mels, forKeyedSubscript: "dim" as NSString)
-            obj.setObject(Self.makeFloat32Array(features, in: cur), forKeyedSubscript: "data" as NSString)
-            return obj
+            do {
+                let sr = try Self.strictIntProp(opts, "sampleRate", default: 16_000)
+                let nfft = try Self.strictIntProp(opts, "nFft", default: 400)
+                let hop = try Self.strictIntProp(opts, "hopSamples", default: 160)
+                let mels = try Self.strictIntProp(opts, "numMelBins", default: 128)
+                let norm = Self.boolProp(opts, "normalize") ?? true
+                try VoiceWhisperMel.validate(sampleRate: sr, nFft: nfft, hopSamples: hop, numMelBins: mels)
+                let (features, numFrames) = VoiceWhisperMel.extract(
+                    pcmBytes: data, sampleRate: sr, nFft: nfft, hopSamples: hop, numMelBins: mels, normalize: norm
+                )
+                let obj = JSValue(newObjectIn: cur)!
+                obj.setObject(numFrames, forKeyedSubscript: "numFrames" as NSString)
+                obj.setObject(mels, forKeyedSubscript: "dim" as NSString)
+                obj.setObject(Self.makeFloat32Array(features, in: cur), forKeyedSubscript: "data" as NSString)
+                return obj
+            } catch {
+                throwJS(Self.msg(error))
+                return JSValue(undefinedIn: cur)
+            }
         }
 
         ctx.setObject(createFbank, forKeyedSubscript: "__nativeFbankCreate" as NSString)
@@ -213,7 +257,7 @@ final class VoiceNativeONNXRegistry: @unchecked Sendable {
             }
             do {
                 let modelURL = try sandbox.resolve(relPath)
-                let threads = Int32(Self.intProp(opts, "threads") ?? 4)
+                let threads = Int32(max(1, min(8, Self.intProp(opts, "threads") ?? 4)))
                 let provider = Self.strProp(opts, "provider")?.lowercased() ?? "cpu"
                 let useCoreML: Int32 = provider == "coreml" ? 1 : 0
                 let optStr = Self.strProp(opts, "optLevel")?.lowercased() ?? "all"
@@ -246,7 +290,10 @@ final class VoiceNativeONNXRegistry: @unchecked Sendable {
         let createTensor: @convention(block) (String, JSValue, JSValue) -> Int = { [weak self] typeStr, dimsVal, dataVal in
             guard let self else { return 0 }
             let dtype = Self.parseDType(typeStr)
-            let dims = Self.int64Array(dimsVal)
+            guard let dims = Self.strictInt64Array(dimsVal) else {
+                throwJS("张量维度格式无效")
+                return 0
+            }
             let bytes = VoiceJSBytes.readData(from: dataVal) ?? Data()
             var errPtr: UnsafeMutablePointer<CChar>?
             let ptr: OpaquePointer? = dims.withUnsafeBufferPointer { dimBuf in
@@ -287,11 +334,20 @@ final class VoiceNativeONNXRegistry: @unchecked Sendable {
             return VoiceJSBytes.makeUint8Array(data, in: cur)
         }
 
-        let tensorArgmax: @convention(block) (Int, Double) -> Double = { [weak self] id, rowIndex in
+        let tensorArgmax: @convention(block) (Int, JSValue) -> Double = { [weak self] id, rowVal in
             guard let ptr = self?.tensors[id] else { throwJS("无效的张量句柄"); return -1 }
+            let rowIndex: Int64
+            if rowVal.isUndefined || rowVal.isNull {
+                rowIndex = -1
+            } else if let parsed = Self.finiteInt64(rowVal) {
+                rowIndex = parsed
+            } else {
+                throwJS("无效的张量行索引")
+                return -1
+            }
             var outIdx: Int64 = 0
             var errPtr: UnsafeMutablePointer<CChar>?
-            let rc = orzen_ort_tensor_argmax(ptr, Int64(rowIndex), &outIdx, &errPtr)
+            let rc = orzen_ort_tensor_argmax(ptr, rowIndex, &outIdx, &errPtr)
             if rc != 0 {
                 throwJS(Self.takeCString(errPtr) ?? "argmax 失败")
                 return -1
@@ -305,10 +361,17 @@ final class VoiceNativeONNXRegistry: @unchecked Sendable {
             }
         }
 
-        let createKV: @convention(block) (Int, Int, Int, Int, String) -> Int = { [weak self] layers, maxLen, kvHeads, headDim, typeStr in
+        let createKV: @convention(block) (JSValue, JSValue, JSValue, JSValue, String) -> Int = { [weak self] layersVal, maxLenVal, kvHeadsVal, headDimVal, typeStr in
             guard let self else { return 0 }
+            guard let layers = Self.finiteInt32(layersVal),
+                  let maxLen = Self.finiteInt64(maxLenVal),
+                  let kvHeads = Self.finiteInt64(kvHeadsVal),
+                  let headDim = Self.finiteInt64(headDimVal) else {
+                throwJS("无效的 KV 缓存参数")
+                return 0
+            }
             var errPtr: UnsafeMutablePointer<CChar>?
-            guard let ptr = orzen_ort_kv_create(Int32(layers), Int64(maxLen), Int64(kvHeads), Int64(headDim), Self.parseDType(typeStr), &errPtr) else {
+            guard let ptr = orzen_ort_kv_create(layers, maxLen, kvHeads, headDim, Self.parseDType(typeStr), &errPtr) else {
                 throwJS(Self.takeCString(errPtr) ?? "创建 KV 缓存失败")
                 return 0
             }
@@ -354,15 +417,26 @@ final class VoiceNativeONNXRegistry: @unchecked Sendable {
             var kvOutNames: [String] = []
             var kvStartPos: Int64 = 0
             if !kvOptsVal.isUndefined, !kvOptsVal.isNull, kvOptsVal.isObject {
-                if let kvID = Self.intProp(kvOptsVal, "kvId"), let p = self.kvCaches[kvID] {
-                    kvPtr = p
-                    kvStartPos = Int64(Self.doubleProp(kvOptsVal, "position") ?? 0)
-                    if let arr = kvOptsVal.forProperty("inputNames")?.toArray() {
-                        kvInNames = arr.map { String(describing: $0) }
+                guard let kvID = Self.intProp(kvOptsVal, "kvId"), let p = self.kvCaches[kvID] else {
+                    throwJS("无效的 KV 缓存句柄")
+                    return JSValue(undefinedIn: cur)
+                }
+                kvPtr = p
+                let posVal = kvOptsVal.forProperty("position")
+                if let posVal, !posVal.isUndefined, !posVal.isNull {
+                    guard let parsed = Self.finiteInt64(posVal) else {
+                        throwJS("无效的 KV 缓存位置")
+                        return JSValue(undefinedIn: cur)
                     }
-                    if let arr = kvOptsVal.forProperty("outputNames")?.toArray() {
-                        kvOutNames = arr.map { String(describing: $0) }
-                    }
+                    kvStartPos = parsed
+                } else {
+                    kvStartPos = 0
+                }
+                if let arr = kvOptsVal.forProperty("inputNames")?.toArray() {
+                    kvInNames = arr.map { String(describing: $0) }
+                }
+                if let arr = kvOptsVal.forProperty("outputNames")?.toArray() {
+                    kvOutNames = arr.map { String(describing: $0) }
                 }
             }
 
@@ -498,19 +572,54 @@ final class VoiceNativeONNXRegistry: @unchecked Sendable {
         return constPtrs.withUnsafeBufferPointer { body($0.baseAddress) }
     }
 
-    private static func int64Array(_ val: JSValue?) -> [Int64] {
-        guard let val, val.isArray, let arr = val.toArray() else { return [] }
-        return arr.map { ($0 as? NSNumber)?.int64Value ?? 0 }
+    private static let maxSafeJSInt: Double = 9_007_199_254_740_991
+
+    private static func finiteInt64(_ val: JSValue?) -> Int64? {
+        guard let val, !val.isUndefined, !val.isNull, val.isNumber else { return nil }
+        let d = val.toDouble()
+        guard d.isFinite, d >= -maxSafeJSInt, d <= maxSafeJSInt else { return nil }
+        return Int64(d)
+    }
+
+    private static func finiteInt(_ val: JSValue?) -> Int? {
+        guard let v = finiteInt64(val), v >= Int64(Int.min), v <= Int64(Int.max) else { return nil }
+        return Int(v)
+    }
+
+    private static func finiteInt32(_ val: JSValue?) -> Int32? {
+        guard let v = finiteInt64(val), v >= Int64(Int32.min), v <= Int64(Int32.max) else { return nil }
+        return Int32(v)
+    }
+
+    private static func strictInt64Array(_ val: JSValue?) -> [Int64]? {
+        guard let val, val.isArray else { return nil }
+        guard let len = finiteInt(val.forProperty("length")), len >= 0, len <= 16 else { return nil }
+        var out: [Int64] = []
+        out.reserveCapacity(len)
+        for i in 0..<len {
+            guard let item = finiteInt64(val.atIndex(i)) else { return nil }
+            out.append(item)
+        }
+        return out
+    }
+
+    private static func strictIntProp(_ obj: JSValue?, _ key: String, default fallback: Int) throws -> Int {
+        guard let obj, obj.isObject, let v = obj.forProperty(key), !v.isUndefined, !v.isNull else { return fallback }
+        guard let parsed = finiteInt(v) else { throw VoiceServiceError("参数 \(key) 无效") }
+        return parsed
+    }
+
+    private static func strictFiniteDoubleProp(_ obj: JSValue?, _ key: String, default fallback: Double) throws -> Double {
+        guard let obj, obj.isObject, let v = obj.forProperty(key), !v.isUndefined, !v.isNull else { return fallback }
+        guard v.isNumber else { throw VoiceServiceError("参数 \(key) 无效") }
+        let d = v.toDouble()
+        guard d.isFinite else { throw VoiceServiceError("参数 \(key) 无效") }
+        return d
     }
 
     private static func intProp(_ obj: JSValue?, _ key: String) -> Int? {
-        guard let obj, obj.isObject, let v = obj.forProperty(key), !v.isUndefined, !v.isNull, v.isNumber else { return nil }
-        return Int(v.toInt32())
-    }
-
-    private static func doubleProp(_ obj: JSValue?, _ key: String) -> Double? {
-        guard let obj, obj.isObject, let v = obj.forProperty(key), !v.isUndefined, !v.isNull, v.isNumber else { return nil }
-        return v.toDouble()
+        guard let obj, obj.isObject else { return nil }
+        return finiteInt(obj.forProperty(key))
     }
 
     private static func boolProp(_ obj: JSValue?, _ key: String) -> Bool? {

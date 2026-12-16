@@ -6,14 +6,23 @@ import { install, skillsIn, stage, summarize } from './skills.ts';
 /// The skills the Host comes with, ours alone: what they use of others' they fetch themselves.
 export const BUNDLED_SKILLS = fileURLToPath(new URL('../../../skills', import.meta.url));
 
-/// For each agent and skill, the copy last put in, or `removed` once the user took it away.
+/// For each agent and skill, the copy last put in, or `removed` with it once the user took it away.
 export type BundledRecord = Record<string, string>;
 const REMOVED = 'removed';
 
+/// Marks a bundled skill as removed as soon as the user deletes it, keeping the hash of the copy
+/// last put in so a same-named skill created before the next start is not overwritten.
+export function markBundledRemoved(record: BundledRecord, key: string): BundledRecord | null {
+  const previous = record[key];
+  if (!previous || previous.startsWith(REMOVED)) return null;
+  return { ...record, [key]: `${REMOVED}:${previous}` };
+}
+
 /// Puts the Host's skills into every agent here, at each start: where an agent has none it gets
-/// one, and one it put in is kept up to date. One that was put in and is gone since was removed by
-/// the user, and is not put in again; brought back, it is kept up to date again. One of the same
-/// name it never put in is the user's own, and stays as it is.
+/// one, and one it put in is kept up to date while it still matches the copy last installed. One
+/// that was put in and is gone since was removed by the user, and is not put in again; brought back
+/// as it was, it is kept up to date again. One of the same name it never put in, or edited or
+/// replaced by the user, is the user's, and stays as it is.
 export async function putBundledSkills(
   agents: { agent: string; config: NativeConfig }[], record: BundledRecord, source = BUNDLED_SKILLS
 ): Promise<{ record: BundledRecord; put: string[]; failed: { agent: string; message: string }[] }> {
@@ -29,16 +38,24 @@ export async function putBundledSkills(
     for (const skill of skills) {
       const key = `${agent}/${skill.name}`;
       const found = [...own, ...shared].find(entry => entry.name === skill.name && !entry.broken);
-      if (!found && next[key]) {
-        next[key] = REMOVED;
-        continue;
+      const previous = next[key];
+      const removed = previous?.startsWith(REMOVED) ? previous.slice(REMOVED.length + 1) : null;
+      if (!found) {
+        if (previous) {
+          if (removed === null) next[key] = `${REMOVED}:${previous}`;
+          continue;
+        }
       }
       const hash = (await summarize(skill.path)).hash;
-      if (found && (await summarize(found.path)).hash === hash) {
-        next[key] = hash;
-        continue;
+      if (found) {
+        const foundHash = (await summarize(found.path)).hash;
+        if (foundHash === hash) {
+          next[key] = hash;
+          continue;
+        }
+        const expected = removed ?? previous ?? null;
+        if (!expected || foundHash !== expected) continue;
       }
-      if (found && !next[key]) continue;
       // Where the agent reads it from: a shared copy is replaced for all that read it.
       const folder = found ? dirname(found.path) : folders.own;
       await install(await stage(skill.path, dirname(folder)), folder, skill.name);

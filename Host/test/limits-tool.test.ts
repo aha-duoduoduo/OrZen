@@ -3,8 +3,9 @@ import { afterEach, beforeEach, test } from 'node:test';
 import type { Host } from '../src/app.ts';
 import type { UsageLimits } from '../src/contracts/agents.ts';
 import { DatabaseSync } from 'node:sqlite';
-import { mkdirSync } from 'node:fs';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { parseUsage } from '../src/agents/acp/antigravity-quota.ts';
 import { openCodeKey, parseOpenCodeUsage } from '../src/agents/acp/opencode-usage.ts';
 import { limits } from '../src/extensions/limits/index.ts';
 import { callTool, connect, FakeDriver, temporaryDirectory, testHost, waitFor } from './helpers.ts';
@@ -163,6 +164,72 @@ test('a rule set for another conversation for one turn ends with that turn; with
   assert.deepEqual(ruleLines(coordinator.conversationId), []);
 });
 
+test('Antigravity pools match models by group: an empty Claude/GPT pool does not look free and an empty Gemini pool does not block Claude/GPT', async () => {
+  other.models = [
+    { id: 'gemini-4-neon', name: 'Gemini 4 Neon', efforts: [] },
+    { id: 'claude-opus-5-5', name: 'Claude Opus 5.5', efforts: [] }
+  ];
+  const quota = (geminiLeft: number, othersLeft: number) => parseUsage({
+    command: {
+      name: 'usage',
+      data: {
+        groups: [
+          { name: 'Gemini Models', buckets: [{ window: '5h', remaining_fraction: geminiLeft, reset_time: '2026-12-20T00:00:00Z' }] },
+          { name: 'Claude and GPT models', buckets: [{ window: '5h', remaining_fraction: othersLeft, reset_time: '2026-12-20T00:00:00Z' }] }
+        ]
+      }
+    }
+  }, new Date(Date.now() + clock))!;
+
+  // Claude/GPT is empty, Gemini has room: skip Claude/GPT when choosing a backup, and do not bounce back while it stays empty.
+  other.usageLimits = quota(0.8, 0);
+  const backup = await startChat('丙');
+  const setBackup = await callTool(driver.latest, 'usage_limit_rule', {
+    steps: [{ do: 'switch', agent: 'other', model: 'claude-opus-5-5' }, { do: 'switch', agent: 'other', model: 'gemini-4-neon' }]
+  });
+  assert.equal(setBackup.isError, false, setBackup.text);
+  driver.latest.end('failed', { failure: { class: 'usage_limit', message: '额度用完', resetAt: null } });
+  await waitFor(() => other.sessions.length === 1, 5_000);
+  assert.equal(host.store.conversation(backup.conversationId)?.model, 'gemini-4-neon', 'Claude/GPT 已满，应跳过它切到 Gemini');
+  other.latest.end();
+
+  clock = 61_000;
+  other.usageLimits = quota(0.8, 0);
+  const first = await host.service.send({
+    requestId: crypto.randomUUID(), from: { kind: 'user' },
+    create: { agent: 'other', kind: 'chat', model: 'claude-opus-5-5' }, text: '甲'
+  });
+  const firstSession = other.latest;
+  const setA = await callTool(firstSession, 'usage_limit_rule', {
+    steps: [{ do: 'switch', agent: 'other', model: 'gemini-4-neon' }]
+  });
+  assert.equal(setA.isError, false, setA.text);
+  firstSession.end('failed', { failure: { class: 'usage_limit', message: '额度用完', resetAt: null } });
+  await waitFor(() => host.store.conversation(first.conversationId)?.model === 'gemini-4-neon' && firstSession.sent.length === 2, 5_000);
+  clock = 122_000;
+  other.usageLimits = quota(0.7, 0);
+  const readsBefore = other.limitsRead;
+  firstSession.end();
+  await waitFor(() => other.limitsRead > readsBefore, 5_000);
+  await new Promise(resolve => setTimeout(resolve, 100));
+  assert.equal(host.store.conversation(first.conversationId)?.model, 'gemini-4-neon', 'Claude/GPT 仍满，不能误报恢复换回');
+
+  // Gemini is empty, Claude/GPT has room: switch to Claude/GPT instead of treating Gemini's window as all models.
+  clock = 183_000;
+  other.usageLimits = quota(0, 0.8);
+  const second = await host.service.send({
+    requestId: crypto.randomUUID(), from: { kind: 'user' },
+    create: { agent: 'other', kind: 'chat', model: 'gemini-4-neon' }, text: '乙'
+  });
+  const secondSession = other.latest;
+  const setB = await callTool(secondSession, 'usage_limit_rule', {
+    steps: [{ do: 'switch', agent: 'other', model: 'claude-opus-5-5' }]
+  });
+  assert.equal(setB.isError, false, setB.text);
+  secondSession.end('failed', { failure: { class: 'usage_limit', message: '额度用完', resetAt: null } });
+  await waitFor(() => host.store.conversation(second.conversationId)?.model === 'claude-opus-5-5', 5_000);
+});
+
 test("OpenCode Go's meters become windows", () => {
   const read = parseOpenCodeUsage({ usage: {
     rolling: { status: 'ok', percent: 30, resetsAt: '2026-11-21T15:00:00.000Z' },
@@ -185,6 +252,12 @@ test('the Go key is found where OpenCode 2 keeps a sign-in made with its own com
   db.prepare('INSERT INTO credential VALUES (?, ?, ?, ?, NULL, NULL, ?, ?, ?)').run('b', 'opencode-go', 'OpenCode Go', JSON.stringify({ type: 'key', key: 'test-key' }), 1, 2, 2);
   db.close();
   assert.equal(await openCodeKey({ XDG_DATA_HOME: folder }), 'test-key');
+  // A broken or empty legacy auth.json must not block reading the database or env key.
+  writeFileSync(join(folder, 'opencode', 'auth.json'), '{broken');
+  assert.equal(await openCodeKey({ XDG_DATA_HOME: folder }), 'test-key');
+  mkdirSync(join(empty.path, 'opencode'), { recursive: true });
+  writeFileSync(join(empty.path, 'opencode', 'auth.json'), '');
+  assert.equal(await openCodeKey({ XDG_DATA_HOME: empty.path, OPENCODE_API_KEY: 'env-key' }), 'env-key');
   assert.equal(await openCodeKey({ XDG_DATA_HOME: empty.path }), null);
   data.remove();
   empty.remove();

@@ -211,7 +211,7 @@ private struct GeneralSection: View {
         }
         SectionLabelText(text: String(localized: "连接"))
         SettingsCard {
-            SettingsRow(title: String(localized: "只走中继"), detail: String(localized: "这台 Mac 从外面连其他主机时不尝试直连"), first: true) {
+            SettingsRow(title: String(localized: "只走中继"), detail: String(localized: "仅用于 Tailcat，局域网仍直连"), first: true) {
                 Toggle("", isOn: $relayOnly).toggleStyle(.switch).labelsHidden()
                     .onChange(of: relayOnly) { _, on in Tunnel.relayOnly = on }
             }

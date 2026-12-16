@@ -3,10 +3,16 @@ import type { Extension, HostApi, TurnAddition, TurnStartContext } from '../../c
 import type { Item, Sender } from '../../contracts/records.ts';
 import { ATTACHMENT_LIMIT, attachedTo, describe, missedBy, newestLines, onlyMessages, turnAgents, unseen } from './items.ts';
 import { withContinued } from '../shared/conversations.ts';
-import { headAndTail, historyFor, redacted, type Replayed } from './replay.ts';
+import { DEFAULT_SUMMARY_TIMING, headAndTail, historyFor, lastSummary, redacted, summaryHeading, type Replayed, type Summary, type SummaryTiming } from './replay.ts';
 
 /// How much of a tool's output `conversation_history` gives when asked for it in full.
 const FULL_OUTPUT_LIMIT = 100_000;
+
+export interface HandoffOptions {
+  /// Caps one summary attempt; defaults to leaving room within the turn's hand-over deadline.
+  summaryTimeoutMs?: number;
+  openReserveMs?: number;
+}
 
 /// When a turn runs in a native session that has not seen everything before it (the conversation
 /// switched agents, or an agent's session could not be resumed), the part it missed goes to it. An
@@ -15,7 +21,11 @@ const FULL_OUTPUT_LIMIT = 100_000;
 /// part still unseen as the turn starts goes as context ahead of the message, newest first within
 /// a budget. Either way the files attached to those messages go along, and the conversation notes
 /// the handover as an item. What did not fit, the agent reads with `conversation_history`.
-export function handoff(): Extension {
+export function handoff(options: HandoffOptions = {}): Extension {
+  const timing: SummaryTiming = {
+    timeoutMs: options.summaryTimeoutMs ?? DEFAULT_SUMMARY_TIMING.timeoutMs,
+    reserveMs: options.openReserveMs ?? DEFAULT_SUMMARY_TIMING.reserveMs
+  };
   return {
     name: 'handoff',
     description: '换 Agent 或会话无法续接时，把对方没看过的内容交给它',
@@ -33,7 +43,7 @@ export function handoff(): Extension {
         if (settings.replay === false) return null;
         const history = await historyFor(host, context, {
           tokens: Number(settings.replayTokens), output: Number(settings.replayOutput), text: textBudget()
-        });
+        }, timing);
         if (!history) return null;
         replayed.set(context.conversation.id, history);
         return { history: { entries: history.entries, through: history.through } };
@@ -43,7 +53,7 @@ export function handoff(): Extension {
         replayed.delete(context.conversation.id);
         return history && context.thread.seenPosition >= history.through
           ? noteReplayed(host, context, history)
-          : hand(host, context, textBudget());
+          : hand(host, context, textBudget(), timing);
       });
       host.tool({
         name: 'conversation_history',
@@ -68,7 +78,7 @@ export function handoff(): Extension {
   };
 }
 
-function hand(host: HostApi, { conversation, turn, thread }: TurnStartContext, budget: number): TurnAddition | null {
+async function hand(host: HostApi, { conversation, turn, thread, deadline }: TurnStartContext, budget: number, timing: SummaryTiming): Promise<TurnAddition | null> {
   const userItem = turn.userItemId ? host.read.item(turn.userItemId) : null;
   const before = userItem?.position ?? Number.MAX_SAFE_INTEGER;
   const missed = missedBy(host, conversation.id, thread, before);
@@ -76,17 +86,39 @@ function hand(host: HostApi, { conversation, turn, thread }: TurnStartContext, b
   if (!missed.length || isCompactCommand(turn.input.text)) return null;
   if (onlyMessages(thread, missed)) return late(host, { conversation, turn, thread }, missed.filter(item => item.kind === 'user'), budget);
   const agentOf = turnAgents(host);
-  const { lines, told, omitted } = newestLines(missed, agentOf, budget);
-  if (!lines.length) return null;
+  let { lines, told, omitted } = newestLines(missed, agentOf, budget);
+  if (!lines.length && !omitted) return null;
+  let summary: Summary | null = null;
+  let summaryBlock: string | null = null;
+  if (omitted > 0) {
+    const toldIds = new Set(told.map(item => item.id));
+    const older = missed.filter(item => !toldIds.has(item.id));
+    summary = await lastSummary(host, conversation.id, conversation.cwd, missed, older, deadline, timing);
+    if (summary) {
+      const summaryBudget = Math.max(Math.min(budget, 4_000), Math.floor(budget * 0.4));
+      const summaryText = headAndTail(redacted(summary.text), summaryBudget);
+      summaryBlock = summaryHeading(summary, summaryText);
+      const recent = newestLines(missed, agentOf, Math.max(1_000, budget - summaryText.length));
+      lines = recent.lines;
+      told = recent.told;
+      const recentIds = new Set(told.map(item => item.id));
+      omitted = missed.filter(item => !recentIds.has(item.id) && item.position > summary!.position && describe(item, agentOf(item))).length;
+    }
+  }
+  if (!lines.length && !summaryBlock) return null;
   const attachments = told.flatMap(attachedTo).slice(-ATTACHMENT_LIMIT);
   const agents = [...new Set(missed.map(agentOf).filter((agent): agent is string => Boolean(agent) && agent !== thread.agent))];
+  const summaryLabel = summary ? (summary.compacted ? '较早的内容用了压缩摘要' : '较早的内容用了上下文复述') : null;
   host.putItem({
     conversationId: conversation.id, key: turn.id, kind: 'x.handoff.context', status: 'completed', turnId: turn.id,
     data: {
-      toAgent: thread.agent, fromAgents: agents, items: lines.length, omitted, characters: lines.reduce((sum, line) => sum + line.length, 0), attachments: attachments.length,
+      toAgent: thread.agent, fromAgents: agents, items: lines.length, omitted, characters: lines.reduce((sum, line) => sum + line.length, 0),
+      attachments: attachments.length, ...(summary ? { summary: summary.agent } : {}),
       display: {
         title: `交接给 ${thread.agent}`, status: 'info',
-        text: `${lines.length} 条记录${attachments.length ? `、${attachments.length} 个附件` : ''}${omitted ? `，${omitted} 条较早的省略` : ''}`
+        text: summaryLabel
+          ? [`${lines.length} 条记录`, summaryLabel, ...(attachments.length ? [`${attachments.length} 个附件`] : []), ...(omitted ? [`${omitted} 条较早的省略`] : [])].join('，')
+          : `${lines.length} 条记录${attachments.length ? `、${attachments.length} 个附件` : ''}${omitted ? `，${omitted} 条较早的省略` : ''}`
       }
     }
   });
@@ -96,6 +128,7 @@ function hand(host: HostApi, { conversation, turn, thread }: TurnStartContext, b
     'or your earlier session could not be resumed. Treat them as what happened before this message.',
     ...(omitted ? [`(${omitted} older entries are left out.)`] : []),
     ...(attachments.length ? [`The files attached to them come with this message (the newest ${ATTACHMENT_LIMIT} at most).`] : []),
+    ...(summaryBlock ? ['', summaryBlock] : []),
     '',
     ...lines.map(redacted),
     '</conversation-history>'
@@ -148,7 +181,7 @@ function noteReplayed(host: HostApi, { conversation, turn, thread }: TurnStartCo
         title: `交接给 ${thread.agent}`, status: 'info',
         text: [
           `写入 ${history.replayed} 条记录`,
-          ...(history.summary ? ['较早的内容用了压缩摘要'] : []),
+          ...(history.summary ? [history.summaryCompacted === false ? '较早的内容用了上下文复述' : '较早的内容用了压缩摘要'] : []),
           ...(attachments.length ? [`${attachments.length} 个附件`] : []),
           ...(history.omitted ? [`${history.omitted} 条较早的省略`] : [])
         ].join('，')

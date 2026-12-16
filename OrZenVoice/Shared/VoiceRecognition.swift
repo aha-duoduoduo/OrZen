@@ -59,22 +59,22 @@ enum VoiceRecognizers {
         case .openAI:
             break
         case .custom:
-            guard let record = VoicePreferences.selectedCustomService(),
-                  let source = VoicePreferences.customSource(for: record.id) else { return }
-            let modelsDir = VoicePreferences.customModelsDir(for: record.id)
+            guard let record = VoicePreferences.custom.selected(),
+                  let source = VoicePreferences.custom.source(for: record.id) else { return }
+            let modelsDir = VoicePreferences.custom.modelsDir(for: record.id)
             if !record.manifest.models.isEmpty {
                 guard !VoiceModelDownloader.isActive(modelsDir: modelsDir) else { return }
                 let state = VoiceModelDownloader.inspectState(manifest: record.manifest, modelsDir: modelsDir)
                 guard state.isReady else { return }
             }
-            let config = VoicePreferences.resolvedCustomConfig(for: record)
+            let config = VoicePreferences.custom.resolvedConfig(for: record)
             for field in record.manifest.fields where field.required {
                 if (config[field.key] ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return }
             }
             VoiceCustomRuntime.shared.prewarm(
                 source: source,
                 config: config,
-                storage: VoicePreferences.customStateStore(for: record.id),
+                storage: VoicePreferences.custom.stateStore(for: record.id),
                 modelsDir: modelsDir
             )
         }
@@ -114,11 +114,14 @@ enum VoiceRecognizers {
                 }
             }
         case .custom:
-            guard let record = VoicePreferences.selectedCustomService(),
-                  let source = VoicePreferences.customSource(for: record.id) else {
+            if VoicePreferences.custom.isUnreadable {
+                return .failure(VoiceUnavailable(reason: String(localized: "识别服务列表无法读取")))
+            }
+            guard let record = VoicePreferences.custom.selected(),
+                  let source = VoicePreferences.custom.source(for: record.id) else {
                 return .failure(VoiceUnavailable(reason: String(localized: "请先在设置里导入自定义识别服务")))
             }
-            let modelsDir = VoicePreferences.customModelsDir(for: record.id)
+            let modelsDir = VoicePreferences.custom.modelsDir(for: record.id)
             if !record.manifest.models.isEmpty {
                 if VoiceModelDownloader.isActive(modelsDir: modelsDir) {
                     return .failure(VoiceUnavailable(reason: String(localized: "离线模型正在准备中，请稍候")))
@@ -134,13 +137,13 @@ enum VoiceRecognizers {
                     return .failure(VoiceUnavailable(reason: msg))
                 }
             }
-            let config = VoicePreferences.resolvedCustomConfig(for: record)
+            let config = VoicePreferences.custom.resolvedConfig(for: record)
             for field in record.manifest.fields where field.required {
                 if (config[field.key] ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     return .failure(VoiceUnavailable(reason: String(localized: "请先在设置里填写“\(field.label)”")))
                 }
             }
-            let store = VoicePreferences.customStateStore(for: record.id)
+            let store = VoicePreferences.custom.stateStore(for: record.id)
             let manifest = record.manifest
             return .success { rate in
                 do {

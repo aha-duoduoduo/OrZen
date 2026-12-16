@@ -5,7 +5,7 @@ import Testing
 
 @Suite("OrZenVoiceCoreRegressions")
 struct VoiceRegressionTests {
-    // MARK: 1. Custom session released immediately after finish() (review #1)
+    // MARK: 1. Custom session released immediately after finish()
 
     @Test func customSessionDeliversFinalWhenCallerDropsReferenceAfterFinish() async throws {
         let server = try LocalMockVoiceServer()
@@ -53,7 +53,7 @@ struct VoiceRegressionTests {
         #expect(terminal == .final("本地模拟转写完成"))
     }
 
-    // MARK: 2. OpenAI session released immediately after finish() (review #2)
+    // MARK: 2. OpenAI session released immediately after finish()
 
     @Test func openAISessionDeliversFinalWhenCallerDropsReferenceAfterFinish() async throws {
         let server = try LocalMockVoiceServer()
@@ -79,7 +79,7 @@ struct VoiceRegressionTests {
         }
     }
 
-    // MARK: 3. Sandbox HTTP/WS defaults when method or timeoutMs omitted (review #3)
+    // MARK: 3. Sandbox HTTP/WS defaults when method or timeoutMs omitted
 
     @Test func sandboxNetworkDefaultsWorkWithoutMethodOrTimeout() async throws {
         let server = try LocalMockVoiceServer()
@@ -129,7 +129,7 @@ struct VoiceRegressionTests {
         #expect(server.lastHTTPRequest()?.method == "GET")
     }
 
-    // MARK: 4. Teardown mid-utterance notifies session and preserves idle release (review #4)
+    // MARK: 4. Teardown mid-utterance notifies session and preserves idle release
 
     @Test func teardownNotifiesActiveCustomSessionAndPreservesIdleCleanup() async throws {
         let server = try LocalMockVoiceServer()
@@ -187,7 +187,7 @@ struct VoiceRegressionTests {
         #expect(server.wsCloseCount() >= upgrades)
     }
 
-    // MARK: 6. OpenAI rejects HTML or JSON without "text" even on HTTP 200 (review #6)
+    // MARK: 6. OpenAI rejects HTML or JSON without "text" even on HTTP 200
 
     @Test func openAIRejectsHTMLAndMissingTextOnHTTP200() async throws {
         let server = try LocalMockVoiceServer()
@@ -278,7 +278,7 @@ struct VoiceRegressionTests {
         #expect(server.wsCloseCount() >= server.wsUpgradeCount())
     }
 
-    // MARK: 7. Built-in speech keeps >15s pre-ready audio and survives caller release (review #7)
+    // MARK: 7. Built-in speech keeps >15s pre-ready audio and survives caller release
 
     @Test func appleSpeechKeepsAudioPast15SecondsAndSurvivesCallerRelease() async throws {
         #if os(macOS)

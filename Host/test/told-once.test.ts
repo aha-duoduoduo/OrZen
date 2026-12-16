@@ -361,3 +361,52 @@ test('every message work in the background is about stops waiting once that is d
   assert.match(await go('下一件'), /had nothing to say to it/);
   assert.doesNotMatch(await go('再下一件'), /had nothing to say to it/);
 });
+
+/// What its agent wrote for the user went to another conversation and woke it: one whose message
+/// the agent refused while it ran, or whose message it had nothing for before the user wrote.
+test('a turn\'s answer goes to no conversation whose message was refused, or that it had nothing for before the user wrote', { timeout: 30_000 }, async t => {
+  const directory = temporaryDirectory();
+  const agent = new FakeDriver();
+  const host = await testHost(directory.path, [agent], [automation(), relay()]);
+  t.after(async () => {
+    await host.close();
+    directory.remove();
+  });
+  const cwd = join(directory.path, 'app');
+  mkdirSync(cwd);
+  const open = async (text: string) => {
+    const { conversationId } = await host.service.send({ requestId: crypto.randomUUID(), from: { kind: 'user' }, create: { agent: 'fake', kind: 'project', cwd }, text });
+    return { id: conversationId, session: agent.latest };
+  };
+  const lead = await open('协调');
+  const member = await open('成员');
+  member.session.end();
+  const status = () => host.store.conversation(member.id)?.status;
+  const heard = () => host.store.conversationItems(lead.id).filter(item => item.kind === 'user' && (item.data.from as Sender).kind === 'agent').map(item => String(item.data.text));
+  const finish = async (text: string) => {
+    member.session.emit({ type: 'item', nativeId: crypto.randomUUID(), kind: 'assistant', status: 'completed', data: { text } });
+    member.session.end();
+    await waitFor(() => status() === 'idle');
+    await new Promise(resolve => setTimeout(resolve, 100));
+  };
+
+  await host.service.send({ requestId: crypto.randomUUID(), conversationId: member.id, from: { kind: 'user' }, text: '甲乙' });
+  await waitFor(() => status() === 'running');
+  const steer = member.session.steer;
+  member.session.steer = async () => { throw new Error('refused'); };
+  assert.equal((await callTool(lead.session, 'conversation_send', { to: member.id, text: '丙丁' })).isError, true);
+  member.session.steer = steer;
+  await finish('给用户的回答一');
+  assert.deepEqual(heard(), []);
+
+  assert.equal((await callTool(lead.session, 'conversation_send', { to: member.id, text: '戊己' })).isError, false);
+  await waitFor(() => status() === 'running');
+  await host.service.send({ requestId: crypto.randomUUID(), conversationId: member.id, from: { kind: 'user' }, text: '庚辛' });
+  const step = { type: 'item' as const, nativeId: crypto.randomUUID(), kind: 'command' as const, data: { command: 'ls' } };
+  member.session.emit({ ...step, status: 'running' });
+  await new Promise(resolve => setTimeout(resolve, 5));
+  member.session.emit({ ...step, status: 'completed' });
+  assert.equal((await callTool(member.session, 'nothing_new')).isError, false);
+  await finish('给用户的回答二');
+  assert.deepEqual(heard(), []);
+});

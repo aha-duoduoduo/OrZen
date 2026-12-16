@@ -1,4 +1,4 @@
-import type { UsageLimits, UsageWindow } from '../../contracts/agents.ts';
+import { windowCoversModel, type UsageLimits, type UsageWindow } from '../../contracts/agents.ts';
 import type { HostApi } from '../../contracts/extensions.ts';
 
 const HOUR = 3_600_000;
@@ -43,7 +43,7 @@ export class WeeklyWorth {
     // The account is another machine's, which used the rest of it.
     if (limits.elsewhere) return;
     for (const window of limits.windows) {
-      if (!weekly(agent, window) || !window.resetsAt) continue;
+      if (!weekly(window) || !window.resetsAt) continue;
       const reset = Date.parse(window.resetsAt);
       const before = this.#known(agent, window.id);
       const same = before && before.plan === limits.plan && Math.abs(Date.parse(before.resetsAt) - reset) < HOUR;
@@ -51,7 +51,7 @@ export class WeeklyWorth {
       const since = same ? before.percent - window.usedPercent >= EMPTIED_PERCENT ? now : before.since : undefined;
       // Used up, work may go on with credits, which are no part of the window.
       const spent = window.usedPercent >= ENOUGH_PERCENT && window.usedPercent < 100
-        ? this.#spent(agent, model => poolOf(agent, model) === window.id || (poolOf(agent, model) === null && !window.model), since ?? reset - WEEK_MINUTES * 60_000) : 0;
+        ? this.#spent(agent, model => windowCoversModel(window, model), since ?? reset - WEEK_MINUTES * 60_000) : 0;
       const perPercent = spent >= ENOUGH_SPENT ? spent / window.usedPercent : before?.plan === limits.plan ? before.perPercent : undefined;
       this.#host.state.set(`weekly:${agent}:${window.id}`, {
         percent: window.usedPercent, resetsAt: window.resetsAt, plan: limits.plan, ...(since ? { since } : {}), ...(perPercent ? { perPercent } : {})
@@ -62,8 +62,7 @@ export class WeeklyWorth {
   /// The share of the weekly allowance `cost` is, in percent; null when too little is known.
   share(agent: string, model: string, cost: number): number | null {
     const limits = this.#limits.get(agent);
-    const pool = poolOf(agent, model);
-    const window = limits && !limits.elsewhere ? limits.windows.find(entry => weekly(agent, entry) && (pool ? entry.id === pool : !entry.model)) : null;
+    const window = limits && !limits.elsewhere ? limits.windows.find(entry => weekly(entry) && windowCoversModel(entry, model)) : null;
     const perPercent = window && this.#known(agent, window.id)?.perPercent;
     return perPercent ? cost / perPercent : null;
   }
@@ -73,13 +72,7 @@ export class WeeklyWorth {
   }
 }
 
-/// The window of its own that Antigravity counts a model in: its Claude and GPT ones apart from
-/// Gemini's. Elsewhere all count in the account's.
-function poolOf(agent: string, model: string): string | null {
-  return agent === 'antigravity' && !/gemini/i.test(model) ? 'others-week' : null;
-}
-
-/// A weekly window all of an account's models count in, or one of Antigravity's two.
-function weekly(agent: string, window: UsageWindow): boolean {
-  return window.windowMinutes === WEEK_MINUTES && (!window.model || agent === 'antigravity');
+/// A weekly window all of an account's models count in, or one of a split model pool.
+function weekly(window: UsageWindow): boolean {
+  return window.windowMinutes === WEEK_MINUTES && (!window.model || Boolean(window.group));
 }

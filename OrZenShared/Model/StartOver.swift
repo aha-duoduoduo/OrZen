@@ -1,5 +1,77 @@
 import OrZenKit
 
+/// A failed turn just retried successfully, so a composer still holding its unedited copy can clear
+/// it without touching anything the user changed or added.
+struct RetriedMessage: Equatable {
+    var target: MessageTarget
+    var seq: Int
+}
+
+/// A message returned to the composer when sending failed without confirmation from the Host:
+/// if the Host did record it (learned on reconnect or when the failed turn is retried), only this
+/// unedited copy leaves the composer, never words or files the user changed or added since.
+struct ReturnedSend: Equatable {
+    var sentMessage: String
+    var sentAttachmentIds: [String]
+    var beforePosition: Int
+    /// The exact text that belonged to this failed send in the composer field.
+    var returnedText: String
+    /// Set when `giveBack` placed `returnedText` ahead of text already typed (`returnedText + "\n\n"`).
+    var prependedPrefix: String?
+    /// The attachment IDs and pasted-text snippets that belonged to this failed send.
+    var attachmentIds: [String]
+    var pasted: [String]
+
+    /// Removes the unedited text of this returned send from `current`, returning the remaining
+    /// text, or `nil` when the user edited the returned words and the field should stay as is.
+    func stripText(from current: String) -> String? {
+        if returnedText.isEmpty { return current }
+        if current == returnedText { return "" }
+        if let prefix = prependedPrefix, !prefix.isEmpty, current.hasPrefix(prefix) {
+            return String(current.dropFirst(prefix.count))
+        }
+        return nil
+    }
+
+    func matches(retried target: MessageTarget) -> Bool {
+        target.text == sentMessage && target.attachments.map(\.id) == sentAttachmentIds
+    }
+
+    static func exact(for target: MessageTarget) -> ReturnedSend {
+        let ids = target.attachments.map(\.id)
+        return ReturnedSend(
+            sentMessage: target.text, sentAttachmentIds: ids, beforePosition: 0,
+            returnedText: target.text, prependedPrefix: nil, attachmentIds: ids, pasted: []
+        )
+    }
+
+    /// Removes at most one matching item per returned attachment id or pasted snippet, leaving any
+    /// attachments the user added afterwards in place.
+    @discardableResult
+    func removeAttachments<T>(from list: inout [T], idOf: (T) -> String?, pastedOf: (T) -> String? = { _ in nil },
+                              onRemove: (T) -> Void = { _ in }) -> Bool {
+        var remainingIds = attachmentIds
+        var remainingPasted = pasted
+        var removed = false
+        list.removeAll { item in
+            if let id = idOf(item), let index = remainingIds.firstIndex(of: id) {
+                remainingIds.remove(at: index)
+                onRemove(item)
+                removed = true
+                return true
+            }
+            if let text = pastedOf(item), let index = remainingPasted.firstIndex(of: text) {
+                remainingPasted.remove(at: index)
+                onRemove(item)
+                removed = true
+                return true
+            }
+            return false
+        }
+        return removed
+    }
+}
+
 /// Going back to before one of your turns, the same on the Mac and the phone: “Start over from
 /// here”, “Edit and start over”, a failed turn sent again, after another model too. The turn and
 /// those after it fold away as rewound and the message goes in its place; only when the Host would
@@ -31,6 +103,14 @@ extension AppModel {
         }
     }
 
+    /// A failed turn sent again on the same model: clears any unedited copy left in the composer
+    /// once the retry goes through.
+    func retry(_ target: MessageTarget, ask: @escaping @MainActor ([CheckpointFile]) async -> Bool?) {
+        startOver(target, text: target.text, attachments: target.attachments.map(\.id), ask: ask, went: { [weak self] went in
+            if went { self?.noteRetried(target) }
+        })
+    }
+
     /// A failed turn again on another model, picked where the model could not be used: asked
     /// first, so backing out leaves the model as it was; then the change, so the message goes out
     /// with the new model.
@@ -41,10 +121,15 @@ extension AppModel {
                 guard let restore = try await restoreChoice(on: host, target, ask: ask) else { return }
                 try await host.changeModel(conversation, agent: agent, model: model)
                 try await goBack(on: host, target, restore: restore, text: target.text, attachments: target.attachments.map(\.id))
+                noteRetried(target)
             } catch {
                 lastError = error.localizedDescription
             }
         }
+    }
+
+    func noteRetried(_ target: MessageTarget) {
+        retriedMessage = RetriedMessage(target: target, seq: (retriedMessage?.seq ?? 0) + 1)
     }
 
     private func startOver(on host: HostModel, _ target: MessageTarget, text: String?, attachments: [String],

@@ -206,7 +206,7 @@ struct VoiceScriptFetcherTests {
         #expect(VoiceModelDownloader.manifestSignature(for: v1) != VoiceModelDownloader.manifestSignature(for: v3NoModel))
     }
 
-    /// Review 2026-12-15 #3: a new version that keeps the downloads but changes `prepare` (e.g. takes
+    /// A new version that keeps the downloads but changes `prepare` (e.g. takes
     /// other files from the same archive) was treated as unchanged, so the new prepare never ran.
     @Test func updateWithChangedPrepareNeedsModelsRedone() throws {
         func script(_ prepareBody: String) -> String {
@@ -225,7 +225,45 @@ struct VoiceScriptFetcherTests {
         #expect(VoiceModelDownloader.modelsNeedRefresh(from: old, to: changed))
     }
 
-    /// Review 2026-12-15 #6: a version exporting a session object as `start` (not a function that makes
+    /// Changing a helper function called by `prepare` must invalidate prepared models when no
+    /// `prepareVersion` is declared; declaring `prepareVersion` pins model readiness to that version.
+    @Test func prepareHelperChangeInvalidatesModelsUnlessPrepareVersionMatches() throws {
+        func withoutVersion(helperReturn: String) -> String {
+            """
+            function targetFile() { return "\(helperReturn)"; }
+            defineVoiceService({
+              models: [{ id: "m1", url: "https://example.com/m1.tar.gz", path: "m1", extract: "tar.gz" }],
+              async prepare(ctx) { ctx.modelFiles.remove(targetFile()); },
+              async start() { return { async finish() { return ""; } }; }
+            });
+            """
+        }
+        let oldHelper = try VoiceCustomRuntime.inspect(source: withoutVersion(helperReturn: "m1/a"))
+        let newHelper = try VoiceCustomRuntime.inspect(source: withoutVersion(helperReturn: "m1/b"))
+        #expect(VoiceModelDownloader.modelsNeedRefresh(from: oldHelper, to: newHelper))
+        #expect(VoiceModelDownloader.manifestSignature(for: oldHelper) != VoiceModelDownloader.manifestSignature(for: newHelper))
+
+        func withVersion(_ ver: String, helperReturn: String) -> String {
+            """
+            function targetFile() { return "\(helperReturn)"; }
+            defineVoiceService({
+              models: [{ id: "m1", url: "https://example.com/m1.tar.gz", path: "m1", extract: "tar.gz" }],
+              prepareVersion: "\(ver)",
+              async prepare(ctx) { ctx.modelFiles.remove(targetFile()); },
+              async start() { return { async finish() { return ""; } }; }
+            });
+            """
+        }
+        let v1a = try VoiceCustomRuntime.inspect(source: withVersion("1", helperReturn: "m1/a"))
+        let v1b = try VoiceCustomRuntime.inspect(source: withVersion("1", helperReturn: "m1/b"))
+        let v2 = try VoiceCustomRuntime.inspect(source: withVersion("2", helperReturn: "m1/b"))
+        #expect(!VoiceModelDownloader.modelsNeedRefresh(from: v1a, to: v1b))
+        #expect(VoiceModelDownloader.manifestSignature(for: v1a) == VoiceModelDownloader.manifestSignature(for: v1b))
+        #expect(VoiceModelDownloader.modelsNeedRefresh(from: v1b, to: v2))
+        #expect(VoiceModelDownloader.manifestSignature(for: v1b) != VoiceModelDownloader.manifestSignature(for: v2))
+    }
+
+    /// A version exporting a session object as `start` (not a function that makes
     /// one) passed inspection and replaced a working script; every hold then failed.
     @Test func inspectionRejectsStartThatCannotBeCalled() {
         let objectStart = """

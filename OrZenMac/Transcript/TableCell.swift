@@ -140,7 +140,10 @@ final class TableGrid: NSView, NSMenuItemValidation {
         selection?.clear()
         window?.makeFirstResponder(self)
         chosen = word(at: point, wholeCell: event.clickCount > 2)
-        if chosen != nil { transcriptController?.offerPassageBar() }
+        if chosen != nil {
+            selection?.noteLocal(self)
+            transcriptController?.offerPassageBar()
+        }
     }
 
     override func mouseDragged(with event: NSEvent) {
@@ -174,6 +177,7 @@ final class TableGrid: NSView, NSMenuItemValidation {
     override func selectAll(_ sender: Any?) {
         selection?.clear()
         chosen = words?.places.everything
+        if chosen != nil { selection?.noteLocal(self) }
     }
 
     func validateMenuItem(_ item: NSMenuItem) -> Bool { item.action != #selector(copy(_:)) || chosen != nil }
@@ -186,6 +190,7 @@ final class TableGrid: NSView, NSMenuItemValidation {
         if !chosenHolds(point) {
             selection?.clear()
             chosen = word(at: point, wholeCell: false)
+            if chosen != nil { selection?.noteLocal(self) }
             window?.makeFirstResponder(self)
         }
         let menu = NSMenu()

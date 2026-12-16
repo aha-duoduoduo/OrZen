@@ -58,8 +58,6 @@ final class StreamPacer {
     /// When more was let into the rows last, and whether they are being built with it.
     private var asked: CFTimeInterval = 0
     private var building = false
-    /// How long it stood because the rows were not built yet, in seconds.
-    private(set) var starved = 0.0
     /// More goes into the rows: they are built again.
     var onStep: (() -> Void)?
 
@@ -134,7 +132,6 @@ final class StreamPacer {
         arrived = out
         came = CACurrentMediaTime()
         gap = 0.1
-        starved = 0
         last = came
     }
 
@@ -182,9 +179,7 @@ final class StreamPacer {
         let pace = coming ? left / min(Self.behind.upperBound, max(Self.behind.lowerBound, gap * 1.2)) : max(left / Self.closing, speed)
         speed += (pace - speed) * (1 - exp(-step / (coming ? Self.easing : Self.closingEasing)))
         if !coming { speed = max(speed, Self.least) }
-        let next = place + speed * step
-        if next > Double(path.length), path.out < out { starved += step }
-        self.place = min(Double(path.length), next)
+        self.place = min(Double(path.length), place + speed * step)
         letOut(now)
         return past < 0.6
     }

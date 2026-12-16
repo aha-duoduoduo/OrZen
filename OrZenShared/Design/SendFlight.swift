@@ -23,7 +23,7 @@ final class SendFlight {
     private static let catchUp: Double = 18
     private let catchesUp: Bool
     /// How long the words wait for their bubble before they give up and go.
-    private static let patience: CFTimeInterval = 8
+    static let patience: CFTimeInterval = 8
 
     /// Where the words are in the composer, the bubble's padding around them.
     let source: CGRect

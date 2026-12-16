@@ -150,7 +150,6 @@ extension TranscriptController {
         selection.whole(passage) { [weak self] passage in
             action(actions, passage)
             self?.selection.clear()
-            for text in self?.visibleWords() ?? [] where text.hasChosen { text.choose(nil, runsOn: false) }
         }
     }
 

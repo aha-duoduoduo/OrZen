@@ -31,7 +31,7 @@ export function deepSeekNativeConfig(environment: () => Promise<NodeJS.ProcessEn
   };
   const all = async (): Promise<(Found & { entry: Record<string, any> })[]> =>
     (await files()).flatMap(file => clientEntries(file, load(file)));
-  const find = async (name: string) => (await all()).find(found => found.entry.config?.serverName === name);
+  const find = async (name: string) => (await all()).findLast(found => found.entry.config?.serverName === name);
   return {
     servers: async () => Object.fromEntries((await all()).map(({ entry }) => [String(entry.config?.serverName), fromEntry(entry)])),
     setServer: async (name, server) => {
@@ -75,8 +75,9 @@ export function deepSeekNativeConfig(environment: () => Promise<NodeJS.ProcessEn
 /// A patch: a list of rows. A missing file is an empty one.
 function load(file: string): Document {
   const text = existsSync(file) ? readFileSync(file, 'utf8') : '';
-  const doc = parseDocument(text.trim() ? text : '[]\n');
+  const doc: Document = parseDocument(text.trim() ? text : '[]\n');
   if (doc.errors.length) throw new Error(`DeepSeek 的配置文件读不了：${file}：${doc.errors[0]!.message}`);
+  if (doc.contents === null) doc.contents = doc.createNode([]);
   if (!isSeq(doc.contents)) throw new Error(`DeepSeek 的配置文件不是一个列表：${file}`);
   if (!doc.contents.items.length) doc.contents.flow = false;
   return doc;

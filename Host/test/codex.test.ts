@@ -126,6 +126,26 @@ test('a message joining while Codex works unseen waits for its next item, and go
   assert.deepEqual(started, ['u1', 'u4'], 'one still waiting as the turn ends goes on in a turn of its own');
 });
 
+// A message kept for Codex's next item was dropped when the turn failed first, though it had been
+// reported as joined, and the next turn went on without it.
+test('a message kept for Codex\'s next item stays unread when the turn fails before it went, and is read once it goes', async () => {
+  const { server, requests } = fakeServer();
+  const events: AgentEvent[] = [];
+  const codex = session(server, events);
+  const reads = () => events.flatMap(event => event.type === 'messageRead' ? [[event.messageId, event.read]] : []);
+  await codex.send({ messageId: 'u1', text: 'zebra', context: [], attachments: [] });
+  await codex.steer({ messageId: 'u2', text: 'quartz', attachments: [], context: [] });
+  codex.handleNotification('item/started', { item: { type: 'fileChange', id: 'f1', changes: [] } });
+  await new Promise(resolve => setTimeout(resolve, 0));
+  assert.deepEqual(reads(), [['u2', false], ['u2', true]]);
+  codex.handleNotification('item/completed', { item: { type: 'fileChange', id: 'f1', changes: [] } });
+  await codex.steer({ messageId: 'u3', text: 'plum', attachments: [], context: [] });
+  codex.handleNotification('turn/completed', { turn: { id: 'turn-1', status: 'failed' } });
+  await new Promise(resolve => setTimeout(resolve, 10));
+  assert.deepEqual(reads().slice(2), [['u3', false]]);
+  assert.deepEqual(requests.filter(request => request.method === 'turn/start').map(request => request.params.clientUserMessageId), ['u1']);
+});
+
 test('a turn carries context first, a steering message names the running turn, and answers go back in Codex terms', async () => {
   const { server, requests, responses } = fakeServer();
   const events: AgentEvent[] = [];

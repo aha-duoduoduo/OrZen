@@ -13,7 +13,8 @@ import type { AgentEvent } from '../src/contracts/agents.ts';
 import { Channel } from '../src/contracts/remote-channel.ts';
 import { startHost } from '../src/app.ts';
 import { packageVersion } from '../src/server/version.ts';
-import { connect, enrollMachines, FakeDriver, machineConfig, temporaryDirectory } from './helpers.ts';
+import { titles } from '../src/extensions/titles/index.ts';
+import { connect, enrollMachines, FakeDriver, machineConfig, temporaryDirectory, waitFor } from './helpers.ts';
 
 let directory: ReturnType<typeof temporaryDirectory>;
 
@@ -253,6 +254,32 @@ test('a machine uses another machine\'s Claude Code or its own, as chosen: at on
     assert.equal((await machineOption(user)).value, THIS_MACHINE, '选过的重启后还在');
     await say(user, '第三条');
     assert.equal(again.sessions.length, 1);
+  } finally {
+    await user.close();
+    await runner.close();
+  }
+});
+
+test('a remote Claude Code that titles its own sessions keeps that capability so titles does not call generate a second time', async () => {
+  const mac = new FakeDriver('claude-code');
+  Object.assign(mac.capabilities, { titles: true });
+  let generated = 0;
+  mac.generate = async () => { generated += 1; return '额外标题'; };
+  const runner = await runnerHost(mac);
+  const driver = new RemoteDriver({ runner: 'mac', environment, log: () => {} });
+  const user = await startHost({
+    config: await machineConfig(join(directory.path, 'user'), 'HK'), agents: [driver], extensions: [titles()], remote: { uses: driver }, log: () => undefined, version: packageVersion()
+  });
+  enrollMachines([runner, user]);
+  try {
+    assert.equal((await driver.status()).capabilities.titles, true);
+    const sent = await user.service.send({ requestId: 't1', from: { kind: 'user' }, create: { agent: 'claude-code', kind: 'chat' }, text: '帮我查一下部署脚本' });
+    await waitFor(() => mac.sessions.length === 1);
+    mac.latest.emit({ type: 'info', title: '查部署脚本' });
+    mac.latest.end();
+    await waitFor(() => user.store.conversation(sent.conversationId)?.title === '查部署脚本');
+    await new Promise(resolve => setTimeout(resolve, 100));
+    assert.equal(generated, 0, '远端会自己起标题，不应额外调一次 generate');
   } finally {
     await user.close();
     await runner.close();

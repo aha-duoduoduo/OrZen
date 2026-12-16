@@ -23,6 +23,14 @@ const told = (): Record<string, { text: string; messageId: string }[]> => {
   return existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : {};
 };
 const tell = (sessionId: string, turns: { text: string; messageId: string }[]) => writeFileSync(`${process.env.FAKE_AGY_LOG}.sessions`, JSON.stringify({ ...told(), [sessionId]: turns }));
+/// Forked sessions recorded across processes so `listSessions` reflects them as real agy does.
+const forks = (): { sessionId: string; cwd: string; title: string; updatedAt: string }[] => {
+  const file = `${process.env.FAKE_AGY_LOG}.forks`;
+  return process.env.FAKE_AGY_LOG && existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : [];
+};
+const recordFork = (entry: { sessionId: string; cwd: string; title: string; updatedAt: string }) => {
+  if (process.env.FAKE_AGY_LOG) writeFileSync(`${process.env.FAKE_AGY_LOG}.forks`, JSON.stringify([...forks(), entry]));
+};
 /// The prompt waiting for a message sent mid-turn.
 let waiting: ((text: string) => void) | null = null;
 
@@ -63,12 +71,16 @@ new AgentSideConnection(client => ({
   },
   unstable_forkSession: async params => {
     const turns = told()[params.sessionId] ?? [];
+    if (turns.some(turn => turn.text.includes('用过子代理'))) {
+      throw new RequestError(-32603, 'forking is not supported for conversations that have invoked subagents');
+    }
     const { messageId } = (params._meta as { jetbrains?: { air?: { fork?: { messageId?: string } } } } | undefined)?.jetbrains?.air?.fork ?? {};
     const cut = messageId === undefined ? turns.length : turns.findIndex(turn => turn.messageId === messageId) + 1;
     if (messageId !== undefined && !cut) throw RequestError.invalidParams(undefined, `fork point message "${messageId}" is not a message of this agent`);
     const sessionId = `${params.sessionId}~${cut}`;
     tell(sessionId, turns.slice(0, cut));
-    log({ forkSession: { sessionId: params.sessionId, messageId: messageId ?? null }, pid: process.pid, conversation: process.env.ORZEN_CONVERSATION_ID });
+    recordFork({ sessionId, cwd: params.cwd, title: '复述副本', updatedAt: '2026-12-16T12:00:00Z' });
+    log({ forkSession: { sessionId: params.sessionId, cwd: params.cwd, messageId: messageId ?? null }, pid: process.pid, conversation: process.env.ORZEN_CONVERSATION_ID });
     return { sessionId, configOptions: options() };
   },
   listSessions: async params => {
@@ -86,8 +98,9 @@ new AgentSideConnection(client => ({
       return { sessions, ...(page + 1 < pages ? { nextCursor: `page-${page + 1}` } : {}) };
     }
     // Mirror real agy 1.5.19: ignore cwd filter and paginate with oldest-first ordering.
-    if (!params.cursor) return { sessions: savedSessions.slice(0, 1), nextCursor: 'page-2' };
-    return { sessions: savedSessions.slice(1) };
+    const all = [...savedSessions, ...forks()];
+    if (!params.cursor) return { sessions: all.slice(0, 1), nextCursor: 'page-2' };
+    return { sessions: all.slice(1) };
   },
   loadSession: async params => {
     log({ loadSession: { sessionId: params.sessionId, cwd: params.cwd, mcpServers: params.mcpServers } });
@@ -132,6 +145,7 @@ new AgentSideConnection(client => ({
     return {};
   },
   setSessionConfigOption: async params => {
+    log({ configOption: { id: params.configId, value: params.value } });
     if (params.configId === 'model') {
       const wanted = String(params.value);
       if (!Object.hasOwn(EFFORTS, wanted)) throw RequestError.invalidParams(undefined, `Unknown model ID: ${wanted}`);
@@ -197,6 +211,18 @@ new AgentSideConnection(client => ({
         options: [{ optionId: 'allow', name: 'Allow', kind: 'allow_once' }, { optionId: 'deny', name: 'Deny', kind: 'reject_once' }]
       });
       await say(`审批：${answer.outcome.outcome === 'selected' ? answer.outcome.optionId : '取消'}`);
+    } else if (text.includes('Another AI agent takes this conversation over')) {
+      const delay = Number(process.env.FAKE_AGY_SUMMARY_DELAY_MS ?? 0);
+      if (delay > 0) await new Promise(resolve => setTimeout(resolve, delay));
+      if (process.env.FAKE_AGY_SUMMARY_TRIES_TOOL === '1') {
+        const answer = await client.requestPermission({
+          sessionId: params.sessionId,
+          toolCall: { toolCallId: 'call_summary_cmd', title: 'echo forbidden', kind: 'execute' },
+          options: [{ optionId: 'allow', name: 'Allow', kind: 'allow_once' }, { optionId: 'reject', name: 'Reject', kind: 'reject_once' }]
+        });
+        log({ summaryToolOutcome: answer.outcome });
+      }
+      await say(`复述：${before.map(turn => turn.text).join('；')}`);
     } else if (text.includes('记得')) {
       await say(`记得：${before.map(turn => turn.text).join('、')}`);
     } else if (text.includes('验证')) {

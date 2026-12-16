@@ -137,8 +137,13 @@ class Bridge {
   }
 
   #run(): void {
+    void this.#start();
+  }
+
+  async #start(): Promise<void> {
     if (this.#stopped) return;
-    const found = ucuProgram(this.#host.paths.home);
+    const found = this.#command ? null : await ucuProgram(this.#host.paths.home);
+    if (this.#stopped) return;
     const [program, ...args] = this.#command ?? (found ? [found] : ['']);
     if (!program || !existsSync(program)) return this.#again(this.#restartMs * 12);
     LineProcess.start(program, [...args, 'requests', '--env', CONVERSATION_VARIABLE], {}, {

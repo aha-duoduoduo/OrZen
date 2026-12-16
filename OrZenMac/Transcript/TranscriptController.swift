@@ -13,7 +13,7 @@ struct TranscriptFades: Equatable {
 /// row's height measured once and cached (`TranscriptRows`, shared with the phone). The table's
 /// first row is the space above a short conversation, so a row's own index is one less than its
 /// table row. Scrolling and the place on screen are in `TranscriptScroll.swift`, applying a build
-/// in `TranscriptBuild.swift`, the find bar's search in `TranscriptFind.swift`.
+/// in `TranscriptBuild.swift`, the find bar's search in `OrZenShared/Transcript/TranscriptFind.swift`.
 @MainActor
 final class TranscriptController: TranscriptRows, NSTableViewDataSource, NSTableViewDelegate {
     let scrollView = TranscriptScrollView()
@@ -73,7 +73,7 @@ final class TranscriptController: TranscriptRows, NSTableViewDataSource, NSTable
     var appearing: [NSView] = []
     /// Which making of the rows ahead is under way (`prepareRows`); a new one or showing ends it.
     private var preparing = 0
-    /// Your messages down the right margin of a long conversation.
+    /// Your messages down the left margin of a long conversation.
     let rail = PromptRail()
     var far = FarPrompts()
     /// The scroll bar down the right edge: the app's own, thinner than the system's.

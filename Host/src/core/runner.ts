@@ -85,6 +85,7 @@ export class ConversationRunner {
   #stoppedBy: Sender | null = null;
   /// The turn's message is on its way to the agent; aborted when the turn is stopped meanwhile.
   #starting: AbortController | null = null;
+  #deadline: { deadline?: number } = {};
   #steering = new Set<AbortController>();
   /// The message was given to the session, which has yet to say it took it.
   #handed = false;
@@ -104,6 +105,8 @@ export class ConversationRunner {
   #untold = false;
   /// Settings changed while a turn runs, for the next turn.
   #pendingSettings: AgentSettings | null = null;
+  /// Settings currently applying to the idle session; the next turn waits for this.
+  #applying: Promise<void> = Promise.resolve();
 
   constructor(conversationId: string, dependencies: RunnerDependencies) {
     this.conversationId = conversationId;
@@ -162,6 +165,7 @@ export class ConversationRunner {
     this.#stoppedBy = null;
     this.#rebuilt = false;
     const starting = this.#starting = new AbortController();
+    this.#deadline = { deadline };
     const late = setTimeout(() => starting.abort(), Math.max(0, deadline - Date.now()));
     try {
       for (;;) {
@@ -188,10 +192,12 @@ export class ConversationRunner {
     } finally {
       clearTimeout(late);
       this.#starting = null;
+      this.#deadline = {};
     }
   }
 
   async #run(turn: Turn, userItem: Item): Promise<void> {
+    await this.#applying;
     // Extensions changed since the session opened (an update took them on without a restart):
     // it opens again, resuming its native session, so the agent has their tools and
     // instructions as they are now; not while it has work going on in the background.
@@ -208,11 +214,10 @@ export class ConversationRunner {
     const conversation = this.#conversation();
     const running = this.#write(tx => transitions.recordTurnRun(tx, turn.id, {
       threadId: thread.id, agent: thread.agent, agentVersion: thread.agentVersion,
-      model: session.model ?? conversation.model, effort: conversation.effort,
-      ...(conversation.fast ? { fast: true } : {}),
+      model: session.model ?? conversation.model, effort: conversation.effort, ...(conversation.fast ? { fast: true } : {}),
       permissionMode: conversation.permissionMode, hostVersion: this.#deps.hostVersion
     }));
-    const added = await this.#deps.turnContext({ conversation, turn: running, thread, newThread: this.#threadIsNew });
+    const added = await this.#deps.turnContext({ conversation, turn: running, thread, newThread: this.#threadIsNew, ...this.#deadline });
     // The compaction command goes alone: words ahead of it would make it a message.
     const context = isCompactCommand(turn.input.text) ? { text: [], attachments: [] } : added;
     // Changed while the extensions were asked: another session, perhaps, which starts again.
@@ -330,8 +335,9 @@ export class ConversationRunner {
       if (settings.permissionMode !== undefined) this.permissionNow();
       return;
     }
-    if (!this.#session) return;
-    if (await this.#update(settings) === 'restart') await this.close();
+    const applying = this.#applying.then(async () => { if (this.#session && await this.#update(settings) === 'restart') await this.close(); });
+    this.#applying = applying.catch(() => undefined);
+    await applying;
   }
 
   async #update(settings: AgentSettings): Promise<'applied' | 'restart'> {
@@ -384,7 +390,7 @@ export class ConversationRunner {
     await unlessGivenUp(checkFolderAccess(conversation.cwd), this.#starting?.signal);
     this.#revision = this.#deps.extensionsRevision();
     const additions = await unlessGivenUp(this.#deps.sessionAdditions({
-      conversation, agent, thread: previous, before: driver.capabilities.history ? before : null
+      conversation, agent, thread: previous, before: driver.capabilities.history ? before : null, ...this.#deadline
     }), this.#starting?.signal);
     const history = additions.history ?? null;
     const compactAt = this.#deps.compactAt(conversation);

@@ -98,7 +98,7 @@ extension TranscriptRows {
         let wanted = model.records.reach(from: Set(near).union(needed), foldsExchanges: folds).union(heldByReader)
         // Told before anything is read, so that no other transcript of it lets go of what comes.
         model.keep(wanted, for: listener, besides: true)
-        let missing = wanted.subtracting(model.records.held)
+        let missing = wanted.subtracting(model.records.held).filter { model.canFetchSection($0) }
         if !missing.isEmpty {
             // What is on screen first, alone when it is blank.
             let onScreen = Set(visible.rows.compactMap { section(ofRow: $0) }).intersection(missing)
@@ -144,7 +144,9 @@ extension TranscriptRows {
         model.keep(model.records.held.union(model.records.outline.prefix { $0.start < first }.suffix(1).map(\.start)), for: listener)
         guard let index = model.records.index(at: first), index > 0,
               !model.turns.values.contains(where: { $0.copiedFrom != nil && model.records.sections(of: $0.id).map { $0.upperBound <= index } ?? false }) else { return }
-        host.fetchSections([model.records.outline[index - 1].start], of: model) { [weak self] in self?.sectionsMoved() }
+        let prev = model.records.outline[index - 1].start
+        guard model.canFetchSection(prev) else { return }
+        host.fetchSections([prev], of: model) { [weak self] in self?.sectionsMoved() }
     }
 
     /// Runs `then` once the rows of the section at `position` are here, fetched when they are not.

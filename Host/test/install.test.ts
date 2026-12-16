@@ -5,7 +5,7 @@ import type { AddressInfo } from 'node:net';
 import { promisify } from 'node:util';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 import { Installs } from '../src/server/machines/install.ts';
@@ -63,11 +63,9 @@ test('the join step reads its values as given, a ticket starting with "-" too', 
   const line = installs.script(secret)!.split('\n').find(line => line.includes('install-join.ts'))!;
   const folder = mkdtempSync(join(tmpdir(), 'orzen-install-'));
   try {
-    // The join script as it is, up to where it has read its values.
-    const source = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '../scripts/install-join.ts'), 'utf8');
-    const parsed = source.slice(0, source.indexOf('\n', source.indexOf('parseArgs({')) + 1);
+    const joinScript = fileURLToPath(new URL('../scripts/install-join.ts', import.meta.url));
     mkdirSync(join(folder, 'host/scripts'), { recursive: true });
-    writeFileSync(join(folder, 'host/scripts/install-join.ts'), `${parsed}console.log(JSON.stringify(values));\n`);
+    writeFileSync(join(folder, 'host/scripts/install-join.ts'), `import { parseJoinArgs } from ${JSON.stringify(joinScript)};\nconsole.log(JSON.stringify(parseJoinArgs()));\n`);
     const ticket = '-Ab_c-d';
     const shell = `TICKET='${ticket}' LISTEN=8765 CONFIG_DIR=/c MAC=http://127.0.0.1:41000 BOOT='${folder}'\n${line}`;
     const values = JSON.parse(execFileSync('bash', ['-c', shell], { encoding: 'utf8' }));

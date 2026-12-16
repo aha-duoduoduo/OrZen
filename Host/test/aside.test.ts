@@ -122,7 +122,9 @@ test('stopped while its session is being branched, a side question is not sent, 
   go();
   driver.hold = null;
   await waitFor(() => driver.branches.length);
+  const before = driver.sessions.length;
   await client.call('message.send', { requestId: crypto.randomUUID(), conversationId: asked.conversationId, text: '再问一句' });
+  await waitFor(() => driver.sessions.length === before + 1 && driver.latest.sent.length === 1);
   assert.match(driver.latest.options.nativeId ?? '', /~1$/);
   assert.equal(driver.latest.sent.length, 1);
 });
@@ -144,10 +146,11 @@ test('a side question is in the conversation\'s permission mode as it changes, e
   assert.deepEqual([side, nested, own, planned].map(({ id }) => modeOf(id)), ['ask', 'ask', 'bypass', 'edits']);
 
   // A session that does not take the mode is not sent the message in the one it had.
-  const again = async (id: string) => client.call('message.send', { requestId: crypto.randomUUID(), conversationId: id, text: '追问' });
+  const again = async (id: string) => client.call('message.send', { requestId: crypto.randomUUID(), conversationId: id, text: '追问' }) as Promise<{ turnId: string }>;
   const { session } = side;
   const before = driver.sessions.length;
   await again(side.id);
+  await waitFor(() => driver.sessions.length === before + 1 && driver.latest.sent.length === 1);
   const opened = driver.latest;
   assert.equal(driver.sessions.length, before + 1, '空闲的会话不能当场换就重新打开');
   assert.equal(session.closed, true);
@@ -155,8 +158,14 @@ test('a side question is in the conversation\'s permission mode as it changes, e
   // Nor one whose turn ran on as it changed.
   nested.session.update = async () => { throw new Error('换不了'); };
   nested.session.end();
-  await assert.rejects(again(nested.id), /换不了/);
-  await assert.rejects(again(nested.id), /换不了/);
+  for (let i = 0; i < 2; i++) {
+    const retried = await again(nested.id);
+    const failed = await waitFor(() => {
+      const turn = host.store.turn(retried.turnId);
+      return turn?.status === 'failed' ? turn : null;
+    });
+    assert.match(failed.failure?.message ?? '', /换不了/);
+  }
   assert.equal(nested.session.sent.length, 1);
 
   // The agent changing its own mode changes the conversation's too, and a side question at work hears of it at once.
@@ -166,17 +175,24 @@ test('a side question is in the conversation\'s permission mode as it changes, e
   assert.equal(modeOf(side.id), 'edits');
   assert.deepEqual(told, ['edits']);
   opened.end();
+  const updatesBefore = driver.latest.updates.length;
   await again(side.id);
+  await waitFor(() => driver.latest.updates.length > updatesBefore);
   assert.deepEqual(driver.latest.updates.at(-1) ?? driver.latest.options.permissionMode, { permissionMode: 'edits' });
 });
 
 test('a conversation on another agent leaves its side questions in the mode that asks, and back, in its own again', async () => {
   const { conversationId } = await conversation('bypass');
   const side = await ask(conversationId);
-  await client.call('conversation.update', { id: conversationId, agent: 'other', permissionMode: 'other-full' });
+  const told: unknown[] = [];
+  Object.assign(side.session, { permissionNow: (mode: unknown) => told.push(mode) });
+  // Even when the new agent uses the same permissionMode name, a running side question is tightened at once.
+  await client.call('conversation.update', { id: conversationId, agent: 'other', permissionMode: 'bypass' });
   assert.equal(modeOf(side.id), 'asking');
+  assert.deepEqual(told, ['asking']);
   await client.call('conversation.update', { id: conversationId, agent: 'fake', permissionMode: 'bypass' });
   assert.equal(modeOf(side.id), 'bypass');
+  assert.deepEqual(told, ['asking', 'bypass']);
 });
 
 test('a side question asked before they followed the conversation (2026-12-14) stays in its mode', async () => {
@@ -198,6 +214,7 @@ test('a message whose agent is starting as the conversation is given another one
   await client.call('conversation.update', { id: conversationId, agent: 'other', permissionMode: 'other-full' });
   go();
   await sent;
+  await waitFor(() => driver.latest.sent.length > 0);
   assert.equal(driver.latest.sent[0]!.text, '启动中换了 Agent');
   assert.deepEqual(driver.latest.updates, []);
   assert.equal(host.store.conversationTurns(conversationId)[1]!.agent, 'fake');

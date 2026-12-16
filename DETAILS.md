@@ -199,10 +199,10 @@ OrZen/
 
 ## 语音输入
 
-按住输入框说话，识别全部在客户端本地完成（内置苹果端侧语音识别、OpenAI 格式、自定义识别服务），见 [语音输入与识别服务](docs/voice-plugins.md)。
+按住输入框说话，识别不经过主机：内置的苹果端侧语音识别在本机完成，OpenAI 格式的在线服务由客户端直接请求，自定义识别服务的脚本在客户端运行（用端侧模型或请求在线服务），见 [语音输入与识别服务](docs/voice-plugins.md)。
 
 - `OrZenKit/Sources/COrZenONNX/`：C++ 封装的通用 ONNX Runtime 运行器（会话、张量推理、原位 KV 缓存、最大值检索）与系统 `libbz2` 流式解压接口；静态库通过 `scripts/fetch-onnxruntime.sh` 下载校验到 `OrZenKit/Vendor/onnxruntime.xcframework`。
-- `OrZenKit/Sources/OrZenVoiceCore/`：识别核心库：`VoiceCoreTypes.swift` 模式与元信息定义、`VoiceAudioPipeline.swift` 采样率转换与系统原生 Opus/WAV 编解码、`VoiceAudioFeatures.swift` 原生声学特征提取（HTK Fbank 与 Whisper Mel）、`AppleSpeechRecognizer.swift` 系统端侧识别、`OpenAISpeechRecognizer.swift` OpenAI 兼容转写、`VoiceModelFiles.swift` 模型目录沙盒、安全流式解压（ZIP/tar.gz/tar.bz2）与原生权重转置切片、`VoiceModelDownloader.swift` 断点续传与完整性校验、`VoiceScriptFetcher.swift` 严格 HTTPS 脚本拉取与隐私脱敏、`VoiceCustomBridge.swift`、`VoiceCustomONNXBridge.swift`、`VoiceCustomManifestParser.swift`、`VoiceCustomShim.swift`、`VoiceCustomRuntime.swift` 与 `VoiceCustomSession.swift` 基于系统 `JavaScriptCore` 沙盒的自定义识别服务引擎（原生网络与流式长连接、摘要/压缩、隔离存储、通用端侧模型运行器与预热保活）。
+- `OrZenKit/Sources/OrZenVoiceCore/`：识别核心库：`VoiceCoreTypes.swift` 模式与元信息定义、`VoiceSecrets.swift` 密钥存储抽象与按地址隔离的 OpenAI 密钥管理、`VoiceServiceRegistry.swift` 多自定义服务清单、隔离目录与字段/密钥存取、`VoiceFieldDrafts.swift` 自定义字段编辑草稿与分字段保存失败状态、`VoiceAudioPipeline.swift` 采样率转换与系统原生 Opus/WAV 编解码、`VoiceAudioFeatures.swift` 原生声学特征提取（HTK Fbank 与 Whisper Mel）、`AppleSpeechRecognizer.swift` 系统端侧识别、`OpenAISpeechRecognizer.swift` OpenAI 兼容转写、`VoiceModelFiles.swift` 模型目录沙盒与原生权重转置切片、`VoiceArchiveExtractor.swift` 安全流式解压（ZIP/tar.gz/tar.bz2）、`VoiceModelDownloader.swift` 断点续传与完整性校验、`VoiceScriptFetcher.swift` 严格 HTTPS 脚本拉取与隐私脱敏、`VoiceCustomBridge.swift`、`VoiceCustomONNXBridge.swift`、`VoiceCustomManifestParser.swift`、`VoiceCustomShim.swift`、`VoiceCustomRuntime.swift` 与 `VoiceCustomSession.swift` 基于系统 `JavaScriptCore` 沙盒的自定义识别服务引擎（原生网络与流式长连接、摘要/压缩、隔离存储、通用端侧模型运行器与预热保活）。
 - `OrZenVoice/Shared/`：`VoiceDictation.swift` 一次按住（麦克风、识别、文字与音量回到主线程），`VoiceRecognition.swift` 识别路由与测试替身，`VoiceRecorder.swift` 录音（测试用声音文件代替），`VoicePreferences.swift`、`VoiceModelManager.swift` 与 `VoiceSettingsModel.swift` 本机设置、多自定义服务隔离目录与钥匙串密钥、模型下载进度状态，`VoiceWaveLayer.swift` 输入框外的波纹。
 - `OrZenVoice/Mac/`：接到 Mac 的输入框（左键按住）与设置页（三种识别方式、多服务列表、端侧模型下载管理与动态自定义字段）。
 
@@ -218,7 +218,6 @@ OrZen/
 
 跑测试和构建的脚本（用法见 [CONTRIBUTING.zh-CN.md](CONTRIBUTING.zh-CN.md)）：一直等到跑完才返回，只打印结论与每项失败最先报出的几行错误，完整输出存进日志并打印路径，退出码反映成败。
 
-- `scripts/test-changed.sh`：按分支改过的文件挑出要跑的检查并依次运行，`scripts/lib/affected.mjs` 挑选：Host 的测试按导入关系找到用到改动文件的那些，插件跑它自己的测试，其余按目录对应到推送服务、共用库、隧道的测试和 Mac 构建；`--all` 全部跑。
 - `scripts/test-host.sh`：Host 的测试与类型检查，同时进行；可按文件名里的词、文件路径或测试名（`--name`）只跑一部分。调用 `scripts/lib/node-check.sh`。
 - `scripts/test-kit.sh`：共用库的 `swift test`，可按套件或测试名过滤。`scripts/test-tunnel.sh`：隧道的 `go test`，可按测试名的正则过滤，日志是 `go test` 原本的输出。
 - `scripts/check-public.py`：检查一个目录里有没有个人信息、密钥和指向不存在的文件的链接（个人的规则默认在 `~/.config/orzen/personal-patterns.txt`）；`scripts/hooks/pre-push` 是推送钩子，用它检查每个要推送的提交（`git config core.hooksPath scripts/hooks` 打开）。
@@ -226,15 +225,15 @@ OrZen/
 - `scripts/build-mac.sh`：Mac 能否编过（唯一的测试副本，标识是 `ORZEN_TEST_BUNDLE_ID`，逐个文件编译；`--perf` 整体优化）；`--install` 构建正式版、校验签名并换掉正在用的那个，只在主工作目录。`scripts/dev-app.sh` 用它构建后打开测试副本，几个工作树轮流用。`scripts/build-host-bundle.sh` 构建 Mac App 自带的 Host 与 Node，`scripts/embed-host.sh` 是 Mac App 最后一个构建步骤，把它放进 App（[Mac App 自带的 Host](docs/host-in-app.md)）。
 - `scripts/lib/checks.sh`：这些脚本共用的部分：日志（系统临时目录的 `orzen-checks/`，保留两天）、最后一行、工作树里从主目录链接 `node_modules` 与 App 要链接的库、构建排队、各工作树共用的编译缓存。`scripts/lib/summarize.py`：从完整输出摘出结论（类型检查、Xcode 构建、Xcode 测试、Swift Testing、`go test -json`）。`scripts/lib/node-test-summary.mjs`：Node 测试的报告器，只写结论，完整的 TAP 输出另由 Node 写进日志。
 - `scripts/mac-cards-check.sh <目录>`：检查并拍下卡片叠：起临时 Host、造一个有四个子代理和两个旁问的对话、一个没有旁问的对话，测试副本自己走一遍（`Cards/CardsCheck.swift`：打开、收起再打开几次、平铺、回到叠放、新的旁问、写了字没发），深色浅色各一遍，每步截图。卡片大小不一样、有透明的卡片、最前面不是该出现的那张、格子有阴影都报出来，退出码 1。`scripts/mac-cards-motion.sh <目录>`：量打开、收起卡片时正文滑动得连不连贯：长对话、十六个子代理，测试副本自己开关几次，同时录下窗口，打印第一帧走了多远、单帧最多走多远、主线程最长占多久。两个都不动指针、不挪窗口，测试窗口不在当前桌面上也能用（那时数字照样准，但系统大约每秒只给录像一帧，录不到滑动的过程）；共用 `scripts/lib/cards-host.sh`。
-- `scripts/mark-column.py`：量截图里列表每行图标的中心横坐标，按列归组，偏离本列中位数超过半点的报出来（手机列表与 Mac 侧栏通用）。
+- `scripts/mark-column.py`：量截图里列表每行图标的中心横坐标，按列归组，偏离本列中位数超过半点的、单独成一列的报出来，`--columns` 给出应有几列（手机列表与 Mac 侧栏通用）。
 - `scripts/media-samples.sh`：在一个文件夹里生成图片、视频、声音和 PDF，用来试 App 的媒体显示，并打印回答里显示它们的写法。
 - `scripts/host-call.mjs`：用这台 Mac 的 Host 令牌依次调用 Host 的方法，每个结果打印一行 JSON。
-- `scripts/mac-launch-time.sh`：连续启动 Mac App，给出启动到第一帧的时间和 CPU 时间。`scripts/mac-motion.sh`：轮流测量几个 App 调整窗口、收起展开侧边栏、切换对话时的掉帧。界面测试与性能测量时在后台操作 App 的工具（`swiftc` 编译到 `build/`，不动指针、不抢焦点）：`scripts/mac-scroll.swift` 给一个 App 的窗口发送触控板式的滚动事件，`scripts/mac-click.swift` 在窗口里的一点左键点击（可按住 ⌘ 或 ⇧），`scripts/mac-record.swift` 只录一个窗口、每秒 60 帧，`scripts/mac-message-menu.swift` 让测试副本对正在显示的对话里最后一条自己的消息执行菜单里的一项（编辑后重来、从这里重来、从这里分出新对话），菜单本身打开时会抢键盘。`scripts/mac-window-trace.swift` 约每毫秒读一次窗口的位置，看拖动时有没有往回跳；`scripts/mac-drag-edge.swift` 用真实指针拖窗口右边再拉回（会占用指针，只在用户不在时用）。`scripts/seed-turns.mjs` 给一个对话快速加上几百轮（假 Pi 的表格回答与工具调用，`ORZEN_SEED_IMAGE` 让每十轮一张图片；第三个参数不为空时在 Host 停着的时候直接写进数据库，十万条几秒），量长对话用。`scripts/scale-check.sh`：五百、一万、十万条和一轮五千步的对话，在 Mac 或模拟器上量打开、滚动、跳转、查找、发送、出字、切换的用时与内存、下载量，打印一张表和随长度变慢的项（`scripts/lib/scale-world.sh` 造对话，`scripts/lib/scale-table.py` 出表）。
+- `scripts/mac-launch-time.sh`：连续启动 Mac App，给出启动到第一帧的时间和 CPU 时间。`scripts/mac-motion.sh`：轮流测量几个 App 调整窗口、收起展开侧边栏、切换对话时的掉帧。界面测试与性能测量时在后台操作 App 的工具（`swiftc` 编译到 `build/`，不动指针、不抢焦点）：`scripts/mac-scroll.swift` 给一个 App 的窗口发送触控板式的滚动事件，`scripts/mac-click.swift` 在窗口里的一点左键点击（可按住 ⌘ 或 ⇧），`scripts/mac-record.swift` 只录一个窗口、每秒 60 帧，`scripts/mac-stage.swift` 按标题点按钮、列出窗口、输入文字，`scripts/mac-window.swift` 按窗口号截图或录屏（卡片检查和演示拍摄都用），`scripts/mac-message-menu.swift` 让测试副本对正在显示的对话里最后一条自己的消息执行菜单里的一项（编辑后重来、从这里重来、从这里分出新对话），菜单本身打开时会抢键盘。`scripts/mac-window-trace.swift` 约每毫秒读一次窗口的位置，看拖动时有没有往回跳；`scripts/mac-drag-edge.swift` 用真实指针拖窗口右边再拉回（会占用指针，只在用户不在时用）。`scripts/seed-turns.mjs` 给一个对话快速加上几百轮（假 Pi 的表格回答与工具调用，`ORZEN_SEED_IMAGE` 让每十轮一张图片；第三个参数不为空时在 Host 停着的时候直接写进数据库，十万条几秒），量长对话用。`scripts/scale-check.sh`：五百、一万、十万条和一轮五千步的对话，在 Mac 或模拟器上量打开、滚动、跳转、查找、发送、出字、切换的用时与内存、下载量，打印一张表和随长度变慢的项（`scripts/lib/scale-world.sh` 造对话，`scripts/lib/scale-table.py` 出表）。
 
 ## docs
 
-- Host 与服务：[host.md](docs/host.md)、[host-updates.md](docs/host-updates.md)（使用中随时更新 Host）、[host-in-app.md](docs/host-in-app.md)（Mac App 自带的 Host）、[extensions.md](docs/extensions.md)、[connection.md](docs/connection.md)（多台主机的连接与部署）、[cross-machine-conversations.md](docs/cross-machine-conversations.md)（对话在项目与主机之间移动和通信）、[relayed-messages.md](docs/relayed-messages.md)（不是用户亲手打的消息）、[branching.md](docs/branching.md)、[subagents.md](docs/subagents.md)、[compaction.md](docs/compaction.md)（压缩点与 Host 发起的压缩）、[prompts.md](docs/prompts.md)（提示词的分层）。
-- App：[app-architecture.md](docs/app-architecture.md)（分层、性能目标、布局、动效与透明）、[rich-media.md](docs/rich-media.md)（对话里的富媒体）、[brand.md](docs/brand.md)（标志与 App 图标）。
+- Host 与服务：[host.md](docs/host.md)、[host-updates.md](docs/host-updates.md)（使用中随时更新 Host）、[host-in-app.md](docs/host-in-app.md)（Mac App 自带的 Host）、[extensions.md](docs/extensions.md)、[connection.md](docs/connection.md)（多台主机的连接与部署）、[cross-machine-conversations.md](docs/cross-machine-conversations.md)（对话在项目与主机之间移动和通信）、[relayed-messages.md](docs/relayed-messages.md)（不是用户亲手打的消息）、[branching.md](docs/branching.md)、[subagents.md](docs/subagents.md)、[compaction.md](docs/compaction.md)（压缩点与 Host 发起的压缩）、[prompts.md](docs/prompts.md)（提示词的分层）、[limits.md](docs/limits.md)（额度窗口与超限自动切模型）、[host-language.md](docs/host-language.md)（Host 按连接的语言给文字）、[conversation-organization.md](docs/conversation-organization.md)（对话归档与整理）。
+- App：[app-architecture.md](docs/app-architecture.md)（分层、性能目标、布局、动效与透明）、[voice-plugins.md](docs/voice-plugins.md)（客户端语音识别与自定义识别服务）、[rich-media.md](docs/rich-media.md)（对话里的富媒体）、[brand.md](docs/brand.md)（标志与 App 图标）。
 
 ## Plugins/
 

@@ -61,11 +61,18 @@ test('a client’s new conversation is answered once its message is in, while it
   opened();
   await waitFor(() => driver.sessions[0]?.sent.length === 1);
 
-  // A start that fails after the answer is the turn's failure.
+  // A start that fails after the answer is the turn's failure, in an existing conversation too.
   driver.open = async () => { throw new Error('起不来'); };
   const failing = await send({ create: { agent: 'fake', kind: 'chat' }, text: '再来一个', answerWhenRecorded: true });
   const turn = await waitFor(() => { const ended = host.store.turn(failing.turnId); return ended?.status === 'failed' && ended; });
   assert.equal(turn.failure?.message, '起不来');
+
+  driver.latest.end();
+  driver.latest.send = async () => { throw new Error('发不出去'); };
+  const existingFail = await send({ conversationId: sent.conversationId, text: '这次起不来', answerWhenRecorded: true });
+  assert.equal(existingFail.delivery, 'started');
+  const failedTurn = await waitFor(() => { const ended = host.store.turn(existingFail.turnId); return ended?.status === 'failed' && ended; });
+  assert.equal(failedTurn.failure?.message, '发不出去');
 });
 
 test('what the agent reports becomes items, and the turn records how it ended', async () => {
@@ -236,6 +243,27 @@ test('switching agents keeps the conversation and opens the other agent its own 
   assert.equal(thread.agent, 'other');
   assert.notEqual(thread.id, host.store.turn(sent.turnId)!.threadId);
   assert.equal(host.store.latestThread(sent.conversationId, 'fake')?.nativeId, driver.latest.nativeId);
+});
+
+// A setting that needs a new session, changed while a turn ran, closed the session after the
+// queued turn had started on it, and that turn failed.
+test('a setting that needs a new session, changed while a turn runs, is in place before the queued turn starts', async () => {
+  const sent = await startChat();
+  const first = driver.latest;
+  first.update = async settings => {
+    first.updates.push(settings);
+    if (first.updates.length === 1) await new Promise(resolve => setTimeout(resolve, 100));
+    return 'restart';
+  };
+  await host.service.update(sent.conversationId, { permissionMode: 'default' });
+  const queued = await send({ conversationId: sent.conversationId, text: '排队的一轮', delivery: 'queue' });
+  assert.equal(queued.delivery, 'queued');
+  first.end();
+  const given = await waitFor(() => driver.sessions.find(session => session.sent.some(input => input.text === '排队的一轮')));
+  await new Promise(resolve => setTimeout(resolve, 150));
+  assert.notEqual(given, first);
+  assert.equal(given.closed, false);
+  assert.equal(given.options.permissionMode, 'default');
 });
 
 test('settings and another agent chosen while a turn runs are for the next turn', async () => {

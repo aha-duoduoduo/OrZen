@@ -1,7 +1,7 @@
 import { isCompactCommand } from '../../contracts/agents.ts';
 import type { Extension, HostApi } from '../../contracts/extensions.ts';
 import type { Conversation, Turn } from '../../contracts/records.ts';
-import { agentChoices, ASK_MS, lookup, Names, projects, standing, within } from './directory.ts';
+import { agentChoices, ASK_MS, lookup, lookupProject, Names, projects, standing, within } from './directory.ts';
 import { Messaging, type Delivery, type Reply } from './messaging.ts';
 import { registerOverview } from './overview.ts';
 import { messageNote, noticeNote, party, redirectNote, replyNote, type Relayed } from './parties.ts';
@@ -96,7 +96,9 @@ export function relay(): Extension {
       host.machines.handle({
         call: (from, method, params) => {
           if (method === 'projects') return projects(host, names, null, String(params?.query ?? ''), cwd => own.releaseEntry(cwd));
-          if (method === 'find') return lookup(host, names, String(params?.wanted ?? ''));
+          if (method === 'find') return params?.wanted !== undefined
+            ? lookup(host, names, String(params.wanted ?? ''), cwd => own.coordinatorOf(cwd))
+            : lookupProject(host, String(params?.project ?? ''), cwd => own.coordinatorOf(cwd));
           if (method === 'deliver' || method === 'deliverFiles') return messaging.deliver(from, params as Delivery);
           if (method === 'reply' || method === 'replyFiles') return messaging.received(from, params as Reply);
           if (method === 'piece') return messaging.offers.piece(params);

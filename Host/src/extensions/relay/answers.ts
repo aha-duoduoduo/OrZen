@@ -83,17 +83,18 @@ export function answeredIn(host: HostApi, conversationId: string, turnIds: strin
   return new Map(turnIds.flatMap(id => host.state.get<Answered[]>(answeredKey(id), conversationId) ?? []).map(entry => [entry.key, entry.at]));
 }
 
-/// Who the turn's agent had nothing for (`nothing_new`): the sender of the message it read last. What
+/// Who the turn's agent had nothing for (`nothing_new`): the sender of the message from another
+/// conversation it read last, not a word the user or an answer or notice joined with after it. What
 /// came before that, such as the task it was on when another message joined, is still answered
 /// (2026-12-13: Pi wrote what a task came to, called it for a word that had joined, and the task's
 /// answer was lost), unless it wrote nothing at all.
-export function nothingFor(host: HostApi, turn: Turn, turnIds: string[], asks: Ask[]): (ask: Ask) => boolean {
+export function nothingFor(host: HostApi, turn: Turn, asks: Ask[]): (ask: Ask) => boolean {
   const said = turn.status === 'completed' ? turn.noAnswer : undefined;
   if (said === undefined) return () => false;
-  const joined = turnIds.flatMap(id => host.read.turnItems(id, 'user').filter(item => item.id !== host.read.turn(id)?.userItemId && item.position <= said));
-  const last = Math.max(0, ...joined.map(item => item.position));
+  const read = asks.map(ask => ask.at ?? 0).filter(at => at <= said);
+  const skipped = Math.max(0, ...read);
   const silent = !finalAnswer(host, turn.id);
-  const none = (ask: Ask) => (ask.at ?? 0) <= said && (silent || (ask.at ?? 0) === last);
+  const none = (ask: Ask) => (ask.at ?? 0) <= said && (silent || (ask.at ?? 0) === skipped);
   // One that gets an answer to another message of its own is not told of this one besides.
   return ask => !asks.some(other => other.from === ask.from && other.machine === ask.machine && !none(other));
 }

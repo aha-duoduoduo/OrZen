@@ -247,7 +247,7 @@ export class FakeDriver implements AgentDriver {
   /// How much a model holds.
   contextLimit?: (model: string | null, cwd: string) => Promise<ContextLimit | null>;
   /// What a session's last compaction left.
-  compactionSummary?: (nativeId: string, cwd: string) => Promise<string | null>;
+  compactionSummary?: (nativeId: string, cwd: string, options?: { timeoutMs?: number }) => Promise<string | null>;
   /// Where it keeps its memory of a project.
   memoryFolder?: (cwd: string) => Promise<string | null>;
   /// What its status says over the usual, such as that it is not there or not signed in.

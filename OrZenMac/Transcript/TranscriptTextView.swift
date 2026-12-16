@@ -149,7 +149,16 @@ final class TranscriptTextView: NSTextView {
         selection?.clear()
         super.mouseDown(with: event)
         // A word or a paragraph chosen by a double or triple click.
-        if selectedRange().length > 0 { transcriptController?.offerPassageBar() }
+        if selectedRange().length > 0 {
+            selection?.noteLocal(self)
+            transcriptController?.offerPassageBar()
+        }
+    }
+
+    override func selectAll(_ sender: Any?) {
+        transcriptSelection?.clear()
+        super.selectAll(sender)
+        if selectedRange().length > 0 { transcriptSelection?.noteLocal(self) }
     }
 
     func quotable() -> String? {
@@ -228,7 +237,10 @@ final class TranscriptTextView: NSTextView {
             if let bubble = current as? BubbleCell, let menu = bubble.menu(for: event) { return menu }
             view = current.superview
         }
+        let selection = transcriptSelection
+        if selection?.spansRows != true { selection?.clear(except: self) }
         guard let menu = super.menu(for: event) else { return nil }
+        if selection?.spansRows != true, selectedRange().length > 0 { selection?.noteLocal(self) }
         // Text that cannot be edited keeps what reads it: no cutting, pasting, fonts, spelling.
         let editing: Set<Selector> = [#selector(cut(_:)), #selector(paste(_:)), #selector(pasteAsPlainText(_:)), #selector(pasteAsRichText(_:)),
                                       #selector(NSFontManager.orderFrontFontPanel(_:)), #selector(showGuessPanel(_:)), #selector(orderFrontSubstitutionsPanel(_:))]

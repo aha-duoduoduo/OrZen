@@ -1,4 +1,7 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, realpathSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { afterEach, beforeEach, test } from 'node:test';
 import type { Host } from '../src/app.ts';
 import { handoff } from '../src/extensions/handoff/index.ts';
@@ -133,6 +136,23 @@ test('a fork keeps its own sessions and settings: going back in it branches its 
   answer(claude, '分支的回答');
   await host.service.rewind(fork.id, later.turnId, user);
   assert.deepEqual(claude.branches.at(-1), { from: `${original}~2`, keep: 2 }, '截的是分支自己的会话');
+
+  // Forking a conversation in a git worktree keeps its project (the repository root).
+  const repo = join(directory.path, 'repo');
+  const tree = join(directory.path, 'tree');
+  mkdirSync(repo);
+  execFileSync('git', ['init', '-q'], { cwd: repo });
+  writeFileSync(join(repo, 'a.txt'), 'a\n');
+  execFileSync('git', ['add', 'a.txt'], { cwd: repo });
+  execFileSync('git', ['-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '-qm', 'init'], { cwd: repo });
+  execFileSync('git', ['worktree', 'add', '-q', tree, '-b', 'wt'], { cwd: repo });
+  const inTree = await host.service.send({ requestId: 'wt1', from: user, create: { agent: 'claude', kind: 'project', cwd: tree }, text: '在工作树里' });
+  answer(claude, '好');
+  const source = host.store.conversation(inTree.conversationId)!;
+  assert.equal(source.project, realpathSync(repo));
+  const forked = await host.service.fork(source.id, inTree.turnId);
+  assert.equal(forked.cwd, source.cwd);
+  assert.equal(forked.project, source.project, '分叉保留工作树所属项目');
 });
 
 test('going back past a long turn shows the answer before it as the preview', async () => {

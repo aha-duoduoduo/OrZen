@@ -306,6 +306,88 @@ test('a tool item keeps its whole output up to the limit, cut in the middle', ()
   assert.equal(redacted('Authorization: Bearer abcdefgh12345 ok'), 'Authorization: [redacted] ok');
 });
 
+test('a silent-compaction agent summarizes when older history does not fit, both into a session and as text, and skips it when everything fits', async () => {
+  claude.capabilities.silentCompaction = true;
+  const asked: string[] = [];
+  claude.compactionSummary = async nativeId => { asked.push(nativeId); return '上下文复述：暗号 RUBY-7'; };
+
+  // Short history fits whole: no summary requested.
+  const short = await start('简短的一句');
+  work(claude.latest, 'claude');
+  await host.service.update(short.conversationId, { agent: 'codex' });
+  await send(short.conversationId, '接手');
+  codex.latest.end();
+  assert.equal(asked.length, 0);
+
+  // Long history handed into a session that takes history.
+  const long = await start('最早的消息');
+  for (let index = 0; index < 4; index += 1) {
+    claude.latest.emit({ type: 'item', nativeId: `s${index}`, kind: 'assistant', status: 'completed', data: { text: `段落 ${index} ${'字'.repeat(400)}` } });
+  }
+  claude.latest.end();
+  host.extensions.configure('handoff', { replayTokens: 200 });
+  await host.service.update(long.conversationId, { agent: 'codex' });
+  await send(long.conversationId, '接手写入');
+  assert.match(handedOver(codex.latest), /A summary claude wrote of its context/);
+  assert.match(handedOver(codex.latest), /暗号 RUBY-7/);
+  assert.equal(handed(long.conversationId)?.data.summary, 'claude');
+  assert.equal(asked.length, 1);
+  codex.latest.end();
+
+  // Long history handed as text (agent without `history` capability).
+  takeHistory(false);
+  const asText = await start('最早的文字消息');
+  for (let index = 0; index < 10; index += 1) {
+    claude.latest.emit({ type: 'item', nativeId: `t${index}`, kind: 'assistant', status: 'completed', data: { text: `文字段 ${index} ${'字'.repeat(300)}` } });
+  }
+  claude.latest.end();
+  await host.service.update(asText.conversationId, { agent: 'codex' });
+  await send(asText.conversationId, '接手文字');
+  const [context] = codex.latest.sent[0]!.context;
+  assert.match(context!, /A summary claude wrote of its context/);
+  assert.match(context!, /暗号 RUBY-7/);
+  assert.equal(handed(asText.conversationId)?.data.summary, 'claude');
+  assert.equal(asked.length, 2);
+});
+
+test('a summary is skipped without caching when too little of the turn deadline remains, and runs when time allows', async () => {
+  await host.close();
+  claude.capabilities.silentCompaction = true;
+  let calls = 0;
+  let receivedTimeout: number | undefined;
+  claude.compactionSummary = async (_nativeId, _cwd, options) => {
+    calls += 1;
+    receivedTimeout = options?.timeoutMs;
+    return '复述内容：保留';
+  };
+  // Reserve 44s out of the 45s hand-over deadline so the first handoff has too little time left.
+  host = await testHost(directory.path, [claude, codex], [handoff({ openReserveMs: 44_000 })]);
+  host.extensions.configure('handoff', { replayTokens: 200 });
+  const long = await start('最早的消息');
+  for (let index = 0; index < 4; index += 1) {
+    claude.latest.emit({ type: 'item', nativeId: `r${index}`, kind: 'assistant', status: 'completed', data: { text: `段落 ${index} ${'字'.repeat(400)}` } });
+  }
+  claude.latest.end();
+  await host.service.update(long.conversationId, { agent: 'codex' });
+  await send(long.conversationId, '剩余时间不够');
+  assert.equal(calls, 0, '剩余时间低于预留时不发起复述');
+  assert.equal(handed(long.conversationId)?.data.summary, null);
+  codex.latest.end();
+
+  // With normal reserve on a fresh Host over the same store, the uncached state can still be summarized.
+  const pi = new FakeDriver('pi');
+  pi.capabilities.history = true;
+  await host.close();
+  host = await testHost(directory.path, [claude, codex, pi], [handoff({ openReserveMs: 12_000, summaryTimeoutMs: 25_000 })]);
+  host.extensions.configure('handoff', { replayTokens: 200 });
+  await host.service.update(long.conversationId, { agent: 'pi' });
+  await send(long.conversationId, '现在有时间了');
+  assert.equal(calls, 1);
+  assert.ok(receivedTimeout !== undefined && receivedTimeout > 0 && receivedTimeout <= 25_000);
+  assert.equal(handed(long.conversationId)?.data.summary, 'claude');
+  pi.latest.end();
+});
+
 test('a native session that cannot go on gets a new one with the conversation written into it', async () => {
   const { conversationId } = await start('查一下日志');
   work(claude.latest, 'claude');

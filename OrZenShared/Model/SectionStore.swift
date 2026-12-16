@@ -58,7 +58,7 @@ struct SectionStore: Sendable {
         }
     }
 
-    /// Once a launch, and as a conversation is left.
+    /// Once a launch, as the copies of conversations no longer listed go.
     static func trim(to most: Int = most, in machines: URL = SnapshotStore.appFolder.appendingPathComponent("Cache")) {
         queue.async {
             let keys: Set<URLResourceKey> = [.contentModificationDateKey, .fileSizeKey, .isRegularFileKey]

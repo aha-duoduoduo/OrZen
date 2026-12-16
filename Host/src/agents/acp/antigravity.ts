@@ -1,23 +1,16 @@
 import { execFile } from 'node:child_process';
-import { access } from 'node:fs/promises';
-import { homedir } from 'node:os';
 import { join } from 'node:path';
 import type { RequestPermissionRequest, SessionUpdate } from '@agentclientprotocol/sdk';
 import type { AcpFlavor, FlavorQuestion } from './flavor.ts';
 import type { Question } from '../../contracts/records.ts';
 import type { AcpAgentConfig } from './session.ts';
-import { arch, platform } from 'node:os';
+import { arch, homedir, platform } from 'node:os';
 import type { AgentProgram, LimitsRead } from '../../contracts/agents.ts';
 import { atLeast, findProgram, programTools } from '../program.ts';
 import type { Log } from '../../contracts/extensions.ts';
 import { AntigravityQuota, isAntigravityQuotaFolder } from './antigravity-quota.ts';
 import { antigravityNativeConfig } from './antigravity-config.ts';
 import { rulesFile } from '../rules-file.ts';
-
-/// A file an earlier agy kept its Google sign-in in, under the user's folder. On a Mac, agy 1.5.19
-/// keeps it in the login keychain instead (service gemini, account antigravity), and a Mac signed
-/// in since has no file (2026-12-04).
-const SIGN_IN = join('.gemini', 'jetski-standalone-oauth-token');
 
 /// Where Google's installer reads the newest version for each system.
 const MANIFESTS = 'https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests';
@@ -36,6 +29,9 @@ export const antigravityFlavor: AcpFlavor = {
   forkAfter: messageId => ({ jetbrains: { air: { fork: { messageId } } } }),
   // 1.5.18 answered “/compact Keep the code word.” as a message, searching and all (2026-11-27).
   compactAlone: true,
+  // Its ACP server does not notify compaction or expose a summary; handoff asks a read-only fork
+  // to summarize its context when older history does not fit.
+  silentCompaction: true,
   modes: {
     default: { name: '逐项确认', description: '修改文件、运行命令前先问你' },
     'accept-edits': { name: '自动接受修改', description: '直接修改工作目录里的文件，运行命令前先问你' },
@@ -62,14 +58,16 @@ export const antigravityFlavor: AcpFlavor = {
   // it is done (its log has the reason, VALIDATION_REQUIRED, and the page).
   // Its quota for the model ran out: agy says so as the answer's last line, alone or after what it
   // had written by then (1.5.19, 2026-12-04: "⚠ Individual quota reached. Please upgrade your
-  // subscription"; since, it goes on "to increase your limits. Resets in 33h22m5s.").
+  // subscription"; since, it goes on "to increase your limits. Resets in 33h22m5s."; for Claude
+  // and other non-Gemini models, 2026-12-16: "⚠ 5-hour third-party usage limit reached. Switch to
+  // Gemini models or wait for your limit to reset. Resets in 4h31m55s.").
   failure: said => {
     const answer = said.join('').trim();
     if (answer === '⚠ Verification Required') {
       return { class: 'auth', message: 'Google 要求验证这个账号：在这台主机的终端运行 agy 发一句话，点开“Verify your account”，在浏览器里按提示验证' };
     }
     const last = answer.split('\n').at(-1)!.trim();
-    return /^⚠ .*quota reached/i.test(last)
+    return /^⚠ .*(?:quota|usage limit) reached/i.test(last)
       ? { class: 'usage_limit', message: 'Antigravity 这个模型的额度用完了', resetAt: resetsIn(last, Date.now()) } : null;
   },
   explain: error => {
@@ -93,14 +91,15 @@ export async function antigravityAgent(
 ): Promise<AcpAgentConfig | null> {
   const command = await findProgram('agy', [join(homedir(), '.local', 'bin')], { environment });
   if (!command) return null;
+  const program = antigravityProgram(command, environment);
   return {
     id: 'antigravity', name: 'Antigravity', command, args: ['acp', '--disable-telemetry'],
     // OrZen updates it by hand; it would replace itself in the background, several times a week.
     env: { AGY_CLI_DISABLE_AUTO_UPDATE: 'true' },
     flavor: antigravityFlavor,
-    program: antigravityProgram(command, environment),
+    program,
     limits: (quota => (options?: LimitsRead) => quota.limits(options))(new AntigravityQuota({ command, environment, ...options })),
-    signedIn: async () => antigravitySignedIn(await environment()),
+    signedIn: async version => antigravitySignedIn(command, await environment(), version ?? await program.version()),
     nativeConfig: antigravityNativeConfig(command, environment),
     // Its user-wide rules (antigravity.google/docs/rules): it reads all four, the one already
     // there is the one kept; else its own config folder's, which the Gemini CLI does not read.
@@ -110,23 +109,26 @@ export async function antigravityAgent(
   };
 }
 
-/// Null where neither is found and where else it might keep it is unknown: other systems than a Mac.
-export async function antigravitySignedIn(environment: NodeJS.ProcessEnv): Promise<boolean | null> {
-  if (await access(join(environment.HOME || homedir(), SIGN_IN)).then(() => true, () => false)) return true;
-  if (platform() !== 'darwin') return null;
-  // Without -w or -g it says only whether the item is there: no secret, no keychain prompt; 44 when
-  // it is not (macOS 27.2, 2026-12-04). The same HOME as agy's, whose keychains it searches.
-  return new Promise(resolve => execFile('/usr/bin/security', ['find-generic-password', '-s', 'gemini', '-a', 'antigravity'],
-    { env: environment, timeout: 10_000 }, error => resolve(!error ? true : error.code === 44 ? false : null)));
+/// Whether agy is signed in, as `agy login --status` says: 0 signed in, 1 not (since 1.5.28, by its
+/// release notes). It finds the sign-in wherever its version keeps it: 1.5.32 has none in the file
+/// or the keychain item earlier ones used (GitHub issue #4, 2026-12-16). Unknown for an older one.
+export function antigravitySignedIn(command: string, environment: NodeJS.ProcessEnv, version?: string | null): Promise<boolean | null> {
+  if (version && !atLeast(version, [1, 5, 28])) return Promise.resolve(null);
+  return new Promise(resolve => {
+    const child = execFile(command, ['login', '--status'], { env: { ...environment, AGY_CLI_DISABLE_AUTO_UPDATE: 'true' }, timeout: 15_000 },
+      error => resolve(!error ? true : error.code === 1 ? false : null));
+    child.stdin?.end();
+  });
 }
 
 /// Brought up to date by its own `agy update`, from the release Google's installer reads; not put
-/// on a machine that has none.
-function antigravityProgram(command: string, environment: () => Promise<NodeJS.ProcessEnv>): AgentProgram {
+/// on a machine that has none. Checking its version never triggers its auto-updater.
+export function antigravityProgram(command: string, environment: () => Promise<NodeJS.ProcessEnv>): AgentProgram {
+  const quiet = programTools({ environment: async () => ({ ...(await environment()), AGY_CLI_DISABLE_AUTO_UPDATE: 'true' }) });
   const tools = programTools({ environment });
   return {
     installable: false,
-    version: () => tools.version(command),
+    version: () => quiet.version(command),
     newest: async () => {
       const system = `${platform()}_${arch() === 'x64' ? 'amd64' : arch()}`;
       const response = await fetch(`${MANIFESTS}/${system}.json`, { signal: AbortSignal.timeout(20_000) });

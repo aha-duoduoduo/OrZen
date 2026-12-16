@@ -12,6 +12,8 @@ final class VoiceDictation {
     enum Phase { case idle, listening, finishing }
 
     private(set) var phase = Phase.idle
+    /// This hold reached the recording's length limit: its words are short of what was said.
+    private(set) var cut = false
     /// The words so far, or the final words with `true`.
     var onWords: ((String, Bool) -> Void)?
     /// 0 to 1, many times a second while listening.
@@ -83,6 +85,7 @@ final class VoiceDictation {
             return false
         }
         hold += 1
+        cut = false
         let current = hold
         let recognizer: VoiceRecognizer
         switch VoiceRecognizers.open(onEvent: { [weak self] event in self?.take(event, hold: current) }) {
@@ -136,6 +139,10 @@ final class VoiceDictation {
             onWords?(words, true)
         case .failure(let reason):
             fail(String(localized: "没有识别出来：\(reason)"), hold: hold)
+        case .full:
+            cut = true
+            end()
+            onFailure?(String(localized: "已录满五分钟，之后的话没有录入"))
         }
     }
 

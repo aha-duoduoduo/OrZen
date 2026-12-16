@@ -8,7 +8,8 @@ final class ComposerField: NSScrollView, NSTextViewDelegate {
     /// The words as they show, and where, in the window's coordinates: what flies into the
     /// conversation as they are sent.
     func picture() -> (image: NSImage, frame: CGRect)? {
-        guard let layout = textView.layoutManager, let container = textView.textContainer else { return nil }
+        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              let layout = textView.layoutManager, let container = textView.textContainer else { return nil }
         let used = layout.usedRect(for: container).offsetBy(dx: textView.textContainerOrigin.x, dy: textView.textContainerOrigin.y)
         let rect = used.intersection(textView.visibleRect).integral
         guard !rect.isEmpty, let rep = textView.bitmapImageRepForCachingDisplay(in: rect) else { return nil }

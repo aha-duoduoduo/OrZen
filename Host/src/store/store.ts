@@ -395,7 +395,7 @@ export class Store {
 
   /// One turn's items of one kind, such as its requests or an extension's record of it.
   turnItems(turnId: string, kind: string): Item[] {
-    return this.#all('SELECT data, seq FROM items WHERE turn_id = ? AND kind = ?', [turnId, kind]);
+    return this.#all('SELECT data, seq FROM items WHERE turn_id = ? AND kind = ? AND deleted = 0', [turnId, kind]);
   }
 
   /// Through the partial index of pending requests: left to itself, SQLite walks the

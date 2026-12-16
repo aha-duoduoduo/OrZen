@@ -28,153 +28,66 @@ enum MathBlocks {
             return Protected(text: input, spans: [])
         }
         var out = ""
-        out.reserveCapacity(input.count)
+        out.reserveCapacity(input.utf8.count)
         var spans: [Span] = []
         var i = input.startIndex
         let end = input.endIndex
         var atLineStart = true
-        var fenceChar: Character?
-        var fenceLen = 0
-
+        var fence = CodeSpans.FenceState()
+        func take(_ match: Match) {
+            out.append(token(spans.count))
+            spans.append(match.span)
+            i = match.nextIndex
+            atLineStart = false
+        }
         while i < end {
-            // Fenced code blocks (up to 3 leading spaces + >= 3 backticks or tildes).
-            if atLineStart {
-                if let fence = parseFenceLine(in: input, from: i) {
-                    if let open = fenceChar {
-                        if fence.char == open, fence.count >= fenceLen, fence.restIsBlank {
-                            fenceChar = nil
-                            fenceLen = 0
-                        }
-                    } else {
-                        fenceChar = fence.char
-                        fenceLen = fence.count
-                    }
-                    out.append(contentsOf: input[i..<fence.nextLine])
-                    i = fence.nextLine
-                    atLineStart = true
-                    continue
-                }
-                if fenceChar != nil {
-                    let next = lineEnd(in: input, from: i)
-                    out.append(contentsOf: input[i..<next])
-                    i = next
-                    atLineStart = true
-                    continue
-                }
+            if atLineStart, let next = fence.consumeLine(in: input, from: i) {
+                out.append(contentsOf: input[i..<next])
+                i = next
+                continue
             }
-
             let ch = input[i]
-
-            // Newline resets line-start state.
-            if ch == "\n" {
-                out.append(ch)
-                i = input.index(after: i)
-                atLineStart = true
-                continue
-            }
-
-            // Inline code span: N backticks matched by an exact run of N backticks.
             if ch == "`" {
-                let tickEnd = advance(in: input, from: i, while: { $0 == "`" })
-                let tickCount = input.distance(from: i, to: tickEnd)
-                if let closeEnd = findInlineCodeEnd(in: input, from: tickEnd, count: tickCount) {
-                    out.append(contentsOf: input[i..<closeEnd])
-                    atLineStart = input[input.index(before: closeEnd)] == "\n"
-                    i = closeEnd
-                } else {
-                    out.append(contentsOf: input[i..<tickEnd])
-                    i = tickEnd
-                    atLineStart = false
-                }
-                continue
-            }
-
-            // Backslash: handle `\\`, `\$`, `\[...\]`, `\(...\)`.
-            if ch == "\\" {
-                let next = input.index(after: i)
-                if next < end {
-                    let second = input[next]
-                    if second == "\\" || second == "$" {
-                        out.append(contentsOf: input[i...next])
-                        i = input.index(after: next)
-                        atLineStart = false
-                        continue
-                    }
-                    if second == "[" {
-                        if let match = scanBracketDisplay(in: input, openStart: i) {
-                            let idx = spans.count
-                            spans.append(match.span)
-                            out.append(token(idx))
-                            atLineStart = false
-                            i = match.nextIndex
-                            continue
-                        }
-                        out.append(contentsOf: input[i...next])
-                        i = input.index(after: next)
-                        atLineStart = false
-                        continue
-                    }
-                    if second == "(" {
-                        if let match = scanParenInline(in: input, openStart: i) {
-                            let idx = spans.count
-                            spans.append(match.span)
-                            out.append(token(idx))
-                            atLineStart = false
-                            i = match.nextIndex
-                            continue
-                        }
-                        out.append(contentsOf: input[i...next])
-                        i = input.index(after: next)
-                        atLineStart = false
-                        continue
-                    }
-                }
-                out.append(ch)
+                let span = CodeSpans.inlineCode(in: input, from: i)
+                let next = span.closeEnd ?? span.ticksEnd
+                out.append(contentsOf: input[i..<next])
                 i = next
                 atLineStart = false
                 continue
             }
-
+            let next = input.index(after: i)
+            // Backslash: `\\`, `\$`, `\[...\]`, `\(...\)`.
+            if ch == "\\", next < end {
+                let second = input[next]
+                if second == "[", let match = scanBracketDisplay(in: input, openStart: i) { take(match); continue }
+                if second == "(", let match = scanParenInline(in: input, openStart: i) { take(match); continue }
+                if second == "\\" || second == "$" || second == "[" || second == "(" {
+                    out.append(contentsOf: input[i...next])
+                    i = input.index(after: next)
+                    atLineStart = false
+                    continue
+                }
+            }
             // Dollar delimiters: `$$...$$` or `$...$`.
             if ch == "$" {
-                let next = input.index(after: i)
                 if next < end, input[next] == "$" {
-                    if let match = scanDollarDisplay(in: input, openStart: i) {
-                        let idx = spans.count
-                        spans.append(match.span)
-                        out.append(token(idx))
-                        atLineStart = false
-                        i = match.nextIndex
-                        continue
-                    }
+                    if let match = scanDollarDisplay(in: input, openStart: i) { take(match); continue }
                     out.append("$$")
                     i = input.index(after: next)
                     atLineStart = false
                     continue
                 }
-                if let match = scanDollarInline(in: input, openStart: i) {
-                    let idx = spans.count
-                    spans.append(match.span)
-                    out.append(token(idx))
-                    atLineStart = false
-                    i = match.nextIndex
-                    continue
-                }
-                out.append(ch)
-                i = next
-                atLineStart = false
-                continue
+                if let match = scanDollarInline(in: input, openStart: i) { take(match); continue }
             }
-
             out.append(ch)
-            i = input.index(after: i)
-            if ch != " " && ch != "\t" { atLineStart = false }
+            atLineStart = ch == "\n" || (atLineStart && (ch == " " || ch == "\t"))
+            i = next
         }
-
         return Protected(text: out, spans: spans)
     }
 
-    /// Restores any placeholder tokens back to their raw source (for code blocks/spans).
+    /// Restores any placeholder tokens back to their raw source, where a formula is not shown: code,
+    /// an image's address and caption, a link's address.
     static func restore(_ text: String, spans: [Span]) -> String {
         guard !spans.isEmpty, text.contains(tokenPrefix) else { return text }
         var out = ""
@@ -234,7 +147,7 @@ enum MathBlocks {
         let end = s.endIndex
         var atLineStart = false
         while i < end {
-            if atLineStart, parseFenceLine(in: s, from: i) != nil { return nil }
+            if atLineStart, CodeSpans.fenceLine(in: s, from: i) != nil { return nil }
             let ch = s[i]
             if ch == "\\" {
                 let next = s.index(after: i)
@@ -263,7 +176,7 @@ enum MathBlocks {
         let end = s.endIndex
         var atLineStart = false
         while i < end {
-            if atLineStart, parseFenceLine(in: s, from: i) != nil { return nil }
+            if atLineStart, CodeSpans.fenceLine(in: s, from: i) != nil { return nil }
             let ch = s[i]
             if ch == "\\" {
                 let next = s.index(after: i)
@@ -340,8 +253,9 @@ enum MathBlocks {
                 // Closing `$` cannot follow whitespace (`$5 和 $10`).
                 let before = s[s.index(before: i)]
                 if before == " " || before == "\t" { return nil }
-                // Closing `$` cannot precede an ASCII digit (`$5和$10`, `$5-$10`).
-                if after < end, s[after].isASCII, s[after].isNumber { return nil }
+                // Closing `$` cannot precede an ASCII digit, letter or underscore (`$5和$10`, `$5-$10`,
+                // `$HOME/$USER`).
+                if after < end, s[after].isASCII, s[after].isNumber || s[after].isLetter || s[after] == "_" { return nil }
                 let body = String(s[bodyStart..<i])
                 guard isLikelyMath(body) else { return nil }
                 return Match(span: Span(latex: body, raw: String(s[openStart..<after]), display: false), nextIndex: after)
@@ -356,12 +270,14 @@ enum MathBlocks {
     private static func isLikelyMath(_ body: String) -> Bool {
         let trimmed = body.trimmingCharacters(in: .whitespaces)
         guard !trimmed.isEmpty else { return false }
-        let syntax: Set<Character> = ["\\", "^", "_", "=", "<", ">", "+", "-", "*", "/", "{", "}", "|", "(", ")", "[", "]", "~", "!"]
-        if trimmed.contains(where: { syntax.contains($0) }) { return true }
         let hasCJK = trimmed.unicodeScalars.contains {
             (0x2E80...0x9FFF).contains($0.value) || (0xF900...0xFAFF).contains($0.value) || (0xFF00...0xFFEF).contains($0.value)
         }
-        if hasCJK { return false }
+        // Chinese between two dollars is prose around a price (`$5/月，公式为$`), unless the formula
+        // sets it as text.
+        if hasCJK { return trimmed.contains(/\\(?:text[a-z]*|mbox|hbox|mathrm|operatorname\*?)\s*\{/) }
+        let syntax: Set<Character> = ["\\", "^", "_", "=", "<", ">", "+", "-", "*", "/", "{", "}", "|", "(", ")", "[", "]", "~", "!"]
+        if trimmed.contains(where: { syntax.contains($0) }) { return true }
         // No LaTeX commands, operators or grouping: reject prose phrases with spaces.
         if trimmed.contains(where: { $0 == " " || $0 == "\t" }) {
             let words = trimmed.split(whereSeparator: { $0 == " " || $0 == "\t" })
@@ -384,67 +300,5 @@ enum MathBlocks {
             return line
         }
         return lines.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
-    }
-
-    // MARK: - Code block / span helpers
-
-    private struct Fence {
-        var char: Character
-        var count: Int
-        var restIsBlank: Bool
-        var nextLine: String.Index
-    }
-
-    private static func parseFenceLine(in s: String, from start: String.Index) -> Fence? {
-        let end = s.endIndex
-        var i = start
-        while i < end, s[i] == " " { i = s.index(after: i) }
-        guard i < end, s[i] == "`" || s[i] == "~" else { return nil }
-        let ch = s[i]
-        let markEnd = advance(in: s, from: i, while: { $0 == ch })
-        let count = s.distance(from: i, to: markEnd)
-        guard count >= 3 else { return nil }
-        let next = lineEnd(in: s, from: markEnd)
-        let rest = s[markEnd..<next].trimmingCharacters(in: .whitespacesAndNewlines)
-        // Per CommonMark, backtick info strings cannot contain backticks.
-        if ch == "`", rest.contains("`") { return nil }
-        return Fence(char: ch, count: count, restIsBlank: rest.isEmpty, nextLine: next)
-    }
-
-    private static func findInlineCodeEnd(in s: String, from start: String.Index, count: Int) -> String.Index? {
-        var i = start
-        let end = s.endIndex
-        while i < end {
-            let ch = s[i]
-            if ch == "\n" {
-                let next = s.index(after: i)
-                if next < end, s[next] == "\n" { return nil }
-                i = next
-                continue
-            }
-            if ch == "`" {
-                let runEnd = advance(in: s, from: i, while: { $0 == "`" })
-                if s.distance(from: i, to: runEnd) == count { return runEnd }
-                i = runEnd
-                continue
-            }
-            i = s.index(after: i)
-        }
-        return nil
-    }
-
-    private static func lineEnd(in s: String, from start: String.Index) -> String.Index {
-        var i = start
-        while i < s.endIndex {
-            if s[i] == "\n" { return s.index(after: i) }
-            i = s.index(after: i)
-        }
-        return s.endIndex
-    }
-
-    private static func advance(in s: String, from start: String.Index, while predicate: (Character) -> Bool) -> String.Index {
-        var i = start
-        while i < s.endIndex, predicate(s[i]) { i = s.index(after: i) }
-        return i
     }
 }

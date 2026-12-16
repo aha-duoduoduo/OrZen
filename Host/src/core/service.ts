@@ -205,7 +205,7 @@ export class ConversationService {
         // Sent again from here on, as by a machine this Host did not answer before it closed, it is
         // this one, whatever becomes of it.
         this.#store.saveReceipt(params.requestId, recorded);
-        if (created && params.answerWhenRecorded) resolve(recorded);
+        if (params.answerWhenRecorded) resolve(recorded);
       };
       this.#mutex.run(conversationId, () => this.#send(conversationId, input, params, recorded, deadline, forked?.branch)).then(resolve, reject);
     });
@@ -295,7 +295,7 @@ export class ConversationService {
         changes.compactAt = patch.compactAt ?? undefined;
       }
       const updated = this.#write(tx => transitions.updateConversation(tx, conversationId, changes));
-      if (updated.permissionMode !== conversation.permissionMode) this.#permissionNow(conversationId);
+      if (updated.permissionMode !== conversation.permissionMode || switching) this.#permissionNow(conversationId);
       // Another agent while a turn runs takes over at the next turn: the runner opens its session then.
       if (runner && (patch.archived || (switching && !runner.busy))) await runner.close();
       else if (runner && !switching && Object.keys(settings).length) await runner.update(settings);

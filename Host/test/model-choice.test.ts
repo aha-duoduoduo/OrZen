@@ -56,7 +56,9 @@ test('names, order and hiding are OrZen\'s: the agent is given its own ids, and 
     assert.equal(host.store.conversation(fresh.id)!.model, 'b/three');
 
     await client.call('agents.setModels', { agent: 'opencode', order: [], shown: ['a/one', 'a/two'], names: {}, default: 'a/two' });
-    assert.equal((await client.call('agents.models', { agent: 'opencode' })).chosenDefault, 'a/two', '设过的默认读得回来，弹窗再保存时不丢');
+    const managed = await client.call('agents.models', { agent: 'opencode' });
+    assert.equal(managed.chosenDefault, 'a/two', '设过的默认读得回来，弹窗再保存时不丢');
+    assert.equal(managed.ownDefault, 'a/one', '页面推算默认用的是 Agent 自己的默认');
     await client.call('agents.setModels', {
       agent: 'opencode', order: ['b/three', 'a/two', 'a/one'], shown: ['b/three', 'a/two'], names: { 'b/three': '三号', 'a/one': '一号' }, default: null
     });

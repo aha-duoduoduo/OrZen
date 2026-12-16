@@ -1,9 +1,7 @@
 import CryptoKit
 import Foundation
-import Network
 import OrZenVoiceCore
 import Testing
-import zlib
 
 @Suite("OrZenVoiceOnDevice")
 struct VoiceOnDeviceTests {
@@ -360,7 +358,7 @@ struct VoiceOnDeviceTests {
         }
     }
 
-    // MARK: 5. Review #1 & #3: Active Extraction Protected from inspectState + Excluded from Backup
+    // MARK: 5. Active Extraction Protected from inspectState + Excluded from Backup
 
     @Test func inspectStateDoesNotDeleteActiveStagingAndModelsExcludedFromBackup() async throws {
         var entries: [(String, Data)] = []
@@ -404,15 +402,15 @@ struct VoiceOnDeviceTests {
             #expect(FileManager.default.fileExists(atPath: p.path))
         }
 
-        // Review #3: modelsDir must be excluded from iCloud / Time Machine backups.
+        // modelsDir must be excluded from iCloud / Time Machine backups.
         let rv = try modelsDir.resourceValues(forKeys: [.isExcludedFromBackupKey])
         #expect(rv.isExcludedFromBackup == true)
     }
 
-    // MARK: 6. Review #2 & #4: Immediate Pause, Cancellable Extraction & Cancellable Prepare
+    // MARK: 6. Immediate Pause, Cancellable Extraction & Cancellable Prepare
 
     @Test func immediateCancellationAndPrepareAbortNeverHangOrRecreateFiles() async throws {
-        // (A) Tight immediate-cancel race loop (review #4): cancel immediately after spawning download.
+        // (A) Tight immediate-cancel race loop: cancel immediately after spawning download.
         let slowBlob = Data(repeating: 0x33, count: 64 * 1024)
         let server = try LocalRangeFileServer(payload: slowBlob)
         defer { server.stop() }
@@ -448,7 +446,7 @@ struct VoiceOnDeviceTests {
             }
         }
 
-        // (B) Mid-extraction cancellation stops promptly and does not write remaining entries (review #2).
+        // (B) Mid-extraction cancellation stops promptly and does not write remaining entries.
         var bigEntries: [(String, Data)] = []
         for i in 0..<20 {
             bigEntries.append(("e-\(i).bin", Data(repeating: UInt8(i), count: 16_384)))
@@ -476,7 +474,7 @@ struct VoiceOnDeviceTests {
         let extractedCount = (try? FileManager.default.contentsOfDirectory(atPath: extractDest.path).count) ?? 0
         #expect(extractedCount < 20)
 
-        // (C) Cancellable prepare(ctx) + deleted root directory protection (review #2).
+        // (C) Cancellable prepare(ctx) + deleted root directory protection.
         let prepDir = tempDir.appendingPathComponent("prep-cancel", isDirectory: true)
         try FileManager.default.createDirectory(at: prepDir, withIntermediateDirectories: true)
         let slowPrepScript = """
@@ -508,7 +506,7 @@ struct VoiceOnDeviceTests {
         #expect(!FileManager.default.fileExists(atPath: prepDir.path))
     }
 
-    // MARK: 7. Review #5: Conditional Resume (ETag Change) & HTML Error Page Rejection
+    // MARK: 7. Conditional Resume (ETag Change) & HTML Error Page Rejection
 
     @Test func resumeDetectsChangedResourceAndRejectsHTMLWithoutChecksums() async throws {
         let v1 = Data(repeating: 0x41, count: 160 * 1024)
@@ -605,7 +603,7 @@ struct VoiceOnDeviceTests {
                         return true
                     }
                     if shouldResume { cont.resume(returning: event) }
-                case .partial, .status:
+                case .partial, .status, .full:
                     break
                 }
             }
@@ -620,389 +618,5 @@ struct VoiceOnDeviceTests {
             session?.finish()
             session = nil
         }
-    }
-}
-
-// MARK: - Local Range HTTP Server
-
-private final class LocalRangeFileServer: @unchecked Sendable {
-    enum Mode: Sendable {
-        case normal
-        case corruptLastByte
-        case dropAfter(Int)
-        case ignoreRangeReturn200
-        case ignoreIfRangeReturn206
-        case delayHeaders(TimeInterval)
-        case htmlErrorPage
-        case htmlDisguisedAsBinary
-    }
-
-    private let listener: NWListener
-    private let queue = DispatchQueue(label: "orzen.voice.range.server")
-    private let stateLock = NSLock()
-    private var _payload: Data
-    private var _etag: String?
-    private var _mode: Mode = .normal
-    private var _sawRange = false
-    private var _sawIfRange: String?
-    private(set) var port: UInt16 = 0
-
-    var mode: Mode {
-        get { stateLock.withLock { _mode } }
-        set { stateLock.withLock { _mode = newValue } }
-    }
-    var etag: String? {
-        get { stateLock.withLock { _etag } }
-        set { stateLock.withLock { _etag = newValue } }
-    }
-    var sawRangeRequest: Bool { stateLock.withLock { _sawRange } }
-    var sawIfRangeValue: String? { stateLock.withLock { _sawIfRange } }
-
-    func setPayload(_ data: Data, etag: String? = nil) {
-        stateLock.withLock {
-            _payload = data
-            _etag = etag
-        }
-    }
-
-    init(payload: Data) throws {
-        self._payload = payload
-        self.listener = try NWListener(using: .tcp, on: .any)
-        let ready = DispatchSemaphore(value: 0)
-        listener.stateUpdateHandler = { if case .ready = $0 { ready.signal() } }
-        listener.newConnectionHandler = { [weak self] conn in self?.handle(conn) }
-        listener.start(queue: queue)
-        guard ready.wait(timeout: .now() + 5) == .success, let bound = listener.port?.rawValue, bound > 0 else {
-            throw NSError(domain: "LocalRangeFileServer", code: 1)
-        }
-        port = bound
-    }
-
-    func stop() { listener.cancel() }
-
-    private func handle(_ conn: NWConnection) {
-        conn.start(queue: queue)
-        receive(conn, buffer: Data())
-    }
-
-    private func receive(_ conn: NWConnection, buffer: Data) {
-        conn.receive(minimumIncompleteLength: 1, maximumLength: 16_384) { [weak self] data, _, isComplete, _ in
-            guard let self else { return }
-            var buf = buffer
-            if let data { buf.append(data) }
-            guard let endRange = buf.range(of: Data("\r\n\r\n".utf8)) else {
-                if !isComplete { self.receive(conn, buffer: buf) }
-                return
-            }
-            let head = String(decoding: buf[..<endRange.lowerBound], as: UTF8.self)
-            var rangeStart: Int?
-            var ifRange: String?
-            for line in head.components(separatedBy: "\r\n") {
-                let lower = line.lowercased()
-                if lower.hasPrefix("range:") {
-                    let v = line.dropFirst(6).trimmingCharacters(in: .whitespaces)
-                    if v.hasPrefix("bytes="), let dash = v.firstIndex(of: "-") {
-                        rangeStart = Int(v[v.index(v.startIndex, offsetBy: 6)..<dash])
-                        self.stateLock.withLock { self._sawRange = true }
-                    }
-                } else if lower.hasPrefix("if-range:") {
-                    ifRange = line.dropFirst(9).trimmingCharacters(in: .whitespaces)
-                    self.stateLock.withLock { self._sawIfRange = ifRange }
-                }
-            }
-
-            let (currentPayload, currentETag, currentMode) = self.stateLock.withLock { (self._payload, self._etag, self._mode) }
-            let etagLine = currentETag.map { "ETag: \($0)\r\n" } ?? ""
-            var body = currentPayload
-            switch currentMode {
-            case .corruptLastByte:
-                if !body.isEmpty { body[body.count - 1] ^= 0xFF }
-                let resp = "HTTP/1.1 200 OK\r\n\(etagLine)Content-Length: \(body.count)\r\nConnection: close\r\n\r\n"
-                self.sendAndClose(conn, head: resp, body: body)
-            case .dropAfter(let n):
-                let cut = min(n, body.count)
-                let resp = "HTTP/1.1 200 OK\r\n\(etagLine)Content-Length: \(body.count)\r\nConnection: close\r\n\r\n"
-                var packet = Data(resp.utf8)
-                packet.append(body.prefix(cut))
-                conn.send(content: packet, completion: .contentProcessed { _ in
-                    self.queue.asyncAfter(deadline: .now() + 0.15) { conn.cancel() }
-                })
-            case .ignoreRangeReturn200:
-                let resp = "HTTP/1.1 200 OK\r\n\(etagLine)Content-Length: \(body.count)\r\nConnection: close\r\n\r\n"
-                self.sendAndClose(conn, head: resp, body: body)
-            case .ignoreIfRangeReturn206:
-                // Deliberately ignores If-Range mismatch and returns 206 with the NEW ETag.
-                if let start = rangeStart, start > 0, start < body.count {
-                    let slice = Data(body[start...])
-                    let resp = "HTTP/1.1 206 Partial Content\r\n\(etagLine)Content-Range: bytes \(start)-\(body.count - 1)/\(body.count)\r\nContent-Length: \(slice.count)\r\nConnection: close\r\n\r\n"
-                    self.sendAndClose(conn, head: resp, body: slice)
-                } else {
-                    let resp = "HTTP/1.1 200 OK\r\n\(etagLine)Accept-Ranges: bytes\r\nContent-Length: \(body.count)\r\nConnection: close\r\n\r\n"
-                    self.sendAndClose(conn, head: resp, body: body)
-                }
-            case .delayHeaders(let delay):
-                self.queue.asyncAfter(deadline: .now() + delay) {
-                    let resp = "HTTP/1.1 200 OK\r\n\(etagLine)Content-Length: \(body.count)\r\nConnection: close\r\n\r\n"
-                    self.sendAndClose(conn, head: resp, body: body)
-                }
-            case .htmlErrorPage:
-                let html = Data("<html><body>404 Not Found</body></html>".utf8)
-                let resp = "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: \(html.count)\r\nConnection: close\r\n\r\n"
-                self.sendAndClose(conn, head: resp, body: html)
-            case .htmlDisguisedAsBinary:
-                let html = Data("  <!DOCTYPE html><html><body>Error</body></html>".utf8)
-                let resp = "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: \(html.count)\r\nConnection: close\r\n\r\n"
-                self.sendAndClose(conn, head: resp, body: html)
-            case .normal:
-                let allowRange = (ifRange == nil || currentETag == nil || ifRange == currentETag)
-                if allowRange, let start = rangeStart, start > 0, start < body.count {
-                    let slice = Data(body[start...])
-                    let resp = "HTTP/1.1 206 Partial Content\r\n\(etagLine)Content-Range: bytes \(start)-\(body.count - 1)/\(body.count)\r\nContent-Length: \(slice.count)\r\nConnection: close\r\n\r\n"
-                    self.sendAndClose(conn, head: resp, body: slice)
-                } else {
-                    let resp = "HTTP/1.1 200 OK\r\n\(etagLine)Accept-Ranges: bytes\r\nContent-Length: \(body.count)\r\nConnection: close\r\n\r\n"
-                    self.sendAndClose(conn, head: resp, body: body)
-                }
-            }
-        }
-    }
-
-    private func sendAndClose(_ conn: NWConnection, head: String, body: Data) {
-        var packet = Data(head.utf8)
-        packet.append(body)
-        conn.send(content: packet, completion: .contentProcessed { _ in conn.cancel() })
-    }
-}
-
-// MARK: - Minimal Archive Builders (ZIP / TAR / GZIP)
-
-private enum TestArchiveBuilder {
-    enum TarEntry {
-        case file(name: String, data: Data)
-        case symlink(name: String, target: String)
-    }
-
-    static func makeZip(entries: [(String, Data)]) -> Data {
-        var out = Data()
-        var central = Data()
-        for (name, data) in entries {
-            let nameData = Data(name.utf8)
-            let localOffset = UInt32(out.count)
-            let crc = UInt32(data.withUnsafeBytes { raw -> uLong in
-                let ptr = raw.bindMemory(to: Bytef.self).baseAddress
-                return crc32(0, ptr, uInt(data.count))
-            })
-            let sz = UInt32(data.count)
-
-            appendLE32(&out, 0x04034B50)
-            appendLE16(&out, 20); appendLE16(&out, 0); appendLE16(&out, 0) // store
-            appendLE16(&out, 0); appendLE16(&out, 0)
-            appendLE32(&out, crc); appendLE32(&out, sz); appendLE32(&out, sz)
-            appendLE16(&out, UInt16(nameData.count)); appendLE16(&out, 0)
-            out.append(nameData)
-            out.append(data)
-
-            appendLE32(&central, 0x02014B50)
-            appendLE16(&central, 20); appendLE16(&central, 20); appendLE16(&central, 0); appendLE16(&central, 0)
-            appendLE16(&central, 0); appendLE16(&central, 0)
-            appendLE32(&central, crc); appendLE32(&central, sz); appendLE32(&central, sz)
-            appendLE16(&central, UInt16(nameData.count)); appendLE16(&central, 0); appendLE16(&central, 0)
-            appendLE16(&central, 0); appendLE16(&central, 0)
-            appendLE32(&central, 0); appendLE32(&central, localOffset)
-            central.append(nameData)
-        }
-        let cdOffset = UInt32(out.count)
-        out.append(central)
-        appendLE32(&out, 0x06054B50)
-        appendLE16(&out, 0); appendLE16(&out, 0)
-        appendLE16(&out, UInt16(entries.count)); appendLE16(&out, UInt16(entries.count))
-        appendLE32(&out, UInt32(central.count)); appendLE32(&out, cdOffset)
-        appendLE16(&out, 0)
-        return out
-    }
-
-    static func makeTar(entries: [TarEntry]) -> Data {
-        var out = Data()
-        for entry in entries {
-            var header = Data(count: 512)
-            let name: String
-            let typeFlag: UInt8
-            let linkName: String
-            let payload: Data
-            switch entry {
-            case .file(let n, let d):
-                name = n; typeFlag = 0x30; linkName = ""; payload = d
-            case .symlink(let n, let t):
-                name = n; typeFlag = 0x32; linkName = t; payload = Data()
-            }
-            writeASCII(&header, offset: 0, maxLen: 100, text: name)
-            writeASCII(&header, offset: 100, maxLen: 8, text: "0000644")
-            writeASCII(&header, offset: 108, maxLen: 8, text: "0000000")
-            writeASCII(&header, offset: 116, maxLen: 8, text: "0000000")
-            writeASCII(&header, offset: 124, maxLen: 12, text: String(format: "%011o", payload.count))
-            writeASCII(&header, offset: 136, maxLen: 12, text: "00000000000")
-            for i in 148..<156 { header[i] = 0x20 }
-            header[156] = typeFlag
-            if !linkName.isEmpty { writeASCII(&header, offset: 157, maxLen: 100, text: linkName) }
-            writeASCII(&header, offset: 257, maxLen: 6, text: "ustar")
-            header[263] = 0x30; header[264] = 0x30
-            let sum = header.reduce(0) { $0 + Int($1) }
-            writeASCII(&header, offset: 148, maxLen: 7, text: String(format: "%06o", sum))
-            header[155] = 0x20
-            out.append(header)
-            if !payload.isEmpty {
-                out.append(payload)
-                let rem = payload.count % 512
-                if rem != 0 { out.append(Data(count: 512 - rem)) }
-            }
-        }
-        out.append(Data(count: 1024))
-        return out
-    }
-
-    static func gzip(_ input: Data) -> Data {
-        var stream = z_stream()
-        deflateInit2_(&stream, Z_DEFAULT_COMPRESSION, Z_DEFLATED, 15 + 16, 8, Z_DEFAULT_STRATEGY, ZLIB_VERSION, Int32(MemoryLayout<z_stream>.size))
-        defer { deflateEnd(&stream) }
-        var output = Data()
-        var buf = [UInt8](repeating: 0, count: 16_384)
-        input.withUnsafeBytes { raw in
-            stream.next_in = UnsafeMutablePointer(mutating: raw.bindMemory(to: Bytef.self).baseAddress)
-            stream.avail_in = uInt(input.count)
-            repeat {
-                let cap = buf.count
-                let produced: Int = buf.withUnsafeMutableBytes { outRaw in
-                    stream.next_out = outRaw.bindMemory(to: Bytef.self).baseAddress
-                    stream.avail_out = uInt(cap)
-                    _ = deflate(&stream, Z_FINISH)
-                    return cap - Int(stream.avail_out)
-                }
-                if produced > 0 { output.append(contentsOf: buf[0..<produced]) }
-            } while stream.avail_out == 0
-        }
-        return output
-    }
-
-    private static func writeASCII(_ data: inout Data, offset: Int, maxLen: Int, text: String) {
-        let bytes = Array(text.utf8.prefix(maxLen))
-        for (i, b) in bytes.enumerated() { data[offset + i] = b }
-    }
-    private static func appendLE16(_ data: inout Data, _ v: UInt16) {
-        var le = v.littleEndian
-        withUnsafeBytes(of: &le) { data.append(contentsOf: $0) }
-    }
-    private static func appendLE32(_ data: inout Data, _ v: UInt32) {
-        var le = v.littleEndian
-        withUnsafeBytes(of: &le) { data.append(contentsOf: $0) }
-    }
-}
-
-// MARK: - Minimal ONNX Protobuf Builder (Opset 13, IR 7)
-
-private enum MinimalONNXBuilder {
-    /// Builds `y = Add(x, b)` with shape `[1, bias.count]`.
-    static func makeAddModel(bias: [Float]) -> Data {
-        var rawBias = Data()
-        for f in bias {
-            var bits = f.bitPattern.littleEndian
-            withUnsafeBytes(of: &bits) { rawBias.append(contentsOf: $0) }
-        }
-        let initTensor = pbMessage([
-            pbVarint(1, 1),
-            pbVarint(1, UInt64(bias.count)),
-            pbVarint(2, 1), // FLOAT
-            pbString(8, "b"),
-            pbBytes(9, rawBias),
-        ])
-        let node = pbMessage([
-            pbString(1, "x"),
-            pbString(1, "b"),
-            pbString(2, "y"),
-            pbString(4, "Add"),
-        ])
-        let shape: [Int64] = [1, Int64(bias.count)]
-        let graph = pbMessage([
-            pbBytes(1, node),
-            pbString(2, "add_graph"),
-            pbBytes(5, initTensor),
-            pbBytes(11, valueInfo(name: "x", dims: shape)),
-            pbBytes(12, valueInfo(name: "y", dims: shape)),
-        ])
-        return wrapModel(graph: graph)
-    }
-
-    /// Builds a 1-layer KV test model:
-    /// inputs: `x [1,1,H,D]`, `past_k_0 [1,L,H,D]`, `past_v_0 [1,L,H,D]`
-    /// outputs: `logits = Add(past_k_0, past_v_0)`, `present_k_0 = Identity(x)`, `present_v_0 = Identity(x)`
-    static func makeKVModel(maxLen: Int64, kvHeads: Int64, headDim: Int64) -> Data {
-        let stepShape: [Int64] = [1, 1, kvHeads, headDim]
-        let kvShape: [Int64] = [1, maxLen, kvHeads, headDim]
-        let addNode = pbMessage([
-            pbString(1, "past_k_0"),
-            pbString(1, "past_v_0"),
-            pbString(2, "logits"),
-            pbString(4, "Add"),
-        ])
-        let idK = pbMessage([pbString(1, "x"), pbString(2, "present_k_0"), pbString(4, "Identity")])
-        let idV = pbMessage([pbString(1, "x"), pbString(2, "present_v_0"), pbString(4, "Identity")])
-        let graph = pbMessage([
-            pbBytes(1, addNode),
-            pbBytes(1, idK),
-            pbBytes(1, idV),
-            pbString(2, "kv_graph"),
-            pbBytes(11, valueInfo(name: "x", dims: stepShape)),
-            pbBytes(11, valueInfo(name: "past_k_0", dims: kvShape)),
-            pbBytes(11, valueInfo(name: "past_v_0", dims: kvShape)),
-            pbBytes(12, valueInfo(name: "logits", dims: kvShape)),
-            pbBytes(12, valueInfo(name: "present_k_0", dims: stepShape)),
-            pbBytes(12, valueInfo(name: "present_v_0", dims: stepShape)),
-        ])
-        return wrapModel(graph: graph)
-    }
-
-    private static func wrapModel(graph: Data) -> Data {
-        let opset = pbMessage([pbVarint(2, 13)])
-        return pbMessage([
-            pbVarint(1, 7),
-            pbBytes(7, graph),
-            pbBytes(8, opset),
-        ])
-    }
-
-    private static func valueInfo(name: String, dims: [Int64]) -> Data {
-        let shape = pbMessage(dims.map { d in pbBytes(1, pbMessage([pbVarint(1, UInt64(d))])) })
-        let tensor = pbMessage([pbVarint(1, 1), pbBytes(2, shape)]) // FLOAT
-        let typeProto = pbMessage([pbBytes(1, tensor)])
-        return pbMessage([pbString(1, name), pbBytes(2, typeProto)])
-    }
-
-    private static func pbMessage(_ parts: [Data]) -> Data {
-        var out = Data()
-        for p in parts { out.append(p) }
-        return out
-    }
-    private static func pbVarint(_ field: UInt64, _ value: UInt64) -> Data {
-        var d = Data()
-        encodeVarint(&d, (field << 3) | 0)
-        encodeVarint(&d, value)
-        return d
-    }
-    private static func pbBytes(_ field: UInt64, _ bytes: Data) -> Data {
-        var d = Data()
-        encodeVarint(&d, (field << 3) | 2)
-        encodeVarint(&d, UInt64(bytes.count))
-        d.append(bytes)
-        return d
-    }
-    private static func pbString(_ field: UInt64, _ s: String) -> Data {
-        pbBytes(field, Data(s.utf8))
-    }
-    private static func encodeVarint(_ out: inout Data, _ v: UInt64) {
-        var x = v
-        while x >= 0x80 {
-            out.append(UInt8((x & 0x7F) | 0x80))
-            x >>= 7
-        }
-        out.append(UInt8(x))
     }
 }

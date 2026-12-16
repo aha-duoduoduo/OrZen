@@ -4,7 +4,7 @@ import type { Extension } from '../../contracts/extensions.ts';
 import { HostError } from '../../contracts/errors.ts';
 import { entryName } from '../shared/files.ts';
 import { inMachineHost, ucuProgram } from '../../contracts/ucu.ts';
-import { BUNDLED_SKILLS, putBundledSkills, putUcu, type BundledRecord } from './bundled.ts';
+import { BUNDLED_SKILLS, markBundledRemoved, putBundledSkills, putUcu, type BundledRecord } from './bundled.ts';
 import { checkServerName, parseServer, serverHash, withoutTilde, withTilde } from './servers.ts';
 import {
   cloneSkill, install, leaveShared, readPage, receive, removeFolder, skillsIn, stage, summarize, sweepIncoming,
@@ -44,7 +44,7 @@ const LOOK_MS = 60_000;
 
 /// `skills` is where the Host's own skills are, its `skills/` folder unless a test says otherwise.
 /// `ucu` finds UCU's program, for a test; else it is the user's UCU, for the machine's own Host alone.
-export function harnessConfig({ skills = BUNDLED_SKILLS, ucu }: { skills?: string; ucu?: () => string | null } = {}): Extension {
+export function harnessConfig({ skills = BUNDLED_SKILLS, ucu, lookMs = LOOK_MS }: { skills?: string; ucu?: () => string | null | Promise<string | null>; lookMs?: number } = {}): Extension {
   let looking: NodeJS.Timeout | null = null;
   return {
     name: 'harness-config',
@@ -97,34 +97,51 @@ export function harnessConfig({ skills = BUNDLED_SKILLS, ucu }: { skills?: strin
       // installed UCU. What is listed comes after them.
       const findUcu = ucu ?? (() => inMachineHost(host.paths, 'harness-config') ? ucuProgram(host.paths.home) : null);
       let seen = '';
+      let retry = new Set<string>();
+      const loggedFailures = new Map<string, string>();
       const seeing = async () => {
         const agents = await host.nativeConfigs();
-        const program = findUcu();
+        const program = await findUcu();
         return { agents, program, sight: JSON.stringify([agents.map(entry => entry.agent).sort(), program]) };
       };
-      const putAll = () => inTurn(async () => {
+      const putAll = (only?: Set<string>) => inTurn(async () => {
         const { agents, program, sight } = await seeing();
+        const targets = only && sight === seen ? agents.filter(entry => only.has(entry.agent)) : agents;
         let record = host.state.get<BundledRecord>('bundled') ?? {};
         const put: string[] = [];
-        for (const step of [
-          () => putBundledSkills(agents, record, skills),
-          ...(program ? [() => putUcu(agents, record, program)] : [])
-        ]) {
+        const failed = new Set<string>();
+        const steps: [string, () => ReturnType<typeof putBundledSkills>][] = [
+          ['skills', () => putBundledSkills(targets, record, skills)],
+          ...(program ? [['ucu', () => putUcu(targets, record, program)] as [string, () => ReturnType<typeof putUcu>]] : [])
+        ];
+        for (const [kind, step] of steps) {
           const done = await step();
           record = done.record;
           put.push(...done.put);
-          for (const failure of done.failed) host.log('bundledFailed', failure);
+          const failedInStep = new Set<string>();
+          for (const failure of done.failed) {
+            failed.add(failure.agent);
+            failedInStep.add(failure.agent);
+            const key = `${kind}:${failure.agent}`;
+            if (loggedFailures.get(key) !== failure.message) {
+              loggedFailures.set(key, failure.message);
+              host.log('bundledFailed', failure);
+            }
+          }
+          for (const target of targets) if (!failedInStep.has(target.agent)) loggedFailures.delete(`${kind}:${target.agent}`);
         }
         host.state.set('bundled', record);
         if (put.length) host.log('bundled', { put });
         seen = sight;
+        retry = failed;
       }).catch((error: Error) => host.log('bundledFailed', { message: error.message }));
       let bundled = putAll();
       looking = setInterval(() => {
         void seeing().then(({ sight }) => {
           if (sight !== seen) bundled = putAll();
+          else if (retry.size) bundled = putAll(retry);
         }, () => undefined);
-      }, LOOK_MS);
+      }, lookMs);
       looking.unref();
 
       host.method('bundle', async () => {
@@ -191,6 +208,9 @@ export function harnessConfig({ skills = BUNDLED_SKILLS, ucu }: { skills?: strin
           const folders = await config.skillFolders();
           await removeFolder(join(folders.own, name));
           if (folders.shared) await leaveShared(folders.shared, name, await othersFolders(id));
+          const record = host.state.get<BundledRecord>('bundled');
+          const marked = record && markBundledRemoved(record, `${id}/${name}`);
+          if (marked) host.state.set('bundled', marked);
         }
         host.log('removed', { kind: params.kind, agent: id, name: params.name });
         return null;

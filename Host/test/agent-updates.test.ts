@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, test } from 'node:test';
-import type { AgentProgram } from '../src/contracts/agents.ts';
+import type { AgentDriver, AgentProgram } from '../src/contracts/agents.ts';
+import { lateAgent } from '../src/agents/late.ts';
 import { agentUpdates } from '../src/extensions/agent-updates/index.ts';
 import { AgentUpdater, nodeSatisfies } from '../src/extensions/agent-updates/updaters.ts';
 import { FakeDriver, temporaryDirectory, testHost } from './helpers.ts';
@@ -115,9 +116,39 @@ test('the Host passes an update on to the agent\'s driver, and says what it cann
   const host = await testHost(directory.path, [driver, new FakeDriver('elsewhere')], [agentUpdates()]);
   const call = (method: string, params: Record<string, unknown> = {}) => host.extensions.methods.get(`agent-updates.${method}`)!(params, { connectionId: null, user: { kind: 'user' } }) as any;
   assert.deepEqual((await call('status')).agents.map((agent: { id: string }) => agent.id), ['pi'], '没有更新办法的 Agent 不列出');
-  assert.throws(() => call('install', { agent: 'elsewhere' }), /管不了/);
-  call('install', { agent: 'pi', version: '1.0.0' });
+  await assert.rejects(() => call('install', { agent: 'elsewhere' }), /管不了/);
+  await call('install', { agent: 'pi', version: '1.0.0' });
   for (let tries = 0; tries < 100 && !told; tries += 1) await new Promise(resolve => setTimeout(resolve, 20));
   assert.equal(told, 1);
+  await host.close();
+});
+
+test('late-loaded agents (Antigravity, OpenCode, DeepSeek) show up in status and can be updated once installed', async () => {
+  let clock = 0;
+  let installed: AgentDriver | null = null;
+  let told = 0;
+  const ready = Object.assign(new FakeDriver('antigravity'), { program: machine({ version: '1.5.29', installable: false, newest: async () => '1.5.32' }).program });
+  ready.updated = () => { told += 1; };
+  const lazy = lateAgent('antigravity', 'Antigravity', async () => installed, () => clock);
+  const already = lateAgent('opencode', 'OpenCode', async () => Object.assign(new FakeDriver('opencode'), { program: machine({ version: '2.0.0', installable: false, newest: async () => '2.1.0' }).program }), () => clock);
+  const host = await testHost(directory.path, [lazy, already], [agentUpdates()]);
+  const call = (method: string, params: Record<string, unknown> = {}) => host.extensions.methods.get(`agent-updates.${method}`)!(params, { connectionId: null, user: { kind: 'user' } }) as any;
+
+  // One already on disk when Host starts is discovered on the first status call even though lateAgent starts empty.
+  const first = await call('status');
+  assert.deepEqual(first.agents.map((agent: { id: string; version: string; latest: string }) => [agent.id, agent.version, agent.latest]), [['opencode', '2.0.0', '2.1.0']]);
+
+  // One installed while Host is running shows up once the re-check window passes and can be updated.
+  installed = ready;
+  clock += 31_000;
+  const second = await call('status');
+  assert.deepEqual(second.agents.map((agent: { id: string; version: string; latest: string }) => [agent.id, agent.version, agent.latest]), [
+    ['antigravity', '1.5.29', '1.5.32'],
+    ['opencode', '2.0.0', '2.1.0']
+  ]);
+  await call('install', { agent: 'antigravity' });
+  for (let tries = 0; tries < 100 && !told; tries += 1) await new Promise(resolve => setTimeout(resolve, 20));
+  assert.equal(told, 1);
+  assert.equal((await call('status')).agents.find((agent: { id: string }) => agent.id === 'antigravity').version, '1.5.32');
   await host.close();
 });

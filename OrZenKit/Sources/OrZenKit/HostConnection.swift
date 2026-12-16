@@ -99,19 +99,13 @@ public final class HostConnection {
     /// on a later route than the first, the earlier ones are tried now, as a new address may lead home.
     public func learn(routes next: [URL]) {
         guard !next.isEmpty, next != routes else { return }
-        guard next.contains(url) else { return setRoutes(next) }
+        guard next.contains(url) else { return reconnect(routes: next) }
         routes = next
         routeIndex = 0
         guard socket != nil else { return }
         probing?.cancel()
         probing = nil
         tryEarlierRoutes()
-    }
-
-    /// New routes, from the settings: tried from the first, now.
-    public func setRoutes(_ next: [URL]) {
-        guard !next.isEmpty, next != routes else { return }
-        reconnect(routes: next)
     }
 
     /// From the first route, now, with the token as it is now: new routes, or the machine paired

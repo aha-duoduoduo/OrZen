@@ -229,6 +229,45 @@ struct SectionsTests {
         #expect(!records.held.contains(sample.sections[4].start) && records.isStale)
     }
 
+    /// A request in a section not held, answered, does not come back to be answered again as other
+    /// sections are read, or as the one it is in is read and let go.
+    @Test func anAnsweredRequestStaysAnswered() throws {
+        let sample = Self.sample, last = sample.sections.count - 1
+        for readsItsOwn in [false, true] {
+            var records = HeldRecords()
+            records.install(sample.outline, [Self.contents[last]], since: 0)
+            var request = Item(id: "asked", conversationId: "c", turnId: nil, position: sample.sections[0].start, kind: "request",
+                               status: "pending", data: .object([:]), seq: sample.outline.seq + 1)
+            records.merge(items: [request], turns: [])
+            #expect(records.items["asked"]?.status == "pending")
+            if readsItsOwn {
+                var own = Self.contents[0]
+                own.items.insert(request, at: 0)
+                records.take([own], epoch: sample.outline.epoch, seq: .max)
+                #expect(records.place["asked"] == sample.sections[0].start)
+            }
+            request.status = "completed"
+            request.seq += 1
+            records.merge(items: [request], turns: [])
+            if readsItsOwn { records.drop([sample.sections[0].start]) }
+            records.take([Self.contents[2]], epoch: sample.outline.epoch, seq: .max)
+            #expect(records.items["asked"]?.status != "pending", "read its own: \(readsItsOwn)")
+            if !readsItsOwn {
+                // An in-flight read of its section from before the answer does not bring "pending" back.
+                var staleSection = Self.contents[0]
+                var older = request
+                older.status = "pending"
+                older.seq -= 1
+                staleSection.items.insert(older, at: 0)
+                records.take([staleSection], epoch: sample.outline.epoch, seq: older.seq)
+                #expect(records.items["asked"]?.status == "completed")
+                records.drop([sample.sections[0].start])
+                records.take([Self.contents[3]], epoch: sample.outline.epoch, seq: .max)
+                #expect(records.items["asked"] == nil)
+            }
+        }
+    }
+
     @Test(arguments: [false, true]) func anySectionsHeldShowTheirRowsOfTheWhole(coordinator: Bool) throws {
         let sample = Self.sample, contents = Self.contents
         #expect(sample.outline.sections.contains { $0.parts?.isEmpty == false })

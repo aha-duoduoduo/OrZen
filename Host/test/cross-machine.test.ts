@@ -217,6 +217,46 @@ test('a conversation on another machine is found by its id or its name without n
   const byName = await callTool(sender, 'conversation_send', { text: '按名字', to: title });
   assert.equal(byName.isError, false, byName.text);
   await waitFor(() => b.claude.sessions.some(session => [...session.sent, ...session.steered].some(input => input.text === '按名字')));
+  const reachedB = (text: string) => b.claude.sessions.some(session => [...session.sent, ...session.steered].some(input => input.text === text));
+
+  // Only a part of its name (even with the remote machine named), or this machine named: nothing goes there.
+  const part = await callTool(sender, 'conversation_send', { text: '部分名字', to: title.slice(1, 3) });
+  assert.equal(part.isError, true, part.text);
+  assert.match(part.text, /Give its id and its machine/);
+  const note = join(folder('app'), 'note.txt');
+  writeFileSync(note, '附件内容');
+  const namedPart = await callTool(sender, 'conversation_send', { text: '指定远端部分名字', to: title.slice(1, 3), machine: 'B', files: [note] });
+  assert.equal(namedPart.isError, true, namedPart.text);
+  assert.match(namedPart.text, /Give its id/);
+  const local = await callTool(sender, 'conversation_send', { text: '指定本机', to: title, machine: 'A' });
+  assert.equal(local.isError, true, local.text);
+  await new Promise(resolve => setTimeout(resolve, 200));
+  assert.equal(reachedB('部分名字') || reachedB('指定远端部分名字') || reachedB('指定本机'), false);
+
+  // Named on its machine by name or by id, the messages count together toward the limit.
+  a.host.extensions.configure('relay', { maxMessages: 3 });
+  assert.equal((await callTool(sender, 'conversation_send', { text: '第三条', to: title, machine: 'B' })).isError, false);
+  const over = await callTool(sender, 'conversation_send', { text: '第四条', to: title, machine: 'B' });
+  assert.equal(over.isError, true, over.text);
+  assert.match(over.text, /used their 3 messages/);
+
+  // Exact former name still reaches a renamed remote conversation (with or without naming the machine),
+  // while a partial match against either name is still refused.
+  a.host.extensions.configure('relay', { maxMessages: 10 });
+  await b.host.service.update(there.conversationId, { title: '旧服务名' });
+  await b.host.service.update(there.conversationId, { title: '新服务名' });
+  const byFormerNamed = await callTool(sender, 'conversation_send', { text: '按曾用名指定远端', to: '旧服务名', machine: 'B' });
+  assert.equal(byFormerNamed.isError, false, byFormerNamed.text);
+  assert.match(byFormerNamed.text, /It is called "新服务名" now, no longer "旧服务名"\./);
+  const byFormerAway = await callTool(sender, 'conversation_send', { text: '按曾用名跨主机', to: '旧服务名' });
+  assert.equal(byFormerAway.isError, false, byFormerAway.text);
+  assert.match(byFormerAway.text, /It is called "新服务名" now, no longer "旧服务名"\./);
+  await waitFor(() => reachedB('按曾用名指定远端') && reachedB('按曾用名跨主机'));
+  const formerPart = await callTool(sender, 'conversation_send', { text: '曾用名部分匹配', to: '服务', machine: 'B' });
+  assert.equal(formerPart.isError, true, formerPart.text);
+  assert.match(formerPart.text, /Give its id/);
+  assert.equal(reachedB('曾用名部分匹配'), false);
+  await b.host.service.update(there.conversationId, { title });
 
   // Two there with that name: the agent is told which machine each is on, to choose by id.
   await b.host.service.send({ requestId: 'b2', from: user, create: { agent: 'claude', kind: 'project', cwd: folder('other') }, text: '甲乙丙丁' });
@@ -229,11 +269,83 @@ test('a conversation on another machine is found by its id or its name without n
   assert.match(none.text, /here or on B/);
 });
 
+test('messages to a member on another machine count against its coordinator, stop when lookup fails, and recheck if the coordinator changes while files transfer', async () => {
+  const { a, b } = await pair();
+  const projectB = folder('team-b');
+  await b.host.service.send({ requestId: 'b1', from: user, create: { agent: 'claude', kind: 'project', cwd: projectB }, text: '协调甲' });
+  const coord1Session = b.claude.latest;
+  assert.equal((await callTool(coord1Session, 'team_set_role', { role: '协调甲', coordinator: true })).isError, false);
+  const worker = await b.host.service.send({ requestId: 'b2', from: user, create: { agent: 'claude', kind: 'project', cwd: projectB }, text: '成员' });
+  const workerSession = b.claude.latest;
+  const coord2 = await b.host.service.send({ requestId: 'b3', from: user, create: { agent: 'claude', kind: 'project', cwd: projectB }, text: '协调乙' });
+  const coord2Session = b.claude.latest;
+  await a.host.service.send({ requestId: 'a1', from: user, create: { agent: 'claude', kind: 'project', cwd: folder('app') }, text: '发起方' });
+  const sender = a.claude.latest;
+
+  a.host.extensions.configure('relay', { maxMessages: 1 });
+  // Sent by the member's name: redirected to coord1 and counted against coord1.
+  const first = await callTool(sender, 'conversation_send', { text: '给成员第一条', to: '成员', machine: 'B' });
+  assert.equal(first.isError, false, first.text);
+  assert.match(first.text, /coordinator/);
+  await waitFor(() => coord1Session.steered.some(input => input.text === '给成员第一条'));
+  assert.equal(workerSession.steered.length, 0);
+
+  // Sending again by the member's name hits the limit against coord1.
+  const second = await callTool(sender, 'conversation_send', { text: '给成员第二条', to: '成员', machine: 'B' });
+  assert.equal(second.isError, true, second.text);
+  assert.match(second.text, /used their 1 messages/);
+  assert.equal(coord1Session.steered.some(input => input.text === '给成员第二条'), false);
+
+  // A lookup failure stops delivery instead of falling back to checking by name.
+  a.host.extensions.configure('relay', { maxMessages: 5 });
+  const callA = a.host.machines.call.bind(a.host.machines);
+  let delivered = 0;
+  a.host.machines.call = (async (id: string, method: string, params?: unknown) => {
+    if (method === 'relay.find') throw new Error('查询超时');
+    if (method === 'relay.deliver') delivered += 1;
+    return callA(id, method, params);
+  }) as typeof a.host.machines.call;
+  const failed = await callTool(sender, 'conversation_send', { text: '查不到时不发', to: '成员', machine: 'B' });
+  assert.equal(failed.isError, true, failed.text);
+  assert.equal(delivered, 0);
+  a.host.machines.call = callA;
+
+  // Coordinator changes during file transfer to coord2, which has already reached its limit:
+  // recheck blocks delivery and discards transferred attachments.
+  const sender2Sent = await a.host.service.send({ requestId: 'a2', from: user, create: { agent: 'claude', kind: 'project', cwd: folder('app2') }, text: '发起方二' });
+  const sender2 = a.claude.latest;
+  a.host.extensions.configure('relay', { maxMessages: 1 });
+  // Exhaust sender2's limit with coord2 by priming its count (coord2 is not coordinator yet, so send directly to it after temporarily switching or setting state).
+  assert.equal((await callTool(coord2Session, 'team_set_role', { role: '协调乙', coordinator: true })).isError, false);
+  assert.equal((await callTool(sender2, 'conversation_send', { text: '先占满协调乙', to: coord2.conversationId, machine: 'B' })).isError, false);
+  assert.equal((await callTool(coord1Session, 'team_set_role', { role: '协调甲', coordinator: true })).isError, false);
+
+  const file = join(folder('app2'), 'payload.txt');
+  writeFileSync(file, '测试附件');
+  const callB = b.host.machines.call.bind(b.host.machines);
+  let switched = false;
+  b.host.machines.call = (async (id: string, method: string, params?: unknown) => {
+    if (method === 'relay.piece' && !switched) {
+      switched = true;
+      assert.equal((await callTool(coord2Session, 'team_set_role', { role: '协调乙', coordinator: true })).isError, false);
+    }
+    return callB(id, method, params);
+  }) as typeof b.host.machines.call;
+  const blocked = await callTool(sender2, 'conversation_send', { text: '切换后应拦下', to: worker.conversationId, machine: 'B', files: [file] });
+  b.host.machines.call = callB;
+  assert.equal(switched, true);
+  assert.equal(blocked.isError, true, blocked.text);
+  assert.match(blocked.text, /used their 1 messages/);
+  assert.equal(coord2Session.steered.some(input => input.text === '切换后应拦下'), false);
+  assert.deepEqual(readdirSync(join(b.config.dataDirectory, 'attachments')), []);
+  assert.ok(sender2Sent.conversationId);
+});
+
 test('a file goes with a message to another machine whole, or the message does not go and the sender hears why', async () => {
   const { a, b } = await pair();
   const there = await b.host.service.send({ requestId: 'b1', from: user, create: { agent: 'claude', kind: 'project', cwd: folder('server') }, text: '甲乙' });
   b.claude.latest.end();
-  await a.host.service.send({ requestId: 'a1', from: user, create: { agent: 'claude', kind: 'project', cwd: folder('app') }, text: '丙丁' });
+  const here = await a.host.service.send({ requestId: 'a1', from: user, create: { agent: 'claude', kind: 'project', cwd: folder('app') }, text: '丙丁' });
   const sender = a.claude.latest;
   // Over two pieces, so it is fetched in more than one.
   const bytes = randomBytes(2.5 * 1024 * 1024);
@@ -300,6 +412,15 @@ test('a file goes with a message to another machine whole, or the message does n
   const older = await callTool(sender, 'conversation_send', { text: '再一个', conversationId: there.conversationId, machine: 'B', files: [path] });
   assert.equal(older.isError, true);
   assert.match(older.text, /older than files between conversations/);
+  await b.host.extensions.setEnabled('relay', true);
+
+  // Its sender gone from A, the answer with files is not reported as sent.
+  sender.end();
+  await waitFor(() => a.host.store.conversation(here.conversationId)?.status === 'idle');
+  await a.host.service.delete(here.conversationId);
+  const unsent = await callTool(receiver, 'conversation_reply', { text: '再一份', files: [log] });
+  assert.equal(unsent.isError, true, unsent.text);
+  assert.match(unsent.text, /gone from A/);
 });
 
 test('an answer or a message whose files are still coming goes to the coordinator that took over meanwhile', async () => {

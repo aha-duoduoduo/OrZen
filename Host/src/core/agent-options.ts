@@ -85,7 +85,7 @@ export function agentStatuses(agents: Map<string, AgentDriver>): Promise<AgentSt
     return {
       ...status,
       installed,
-      setup: agentSetup(agent.id, { installed, signedIn }, homedir()),
+      setup: await agentSetup(agent.id, { installed, signedIn }, homedir()),
       capabilities: { ...status.capabilities, import: status.capabilities.import ?? Boolean(agent.listSessions && agent.readSession) }
     };
   }));

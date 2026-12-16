@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { allModels, type AgentStatus, type UsageLimits } from '../../contracts/agents.ts';
+import { allModels, windowCoversModel, type AgentStatus, type UsageLimits } from '../../contracts/agents.ts';
 import type { HostApi, ToolDefinition } from '../../contracts/extensions.ts';
 import { optional } from '../../contracts/extensions.ts';
 import type { Conversation, Turn } from '../../contracts/records.ts';
@@ -204,7 +204,7 @@ async function recovered(reads: LimitReads, rule: LimitRule): Promise<boolean> {
 
 /// Whether an agent's model has usage left, by its windows: none read counts as some.
 function hasRoom(limits: UsageLimits | null, model: string | null): boolean {
-  return !(limits?.windows ?? []).some(window => window.usedPercent >= 100 && (!window.model || (model ?? '').toLowerCase().includes(window.model.toLowerCase())));
+  return !(limits?.windows ?? []).some(window => window.usedPercent >= 100 && windowCoversModel(window, model));
 }
 
 function goOn(host: HostApi, turn: Turn, tried: string[]) {

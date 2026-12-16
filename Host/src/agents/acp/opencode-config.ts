@@ -23,13 +23,9 @@ export function openCodeNativeConfig(environment: () => Promise<NodeJS.ProcessEn
   const entries = async () => (read(await path()).mcp ?? {}) as Record<string, Record<string, any>>;
   const write = async (servers: Record<string, unknown>) => {
     const file = await path();
-    const text = existsSync(file) ? readFileSync(file, 'utf8') : '{}';
-    let whole: Record<string, unknown>;
-    try {
-      whole = JSON.parse(text);
-    } catch {
-      throw new Error(`OpenCode 的配置文件里有注释，OrZen 不改写它：${file}`);
-    }
+    const text = existsSync(file) ? readFileSync(file, 'utf8') : '';
+    if (hasComments(text)) throw new Error(`OpenCode 的配置文件里有注释，OrZen 不改写它：${file}`);
+    const whole = parseObject(stripTrailingCommas(text), file);
     writeKept(file, `${JSON.stringify({ ...whole, mcp: servers }, null, 2)}\n`);
   };
   return {
@@ -85,15 +81,34 @@ function toEntry(server: NativeServer): Record<string, unknown> {
   return filled({ type: 'local', command: [server.command, ...server.args ?? []], environment: server.env, cwd: server.cwd, timeout });
 }
 
-/// Its file, which may have comments.
+/// Its file, which may have comments and trailing commas.
 function read(file: string): Record<string, any> {
   if (!existsSync(file)) return {};
-  const text = readFileSync(file, 'utf8');
-  return text.trim() ? JSON.parse(withoutComments(text)) : {};
+  return parseObject(stripTrailingCommas(stripComments(readFileSync(file, 'utf8'))), file);
 }
 
-/// JSON with comments and trailing commas, as plain JSON; what is in strings stays.
-function withoutComments(text: string): string {
-  return text.replace(/("(?:\\.|[^"\\])*")|\/\/[^\n]*|\/\*[\s\S]*?\*\//g, (match, string: string | undefined) => string ?? '')
-    .replace(/("(?:\\.|[^"\\])*")|,(\s*[}\]])/g, (match, string: string | undefined, close: string | undefined) => string ?? close ?? match);
+function parseObject(text: string, file: string): Record<string, any> {
+  if (!text.trim()) return {};
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch (error) {
+    throw new Error(`OpenCode 的配置文件读不了：${file}：${error instanceof Error ? error.message : String(error)}`);
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error(`OpenCode 的配置文件不是一个对象：${file}`);
+  return parsed as Record<string, any>;
+}
+
+function hasComments(text: string): boolean {
+  return stripComments(text) !== text;
+}
+
+/// Removes `//` and `/* */` comments outside JSON strings.
+function stripComments(text: string): string {
+  return text.replace(/("(?:\\.|[^"\\])*")|\/\/[^\n]*|\/\*[\s\S]*?\*\//g, (match, string: string | undefined) => string ?? '');
+}
+
+/// Removes trailing commas before `}` or `]` outside JSON strings.
+function stripTrailingCommas(text: string): string {
+  return text.replace(/("(?:\\.|[^"\\])*")|,(\s*[}\]])/g, (match, string: string | undefined, close: string | undefined) => string ?? close ?? match);
 }

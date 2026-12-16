@@ -18,7 +18,7 @@ final class VoiceModelManager {
         if let cached = states[record.id] { return cached }
         let inspected = VoiceModelDownloader.inspectState(
             manifest: record.manifest,
-            modelsDir: VoicePreferences.customModelsDir(for: record.id)
+            modelsDir: VoicePreferences.custom.modelsDir(for: record.id)
         )
         states[record.id] = inspected
         return inspected
@@ -29,13 +29,13 @@ final class VoiceModelManager {
         for key in Array(states.keys) where !validIDs.contains(key) {
             cancelForRemoval(serviceID: key)
         }
-        VoicePreferences.pruneOrphanedServiceDirectories(excludingActive: Set(tasks.keys))
+        VoicePreferences.custom.pruneOrphanedServiceDirectories(excludingActive: Set(tasks.keys))
         for record in records {
-            VoicePreferences.excludeModelsFromBackup(serviceID: record.id)
+            VoicePreferences.custom.excludeModelsFromBackup(serviceID: record.id)
             guard tasks[record.id] == nil else { continue }
             states[record.id] = VoiceModelDownloader.inspectState(
                 manifest: record.manifest,
-                modelsDir: VoicePreferences.customModelsDir(for: record.id)
+                modelsDir: VoicePreferences.custom.modelsDir(for: record.id)
             )
         }
     }
@@ -46,14 +46,14 @@ final class VoiceModelManager {
         let previousTask = tasks.removeValue(forKey: serviceID)
         previousTask?.cancel()
 
-        guard let source = VoicePreferences.customSource(for: serviceID) else {
+        guard let source = VoicePreferences.custom.source(for: serviceID) else {
             activeRunIDs.removeValue(forKey: serviceID)
             states[serviceID] = .failed(message: String(localized: "找不到识别服务脚本"), canResume: false)
             return
         }
-        let config = VoicePreferences.resolvedCustomConfig(for: record)
-        let store = VoicePreferences.customStateStore(for: serviceID)
-        let modelsDir = VoicePreferences.customModelsDir(for: serviceID)
+        let config = VoicePreferences.custom.resolvedConfig(for: record)
+        let store = VoicePreferences.custom.stateStore(for: serviceID)
+        let modelsDir = VoicePreferences.custom.modelsDir(for: serviceID)
         let manifest = record.manifest
         let runID = UUID()
         activeRunIDs[serviceID] = runID
@@ -129,14 +129,14 @@ final class VoiceModelManager {
         activeRunIDs.removeValue(forKey: serviceID)
         previousTask?.cancel()
 
-        if VoicePreferences.selectedCustomServiceID() == serviceID {
+        if VoicePreferences.custom.selectedID() == serviceID {
             if interrupting {
                 VoiceCustomRuntime.shared.teardown(reason: String(localized: "离线模型已清理"))
             } else {
                 VoiceCustomRuntime.shared.teardownWhenIdle()
             }
         }
-        let dir = VoicePreferences.customModelsDir(for: serviceID)
+        let dir = VoicePreferences.custom.modelsDir(for: serviceID)
         let manifest = record.manifest
         guard let previousTask else {
             VoiceModelDownloader.clearModels(in: dir)
@@ -166,7 +166,7 @@ final class VoiceModelManager {
             // so nothing can recreate files inside a removed service's folder.
             Task {
                 await previousTask.value
-                VoicePreferences.deleteServiceDirectoryIfRemoved(id: serviceID)
+                VoicePreferences.custom.deleteServiceDirectoryIfRemoved(id: serviceID)
             }
         }
     }

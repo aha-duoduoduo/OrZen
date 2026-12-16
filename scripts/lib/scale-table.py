@@ -1,5 +1,6 @@
 """The results of scripts/scale-check.sh as a table, and what is much slower in the longest
-conversation than in the shortest: exits 1 when something is."""
+conversation than in the shortest: exits 1 when something is, or a length asked for was not measured.
+    scale-table.py <results.json> [lengths asked for, as one argument: "500 10000 100000"]"""
 import json
 import sys
 
@@ -62,7 +63,12 @@ for path, name, room in measures:
 grown += [f"{row['title']}，{name}：{show(at(row, path))}" for path, name, _ in measures if path in ("rest.restless", "rest.blank", "pagesOver", "scroll.rounds", "fling.rounds", "bar.rounds", "away.laid", "away.stale") for row in rows if at(row, path)]
 grown += [f"{row['title']}，回来时位置移动：{show(at(row, 'away.moved'))} 点" for row in rows if not -0.01 <= (at(row, "away.moved") or 0) <= 1.5]
 failed = [f"{row['title']}：{row['error']}" for row in rows if "error" in row]
+seen = {row["title"] for row in plain} | {row["title"] for row in rows if "error" in row}
+if len(sys.argv) > 2:
+    failed += [f"{items} 条：没有量到" for items in sys.argv[2].split() if f"{items} 条" not in seen]
+elif len(plain) < 2:
+    failed.append("少于两个长度，没有比较")
 if grown or failed:
-    print("随长度变慢，或停手后停不下来：\n  " + "\n  ".join(grown + failed))
+    print("随长度变慢、停手后停不下来，或没有量完：\n  " + "\n  ".join(grown + failed))
     sys.exit(1)
-print("最长的和最短的一样快")
+print("最长的和最短的一样快" if len(plain) > 1 else "只量了一个长度，没有比较")

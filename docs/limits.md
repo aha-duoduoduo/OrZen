@@ -46,7 +46,7 @@ Claude Code 和 Codex 每次回复都带回额度，是主动查询之外多出�
 
 ## 额度规则（`on-limit.ts`）
 
-Antigravity 把额度用完说在回答的最后一行，恢复时间也在里面（“Resets in 33h22m5s”），换算成时刻放进失败里；旧版本那句没有时间，就不会自动继续。
+Antigravity 把额度用完说在回答的最后一行，包括普通额度（“⚠ Individual quota reached… Resets in 33h22m5s.”）与 Claude 等第三方模型额度（“⚠ 5-hour third-party usage limit reached… Resets in 4h31m55s.”），恢复时间也在里面，换算成时刻放进失败里；旧版本那句没有时间，就不会自动继续。
 
 默认不变：一轮因为额度用完失败就停下；“额度恢复后自动继续”开着、失败又给了恢复时间时，到时自动继续（`automation`），App 在失败那一行写出时间。规则留下的行不说会不会自动继续，以失败那一行为准：Pi、DeepSeek 这类不给恢复时间的，或开关关着时，不会继续。
 

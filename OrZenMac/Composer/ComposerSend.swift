@@ -115,6 +115,7 @@ extension ComposerView {
         let isNew = self.isNew
         let draft = app.draft
         let target = app.current.map { ($0.host, $0.id) }
+        let beforePosition = target.map { $0.0.open($0.1).lastStoredPosition } ?? 0
         let written = (key: draftKey, text: typed, attachments: attachments)
         // Into a conversation at rest, it shows there at once, the words flying in from here; into
         // a new one, once the Host has made it and it opens. One that joins a running turn, or waits
@@ -156,13 +157,25 @@ extension ComposerView {
                     land?(host.open(id).showSending(message, attachments: refs))
                 }
                 : await self.app.send(text: message, attachments: files, queue: queue, to: target)
-            if !sent { land?(nil) }
-            // Not sent, the words left in the field are a draft again.
-            if !sent, self.flying == fieldText { self.flying = nil }
-            if !sent, let local { shown?.dropSending(local) }
+            let delivered = sent || local.flatMap { shown?.recordOf[$0] } != nil
+                || target.map { $0.0.open($0.1).hasRecordedUser(text: message, attachmentIds: files, after: beforePosition) } == true
+            if !delivered { land?(nil) }
+            // Not sent, the words left in the field are a draft again; already recorded on the
+            // Host despite a failed reply, make sure the field empties even if the flight did not finish.
+            if delivered, !sent { emptyField() } else if !delivered, self.flying == fieldText { self.flying = nil }
+            if !delivered, let local { shown?.dropSending(local) }
+            if delivered, let key = written.key { self.returnedSends[key] = nil }
             // Words still in the field (the flight's message never showed) stay as they are.
-            if !sent, let key = written.key {
-                self.giveBack(self.field.text == fieldText && key == self.draftKey ? "" : written.text, written.attachments, to: key)
+            if !delivered, let key = written.key {
+                let stay = self.field.text == fieldText && key == self.draftKey
+                let prepended = self.giveBack(stay ? "" : written.text, written.attachments, to: key)
+                if target != nil, !(key == self.draftKey && self.editBanner.target != nil) {
+                    self.returnedSends[key] = ReturnedSend(
+                        sentMessage: message, sentAttachmentIds: files, beforePosition: beforePosition,
+                        returnedText: written.text, prependedPrefix: stay ? nil : prepended,
+                        attachmentIds: files, pasted: written.attachments.compactMap(\.pasted)
+                    )
+                }
             }
             self.sending = false
             self.updateSend()
@@ -170,22 +183,86 @@ extension ComposerView {
     }
 
     /// A message that did not go comes back to where it was written, ahead of anything typed
-    /// there since, its files with it.
-    func giveBack(_ text: String, _ files: [PendingAttachment], to key: String) {
-        func joined(_ later: String) -> String {
-            if text.isEmpty { return later }
-            return later.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? text : text + "\n\n" + later
+    /// there since, its files with it. Returns the prefix prepended ahead of later words, if any.
+    @discardableResult
+    func giveBack(_ text: String, _ files: [PendingAttachment], to key: String) -> String? {
+        func joined(_ later: String) -> (text: String, prefix: String?) {
+            if text.isEmpty { return (later, nil) }
+            if later.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return (text, nil) }
+            return (text + "\n\n" + later, text + "\n\n")
         }
         guard key == draftKey else {
-            drafts[key] = joined(drafts[key] ?? DraftStore.shared.draft(key)?.text ?? "")
+            let result = joined(drafts[key] ?? DraftStore.shared.draft(key)?.text ?? "")
+            drafts[key] = result.text
             draftAttachments[key] = files + (draftAttachments[key] ?? [])
             DraftStore.shared.set(key, text: drafts[key] ?? text, attachments: (draftAttachments[key] ?? []).compactMap(\.ref),
                                   pasted: (draftAttachments[key] ?? []).compactMap(\.pasted), on: host)
-            return
+            return result.prefix
         }
         if editBanner.target != nil { takenBack.append((text, files)) }
-        field.text = joined(field.text)
+        let later = field.text
+        let result = joined(later)
+        field.text = result.text
+        if let prefix = result.prefix {
+            voice?.prepended((prefix as NSString).length, in: key)
+        }
         attachments = files + attachments
+        tray.show(attachments)
+        keepDraft()
+        updateSend()
+        needsLayout = true
+        reportHeight()
+        return result.prefix
+    }
+
+    /// Drops a returned send from the composer once the Host has recorded that message (for
+    /// example after reconnecting from an in-flight drop).
+    func reconcileReturnedSend() {
+        guard let model else { return }
+        _ = model.otherRevision
+        guard let key = draftKey, let returned = returnedSends[key] else { return }
+        guard model.hasRecordedUser(text: returned.sentMessage, attachmentIds: returned.sentAttachmentIds, after: returned.beforePosition) else { return }
+        returnedSends[key] = nil
+        withdrawReturned(returned, for: key)
+    }
+
+    /// After retrying a failed turn succeeds, removes any untouched copy of that message left in
+    /// the composer or kept draft.
+    func clearRetried(_ target: MessageTarget) {
+        let key = target.conversationId
+        let entry: ReturnedSend
+        if let returned = returnedSends[key], returned.matches(retried: target) {
+            returnedSends[key] = nil
+            entry = returned
+        } else {
+            entry = ReturnedSend.exact(for: target)
+        }
+        withdrawReturned(entry, for: key)
+    }
+
+    private func withdrawReturned(_ returned: ReturnedSend, for key: String) {
+        guard key == draftKey, editBanner.target == nil else {
+            let current = drafts[key] ?? DraftStore.shared.draft(key)?.text ?? ""
+            guard let remaining = returned.stripText(from: current) else { return }
+            drafts[key] = remaining
+            if var list = draftAttachments[key] {
+                returned.removeAttachments(from: &list, idOf: { $0.ref?.id }, pastedOf: \.pasted)
+                draftAttachments[key] = list
+                DraftStore.shared.set(key, text: remaining, attachments: list.compactMap(\.ref), pasted: list.compactMap(\.pasted), on: host)
+            } else if let saved = DraftStore.shared.draft(key) {
+                var refs = saved.attachments
+                var pasted = saved.pasted ?? []
+                returned.removeAttachments(from: &refs, idOf: \.id)
+                for text in returned.pasted { if let index = pasted.firstIndex(of: text) { pasted.remove(at: index) } }
+                DraftStore.shared.set(key, text: remaining, attachments: refs, pasted: pasted, on: host)
+            }
+            return
+        }
+        guard let remaining = returned.stripText(from: field.text) else { return }
+        let before = field.text
+        field.text = remaining
+        let removedFiles = returned.removeAttachments(from: &attachments, idOf: { $0.ref?.id }, pastedOf: \.pasted)
+        guard remaining != before || removedFiles else { return }
         tray.show(attachments)
         keepDraft()
         updateSend()
@@ -199,20 +276,30 @@ extension ComposerView {
     /// composer, and a line saying that sending goes back to that turn.
     func followEditing(_ conversationId: String?) {
         let target = app.editing.flatMap { $0.conversationId == conversationId ? $0 : nil }
-        if let shown = editBanner.target, target != shown {
-            for message in takenBack {
-                DraftStore.shared.putAhead(shown.conversationId, text: message.text, attachments: message.files.compactMap(\.ref),
-                                           pasted: message.files.compactMap(\.pasted), on: app.host(shown.host))
+        func putBack(_ messages: [(text: String, files: [PendingAttachment])], for target: MessageTarget) {
+            guard !messages.isEmpty else { return }
+            for message in messages {
+                DraftStore.shared.putAhead(target.conversationId, text: message.text, attachments: message.files.compactMap(\.ref),
+                                           pasted: message.files.compactMap(\.pasted), on: app.host(target.host))
             }
+            (drafts[target.conversationId], draftAttachments[target.conversationId]) = (nil, nil)
+        }
+        if let left = editLeft, app.editing != left.target {
+            putBack(left.takenBack, for: left.target)
+            editLeft = nil
+        }
+        if let shown = editBanner.target, target != shown {
+            putBack(takenBack, for: shown)
             takenBack = []
         }
         if let target, editBanner.target != target {
             editBanner.target = target
             let back = unsent?.target == target ? unsent : nil
-            unsent = nil
-            field.text = back?.text ?? target.text
-            attachments = back?.files ?? app.host(target.host).map { tiles(target.attachments, host: $0) } ?? []
-            takenBack = back?.takenBack ?? []
+            let left = editLeft?.target == target ? editLeft : nil
+            (unsent, editLeft) = (nil, nil)
+            field.text = back?.text ?? left?.text ?? target.text
+            attachments = back?.files ?? left?.files ?? app.host(target.host).map { tiles(target.attachments, host: $0) } ?? []
+            takenBack = back?.takenBack ?? left?.takenBack ?? []
             tray.show(attachments)
             editBanner.isHidden = false
             textChanged()
@@ -223,6 +310,7 @@ extension ComposerView {
             // Cancelled or sent here: the edited text goes, the draft from before the edit is back.
             // Another conversation keeps its own draft.
             if shown.conversationId == conversationId, let draftKey {
+                (drafts[draftKey], draftAttachments[draftKey]) = (nil, nil)
                 let saved = DraftStore.shared.reopen(draftKey, on: host)
                 field.text = saved?.text ?? ""
                 attachments = tiles(saved)

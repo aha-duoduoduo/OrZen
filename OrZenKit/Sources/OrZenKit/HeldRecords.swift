@@ -19,6 +19,8 @@ public struct HeldRecords: Sendable {
     /// Something changed that the outline does not tell yet: to be asked for again.
     public private(set) var isStale = false
 
+    public mutating func markStale() { isStale = true }
+
     /// The section each item that has rows is in, by its start; and the items of each.
     public private(set) var place: [String: Int] = [:]
     private var members: [Int: Set<String>] = [:]
@@ -118,10 +120,11 @@ public struct HeldRecords: Sendable {
         for turn in newTurns {
             if !isSectioned || turns[turn.id] != nil || turn.position > last || turn.isRunning || turn.isQueued {
                 put(turn)
+                missedTurns[turn.id] = nil
                 changed(turn: turn.id, at: turn.seq)
                 for item in missedItems.values.filter({ $0.turnId == turn.id }).sorted(by: { $0.position < $1.position }) { put(item) }
             } else {
-                missedTurns[turn.id] = turn
+                noteMissed(turn)
                 isStale = true
             }
         }
@@ -142,6 +145,7 @@ public struct HeldRecords: Sendable {
         item.inner = item.inner ?? items[item.id]?.inner
         item.of = item.of ?? items[item.id]?.of
         items[item.id] = item
+        if missedItems[item.id] != nil { noteMissed(item) }
     }
 
     /// A message sent from here, the last of the conversation until the Host's record of it comes.
@@ -155,6 +159,7 @@ public struct HeldRecords: Sendable {
         items[id] = nil
         local.remove(id)
         loose.remove(id)
+        missedItems[id] = nil
         if let start = place.removeValue(forKey: id) { members[start]?.remove(id) }
     }
 
@@ -348,17 +353,26 @@ public struct HeldRecords: Sendable {
 
     private mutating func put(_ item: Item) {
         if let current = items[item.id] {
-            guard current.seq <= item.seq else { return }
-            items[item.id] = Self.newer(current, item)
+            if current.seq > item.seq {
+                if place[item.id] != nil { missedItems[item.id] = nil }
+                return
+            }
+            let updated = Self.newer(current, item)
+            items[item.id] = updated
             // Answered elsewhere: nothing more to ask.
-            if loose.contains(item.id), !pinned.contains(item.id), item.status != "pending" { remove(item.id) }
+            if loose.contains(item.id), !pinned.contains(item.id), updated.status != "pending" || updated.deleted { remove(item.id) }
             guard isSectioned else { return }
-            var top = item
+            var top = updated
             while let above = top.parentId.flatMap({ items[$0] }) { top = above }
             // Of a section not held, though the item is.
-            guard let start = place[top.id] else { isStale = true; return }
-            changedAt[start] = max(changedAt[start] ?? 0, item.seq)
-            if let turn = top.turnId ?? top.of, Self.isEssential(top.kind) { changed(turn: turn, at: item.seq) }
+            guard let start = place[top.id] else {
+                isStale = true
+                if updated.parentId == nil { noteMissed(updated) }
+                return
+            }
+            missedItems[updated.id] = nil
+            changedAt[start] = max(changedAt[start] ?? 0, updated.seq)
+            if let turn = top.turnId ?? top.of, Self.isEssential(top.kind) { changed(turn: turn, at: updated.seq) }
             return
         }
         guard isSectioned else { items[item.id] = item; return }
@@ -375,13 +389,15 @@ public struct HeldRecords: Sendable {
         if item.turnId.map({ turns[$0] != nil }) ?? true, let index = home(item), held.contains(outline[index].start) {
             items[item.id] = item
             put(item.id, in: outline[index].start)
+            missedItems[item.id] = nil
             changedAt[outline[index].start] = max(changedAt[outline[index].start] ?? 0, item.seq)
             if let turn = item.turnId, Self.isEssential(item.kind) { changed(turn: turn, at: item.seq) }
             if let turn = item.turnId, spans[turn] == nil { turnHome[turn] = outline[index].start }
             return
         }
+        if let previous = missedItems[item.id], previous.seq > item.seq { return }
         isStale = true
-        missedItems[item.id] = item
+        noteMissed(item)
         guard !item.deleted else { return }
         if let turn = item.turnId, holds(turn), Self.isEssential(item.kind) {
             items[item.id] = item
@@ -390,6 +406,20 @@ public struct HeldRecords: Sendable {
             items[item.id] = item
             loose.insert(item.id)
         }
+    }
+
+    private mutating func noteMissed(_ item: Item) {
+        if let current = missedItems[item.id] {
+            guard current.seq <= item.seq else { return }
+            missedItems[item.id] = Self.newer(current, item)
+        } else {
+            missedItems[item.id] = item
+        }
+    }
+
+    private mutating func noteMissed(_ turn: Turn) {
+        guard (missedTurns[turn.id]?.seq ?? .min) <= turn.seq else { return }
+        missedTurns[turn.id] = turn
     }
 
     /// The newer of two records of an item. A streamed answer can be ahead of the stored record: the
@@ -429,7 +459,10 @@ public struct HeldRecords: Sendable {
     /// Changes that came while a section was on its way, read before them.
     private mutating func replayMissed() {
         let stale = isStale
-        for turn in missedTurns.values where holds(turn.id) { put(turn) }
+        for turn in missedTurns.values where holds(turn.id) {
+            put(turn)
+            missedTurns[turn.id] = nil
+        }
         for item in missedItems.values.sorted(by: { $0.position < $1.position }) { put(item) }
         isStale = stale
     }
@@ -439,11 +472,13 @@ public struct HeldRecords: Sendable {
         held.insert(content.start)
         for turn in content.turns {
             put(turn)
+            if let missed = missedTurns[turn.id], missed.seq <= turn.seq { missedTurns[turn.id] = nil }
             if spans[turn.id] == nil { turnHome[turn.id] = content.start }
         }
         for item in content.items {
             items[item.id] = items[item.id].map { Self.newer($0, item) } ?? item
             put(item.id, in: content.start)
+            if let missed = missedItems[item.id], missed.seq <= item.seq { missedItems[item.id] = nil }
             if let turn = item.turnId ?? items[item.id]?.of { around[turn]?.remove(item.id) }
             items[item.id]?.of = nil
         }

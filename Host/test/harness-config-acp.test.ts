@@ -7,7 +7,7 @@ import { deepSeekNativeConfig } from '../src/agents/acp/deepseek-config.ts';
 import { openCodeNativeConfig } from '../src/agents/acp/opencode-config.ts';
 import type { NativeConfig, NativeServer } from '../src/contracts/agents.ts';
 import { harnessConfig } from '../src/extensions/harness-config/index.ts';
-import { FakeDriver, temporaryDirectory, testHost } from './helpers.ts';
+import { FakeDriver, temporaryDirectory, testHost, waitFor } from './helpers.ts';
 
 // OpenCode's and DeepSeek Harness's own files, as their versions here read them (OpenCode 1.19.3,
 // dsh 0.2.1-rc.2), and UCU put into every agent. Made-up folders only.
@@ -54,6 +54,16 @@ test('OpenCode\'s `mcp`: its own forms, what only it has kept, one turned off ke
   writeFileSync(join(folder, 'opencode.jsonc'), '{\n  // 说明\n  "mcp": { "web": { "type": "remote", "url": "https://z//mcp", }, },\n}\n');
   assert.deepEqual(await config.servers(), { web: { url: 'https://z//mcp' } });
   await assert.rejects(config.setServer('ucu', { command: '/A/ucu' }), /注释/);
+
+  // Trailing commas without comments, and an empty file, can be written; invalid JSON says so instead of blaming comments.
+  writeFileSync(join(folder, 'opencode.jsonc'), '{\n  "mcp": { "web": { "type": "remote", "url": "https://z//mcp", }, },\n}\n');
+  await config.setServer('ucu', { command: '/A/ucu' });
+  assert.equal(JSON.parse(readFileSync(join(folder, 'opencode.jsonc'), 'utf8')).mcp.ucu.command[0], '/A/ucu');
+  writeFileSync(join(folder, 'opencode.jsonc'), '   \n');
+  await config.setServer('ucu', { command: '/A/ucu' });
+  assert.equal(JSON.parse(readFileSync(join(folder, 'opencode.jsonc'), 'utf8')).mcp.ucu.command[0], '/A/ucu');
+  writeFileSync(join(folder, 'opencode.jsonc'), '{ broken');
+  await assert.rejects(config.setServer('ucu', { command: '/A/ucu' }), error => error instanceof Error && /读不了/.test(error.message) && !/注释/.test(error.message));
 });
 
 // 1.4.10 and before do not start with a server's `cwd` in the file (2026-12-13).
@@ -128,6 +138,27 @@ test('DeepSeek\'s servers are its MCP client\'s entries in its patches: new ones
   await config.removeServer('web');
   assert.equal(readFileSync(homePatch, 'utf8'), '[]\n', '空的补丁会让它起不来，留一个空列表');
   assert.deepEqual(await config.servers(), {});
+
+  // A comment-only patch file still loads and accepts new servers while keeping the comment.
+  writeFileSync(homePatch, '# 用户的注释\n');
+  assert.deepEqual(await config.servers(), {});
+  await config.setServer('ucu', { command: '/A/ucu', args: ['mcp'] });
+  assert.match(readFileSync(homePatch, 'utf8'), /# 用户的注释/);
+  assert.equal((await config.servers()).ucu?.command, '/A/ucu');
+
+  // Same server name in both patches: list shows the later (home) one, and edit/remove act on that same entry.
+  writeFileSync(profilePatch, profileText);
+  await config.setServer('dup', { command: '/opt/dup-old' });
+  writeFileSync(profilePatch, `${profileText.split('- insert:')[0]}- insert:\n    - id: mcp-dup-profile\n      name: '@deepseek-ai/dsh-mcp-client'\n      config:\n        serverName: dup\n        transport: stdio\n        command: /profile/dup\n`);
+  const profileBefore = readFileSync(profilePatch, 'utf8');
+  assert.equal((await config.servers()).dup?.command, '/opt/dup-old');
+  await config.setServer('dup', { command: '/opt/dup-new' });
+  assert.equal((await config.servers()).dup?.command, '/opt/dup-new');
+  assert.equal(readFileSync(profilePatch, 'utf8'), profileBefore, '编辑同名工具只改生效的后一份');
+  await config.removeServer('dup');
+  assert.equal((await config.servers()).dup?.command, '/profile/dup', '删掉后一份后只剩前一份');
+  assert.equal(readFileSync(profilePatch, 'utf8'), profileBefore);
+
   await assert.rejects(config.setServer('old', { url: 'https://x', sse: true }), /SSE/);
   assert.deepEqual(await config.skillFolders(), { own: join(home, 'skills'), shared: join(path('home'), '.agents', 'skills') });
 });
@@ -175,4 +206,33 @@ test('UCU goes into every agent without one, with a long timeout where calls tim
   call = await start({ claude, codex, pi, opencode });
   assert.equal(codex.kept.ucu, undefined, '用户删了的不再加回');
   assert.equal(opencode.kept.ucu?.toolTimeoutSeconds, 660, '后来装的也加上');
+});
+
+test('an agent whose bundled skills or UCU install failed at start is retried on the next check without restarting', async () => {
+  let broken = true;
+  const good = fakeConfig();
+  let goodChecks = 0;
+  const goodServers = good.servers;
+  good.servers = async () => { goodChecks += 1; return goodServers(); };
+  const shaky = fakeConfig();
+  const realSet = shaky.setServer;
+  shaky.setServer = async (name, server) => {
+    if (broken) throw new Error('配置文件暂时不可写');
+    await realSet(name, server);
+  };
+  const drivers = [
+    Object.assign(new FakeDriver('good'), { nativeConfig: good }),
+    Object.assign(new FakeDriver('shaky'), { nativeConfig: shaky })
+  ];
+  const host = await testHost(path('host-retry'), drivers, [
+    harnessConfig({ skills: path('no-skills'), ucu: () => '/A/ucu', lookMs: 30 })
+  ]);
+  hosts.push(host);
+  await host.extensions.methods.get('harness-config.list')!({}, { connectionId: null, user: { kind: 'user' } });
+  assert.equal(good.kept.ucu?.command, '/A/ucu');
+  assert.equal(shaky.kept.ucu, undefined);
+  const checksAfterStart = goodChecks;
+  broken = false;
+  await waitFor(() => shaky.kept.ucu?.command === '/A/ucu', 2_000);
+  assert.equal(goodChecks, checksAfterStart, '只重试失败的那一家，不重复扫已成功的');
 });

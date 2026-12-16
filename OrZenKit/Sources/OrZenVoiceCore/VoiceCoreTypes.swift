@@ -13,12 +13,14 @@ public enum VoiceServiceMode: String, CaseIterable, Sendable, Identifiable {
 }
 
 /// What a recognition emits: an optional status notice (e.g. downloading an on-device model),
-/// interim words so far, the final utterance, or a user-facing error.
+/// interim words so far, the final utterance, or a user-facing error. `full`: the recording
+/// reached its length limit, and what is said after it is not recorded.
 public enum VoiceEvent: Sendable, Equatable {
     case status(String)
     case partial(String)
     case final(String)
     case failure(String)
+    case full
 
     public typealias Handler = @MainActor @Sendable (VoiceEvent) -> Void
 }
@@ -44,12 +46,6 @@ public enum VoiceAudioFormat: String, Codable, Sendable, Equatable {
     case wav
 }
 
-/// Opus encoder tuning hints declared by a custom recognition service.
-public enum VoiceOpusApplication: String, Codable, Sendable, Equatable {
-    case audio
-    case voip
-}
-
 /// Audio stream shape requested by a custom recognition service.
 public struct VoiceAudioSpec: Codable, Sendable, Equatable {
     public var format: VoiceAudioFormat
@@ -58,7 +54,6 @@ public struct VoiceAudioSpec: Codable, Sendable, Equatable {
     public var chunkFrames: Int
     public var leadSilenceMs: Int
     public var bitrate: Int
-    public var application: VoiceOpusApplication
 
     public init(
         format: VoiceAudioFormat = .pcm,
@@ -66,8 +61,7 @@ public struct VoiceAudioSpec: Codable, Sendable, Equatable {
         frameMs: Int = 20,
         chunkFrames: Int = 5,
         leadSilenceMs: Int = 0,
-        bitrate: Int = 32_000,
-        application: VoiceOpusApplication = .voip
+        bitrate: Int = 32_000
     ) {
         self.format = format
         self.sampleRate = sampleRate
@@ -75,7 +69,6 @@ public struct VoiceAudioSpec: Codable, Sendable, Equatable {
         self.chunkFrames = max(1, chunkFrames)
         self.leadSilenceMs = max(0, leadSilenceMs)
         self.bitrate = max(6_000, min(128_000, bitrate))
-        self.application = application
     }
 
     /// Number of samples per frame at the configured sample rate.

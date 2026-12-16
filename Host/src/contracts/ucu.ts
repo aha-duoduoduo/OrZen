@@ -1,7 +1,8 @@
 // Where the `ucu` program is: the link UCU's installer from source puts in ~/.local/bin, else the
 // program inside UCU.app, which the downloaded app has and links nowhere. The app is found by its id,
 // in the usual folders and then by Spotlight. What registers it with agents still names it `ucu`.
-import { accessSync, constants } from 'node:fs';
+import { constants } from 'node:fs';
+import { access } from 'node:fs/promises';
 import { join } from 'node:path';
 import { identity } from '../identity.ts';
 import { type AppSearch, macApp } from './mac-apps.ts';
@@ -18,19 +19,14 @@ export function inMachineHost(paths: { home: string; data: string }, extension: 
 export type UcuSearch = AppSearch;
 
 /// The program's path; null without UCU.
-export function ucuProgram(home: string, search: UcuSearch = {}): string | null {
+export async function ucuProgram(home: string, search: UcuSearch = {}): Promise<string | null> {
   const link = join(home, '.local', 'bin', 'ucu');
-  if (executable(link)) return link;
-  const app = macApp('UCU.app', UCU_APP_ID, home, search);
+  if (await executable(link)) return link;
+  const app = await macApp('UCU.app', UCU_APP_ID, home, search);
   const program = app && join(app, 'Contents', 'MacOS', 'ucu');
-  return program && executable(program) ? program : null;
+  return program && await executable(program) ? program : null;
 }
 
-function executable(path: string): boolean {
-  try {
-    accessSync(path, constants.X_OK);
-    return true;
-  } catch {
-    return false;
-  }
+function executable(path: string): Promise<boolean> {
+  return access(path, constants.X_OK).then(() => true, () => false);
 }

@@ -34,6 +34,9 @@ export interface AcpFlavor {
   compactAlone?: boolean;
   /// It offers models of many providers: the user chooses in OrZen which ones it lists.
   choosesModels?: boolean;
+  /// It compacts without notifying the client: when older history does not fit a handoff, a
+  /// read-only fork summarizes the session instead (`AgentCapabilities.silentCompaction`).
+  silentCompaction?: boolean;
   /// HTTP MCP servers are passed though the agent does not declare them.
   httpMcp?: boolean;
   /// The session's `_meta` carrying the conversation's instructions, for an agent that takes them

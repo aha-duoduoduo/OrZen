@@ -181,7 +181,7 @@ extension TranscriptController {
     /// back and the message sent anew.
     func retry(turnId: String?, window: NSWindow?) {
         guard let app, let host, let target = retryTarget(turnId: turnId) else { return }
-        MessageMenu.startOver(app: app, host: host, target: target, text: target.text, attachments: target.attachments.map(\.id), in: window)
+        app.retry(target) { files in await RewindReview.present(host: host, target: target, files: files, window: window) }
     }
 
     /// A model that could not be used: the others, and once one is picked the message again.

@@ -127,6 +127,7 @@ export function parseUsage(output: unknown, now: Date): UsageLimits | null {
         usedPercent: Math.round((1 - bucket.remaining_fraction) * 10_000) / 100,
         resetsAt: resets > 0 ? new Date(resets).toISOString() : null,
         windowMinutes: kind === 'week' ? 10080 : 300,
+        group: others ? 'non-gemini' : 'gemini',
         ...(others ? { model: `Claude 与 GPT ${label}` } : {})
       });
     }

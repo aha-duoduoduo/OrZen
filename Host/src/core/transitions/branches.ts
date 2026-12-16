@@ -58,7 +58,7 @@ export function rewind(tx: Writer, conversationId: string, from: Turn, by: Sende
 /// in its permission mode.
 export function forkConversation(tx: Writer, source: Conversation, through: Turn, title: string, child?: Origin): Conversation {
   const created = createConversation(tx, {
-    title, kind: source.kind, cwd: source.cwd, agent: source.agent, model: source.model, effort: source.effort,
+    title, kind: source.kind, cwd: source.cwd, ...(source.project ? { project: source.project } : {}), agent: source.agent, model: source.model, effort: source.effort,
     ...(source.fast ? { fast: true } : {}),
     permissionMode: source.permissionMode, ...(child ? { followsPermission: true } : {}), parentId: child ? source.id : null, origin: child ?? { kind: 'user' }
   });

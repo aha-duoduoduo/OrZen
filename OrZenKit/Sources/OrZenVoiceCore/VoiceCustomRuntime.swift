@@ -209,13 +209,12 @@ public final class VoiceCustomRuntime: @unchecked Sendable {
         }
     }
 
-    func finishUtterance(token: Int, wav: Data?, keepAlive: Bool) {
+    func finishUtterance(token: Int, wav: Data?) {
         jsQueue.async { [weak self] in
             guard let self, let res = self.resident, res.activeToken == token else { return }
             let wavArg: Any = wav.map { VoiceJSBytes.makeUint8Array($0, in: res.context) } ?? NSNull()
             res.context.objectForKeyedSubscript("__orzenFinishSession")?.call(withArguments: [token, wavArg])
             self.armFinishGuard(for: res, token: token, seconds: 30)
-            _ = keepAlive
         }
     }
 
@@ -546,7 +545,7 @@ public final class VoiceCustomRuntime: @unchecked Sendable {
     private static func optionalPositiveInt(_ value: JSValue?) -> Int? {
         guard let value, !value.isUndefined, !value.isNull, value.isNumber else { return nil }
         let n = value.toDouble()
-        guard n.isFinite, n > 0 else { return nil }
+        guard n.isFinite, n > 0, n <= 9_007_199_254_740_991 else { return nil }
         return Int(n)
     }
 

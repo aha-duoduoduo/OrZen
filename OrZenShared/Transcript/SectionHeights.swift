@@ -40,12 +40,6 @@ struct SectionHeights: Codable, Sendable {
         if ratio == nil, told > 400, measured > 400 { ratio = min(1.6, max(0.6, measured / told)) }
     }
 
-    /// Sections the conversation is no longer cut into.
-    mutating func keep(only outline: [Section]) {
-        let starts = Set(outline.map(\.start))
-        known = known.filter { starts.contains($0.key) }
-    }
-
     /// `folds`: a coordinator, whose exchanges fold into lines.
     func height(of section: Section, open: [String], folds: Bool) -> CGFloat {
         if let known = known[section.start], known.open == open, known.seq == section.seq { return known.height }

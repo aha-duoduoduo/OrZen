@@ -146,7 +146,14 @@ export class RemoteDriver implements AgentDriver {
       const status = await reached.runner.call<AgentStatus>('status');
       // The machine's own: its options and its sign-in, which only that machine makes again.
       const { options: _options, login: _login, ...rest } = status;
-      return { ...rest, capabilities: { ...this.capabilities, usageWindows: status.capabilities.usageWindows } };
+      return {
+        ...rest,
+        capabilities: {
+          ...this.capabilities,
+          usageWindows: status.capabilities.usageWindows,
+          ...(status.capabilities.titles ? { titles: true } : {})
+        }
+      };
     } catch (error) {
       return { ...base, reason: errorText(error) };
     }

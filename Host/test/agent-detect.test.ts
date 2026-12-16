@@ -3,8 +3,11 @@ import { chmodSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import type { AgentProgram } from '../src/contracts/agents.ts';
+import { lateAgent } from '../src/agents/late.ts';
+import { macApp } from '../src/contracts/mac-apps.ts';
 import { UCU_APP_ID, ucuProgram } from '../src/contracts/ucu.ts';
 import { detectAgents } from '../src/core/agent-detect.ts';
+import { hasDesktopApp } from '../src/core/desktop-apps.ts';
 import { connect, FakeDriver, temporaryDirectory, testHost } from './helpers.ts';
 
 function program(version: string | null): AgentProgram {
@@ -50,7 +53,7 @@ test('detection says which agents here are installed and signed in, and whether 
   } finally { home.remove(); }
 });
 
-test('UCU downloaded as an app is found by its id, without the link a source install leaves', () => {
+test('UCU downloaded as an app is found by its id, without the link a source install leaves', async () => {
   const home = temporaryDirectory();
   const search = { folders: [join(home.path, 'Applications')], spotlight: false };
   const app = (id: string) => {
@@ -62,15 +65,15 @@ test('UCU downloaded as an app is found by its id, without the link a source ins
     return join(contents, 'MacOS', 'ucu');
   };
   try {
-    assert.equal(ucuProgram(home.path, search), null);
+    assert.equal(await ucuProgram(home.path, search), null);
     app('com.example.NotUCU');
-    assert.equal(ucuProgram(home.path, search), null, '同名但不是 UCU 的 App 不算');
+    assert.equal(await ucuProgram(home.path, search), null, '同名但不是 UCU 的 App 不算');
     const program = app(UCU_APP_ID);
-    assert.equal(ucuProgram(home.path, search), program);
+    assert.equal(await ucuProgram(home.path, search), program);
     mkdirSync(join(home.path, '.local', 'bin'), { recursive: true });
     writeFileSync(join(home.path, '.local', 'bin', 'ucu'), '#!/bin/sh\n');
     chmodSync(join(home.path, '.local', 'bin', 'ucu'), 0o755);
-    assert.equal(ucuProgram(home.path, search), join(home.path, '.local', 'bin', 'ucu'), '有链接时用链接');
+    assert.equal(await ucuProgram(home.path, search), join(home.path, '.local', 'bin', 'ucu'), '有链接时用链接');
   } finally { home.remove(); }
 });
 
@@ -109,6 +112,69 @@ test('an agent whose desktop app is here without its CLI is listed with what is 
     assert.deepEqual(await setup(), [{ id: 'codex', installed: true, missing: null }]);
   } finally {
     if (before === undefined) delete process.env.ORZEN_APP_FOLDERS; else process.env.ORZEN_APP_FOLDERS = before;
+    home.remove();
+  }
+});
+
+test('first-launch detection probes late agents so CLI-only Antigravity, OpenCode and DeepSeek are not missed', async () => {
+  const home = temporaryDirectory();
+  const before = process.env.ORZEN_APP_FOLDERS;
+  process.env.ORZEN_APP_FOLDERS = join(home.path, 'Applications');
+  try {
+    const agents = new Map([
+      ['opencode', lateAgent('opencode', 'OpenCode', async () => new LocalDriver('opencode', '1.19.3', async () => true))],
+      ['deepseek', lateAgent('deepseek', 'DeepSeek', async () => null)]
+    ]);
+    const detected = await detectAgents(agents, home.path, { folders: [join(home.path, 'Applications')], spotlight: false });
+    assert.deepEqual(detected.agents.map(({ id, installed, version }) => ({ id, installed, version })), [
+      { id: 'opencode', installed: true, version: '1.19.3' }
+    ]);
+  } finally {
+    if (before === undefined) delete process.env.ORZEN_APP_FOLDERS; else process.env.ORZEN_APP_FOLDERS = before;
+    home.remove();
+  }
+});
+
+test('desktop app lookup skips Spotlight when found in the usual folders and runs Spotlight at most once per bundle id without blocking', async () => {
+  const home = temporaryDirectory();
+  const apps = join(home.path, 'Applications');
+  mkdirSync(apps, { recursive: true });
+  try {
+    let spotlightCalls = 0;
+    let ticked = false;
+    const missing = await hasDesktopApp('codex', home.path, {
+      folders: [apps],
+      spotlight: async () => {
+        spotlightCalls += 1;
+        await new Promise(resolve => setTimeout(resolve, 20));
+        return [];
+      }
+    });
+    assert.equal(missing, false);
+    assert.equal(spotlightCalls, 1, '同一个标识两个文件名只查一次 Spotlight');
+
+    const contents = join(apps, 'Codex.app', 'Contents');
+    mkdirSync(contents, { recursive: true });
+    writeFileSync(join(contents, 'Info.plist'), '<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>CFBundleIdentifier</key><string>com.openai.codex</string></dict></plist>');
+    spotlightCalls = 0;
+    const found = await macApp(['ChatGPT.app', 'Codex.app'], 'com.openai.codex', home.path, {
+      folders: [apps],
+      spotlight: async () => { spotlightCalls += 1; return []; }
+    });
+    assert.equal(found, join(apps, 'Codex.app'));
+    assert.equal(spotlightCalls, 0, '常用目录找到时不再查 Spotlight');
+
+    const timer = setTimeout(() => { ticked = true; }, 5);
+    await macApp('Missing.app', 'com.example.missing', home.path, {
+      folders: [apps],
+      spotlight: async () => {
+        await new Promise(resolve => setTimeout(resolve, 30));
+        return [];
+      }
+    });
+    clearTimeout(timer);
+    assert.equal(ticked, true, '查 Spotlight 时不阻塞事件循环');
+  } finally {
     home.remove();
   }
 });

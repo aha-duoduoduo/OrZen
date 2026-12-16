@@ -130,15 +130,26 @@ export class CodexSession implements AgentSession {
   async steer(input: AgentTurnInput): Promise<void> {
     if (!this.#turnId) throw new Error('当前没有正在运行的一轮');
     if (this.#open.size) await this.#steer(input);
-    else this.#unseen.push(input);
+    else this.#hold(this.#unseen, input);
+  }
+
+  /// One kept here until Codex can take it is not read yet: a turn that ends otherwise leaves it
+  /// for the next message, which brings it.
+  #hold(list: AgentTurnInput[], input: AgentTurnInput): void {
+    list.push(input);
+    this.#state.emit({ type: 'messageRead', messageId: input.messageId, read: false });
+  }
+
+  #read(inputs: AgentTurnInput[]): void {
+    for (const input of inputs) this.#state.emit({ type: 'messageRead', messageId: input.messageId, read: true });
   }
 
   async #steer(input: AgentTurnInput): Promise<void> {
     const sent = this.#state.server.request('turn/steer', {
       threadId: this.nativeId, expectedTurnId: this.#turnId, input: userInput(input), clientUserMessageId: input.messageId
-    }).then(() => undefined, (error: unknown) => {
+    }).then(() => this.#read([input]), (error: unknown) => {
       if (!/no active turn/i.test(errorText(error))) throw error;
-      this.#late.push(input);
+      this.#hold(this.#late, input);
     });
     const settled = sent.catch(() => undefined);
     this.#steering.add(settled);
@@ -351,6 +362,7 @@ export class CodexSession implements AgentSession {
       this.#state.log('codex.turn.continues', { threadId: this.nativeId, joined: late.length });
       try {
         await this.#start(late.flatMap(input => userInput(input)), late[0]!.messageId);
+        this.#read(late);
         return;
       } catch (error) {
         this.#state.log('codex.late.failed', { threadId: this.nativeId, error: errorText(error) });

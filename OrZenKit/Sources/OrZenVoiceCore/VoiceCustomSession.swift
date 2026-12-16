@@ -163,6 +163,7 @@ public final class VoiceCustomSession: VoiceRecognition, @unchecked Sendable {
     private var finished = false
     private var cancelled = false
     private var settled = false
+    private var toldFull = false
     private var pendingChunks: [VoiceEncodedChunk] = []
     private var pendingFinishWAV: Data??
     private let maxPendingChunks = 300
@@ -207,21 +208,26 @@ public final class VoiceCustomSession: VoiceRecognition, @unchecked Sendable {
                 return
             }
             for chunk in queued.0 { runtime.sendAudioChunk(token: assignedToken, chunk: chunk) }
-            if let wavOpt = queued.1 { runtime.finishUtterance(token: assignedToken, wav: wavOpt, keepAlive: manifest.keepAlive) }
+            if let wavOpt = queued.1 { runtime.finishUtterance(token: assignedToken, wav: wavOpt) }
         }
     }
 
     public func push(_ samples: UnsafePointer<Float>, count: Int) {
         let chunks: [VoiceEncodedChunk]
+        let full: Bool
         do {
-            chunks = try lock.withLock {
-                guard !finished, !cancelled else { return [] }
-                return try framer.push(samples, count: count)
+            (chunks, full) = try lock.withLock {
+                guard !finished, !cancelled else { return ([], false) }
+                let out = try framer.push(samples, count: count)
+                guard framer.isFull, !toldFull else { return (out, false) }
+                toldFull = true
+                return (out, true)
             }
         } catch {
             deliver(.failure((error as? VoiceServiceError)?.message ?? error.localizedDescription))
             return
         }
+        if full { deliver(.full) }
         guard !chunks.isEmpty else { return }
         let sendToken: Int? = lock.withLock {
             guard !cancelled else { return nil }
@@ -256,7 +262,7 @@ public final class VoiceCustomSession: VoiceRecognition, @unchecked Sendable {
         }
         if let sendToken {
             if let tail = flushed.tail { runtime.sendAudioChunk(token: sendToken, chunk: tail) }
-            runtime.finishUtterance(token: sendToken, wav: flushed.wav, keepAlive: manifest.keepAlive)
+            runtime.finishUtterance(token: sendToken, wav: flushed.wav)
         }
     }
 
@@ -278,7 +284,7 @@ public final class VoiceCustomSession: VoiceRecognition, @unchecked Sendable {
         let shouldSend: Bool = lock.withLock {
             guard !cancelled, !settled else { return false }
             switch event {
-            case .partial, .status:
+            case .partial, .status, .full:
                 return true
             case .final, .failure:
                 settled = true

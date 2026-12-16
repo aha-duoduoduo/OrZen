@@ -1,6 +1,6 @@
-import type { HistoryEntry } from '../../contracts/agents.ts';
+import type { AgentCapabilities, HistoryEntry } from '../../contracts/agents.ts';
 import type { HostApi, SessionOpenContext } from '../../contracts/extensions.ts';
-import type { AttachmentRef, Item } from '../../contracts/records.ts';
+import type { AttachmentRef, Item, Thread, Turn } from '../../contracts/records.ts';
 import { ATTACHMENT_LIMIT, attachedTo, describe, missedBy, newestLines, onlyMessages, turnAgents } from './items.ts';
 import { errorText } from '../../contracts/errors.ts';
 
@@ -17,6 +17,14 @@ const AS_IT_HAPPENED_SHARE = 0.7;
 const SUMMARY_SHARE = 0.8;
 const MIN_SUMMARY_TOKENS = 4_000;
 const MIN_TEXT_TOKENS = 1_000;
+/// Summary timing: leave enough of the turn's hand-over deadline for the taking-over session to
+/// open and accept the turn, and skip asking at all when too little time is left.
+export interface SummaryTiming {
+  timeoutMs: number;
+  reserveMs: number;
+}
+export const DEFAULT_SUMMARY_TIMING: SummaryTiming = { timeoutMs: 30_000, reserveMs: 12_000 };
+const MIN_SUMMARY_MS = 2_000;
 
 export interface ReplayLimits {
   /// How many tokens of history at most, whatever the model holds.
@@ -36,15 +44,18 @@ export interface Replayed {
   items: number;
   replayed: number;
   omitted: number;
-  /// Whose compaction summary stands for the older part.
+  /// Whose compaction or context summary stands for the older part.
   summary: string | null;
+  /// Whether that summary came from a recorded compaction, vs. asking a silent-compaction session.
+  summaryCompacted?: boolean;
 }
 
-interface Summary {
+export interface Summary {
   text: string;
   position: number;
   agent: string;
   model: string | null;
+  compacted: boolean;
 }
 
 // What a line of history must not take to another provider: credentials, not the conversation.
@@ -130,7 +141,7 @@ const entryTokens = (entry: HistoryEntry) => ENTRY_TOKENS + tokensIn(entry.type 
 /// What to write into the session opening for this message: the newest of what it missed as it
 /// happened, as far as the limit goes; the part before as the last compaction's summary, and
 /// whatever of it that leaves out as text.
-export async function historyFor(host: HostApi, context: SessionOpenContext, limits: ReplayLimits): Promise<Replayed | null> {
+export async function historyFor(host: HostApi, context: SessionOpenContext, limits: ReplayLimits, timing: SummaryTiming = DEFAULT_SUMMARY_TIMING): Promise<Replayed | null> {
   const { conversation, thread, before, agent } = context;
   if (before === null) return null;
   const missed = missedBy(host, conversation.id, thread, before);
@@ -160,9 +171,9 @@ export async function historyFor(host: HostApi, context: SessionOpenContext, lim
   let omitted = 0;
   if (older.length) {
     const room = budget - used;
-    summary = await lastSummary(host, conversation.id, conversation.cwd, missed);
+    summary = await lastSummary(host, conversation.id, conversation.cwd, missed, older.map(step => step.item), context.deadline, timing);
     const summaryText = summary ? clipTokens(redacted(summary.text), Math.max(MIN_SUMMARY_TOKENS, Math.floor(room * SUMMARY_SHARE))) : '';
-    if (summary) entries.push(note(`A summary ${summary.agent}${summary.model ? ` (${summary.model})` : ''} wrote when it compacted its context, of what came before; unverified:\n\n${summaryText}`));
+    if (summary) entries.push(note(summaryHeading(summary, summaryText)));
     const textRoom = Math.max(MIN_TEXT_TOKENS, room - tokensIn(summaryText));
     const uncovered = older.filter(step => !summary || step.item.position > summary.position);
     const text = newestLines(uncovered.map(step => step.item), agentOf, Math.min(limits.text, charactersFor(textRoom)));
@@ -183,8 +194,16 @@ export async function historyFor(host: HostApi, context: SessionOpenContext, lim
     entries, through: before - 1,
     attachments: missed.flatMap(attachedTo).slice(-ATTACHMENT_LIMIT),
     fromAgents: [...new Set(missed.map(agentOf).filter((by): by is string => Boolean(by) && by !== agent))],
-    items: steps.length, replayed: newer.length, omitted, summary: summary?.agent ?? null
+    items: steps.length, replayed: newer.length, omitted, summary: summary?.agent ?? null,
+    ...(summary ? { summaryCompacted: summary.compacted } : {})
   };
+}
+
+export function summaryHeading(summary: Pick<Summary, 'agent' | 'model' | 'compacted'>, text: string): string {
+  const who = `${summary.agent}${summary.model ? ` (${summary.model})` : ''}`;
+  return summary.compacted
+    ? `A summary ${who} wrote when it compacted its context, of what came before; unverified:\n\n${text}`
+    : `A summary ${who} wrote of its context before this point; unverified:\n\n${text}`;
 }
 
 /// How much may go in: half of what is left before the agent would compact, so the history does
@@ -201,27 +220,92 @@ async function tokenBudget(host: HostApi, { conversation, agent, thread }: Sessi
   return Math.min(configured, Math.max(MIN_TOKENS, Math.floor((ceiling - holds) / 2)));
 }
 
-/// The summary of the last compaction among these that one can be had for. A native session keeps
-/// going past a turn the conversation went back before, so one that holds such a turn after the
-/// compaction may have compacted again, in what the conversation has dropped: it is left out.
-async function lastSummary(host: HostApi, conversationId: string, cwd: string, items: Item[]): Promise<Summary | null> {
+interface SummaryCandidate {
+  position: number;
+  turn: Turn;
+  thread: Thread;
+  key: string;
+  compacted: boolean;
+}
+
+type CachedSummary = string | { skip: true };
+
+/// How long this summary call may take out of what remains before `deadline`; null when not enough
+/// time is left past the opening reserve.
+function summaryBudget(deadline: number | undefined, timing: SummaryTiming): number | null {
+  if (deadline === undefined) return timing.timeoutMs;
+  const available = deadline - Date.now() - timing.reserveMs;
+  if (available < Math.min(MIN_SUMMARY_MS, timing.timeoutMs)) return null;
+  return Math.min(timing.timeoutMs, available);
+}
+
+/// The newest summary that stands for the older part: either a recorded compaction, or a session
+/// of an agent that compacts without telling the Host (`silentCompaction`) and ran part of `older`.
+/// A native session with reverted turns after the summary point is skipped: it may hold dropped work.
+/// A summary that fails or times out is recorded under its key so retries fall back at once.
+export async function lastSummary(
+  host: HostApi, conversationId: string, cwd: string, items: Item[], older: Item[] = items,
+  deadline?: number, timing: SummaryTiming = DEFAULT_SUMMARY_TIMING
+): Promise<Summary | null> {
   const turns = host.read.conversationTurns(conversationId);
-  for (const item of [...items].reverse()) {
+  const hasRevertedAfter = (threadId: string, position: number) =>
+    turns.some(other => other.threadId === threadId && other.reverted && other.position > position);
+  const candidates: SummaryCandidate[] = [];
+
+  for (const item of items) {
     if (item.kind !== 'compaction' || item.status !== 'completed' || !item.turnId) continue;
     const turn = host.read.turn(item.turnId);
     const thread = turn?.threadId ? host.read.thread(turn.threadId) : null;
-    if (!turn?.agent || !thread?.nativeId) continue;
-    if (turns.some(other => other.threadId === thread.id && other.reverted && other.position > turn.position)) continue;
-    const key = `summary:${item.id}`;
-    let text = host.state.get<string>(key, conversationId);
+    if (!turn?.agent || !thread?.nativeId || hasRevertedAfter(thread.id, turn.position)) continue;
+    candidates.push({ position: item.position, turn, thread, key: `summary:${item.id}`, compacted: true });
+  }
+
+  const olderThreads = new Set<string>();
+  for (const item of older) {
+    const turn = item.turnId ? host.read.turn(item.turnId) : null;
+    if (turn?.threadId) olderThreads.add(turn.threadId);
+  }
+  if (olderThreads.size) {
+    const capabilities = new Map<string, AgentCapabilities>();
+    const silent = async (agent: string) => {
+      if (!capabilities.has(agent)) capabilities.set(agent, await host.agentCapabilities(agent).catch(() => ({})));
+      return capabilities.get(agent)?.silentCompaction === true;
+    };
+    const latest = new Map<string, { position: number; turn: Turn }>();
+    for (const item of items) {
+      if (!item.turnId) continue;
+      const turn = host.read.turn(item.turnId);
+      if (!turn?.threadId || !olderThreads.has(turn.threadId) || (turn.status !== 'completed' && turn.status !== 'interrupted')) continue;
+      const known = latest.get(turn.threadId);
+      if (!known || item.position >= known.position) latest.set(turn.threadId, { position: item.position, turn });
+    }
+    for (const [threadId, { position, turn }] of latest) {
+      const thread = host.read.thread(threadId);
+      if (!turn.agent || !thread?.nativeId || !await silent(turn.agent) || hasRevertedAfter(thread.id, turn.position)) continue;
+      candidates.push({ position, turn, thread, key: `summary:thread:${thread.id}:${turn.id}`, compacted: false });
+    }
+  }
+
+  candidates.sort((left, right) => right.position - left.position || Number(right.compacted) - Number(left.compacted));
+  for (const candidate of candidates) {
+    const cached = host.state.get<CachedSummary>(candidate.key, conversationId);
+    if (cached && typeof cached === 'object' && cached.skip) continue;
+    let text = typeof cached === 'string' && cached ? cached : null;
     if (!text) {
-      text = await host.compactionSummary(turn.agent, thread.nativeId, cwd).catch(error => {
-        host.log('summary.failed', { conversationId, agent: turn.agent, error: errorText(error) });
+      const budget = summaryBudget(deadline, timing);
+      if (budget === null) continue;
+      text = await host.compactionSummary(candidate.turn.agent!, candidate.thread.nativeId!, cwd, { timeoutMs: budget }).catch(error => {
+        host.log('summary.failed', { conversationId, agent: candidate.turn.agent, error: errorText(error) });
         return null;
       });
-      if (text) host.state.set(key, text, conversationId);
+      host.state.set(candidate.key, text || { skip: true }, conversationId);
     }
-    if (text) return { text: headAndTail(text, SUMMARY_LIMIT), position: item.position, agent: turn.agent, model: turn.model ?? null };
+    if (text) {
+      return {
+        text: headAndTail(text, SUMMARY_LIMIT), position: candidate.position,
+        agent: candidate.turn.agent!, model: candidate.turn.model ?? null, compacted: candidate.compacted
+      };
+    }
   }
   return null;
 }

@@ -278,8 +278,8 @@ export class CodexDriver implements AgentDriver {
 
   /// Codex seals what a compaction leaves, for OpenAI alone to read: a thread Codex never saves,
   /// forked from this one, reads it and says it in words.
-  async compactionSummary(nativeId: string, cwd: string): Promise<string | null> {
-    return summarizeThread(await this.#ensureServer(), nativeId, cwd, this.#listen);
+  async compactionSummary(nativeId: string, cwd: string, options?: { timeoutMs?: number }): Promise<string | null> {
+    return summarizeThread(await this.#ensureServer(), nativeId, cwd, this.#listen, options?.timeoutMs);
   }
 
   /// Routes the notifications of a thread of single answers to `handler`, until the returned

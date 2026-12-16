@@ -91,7 +91,16 @@ export function hostApi(name: string, extensions: ExtensionHost, options: Extens
       return [...agents.values()].filter(driver => driver.nativeConfig && installed.has(driver.id))
         .map(driver => ({ agent: driver.id, name: driver.name, config: driver.nativeConfig! }));
     },
-    agentPrograms: () => [...agents.values()].flatMap(driver => (driver.program ? [{ id: driver.id, name: driver.name, program: driver.program }] : [])),
+    agentPrograms: async () => {
+      await Promise.all([...agents.values()].map(driver => (driver.program ? null : driver.status().catch(() => null))));
+      return [...agents.values()].flatMap(driver => (driver.program ? [{ id: driver.id, name: driver.name, program: driver.program }] : []));
+    },
+    agentCapabilities: async agent => {
+      const driver = agents.get(agent);
+      if (!driver) return {};
+      if (!driver.program && !Object.keys(driver.capabilities).length) await driver.status().catch(() => null);
+      return { ...driver.capabilities };
+    },
     agentDirectory: async agent => (await agents.get(agent)?.directory?.()) ?? null,
     agentMemory: async cwd => {
       for (const driver of agents.values()) {
@@ -110,7 +119,12 @@ export function hostApi(name: string, extensions: ExtensionHost, options: Extens
     },
     agentUpdated: agent => agents.get(agent)?.updated?.(),
     contextLimit: async (agent, model, cwd) => (await agents.get(agent)?.contextLimit?.(model, cwd)) ?? null,
-    compactionSummary: async (agent, nativeId, cwd) => (await agents.get(agent)?.compactionSummary?.(nativeId, cwd)) ?? null,
+    compactionSummary: async (agent, nativeId, cwd, options) => {
+      const driver = agents.get(agent);
+      if (!driver) return null;
+      if (!driver.compactionSummary) await driver.status().catch(() => null);
+      return (await driver.compactionSummary?.(nativeId, cwd, options)) ?? null;
+    },
     setTitle: (conversationId, title, options) => service.setGeneratedTitle(conversationId, title, options?.replacing),
     renameConversation: (conversationId, title, expected) => service.update(conversationId, { title }, expected),
     importedMetadata: async imported => {

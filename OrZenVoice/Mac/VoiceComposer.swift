@@ -16,6 +16,14 @@ final class ComposerVoice: NSObject {
     private var spoken: NSRange?
     /// What the words took the place of, back if they are dropped.
     private var replaced = ""
+    /// The draft, edit target and machine the words are for: switched away meanwhile, the
+    /// words go back into that draft (or parked edit, or drop if an edit closed), and nothing is sent.
+    private var heldDraft: String?
+    private var heldTarget: MessageTarget?
+    private var heldHost: String?
+    /// Switched away from the conversation, machine or edit target before the final words arrived:
+    /// even returning before they come must not auto-send them.
+    private var left = false
     /// Esc, watched for while it listens or finishes.
     private var escape: Any?
     /// The wave goes once the last ring is out.
@@ -51,9 +59,21 @@ final class ComposerVoice: NSObject {
         case .held:
             guard composer.bar == nil, dictation.phase == .idle else { return false }
             let field = composer.field
+            // Words still in the field only under a message flying out of it are already sent, not
+            // a draft: clear them before speaking so they do not stay glued ahead of what is said.
+            if let flying = composer.flying, field.text == flying {
+                composer.flying = nil
+                field.text = ""
+                composer.needsLayout = true
+                composer.reportHeight()
+            }
             let range = field.hasFocus ? field.selection : NSRange(location: (field.text as NSString).length, length: 0)
             spoken = range
             replaced = (field.text as NSString).substring(with: range)
+            heldDraft = composer.draftKey
+            heldTarget = composer.editBanner.target
+            heldHost = composer.host?.id
+            left = false
             guard dictation.begin() else {
                 spoken = nil
                 return false
@@ -65,15 +85,32 @@ final class ComposerVoice: NSObject {
         }
     }
 
+    /// The composer moved to another conversation, machine or edit target while dictation was
+    /// in flight.
+    func leftTarget() {
+        if spoken != nil { left = true }
+    }
+
+    /// Text prepended ahead of the active field (e.g. an unsent message coming back) shifts the
+    /// range this hold is replacing.
+    func prepended(_ length: Int, in draft: String) {
+        guard length > 0, heldDraft == draft, let range = spoken else { return }
+        spoken = NSRange(location: range.location + length, length: range.length)
+    }
+
     /// Esc: the microphone closes and the field is as it was.
     private func cancel() {
         dictation.cancel()
         guard let composer, let range = spoken else { return }
         spoken = nil
-        let field = composer.field
-        let length = (field.text as NSString).length
-        let location = min(range.location, length)
-        field.replaceQuietly(NSRange(location: location, length: min(range.length, length - location)), with: replaced)
+        guard composer.draftKey == heldDraft, composer.editBanner.target == heldTarget else {
+            writeBackAway(replaced, at: range)
+            return
+        }
+        let clamped = Self.clamped(range, in: composer.field.text)
+        if (composer.field.text as NSString).substring(with: clamped) != replaced {
+            composer.field.replaceQuietly(clamped, with: replaced)
+        }
     }
 
     private func watchEscape(_ on: Bool) {
@@ -92,23 +129,64 @@ final class ComposerVoice: NSObject {
     // MARK: The words
 
     private func put(_ words: String, final: Bool) {
-        guard let composer, var range = spoken else { return }
+        guard let composer, let held = spoken else { return }
+        let heard = !words.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        guard composer.draftKey == heldDraft, composer.editBanner.target == heldTarget else {
+            if final {
+                spoken = nil
+                writeBackAway(heard ? words : replaced, at: held)
+            }
+            return
+        }
         let field = composer.field
         // Typed into meanwhile: the words stay inside the text.
-        let length = (field.text as NSString).length
-        range.location = min(range.location, length)
-        range.length = min(range.length, length - range.location)
+        let range = Self.clamped(held, in: field.text)
         guard final else {
             field.replaceQuietly(range, with: words)
             spoken = NSRange(location: range.location, length: (words as NSString).length)
             return
         }
         spoken = nil
-        // The final words are one step to undo.
-        field.replaceQuietly(range, with: "")
-        field.replace(NSRange(location: range.location, length: 0), with: words)
+        // What was selected is back under the final words, so one undo brings it back; nothing
+        // heard leaves it as it was.
+        let current = (field.text as NSString).substring(with: range)
+        if current != replaced { field.replaceQuietly(range, with: replaced) }
+        guard heard else { return }
+        field.replace(NSRange(location: range.location, length: (replaced as NSString).length), with: words)
         field.focus()
-        if VoicePreferences.sends, !words.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { composer.submit() }
+        if VoicePreferences.sends, !dictation.cut, !left, composer.host?.id == heldHost { composer.submit() }
+    }
+
+    /// The words, or what they took the place of, into the draft or parked edit they were for,
+    /// which the field no longer shows.
+    private func writeBackAway(_ words: String, at range: NSRange) {
+        guard let composer else { return }
+        if let target = heldTarget {
+            guard composer.app.editing == target, var parked = composer.editLeft, parked.target == target else { return }
+            parked.text = (parked.text as NSString).replacingCharacters(in: Self.clamped(range, in: parked.text), with: words)
+            composer.editLeft = parked
+            return
+        }
+        writeBack(words, at: range)
+    }
+
+    /// The words, or what they took the place of, into the draft they were for, which the field
+    /// no longer shows.
+    private func writeBack(_ words: String, at range: NSRange) {
+        guard let composer, let key = heldDraft else { return }
+        let stored = DraftStore.shared.draft(key)
+        let text = composer.drafts[key] ?? stored?.text ?? ""
+        let next = (text as NSString).replacingCharacters(in: Self.clamped(range, in: text), with: words)
+        if key != composer.draftKey { composer.drafts[key] = next }
+        let attachments = composer.draftAttachments[key]?.compactMap(\.ref) ?? stored?.attachments ?? []
+        let pasted = composer.draftAttachments[key]?.compactMap(\.pasted) ?? stored?.pasted ?? []
+        DraftStore.shared.set(key, text: next, attachments: attachments, pasted: pasted, on: nil)
+    }
+
+    private static func clamped(_ range: NSRange, in text: String) -> NSRange {
+        let length = (text as NSString).length
+        let location = min(range.location, length)
+        return NSRange(location: location, length: min(range.length, length - location))
     }
 
     // MARK: The wave

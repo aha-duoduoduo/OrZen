@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { chmodSync, mkdirSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { zstdCompressSync } from 'node:zlib';
 import { afterEach, beforeEach, test } from 'node:test';
@@ -137,9 +137,18 @@ test('its balance is asked only of the endpoint it uses, and not at all when tha
     await read({ DEEPSEEK_BASE_URL: 'https://from-env.example/v1' });
     writeFileSync(join(home, 'cordis.patch.yml'), '- id: llm-deepseek\n  config:\n    baseURL: https://home.example/v1\n');
     await read({});
-    writeFileSync(join(home, 'cordis.patch.yml'), '- { id: llm-deepseek, config: { baseURL: https://unread.example/v1 } }\n');
+    writeFileSync(join(home, 'cordis.patch.yml'), '- id: llm-deepseek\n  config:\n      baseURL: https://indented.example/v1  # 网关\n');
     await read({});
-    assert.deepEqual(asked, ['from-env.example', 'profile.example', 'home.example']);
+    writeFileSync(join(home, 'cordis.patch.yml'), '- { id: llm-deepseek, config: { baseURL: https://inline.example/v1 } }\n');
+    await read({});
+    writeFileSync(join(home, 'cordis.patch.yml'), '- insert:\n    - id: llm-deepseek\n      config:\n        baseURL: https://unread.example/v1\n');
+    await read({});
+    writeFileSync(join(home, 'cordis.patch.yml'), '- id: other\n  config: {truncated\n');
+    await read({});
+    rmSync(join(home, 'cordis.patch.yml'));
+    mkdirSync(join(home, 'cordis.patch.yml'));
+    await read({});
+    assert.deepEqual(asked, ['from-env.example', 'profile.example', 'home.example', 'indented.example', 'inline.example']);
   } finally {
     globalThis.fetch = realFetch;
   }

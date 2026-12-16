@@ -324,15 +324,23 @@ final class FirstLaunch {
         if left > 0 { try? await Task.sleep(for: .seconds(left)) }
     }
 
+    private var countTask: Task<Void, Never>?
+
     private func countSessions() {
-        guard !agents.isEmpty else { counts = [:]; return }
+        countTask?.cancel()
+        countTask = nil
+        guard !agents.isEmpty else { (counts, unreadable) = ([:], [:]); return }
+        // Not known until they come: 继续 meanwhile asks about the import rather than skipping it.
+        (counts, unreadable) = (nil, [:])
         let ids = agents.map { JSONValue.string($0.id) }
-        Task {
+        countTask = Task {
             do {
                 let reply: Counts = try await host.request("import.counts", ["agents": .array(ids)])
+                guard !Task.isCancelled else { return }
                 counts = reply.counts
                 unreadable = Dictionary((reply.unlisted ?? []).map { ($0.agent, $0.error) }, uniquingKeysWith: { first, _ in first })
             } catch {
+                guard !Task.isCancelled else { return }
                 counts = [:]
                 unreadable = Dictionary(agents.map { ($0.id, error.localizedDescription) }, uniquingKeysWith: { first, _ in first })
             }

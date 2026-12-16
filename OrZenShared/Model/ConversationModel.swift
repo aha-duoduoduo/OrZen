@@ -24,6 +24,16 @@ final class ConversationModel {
     /// Sections being fetched, and asks that only one of goes out at a time (`HostModel`).
     @ObservationIgnored var fetchingSections = false
     @ObservationIgnored var fetchingOutline = false
+    /// Consecutive reads where the Host omitted a section or returned another epoch, by section start.
+    @ObservationIgnored var sectionGaps: [Int: Int] = [:]
+    static let maxSectionGaps = 3
+
+    /// Whether a section should be requested now: stops after repeated gaps, and waits while an
+    /// outline refresh triggered by an earlier gap is in flight.
+    func canFetchSection(_ start: Int) -> Bool {
+        let gaps = sectionGaps[start] ?? 0
+        return gaps < Self.maxSectionGaps && !(gaps > 0 && fetchingOutline)
+    }
     /// Work the Host will do for this conversation by itself, such as sending a turn on once a
     /// limit lifts.
     private(set) var tasks: [String: HostTask] = [:]
@@ -85,6 +95,8 @@ final class ConversationModel {
     @ObservationIgnored private var requestIds: Set<String> = []
     @ObservationIgnored private var sendingIds: Set<String> = []
     @ObservationIgnored private var lastPosition = 0
+    /// Highest position among non-placeholder records received from the Host.
+    @ObservationIgnored private(set) var lastStoredPosition = 0
     /// The latest turn with a model, by Harness.
     @ObservationIgnored private var modelTurns: [String: String] = [:]
     @ObservationIgnored private var notifying = false
@@ -152,6 +164,7 @@ final class ConversationModel {
             if item.kind == "subagent", item.parentId == nil, (agents[item.id]?.seq ?? .min) <= item.seq { agents[item.id] = item }
             if item.kind == "assistant", !item.deleted, let step = item.parentId, (agentsSaid[step]?.position ?? .min) <= item.position { agentsSaid[step] = item }
             lastPosition = max(lastPosition, item.position)
+            if !Self.isSending(item.id) { lastStoredPosition = max(lastStoredPosition, item.position) }
         }
     }
 
@@ -240,10 +253,12 @@ final class ConversationModel {
         if let outline = watch.outline {
             records.install(outline, (watch.sections ?? []) + fresh, turns: watch.turns, since: seq)
             records.merge(items: watch.requests ?? [], turns: [])
+            sectionGaps = [:]
             hasMoreBefore = false
             loadedFrom = nil
         } else {
             records.renew(items: watch.items + (watch.requests ?? []), turns: watch.turns, since: since)
+            sectionGaps = [:]
             hasMoreBefore = watch.hasMoreBefore ?? false
             loadedFrom = watch.items.map(\.position).min()
         }
@@ -273,9 +288,25 @@ final class ConversationModel {
     /// What this device has of the outline, for the Host to tell what changed of it since.
     var known: JSONValue { ["epoch": .string(records.epoch), "since": .number(Double(records.outlineSeq))] }
 
+    func markOutlineStale() { records.markStale() }
+
     /// The conversation's sections as the Host has them cut now.
     func cut(_ outline: SectionOutline) {
+        let beforeEpoch = records.epoch
+        let beforeSeqs: [Int: Int] = sectionGaps.isEmpty ? [:] : Dictionary(uniqueKeysWithValues: sectionGaps.keys.compactMap { start in
+            records.index(at: start).flatMap { records.outline[$0].start == start ? (start, records.outline[$0].seq) : nil }
+        })
         records.update(outline)
+        if !sectionGaps.isEmpty {
+            if records.epoch != beforeEpoch {
+                sectionGaps = [:]
+            } else {
+                sectionGaps = sectionGaps.filter { start, _ in
+                    guard let previous = beforeSeqs[start], let index = records.index(at: start), records.outline[index].start == start else { return false }
+                    return records.outline[index].seq == previous
+                }
+            }
+        }
         hasMoreBefore = false
         loadedFrom = nil
         changed()
@@ -366,6 +397,16 @@ final class ConversationModel {
                 sendingIds.remove(local.id)
                 recordOf[local.id] = item.id
             }
+        }
+    }
+
+    /// Whether the Host has recorded a user message with this text and attachments after `position`:
+    /// a send whose connection dropped in flight may still have reached the Host, and once it shows
+    /// up here the copy returned to the composer leaves so it does not wait in both places.
+    func hasRecordedUser(text: String, attachmentIds: [String], after position: Int) -> Bool {
+        items.values.contains { item in
+            item.kind == "user" && !Self.isSending(item.id) && !item.deleted && item.position > position
+                && item.text == text && AttachmentRef.list(item.data["attachments"]).map(\.id) == attachmentIds
         }
     }
 

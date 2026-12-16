@@ -35,10 +35,24 @@ enum VoiceCustomManifestParser {
         let audio = parseAudio(def.forProperty("audio"))
         let models = try parseModels(def.forProperty("models"))
         let hasPrepare = def.forProperty("prepare")?.isObject == true
-        let prepareDigest: String? = hasPrepare
-            ? ctx.evaluateScript("String(__orzenResolveDefinition().prepare)")?.toString().map {
-                SHA256.hash(data: Data($0.utf8)).map { String(format: "%02x", $0) }.joined()
+        // What `prepare` produces from the downloads: the version the script declares for it, or,
+        // without one, the whole script, since `prepare` may call any helper in it.
+        let prepareVersion: String? = {
+            guard let v = def.forProperty("prepareVersion"), !v.isUndefined, !v.isNull else { return nil }
+            if v.isString {
+                let s = (v.toString() ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                return s.isEmpty ? nil : s
             }
+            if v.isNumber {
+                let d = v.toDouble()
+                guard d.isFinite else { return nil }
+                return v.toString()
+            }
+            return nil
+        }()
+        let prepareDigest: String? = hasPrepare
+            ? SHA256.hash(data: Data((prepareVersion.map { "version:" + $0 } ?? source).utf8))
+                .map { String(format: "%02x", $0) }.joined()
             : nil
         let keepAliveVal = def.forProperty("keepAlive")
         let keepAlive = (keepAliveVal == nil || keepAliveVal!.isUndefined) ? true : keepAliveVal!.toBool()
@@ -101,16 +115,13 @@ enum VoiceCustomManifestParser {
         let chunkFrames = optionalInt(value.forProperty("chunkFrames")) ?? 5
         let leadSilenceMs = optionalInt(value.forProperty("leadSilenceMs")) ?? 0
         let bitrate = optionalInt(value.forProperty("bitrate")) ?? 32_000
-        let appStr = optionalString(value.forProperty("application"))?.lowercased() ?? "voip"
-        let application = VoiceOpusApplication(rawValue: appStr) ?? .voip
         return VoiceAudioSpec(
             format: format,
             sampleRate: sampleRate,
             frameMs: frameMs,
             chunkFrames: chunkFrames,
             leadSilenceMs: leadSilenceMs,
-            bitrate: bitrate,
-            application: application
+            bitrate: bitrate
         )
     }
 

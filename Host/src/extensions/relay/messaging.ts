@@ -1,6 +1,4 @@
 import { randomUUID } from 'node:crypto';
-import { mkdir, rmdir } from 'node:fs/promises';
-import { dirname } from 'node:path';
 import { allModels } from '../../contracts/agents.ts';
 import type { HostApi, NewConversation } from '../../contracts/extensions.ts';
 import type { MachineInfo } from '../../contracts/machines.ts';
@@ -8,16 +6,16 @@ import type { Conversation, ItemStatus, Turn } from '../../contracts/records.ts'
 import { errorText } from '../../contracts/errors.ts';
 import { finalAnswer, inheritedPermission, toGoOn } from '../shared/conversations.ts';
 import { optional } from '../../contracts/extensions.ts';
-import { folderPath, inChats } from '../shared/files.ts';
-import { find, findAway, type Names, standing } from './directory.ts';
+import { folderPath } from '../shared/files.ts';
+import { find, findAway, type Names, projectFolder, resolveAway, standing } from './directory.ts';
 import { answeredIn, asksOf, bySender, carried, carry, forgetAnswered, heirOf, nothingFor, recordAnswered, takesCarried, turnAnswer, workSince } from './answers.ts';
 import { Held, type Word } from './held.ts';
 import { discard, fetchFiles, keepHere, named, olderHost, type File, type OfferedFile, Offers } from './files.ts';
 import { flush, reply } from './outbox.ts';
 import { modelChoices, modelOf, same, startingEffort } from './settings.ts';
 import {
-  cutNote, HEIR_NOTE, limited, messageNote, NO_ANSWER, noticeNote, pairKey, party, redirectNote, replyNote, sentDisplay, settled, stateName,
-  type Ask, type Party, type Relayed
+  answerText, cutNote, deliveryText, HEIR_NOTE, limited, messageNote, NO_ANSWER, noticeNote, olderText, pairKey, party,
+  redirectNote, replyNote, sentDisplay, settled, stateName, withFiles, type Ask, type Party, type Relayed
 } from './parties.ts';
 
 // Messages between conversations, on this machine or another of the owner's: sending, answering at
@@ -44,6 +42,8 @@ export interface Delivery {
   /// Files it carries, which the receiving machine fetches under `filesKey` before it delivers it.
   files?: OfferedFile[];
   filesKey?: string;
+  /// Receiver id (or null for a new conversation) the sender checked its message limit against.
+  expectedReceiver?: string | null;
   from: Party & { agent: string; model?: string | null; effort?: string | null; permissionMode: string | null };
 }
 
@@ -62,6 +62,10 @@ export interface Reply {
   files?: OfferedFile[];
   filesKey?: string;
 }
+
+export type Delivered =
+  | (Party & { delivery: string; turnId: string; former: string | null; meant: string | null })
+  | { recheck: string };
 
 export interface MessagingOptions {
   names: Names;
@@ -232,7 +236,8 @@ export class Messaging {
       return { text: errorText(error), isError: true };
     }
     const wanted = optional(args.machine);
-    if (wanted && wanted !== host.info.id && wanted.toLowerCase() !== host.info.name.toLowerCase()) {
+    const here = wanted !== null && (wanted === host.info.id || wanted.toLowerCase() === host.info.name.toLowerCase());
+    if (wanted && !here) {
       const machine = host.machines.find(wanted);
       if (!machine) {
         const known = host.machines.list().map(entry => entry.name);
@@ -243,10 +248,10 @@ export class Messaging {
     const name = optional(args.to) ?? optional(args.conversationId);
     const found = name ? find(host, this.#options.names, self.cwd, name) : null;
     if (found && 'error' in found) {
-      if (!found.missing) return { text: found.error, isError: true };
+      if (!found.missing || here) return { text: found.error, isError: true };
       const away = await findAway(host, name!);
       if ('error' in away) return { text: away.error, isError: true };
-      return this.#sendAway(away.machine, self, { ...args, to: away.id, conversationId: undefined }, text, files);
+      return this.#sendAway(away.machine, self, { ...args, to: away.id, conversationId: undefined }, text, files, { to: away.id, receiver: away.receiver, former: away.former });
     }
     let target = found?.conversation ?? null;
     if (!target && !optional(args.project)) return { text: 'Give `to`, the name or id of a conversation, or a project to start one in. project_conversations lists them.', isError: true };
@@ -270,7 +275,7 @@ export class Messaging {
       const renamed = found?.former ? ` It is called "${reached.title}" now, no longer "${found.former}".` : '';
       const redirected = meant ? ` That project has a coordinator, so it went to it instead of ${meant.what}; it decides who does it.` : '';
       const uncompacted = notCompacted ? ` It was not compacted: ${notCompacted}.` : '';
-      return `Sent to conversation ${reached.id} ("${reached.title}") in ${reached.cwd}${withFiles(files)}.${renamed}${redirected}${uncompacted} ${deliveryText(delivery)} ${answerText(args)}`;
+      return `Sent to conversation ${reached.id} ("${reached.title}") in ${reached.cwd}${withFiles(files.length)}.${renamed}${redirected}${uncompacted} ${deliveryText(delivery)} ${answerText(args.notice === true)}`;
     } catch (error) {
       await project?.undo();
       await discard(host, attachmentIds);
@@ -344,11 +349,13 @@ export class Messaging {
         return { text: errorText(error), isError: true };
       }
       for (const ask of keys) this.#settle(ask.line ?? ask.from, ask.key, { status: 'completed', display: sentDisplay(here, 'done', '已收到回答') });
+    } else if (files.length) {
+      return { text: 'The conversation that asked is gone, so the answer and its files were not sent.', isError: true };
     }
     // Where the conversation was when it answered: work after it means the final answer goes too.
     const at = host.read.recentItems(self.id, 1)[0]?.position ?? -1;
     recordAnswered(host, self.id, turn.id, keys, at);
-    return `Answered ${this.#describeSender(sender)}${withFiles(files)}.${cutNote(text)} If this turn goes on with what it asked, it also gets the turn's final answer; if this answer is all it needs, end the turn.`;
+    return `Answered ${this.#describeSender(sender)}${withFiles(files.length)}.${cutNote(text)} If this turn goes on with what it asked, it also gets the turn's final answer; if this answer is all it needs, end the turn.`;
   }
 
   #senderName(ask: Ask): string | null {
@@ -377,7 +384,7 @@ export class Messaging {
     const worked = new Map<number, boolean>();
     const workedAfter = (at: number) => worked.get(at) ?? worked.set(at, workSince(host, conversation.id, new Set(turnIds), at)).get(at)!;
     // Why a turn failed goes also to those its agent had nothing for.
-    const none = nothingFor(host, turn, turnIds, asks);
+    const none = nothingFor(host, turn, asks);
     const open = asks.filter(ask => {
       const at = answered.get(ask.key);
       return !none(ask) && (at === undefined || (turn.status !== 'interrupted' && workedAfter(at)));
@@ -488,48 +495,68 @@ export class Messaging {
 
   /// Sends to a conversation on another machine, which delivers it as a message from this one,
   /// once it has the files the message carries.
-  async #sendAway(machine: MachineInfo, self: Conversation, args: Record<string, unknown>, text: string, files: File[]) {
+  async #sendAway(
+    machine: MachineInfo, self: Conversation, args: Record<string, unknown>, text: string, files: File[],
+    preResolved?: { to: string | null; receiver: string | null | undefined; former: string | null }
+  ) {
     const host = this.#host;
     const to = optional(args.to) ?? optional(args.conversationId);
-    if (!to && !optional(args.project)) return { text: 'Give `to`, the name or id of a conversation, or a project to start one in. project_conversations lists them.', isError: true };
+    const project = optional(args.project);
+    if (!to && !project) return { text: 'Give `to`, the name or id of a conversation, or a project to start one in. project_conversations lists them.', isError: true };
     if (!await host.machines.ready(machine.id, READY_MS)) return { text: `${machine.name} cannot be reached now.`, isError: true };
+    const resolved = preResolved ?? await resolveAway(host, machine, { to, project, byId: Boolean(args.conversationId && !optional(args.to)), hasFiles: files.length > 0, backMs: BACK_MS });
+    if ('error' in resolved) return { text: resolved.error, isError: true };
     const counted = (id: string) => host.state.get<number>(pairKey(self.id, `${machine.id}:${id}`)) ?? 0;
-    if (to && counted(to) + 1 > this.#options.limit()) return { text: `These two conversations have used their ${this.#options.limit()} messages. Ask the user how to go on.`, isError: true };
+    let expectedReceiver = resolved.receiver;
     const key = `${args.notice === true ? NOTICE_KEY : ''}${randomUUID()}`;
-    const delivery: Delivery = {
-      text, to, project: optional(args.project), title: optional(args.title), role: optional(args.role), agent: optional(args.agent),
+    const base: Delivery = {
+      text, to: resolved.to, project, title: optional(args.title), role: optional(args.role), agent: optional(args.agent),
       model: optional(args.model), effort: optional(args.effort), key, ...(args.notice === true ? { notice: true as const } : {}),
       from: { ...party(self), agent: self.agent, model: self.model, effort: self.effort, permissionMode: self.permissionMode }
     };
-    let reached: Party & { delivery: string; turnId: string; former?: string | null; meant?: string | null };
-    const offered = files.length ? await this.offers.offer(files) : null;
-    try {
-      reached = await askAgain(host, machine.id, offered ? 'deliverFiles' : 'deliver', offered ? { ...delivery, files: offered.files, filesKey: offered.key } : delivery);
-    } catch (error) {
-      if (offered && olderHost(error, 'deliverFiles')) return { text: olderText(machine.name), isError: true };
-      return { text: `${offered ? 'Nothing was sent: ' : ''}${errorText(error)}`, isError: true };
-    } finally {
-      if (offered) this.offers.withdraw(offered.key);
+    let reached: (Party & { delivery: string; turnId: string; former?: string | null; meant?: string | null }) | null = null;
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      const checkId = expectedReceiver ?? (expectedReceiver === undefined ? resolved.to : null);
+      if (checkId && counted(checkId) + 1 > this.#options.limit()) {
+        return { text: `These two conversations have used their ${this.#options.limit()} messages. Ask the user how to go on.`, isError: true };
+      }
+      const delivery: Delivery = expectedReceiver !== undefined ? { ...base, expectedReceiver } : base;
+      const offered = files.length ? await this.offers.offer(files) : null;
+      let result: Delivered;
+      try {
+        result = await askAgain<Delivered>(host, machine.id, offered ? 'deliverFiles' : 'deliver', offered ? { ...delivery, files: offered.files, filesKey: offered.key } : delivery);
+      } catch (error) {
+        if (offered && olderHost(error, 'deliverFiles')) return { text: olderText(machine.name), isError: true };
+        return { text: `${offered ? 'Nothing was sent: ' : ''}${errorText(error)}`, isError: true };
+      } finally {
+        if (offered) this.offers.withdraw(offered.key);
+      }
+      if ('recheck' in result) { expectedReceiver = result.recheck; continue; }
+      reached = result;
+      break;
     }
+    if (!reached) return { text: `The coordinator for that project on ${machine.name} kept changing; try sending again.`, isError: true };
     host.state.set(pairKey(self.id, `${machine.id}:${reached.id}`), counted(reached.id) + 1);
     const target: Party = { id: reached.id, title: reached.title, cwd: reached.cwd, kind: reached.kind, machine: machine.id, machineName: machine.name };
     this.#writeLine(self, key, { conversationId: reached.id, machine: machine.id }, args.notice === true ? { status: 'completed', display: sentDisplay(target, 'done', '已通知') } : null, target);
-    const renamed = reached.former ? ` It is called "${reached.title}" now, no longer "${reached.former}".` : '';
+    const former = reached.meant ? null : (reached.former ?? resolved.former);
+    const renamed = former ? ` It is called "${reached.title}" now, no longer "${former}".` : '';
     const redirected = reached.meant ? ` That project has a coordinator, so it went to it instead of ${reached.meant}; it decides who does it.` : '';
-    return `Sent to conversation ${reached.id} ("${reached.title}") in ${reached.cwd} on ${machine.name}${withFiles(files)}.${renamed}${redirected} ${deliveryText(reached.delivery)} ${answerText(args)}`;
+    return `Sent to conversation ${reached.id} ("${reached.title}") in ${reached.cwd} on ${machine.name}${withFiles(files.length)}.${renamed}${redirected} ${deliveryText(reached.delivery)} ${answerText(args.notice === true)}`;
   }
 
   /// A message from a conversation on another machine, delivered here as one from its agent.
-  async deliver(from: MachineInfo, params: Delivery): Promise<Party & { delivery: string; turnId: string; former: string | null; meant: string | null }> {
+  async deliver(from: MachineInfo, params: Delivery): Promise<Delivered> {
     const host = this.#host;
     const route = () => {
-      const found = params.to ? find(host, this.#options.names, '', params.to) : null;
+      const found = params.to ? find(host, this.#options.names, '', params.to, { exact: true }) : null;
       if (found && 'error' in found) throw new Error(found.error.replace('project_conversations lists them.', `project_conversations lists them on ${host.info.name}.`));
       // From another machine, always another project: one with a coordinator takes it through it.
       const meant = this.#meant(null, found?.conversation ?? null, params);
       return { found, meant, target: meant?.coordinator ?? found?.conversation ?? null };
     };
     let { found, meant, target } = route();
+    if (params.expectedReceiver !== undefined && target && target.id !== params.expectedReceiver) return { recheck: target.id };
     // Its files come first: a message whose files did not come whole is not delivered.
     const attachmentIds = params.files?.length ? await fetchFiles(host, from.id, params.filesKey ?? '', params.files) : [];
     try {
@@ -538,6 +565,10 @@ export class Messaging {
     } catch (error) {
       await discard(host, attachmentIds);
       throw error;
+    }
+    if (params.expectedReceiver !== undefined && target && target.id !== params.expectedReceiver) {
+      await discard(host, attachmentIds);
+      return { recheck: target.id };
     }
     const project = target ? null : await projectFolder(host, String(params.project ?? '')).catch(async (error: unknown) => {
       await discard(host, attachmentIds);
@@ -564,7 +595,12 @@ export class Messaging {
   /// The answer of a conversation on another machine to one here.
   async received(from: MachineInfo, params: Reply): Promise<null> {
     const host = this.#host;
-    if (!host.read.conversation(params.to) || params.key.startsWith(NOTICE_KEY)) return null;
+    if (params.key.startsWith(NOTICE_KEY)) return null;
+    // One with files tells its sender they did not come, as it would if they had not come whole.
+    if (!host.read.conversation(params.to)) {
+      if (params.files?.length) throw new Error(`The conversation that asked is gone from ${host.info.name}, so the answer and its files were not sent.`);
+      return null;
+    }
     const other: Party = { ...params.from, machine: from.id, machineName: from.name };
     const settle = () => this.#settle(params.to, params.key, { status: params.status, display: sentDisplay(other, params.status === 'completed' ? 'done' : 'failed', params.state) });
     if (params.nothing) {
@@ -644,26 +680,7 @@ async function askAgain<T>(host: HostApi, machine: string, method: string, param
   }
 }
 
-/// The folder of a project a new conversation starts in: one that exists, or one made for it, as
-/// this machine reads the name; `undo` takes away the folders made for it when the conversation did
-/// not start, from the project's up, each only while empty: something may have come into one since.
-export async function projectFolder(host: HostApi, folder: string): Promise<{ path: string; undo(): Promise<void> }> {
-  const path = folderPath(host.paths.home, folder.trim());
-  if (!path) throw new Error('Give the project a folder name without slashes, or its full path.');
-  if (inChats(host.paths.chatRoot, path)) throw new Error("That is in the chats' own folder, not a project.");
-  const made = await mkdir(path, { recursive: true }).catch((error: NodeJS.ErrnoException) => {
-    throw new Error(`Could not make ${path}: ${error.code ?? error.message}.`);
-  });
-  return {
-    path,
-    undo: async () => {
-      if (!made) return;
-      for (let current = path; ; current = dirname(current)) {
-        if (!await rmdir(current).then(() => true, () => false) || current === made) return;
-      }
-    }
-  };
-}
+export { projectFolder } from './directory.ts';
 
 export const COMPACT_REFUSED = 'Only the project\'s coordinator has one of its conversations compacted before a new question, and not itself.';
 
@@ -672,22 +689,4 @@ export function compactAsked(value: unknown): { keep: string | null } | null {
   if (value === true) return { keep: null };
   if (typeof value !== 'string' || !value.trim() || /^(false|no)$/i.test(value.trim())) return null;
   return { keep: /^(true|yes)$/i.test(value.trim()) ? null : value.trim() };
-}
-
-function withFiles(files: File[]): string {
-  return files.length ? `, with ${files.length === 1 ? 'the file' : `${files.length} files`} kept there as attachments` : '';
-}
-
-function answerText(args: Record<string, unknown>): string {
-  return args.notice === true ? 'No answer comes back.' : 'Its answer will come to you as a message; do not wait for it.';
-}
-
-function olderText(machine: string): string {
-  return `The Host on ${machine} is older than files between conversations, so nothing was sent. Send it without files, or once that Host is updated.`;
-}
-
-function deliveryText(delivery: string): string {
-  return delivery === 'compacting' ? 'Its context is compacted first, in a turn of its own; then it takes the message.'
-    : delivery === 'queued' ? 'Its agent cannot take a message while it runs, so the message waits for its turn to end.'
-    : delivery === 'steered' ? 'It was running, and the message joined its turn.' : 'It has started on the message.';
 }

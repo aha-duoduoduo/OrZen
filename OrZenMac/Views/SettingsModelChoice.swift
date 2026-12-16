@@ -4,10 +4,10 @@ import SwiftUI
 /// All of an agent's models on a machine, the ones offered and the others (`agents.models`).
 private struct ChoiceList: Decodable, Sendable {
     var models: [ChoiceModel]
-    /// The one a conversation runs when none is chosen.
-    var `default`: String?
     /// The one the user made the default, offered or not.
     var chosenDefault: String?
+    /// The agent's own, where it is known.
+    var ownDefault: String?
 }
 
 struct ChoiceModel: Decodable, Sendable, Identifiable, Equatable {
@@ -37,7 +37,9 @@ struct ModelChoiceSheet: View {
     @State private var original: [ChoiceModel] = []
     @State private var preferred: String?
     @State private var originalPreferred: String?
-    @State private var effective: String?
+    @State private var own: String?
+    /// The machines whose models were read: the only ones saved to, so none loses what only it has.
+    @State private var read: [HostModel] = []
     @State private var query = ""
     @State private var editing: String?
     @State private var loaded = false
@@ -56,14 +58,22 @@ struct ModelChoiceSheet: View {
     private var checked: Int { models.count { $0.shown } }
     private var changed: Bool { models != original || preferred != originalPreferred }
 
-    /// As the Host decides it: the chosen default while checked, else the one it was, else the
-    /// first checked; none where the agent's own stays in charge.
+    /// As the Host decides it: the chosen default while checked, else the agent's own, else the
+    /// first checked; none where the agent's own is not known and nothing is hidden.
     private var defaultId: String? {
         let shown = models.filter(\.shown)
-        for id in [preferred, effective] {
+        for id in [preferred, own] {
             if let id, shown.contains(where: { $0.id == id }) { return id }
         }
-        return effective != nil || shown.count < models.count ? shown.first?.id : nil
+        return own != nil || shown.count < models.count ? shown.first?.id : nil
+    }
+
+    private var targetLine: String {
+        let shown = (loaded ? read : targets).map(\.name).joined(separator: String(localized: "、"))
+        let unread = loaded ? targets.filter { host in !read.contains { $0.id == host.id } } : []
+        if unread.isEmpty { return String(localized: "改动写到 \(shown)") }
+        let skipped = unread.map(\.name).joined(separator: String(localized: "、"))
+        return String(localized: "改动写到 \(shown)；\(skipped) 未读取，不写入")
     }
 
     var body: some View {
@@ -83,7 +93,7 @@ struct ModelChoiceSheet: View {
                     CardButton(title: String(localized: "全不选"), style: .soft) { check(false) }
                 }
                 .disabled(!loaded)
-                Text("改动写到 \(targets.map(\.name).joined(separator: String(localized: "、")))").font(.orzenMeta).foregroundStyle(Color(Theme.t3))
+                Text(targetLine).font(.orzenMeta).foregroundStyle(Color(Theme.t3))
             }
             ModelSheetList(items: listed, loaded: loaded, isDefault: { $0.id == defaultId }, text: text,
                            editing: $editing, move: move, setDefault: makeDefault) { model in
@@ -92,7 +102,7 @@ struct ModelChoiceSheet: View {
             } editor: { model in
                 ChoiceNameEditor(name: model.name, alias: alias(model.id))
             }
-            ModelSheetFooter(error: error, saving: saving, canSave: loaded && changed && checked > 0, cancel: { dismiss() }, save: save)
+            ModelSheetFooter(error: error, saving: saving, canSave: loaded && !read.isEmpty && changed && checked > 0, cancel: { dismiss() }, save: save)
         }
         .sheetSurface()
         .frame(width: 600, height: 560)
@@ -149,14 +159,17 @@ struct ModelChoiceSheet: View {
         // The first machine's order and names, then what only the others have.
         var found: [ChoiceModel] = []
         var seen: Set<String> = []
+        var gotFirst = false
         for host in targets {
             guard let list = answers[host.id] else { continue }
-            if found.isEmpty {
+            if !gotFirst {
+                gotFirst = true
                 preferred = list.chosenDefault
-                effective = list.default
+                own = list.ownDefault
             }
             found += list.models.filter { seen.insert($0.id).inserted }
         }
+        read = targets.filter { answers[$0.id] != nil }
         models = found
         original = found
         originalPreferred = preferred
@@ -164,7 +177,7 @@ struct ModelChoiceSheet: View {
         loaded = !found.isEmpty || failed.isEmpty
     }
 
-    /// The same choice on every machine; one that fails says so. All checked is no restriction,
+    /// The same choice on every machine read; one that fails says so. All checked is no restriction,
     /// so what the agent adds later is offered too.
     private func save() async {
         saving = true
@@ -179,7 +192,7 @@ struct ModelChoiceSheet: View {
             "default": kept.map { .string($0) } ?? .null
         ]
         var failed: [String] = []
-        for host in targets {
+        for host in read {
             do {
                 let _: JSONValue = try await host.request("agents.setModels", params)
             } catch {

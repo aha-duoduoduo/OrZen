@@ -81,6 +81,8 @@ final class AppModel {
     var draft = Draft() { didSet { save(draft, "draft") } }
     /// Your message being edited in the composer, to send in its place.
     var editing: MessageTarget?
+    /// A failed turn just retried successfully, for the composer to drop any unedited copy left in it.
+    var retriedMessage: RetriedMessage?
     /// What the device does besides when the selection changes: the Mac saves it, after the
     /// frame that shows it, and lets the rows picked in its sidebar go.
     @ObservationIgnored var onSelectionChange: (() -> Void)?
@@ -332,6 +334,8 @@ final class AppModel {
     /// Adds a machine whose routes answered, with the token it gave (its main token, on the Mac):
     /// saved, its token in the keychain, and connected at once.
     func addMachine(name: String, routes: [String], token: String, hostId: String) {
+        // Added back after being taken out here: one of the owner's again, as by an invitation.
+        Owner.revokedHost(hostId)
         // The same machine again, by another route: its routes and token are updated.
         if let index = machines.firstIndex(where: { $0.hostId == hostId }) {
             var record = machines[index]
@@ -359,13 +363,6 @@ final class AppModel {
         let name = next.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty, let host = host(id), host.name != name else { return }
         try await host.rename(name)
-    }
-
-    func setRoutes(_ id: String, _ routes: [String]) {
-        guard let index = machines.firstIndex(where: { $0.id == id }), !routes.isEmpty else { return }
-        machines[index].routes = routes
-        MachineStore.save(machines)
-        host(id)?.connection.setRoutes(machines[index].urls)
     }
 
     /// Takes a host out of the owner's devices: every host reached is told and passes it on (with
@@ -600,7 +597,7 @@ final class AppModel {
                 remember(ProjectChoice(agent: agent.id, model: chosen.model, effort: chosen.effort, usedAt: .now),
                          host: host.id, cwd: cwd)
             }
-            self.draft.permissionMode = nil
+            if self.draft.host == host.id { self.draft.permissionMode = nil }
             made?(host, id)
             if open { selection = .conversation(host: host.id, id: id) }
             return true

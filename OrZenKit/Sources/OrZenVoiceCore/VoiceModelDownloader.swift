@@ -61,23 +61,28 @@ public final class VoiceModelDownloader: NSObject, @unchecked Sendable {
 
     // MARK: Inspection & Cleanup
 
-    /// Computes a deterministic signature for a manifest's model declarations so changing model URLs
-    /// or hashes automatically invalidates an older ready marker.
+    /// Computes a deterministic signature for a manifest's model declarations and prepare digest
+    /// so changing model URLs, hashes, or prepare behavior automatically invalidates an older ready marker.
     public static func manifestSignature(for manifest: VoiceCustomManifest) -> String {
         struct Payload: Encodable {
             let models: [VoiceModelAssetSpec]
             let hasPrepare: Bool
+            let prepareDigest: String?
         }
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
-        let data = (try? encoder.encode(Payload(models: manifest.models, hasPrepare: manifest.hasPrepare))) ?? Data()
+        let data = (try? encoder.encode(Payload(
+            models: manifest.models,
+            hasPrepare: manifest.hasPrepare,
+            prepareDigest: manifest.prepareDigest
+        ))) ?? Data()
         return SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
     }
 
     /// Whether a new version of a service needs its models downloaded and prepared again: the
-    /// downloads changed, or `prepare` did (it may take other files from the same archive).
+    /// downloads changed, or `prepare` / `prepareVersion` did.
     public static func modelsNeedRefresh(from old: VoiceCustomManifest, to new: VoiceCustomManifest) -> Bool {
-        manifestSignature(for: old) != manifestSignature(for: new) || old.prepareDigest != new.prepareDigest
+        manifestSignature(for: old) != manifestSignature(for: new)
     }
 
     /// Removes orphaned `.staging-*` directories left behind by interrupted extractions.

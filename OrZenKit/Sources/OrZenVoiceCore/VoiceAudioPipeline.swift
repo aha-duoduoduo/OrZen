@@ -259,6 +259,9 @@ public final class VoiceAudioFramer: @unchecked Sendable {
     /// Cap whole-utterance WAV accumulation at 5 minutes to protect RAM.
     private let maxWAVBytes: Int
 
+    /// The whole recording reached its limit; more samples are not kept.
+    public var isFull: Bool { spec.format == .wav && wavPCM.count >= maxWAVBytes }
+
     public init(inputSampleRate: Double, spec: VoiceAudioSpec) throws {
         guard let resampler = VoiceResampler(inputSampleRate: inputSampleRate, targetSampleRate: Double(spec.sampleRate)) else {
             throw VoiceServiceError("不支持当前的麦克风采样率")
@@ -340,7 +343,13 @@ public final class VoiceAudioFramer: @unchecked Sendable {
         switch spec.format {
         case .wav:
             if wavPCM.count < maxWAVBytes {
-                frame.withUnsafeBytes { wavPCM.append(contentsOf: $0) }
+                let remaining = maxWAVBytes - wavPCM.count
+                frame.withUnsafeBytes { raw in
+                    let take = min(raw.count, remaining)
+                    if take > 0, let base = raw.baseAddress {
+                        wavPCM.append(base.assumingMemoryBound(to: UInt8.self), count: take)
+                    }
+                }
             }
             return nil
         case .pcm:

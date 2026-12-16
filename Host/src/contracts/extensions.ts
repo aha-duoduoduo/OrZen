@@ -1,4 +1,4 @@
-import type { AgentLogin, AgentProgram, AgentStatus, ContextLimit, GenerateInput, HistoryEntry, InlineMedia, LimitsRead, LoginFlow, McpServer, NativeConfig, NativeSessionSummary, ResetOutcome, SessionListing, UsageLimits } from './agents.ts';
+import type { AgentCapabilities, AgentLogin, AgentProgram, AgentStatus, ContextLimit, GenerateInput, HistoryEntry, InlineMedia, LimitsRead, LoginFlow, McpServer, NativeConfig, NativeSessionSummary, ResetOutcome, SessionListing, UsageLimits } from './agents.ts';
 import type {
   AnsweredTo, AttachmentRef, Conversation, ConversationKind, Delivery, Item, ItemStatus, MediaRef, ModelUsage, NativeSessionMetadata, Question, RequestAnswer, RequestChoice, Sender, Task, Thread, Turn, MachineRequest } from './records.ts';
 import type { MachineEvent, MachineHandlers, MachineInfo } from './machines.ts';
@@ -97,9 +97,9 @@ export interface SendInput {
   /// In a new child of a conversation, with its history up to and including the turn, each native
   /// session branched there, following its permission mode (`Conversation.followsPermission`).
   fork?: { conversationId: string; throughTurnId: string; role?: string } | null;
-  /// One that starts a conversation is answered once its turn is recorded, not once the agent has
-  /// started: a client opens it at once, its message in it. A start that then fails shows as its
-  /// turn's failure.
+  /// Answered once its turn is recorded, not once the agent has started: a client shows it at once
+  /// and does not put the message back in the composer if starting the agent then fails. A start
+  /// that fails shows as its turn's failure.
   answerWhenRecorded?: boolean;
   text: string;
   attachmentIds?: string[];
@@ -198,6 +198,8 @@ export interface SessionOpenContext {
   /// Where the message this session opens for sits: history may be added up to it. Null when the
   /// session cannot take history or opens for no message.
   before: number | null;
+  /// When the turn stops waiting to start (ms since epoch); slow work takes only a share of what is left.
+  deadline?: number;
 }
 
 export interface SessionAdditions {
@@ -222,6 +224,8 @@ export interface TurnStartContext {
   thread: Thread;
   /// The native session was created for this turn.
   newThread: boolean;
+  /// When the turn stops waiting to start (ms since epoch); slow work takes only a share of what is left.
+  deadline?: number;
 }
 
 export interface MethodContext {
@@ -322,8 +326,10 @@ export interface HostApi {
   startLogin(agent: string): Promise<LoginFlow>;
   /// The own configuration of each agent installed on this machine that has one to manage.
   nativeConfigs(): Promise<{ agent: string; name: string; config: NativeConfig }[]>;
-  /// The programs of the agents whose adapters can update them.
-  agentPrograms(): { id: string; name: string; program: AgentProgram }[];
+  /// The programs of the agents whose adapters can update them, discovering any late-loaded ones.
+  agentPrograms(): Promise<{ id: string; name: string; program: AgentProgram }[]>;
+  /// What `agent`'s driver declares it can do (`AgentDriver.capabilities`); empty when unknown.
+  agentCapabilities(agent: string): Promise<AgentCapabilities>;
   /// The folder of the agent's own files, whether or not it is installed; null when no adapter says.
   agentDirectory(agent: string): Promise<string | null>;
   /// The memory an agent here keeps for the project in `cwd` (`AgentDriver.memoryFolder`): the
@@ -350,8 +356,8 @@ export interface HostApi {
   /// `meta` is kept on the turn under the extension's name.
   compact(conversationId: string, options?: { instructions?: string | null; asAgent?: SendInput['asAgent']; meta?: unknown }): Promise<SendResult>;
   /// What a native session's last compaction left, in words any agent can read; null when it has
-  /// none. May ask the model, so it can take a while and fail.
-  compactionSummary(agent: string, nativeId: string, cwd: string): Promise<string | null>;
+  /// none. May ask the model, so it can take a while and fail; `timeoutMs` caps how long to wait.
+  compactionSummary(agent: string, nativeId: string, cwd: string, options?: { timeoutMs?: number }): Promise<string | null>;
   /// Titles the conversation, unless someone named it and `replacing` was not asked for, as when
   /// the user asks for a new title; returns whether it did.
   setTitle(conversationId: string, title: string, options?: { replacing?: boolean }): boolean;

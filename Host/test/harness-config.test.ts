@@ -350,7 +350,7 @@ fs.writeFileSync(file, JSON.stringify(whole));
 });
 
 // A skill of the user's own with the same name, never put in by the Host, was replaced whole at a
-// start and its other files went with it.
+// start and its other files went with it. So was one the user made after removing the Host's (2026-12-16).
 test('the Host\'s own skills go into every agent at each start, kept up to date, away where the user removed them, and never over one of the user\'s own', async () => {
   const bundled = path('host-skills');
   skill(bundled, 'project-icon', '第一版');
@@ -384,11 +384,33 @@ test('the Host\'s own skills go into every agent at each start, kept up to date,
   assert.match(text(path('a', 'antigravity')), /第二版/, '后来有的也装上');
   assert.match(text(path('a', 'claude')), /用户自己的/);
 
-  // Brought back by the user, it is kept up to date again; the user's own, once gone, is replaced by the Host's.
-  skill(path('a', 'codex'), 'project-icon', '自己装回');
+  // One the user made after removing it is the user's; the user's own, once gone, is replaced by the Host's.
+  skill(path('a', 'codex'), 'project-icon', '自己写的');
   execFileSync('rm', ['-rf', path('a', 'claude', 'project-icon')]);
   skill(bundled, 'project-icon', '第三版');
   a = await start({ claude, codex, pi, antigravity });
-  assert.match(text(path('a', 'codex')), /第三版/);
+  assert.match(text(path('a', 'codex')), /自己写的/, '删了以后自己写的同名技能不替换');
   assert.match(text(path('a', 'claude')), /第三版/);
+
+  // Brought back as it was when removed, it is kept up to date again.
+  execFileSync('rm', ['-rf', path('a', 'codex', 'project-icon')]);
+  skill(path('a', 'codex'), 'project-icon', '第一版');
+  a = await start({ claude, codex, pi, antigravity });
+  assert.match(text(path('a', 'codex')), /第三版/);
+
+  // Removed and immediately replaced with the user's own (via settings or on disk) without an
+  // intervening restart: neither SKILL.md nor extra files are overwritten at the next start.
+  await a('remove', { kind: 'skill', agent: 'codex', name: 'project-icon' });
+  skill(path('a', 'codex'), 'project-icon', '删后立刻自建');
+  writeFileSync(path('a', 'codex', 'project-icon', 'notes.md'), '用户的新笔记');
+  execFileSync('rm', ['-rf', path('a', 'pi', 'project-icon')]);
+  skill(path('a', 'pi'), 'project-icon', '应用外立刻替换');
+  writeFileSync(path('a', 'pi', 'project-icon', 'extra.md'), '用户的另一份笔记');
+  skill(bundled, 'project-icon', '第四版');
+  a = await start({ claude, codex, pi, antigravity });
+  assert.match(text(path('a', 'codex')), /删后立刻自建/, '删掉后没重启就自建同名技能也不覆盖');
+  assert.ok(existsSync(path('a', 'codex', 'project-icon', 'notes.md')));
+  assert.match(text(path('a', 'pi')), /应用外立刻替换/, '应用外替换同名技能也不覆盖');
+  assert.ok(existsSync(path('a', 'pi', 'project-icon', 'extra.md')));
+  assert.match(text(path('a', 'claude')), /第四版/, '未改过的自带技能继续更新');
 });

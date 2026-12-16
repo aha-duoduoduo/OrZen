@@ -10,7 +10,7 @@
 
 1. **内置（默认）**：用户不做任何设置时，开箱直接使用苹果系统自带的新一代端侧语音识别（macOS 26 / iOS 26 `SpeechAnalyzer` / `DictationTranscriber`，若当前语言不支持则回落到 `SpeechTranscriber`）。完全本机运行、零网络延迟、自动标点、离线可用，模型由系统管理；首次打开对话后会在后台预先准备模型，若模型仍在下载，界面会显示状态提示并完整缓存说话内容，不丢字。
 2. **OpenAI 格式**：兼容标准 OpenAI `/audio/transcriptions` 语音转写接口，可填接口地址（留空默认 `https://api.openai.com/v1`）、密钥（存进系统钥匙串）、模型（留空默认 `gpt-4o-mini-transcribe`）与可选语言。返回中缺少合法 `text` 字段时当作错误提示，不会把网页或错误报文插进输入框。
-3. **自定义**：可导入多个自定义识别服务脚本（支持选择本地文件，或从剪贴板粘贴脚本内容或 HTTPS 网址），在列表中单选当前在用的服务。每个服务拥有独立的目录、字段值、钥匙串密钥、持久化存储和端侧模型文件；移除一个服务时只删除它自己的这些数据，不影响其他服务。脚本在系统自带的 `JavaScriptCore` 沙盒中运行，只完成“音频进、文字出”的数据转换；导入后若脚本声明了 `models`，设置页提供下载、暂停、继续、重新下载与清除入口；若声明了 `fields`，展示对应设置项；若均未声明，导入即用。
+3. **自定义**：可导入多个自定义识别服务脚本（支持选择本地文件，或从剪贴板粘贴脚本内容或 HTTPS 网址），在列表中单选当前在用的服务。每个服务拥有独立的目录、字段值、钥匙串密钥、持久化存储和端侧模型文件；移除一个服务时只删除它自己的这些数据，不影响其他服务。脚本在系统自带的 `JavaScriptCore` 沙盒中运行，只完成“音频进、文字出”的数据转换（可在端侧跑模型，或直连对应在线服务）；导入后若脚本声明了 `models`，设置页提供下载、暂停、继续、重新下载与清除入口；若声明了 `fields`，展示对应设置项；若均未声明，导入即用。
 
 ## 从链接导入与手动更新
 
@@ -21,7 +21,7 @@
 3. **来源链接保密**：来源链接可能包含私密查询参数，仅保存在系统钥匙串中，与服务密钥一同隔离并在移除服务时一并清除，不写入明文配置文件、日志或错误提示。
 4. **仅手动更新**：从链接导入的服务在设置列表该行会显示“更新”按钮。OrZen 不会在后台自动更新，也不会定时检查；只有用户主动点击“更新”时才重新拉取并校验脚本：
    - 校验通过后原子替换脚本，该服务已填写的字段、钥匙串密钥和本地状态存储全部保留不丢；
-   - 若新脚本声明的模型（`models` 或 `prepare`）发生变化，自动清理不再使用的旧模型文件，随后按新脚本声明走现有模型下载流程；若模型未变，已就绪的本地模型保持不变；
+   - 若新脚本声明的模型（`models`、`prepareVersion` 或含 `prepare` 时的脚本内容）发生变化，自动清理不再使用的旧模型文件，随后按新脚本声明走现有模型下载流程；若未变，已就绪的本地模型保持不变；
    - 若下载失败或新脚本校验不通过，原有脚本、密钥与本地模型原样不动、照常可用。
 
 ## 自定义识别服务格式
@@ -45,8 +45,7 @@ defineVoiceService({
     frameMs: 20,         // 每帧毫秒数，默认 20
     chunkFrames: 5,      // 每次 onAudio 合并几帧（pcm/opus），默认 5（100 ms）
     leadSilenceMs: 0,    // 可选：起音前补静音毫秒数
-    bitrate: 32000,      // format 为 "opus" 时的目标码率
-    application: "voip"  // "voip" | "audio"
+    bitrate: 32000       // format 为 "opus" 时的目标码率
   },
   keepAlive: true,       // 默认 true：空闲 2 分钟内保留上下文、模型会话与长连接以复用
 
@@ -109,7 +108,7 @@ models: [
 - 自动拦截错误网页（`text/html` / HTML 或 XML 报错报文）与不匹配的压缩包头；校验 `size` / `sha256` / `md5` 不符时立即删除 `.part` 并报错，不留下损坏文件。
 - 归档解压内置路径安全校验（拒绝 `..`、绝对路径与符号链接），先解入临时目录再原子切换，支持随时取消。
 - 模型目录自动排除在 iCloud 备份之外；移除服务、清除或重下已就绪模型均需确认。
-- 所有资源校验并解压完成后，在**无网络桥接**沙盒中执行一次可取消的 `prepare(ctx)`（适合清理多余示例文件、转换权重布局等）；全部成功后写入就绪标记。
+- 所有资源校验并解压完成后，在**无网络桥接**沙盒中执行一次可取消的 `prepare(ctx)`（适合清理多余示例文件、转换权重布局等）；全部成功后写入就绪标记。可在顶层声明可选的 `prepareVersion`（字符串或数字）标明准备结果的版本；未声明时，含 `prepare` 的脚本每次内容变更都会触发重新准备。
 
 ### 开源端侧模型完整示例（Qwen3-ASR 0.6B INT8）
 
@@ -399,7 +398,7 @@ function runQwenASR(ctx, model, pcmBytes) {
 | 通用编码与工具 | `ctx.encoding`（`utf8Encode/Decode`、`base64Encode/Decode`、`hexEncode/Decode`）、`TextEncoder`/`TextDecoder`、`setTimeout`/`clearTimeout`、`ctx.sleep`、`ctx.nowMs` | 原生直接拷贝 `Uint8Array`，避免逐字节转换 |
 | 标准摘要与压缩 | `ctx.crypto`（`hash` 支持 `sha256`/`sha1`/`md5`、`hmac` 支持 `sha256`/`sha1`、`randomBytes`、`randomUUID`）；`ctx.zlib`（`gzip`/`gunzip`/`deflate`/`inflate`/`zlibCompress`/`zlibDecompress`） | 基于系统 `CryptoKit` 与系统压缩库 |
 | 隔离存储与配置 | `ctx.config`（该服务的字段值）；`ctx.storage.get/set/remove` | 每个服务独立目录持久存储，移除服务时自动清理 |
-| 中止与回调 | `ctx.signal`（`aborted`、`onAbort`）、`ctx.emitPartial`、`ctx.emitFinal`、`ctx.emitError` | 松手后网络服务 15 秒、端侧模型 30 秒超时兜底（期间有 `emitPartial` 自动续期）；滑开取消或按 Esc 立即中止 |
+| 中止与回调 | `ctx.signal`（`aborted`、`onAbort`）、`ctx.emitPartial`、`ctx.emitFinal`、`ctx.emitError` | 松手后最多等 30 秒出定稿，期间每收到一次 `emitPartial` 改为从那时起再等 15 秒，超时报“识别超时”；滑开取消或按 Esc 立即中止 |
 
 ## 性能与资源回收
 

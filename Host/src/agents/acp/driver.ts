@@ -15,6 +15,7 @@ import { ProbeCache, withSignIn } from '../status.ts';
 import { AcpHistory, excludeFolders } from './history.ts';
 import { AcpBranches } from './branches.ts';
 import { AcpSession, connectAgent, type AcpAgentConfig, type AcpHistorySource, type AcpSessionInfo } from './session.ts';
+import { isSummaryFolder, summarizeSession, summaryFolder } from './summary.ts';
 import { errorText } from '../../contracts/errors.ts';
 import { withTimeout } from '../process.ts';
 import { lightModel } from '../light.ts';
@@ -60,6 +61,7 @@ export class AcpDriver implements AgentDriver {
   readonly program?: AgentProgram;
   readonly askingMode?: string;
   readonly branch?: (input: BranchInput) => Promise<BranchResult>;
+  readonly compactionSummary?: (nativeId: string, cwd: string, options?: { timeoutMs?: number }) => Promise<string | null>;
   readonly limits?: (options?: LimitsRead) => Promise<UsageLimits | null>;
   readonly signedIn?: () => Promise<boolean | null>;
   readonly nativeConfig?: NativeConfig;
@@ -70,11 +72,25 @@ export class AcpDriver implements AgentDriver {
     this.name = config.name;
     this.#config = config;
     this.#options = options;
-    this.#history = config.history ?? new AcpHistory(config, options);
+    const canSummarize = Boolean(config.flavor?.silentCompaction && options.dataDirectory);
+    const ignored = [...(config.ignoreHistoryFolders ?? []), ...(this.#ownFolder ? [this.#ownFolder] : []),
+      ...(canSummarize ? [summaryFolder(options.dataDirectory!, config.id)] : [])];
+    const isInternal = canSummarize
+      ? async (folder: string) => isSummaryFolder(folder, config.id) || Boolean(await config.isInternalHistoryFolder?.(folder))
+      : config.isInternalHistoryFolder;
+    this.#history = config.history ?? new AcpHistory({ ...config, ignoreHistoryFolders: ignored, ...(isInternal ? { isInternalHistoryFolder: isInternal } : {}) }, options);
     if (config.flavor?.askingMode) this.askingMode = config.flavor.askingMode;
     if (config.flavor?.forkAfter) {
       const branches = this.#branches = new AcpBranches(config, options);
       this.branch = input => branches.branch(input);
+    }
+    if (canSummarize) {
+      const dataDirectory = options.dataDirectory!;
+      this.capabilities.silentCompaction = true;
+      this.compactionSummary = (nativeId, _cwd, summaryOptions) => summarizeSession(config, nativeId, {
+        ...options, dataDirectory, ...(summaryOptions?.timeoutMs !== undefined ? { timeoutMs: summaryOptions.timeoutMs } : {}),
+        discard: (connection, initialized, sessionId) => this.#discard(connection, initialized, sessionId)
+      });
     }
     if (config.program) this.program = config.program;
     if (config.limits) {
@@ -89,7 +105,10 @@ export class AcpDriver implements AgentDriver {
     }
     if (config.flavor?.namesSessions) this.capabilities.titles = true;
     if (config.flavor?.choosesModels) this.capabilities.modelChoice = true;
-    if (config.signedIn) this.signedIn = config.signedIn;
+    if (config.signedIn) {
+      const check = config.signedIn;
+      this.signedIn = () => check();
+    }
     if (config.nativeConfig) this.nativeConfig = config.nativeConfig;
     if (config.rulesFile) this.rulesFile = config.rulesFile;
     this.#load();
@@ -107,7 +126,7 @@ export class AcpDriver implements AgentDriver {
       permissionModes: this.#permissionModes(),
       capabilities: { ...this.capabilities, import: canImport },
       commands: this.#info.commands
-    }, probe.available && this.signedIn ? await this.signedIn().catch(() => null) : null);
+    }, probe.available && this.#config.signedIn ? await this.#config.signedIn(probe.version).catch(() => null) : null);
   }
 
   ownModel(): string | null {
@@ -139,10 +158,10 @@ export class AcpDriver implements AgentDriver {
     void this.#history.stop();
   }
 
-  /// The agent's sessions, without the ones the probe opened.
+  /// The agent's sessions, without the ones the probe or summary forks opened.
   async listSessions(options: SessionListing): Promise<NativeSessionSummary[]> {
     const sessions = await this.#history.list(options);
-    return this.#ownFolder ? excludeFolders(sessions, [this.#ownFolder]) : sessions;
+    return this.#config.history && this.#ownFolder ? excludeFolders(sessions, [this.#ownFolder]) : sessions;
   }
 
   readonly historyAttachments = true;

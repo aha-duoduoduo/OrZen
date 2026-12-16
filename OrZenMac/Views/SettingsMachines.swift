@@ -163,7 +163,6 @@ private struct MachineRow: View {
     var toggle: () -> Void
     var rename: () -> Void
     var remove: () -> Void
-    @State private var hovered: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -264,8 +263,7 @@ private struct MachineRow: View {
 
     // MARK: Connection
 
-    /// The routes, tried in this order: the one in use marked; any can go first, or go, from the
-    /// pointer over it. Another route is added by adding the machine again by it.
+    /// The routes the Host reports, tried in this order; the one in use marked.
     @ViewBuilder private var routes: some View {
         if let record = model.app.machines.first(where: { $0.id == host.id }) {
             let inUse = host.isConnected ? host.route : nil
@@ -273,32 +271,9 @@ private struct MachineRow: View {
                 let used = Route.url(route) == inUse
                 let tunnel = used && HostConnection.isTunnel(inUse ?? URL(fileURLWithPath: "/"))
                 SettingsRow(title: Route.url(route).map(Route.label) ?? route,
-                            detail: used ? (tunnel ? host.routeLabel : String(localized: "正在使用")) : nil, first: index == 0) {
-                    if record.routes.count > 1 {
-                        HStack(spacing: 12) {
-                            if index > 0 { linkButton(String(localized: "设为首选")) { model.app.setRoutes(host.id, [route] + record.routes.filter { $0 != route }) } }
-                            linkButton(String(localized: "移除"), color: Theme.fail) { model.app.setRoutes(host.id, record.routes.filter { $0 != route }) }
-                        }
-                        .opacity(hovered == route ? 1 : 0)
-                    }
-                }
-                .contentShape(Rectangle())
-                .onHover { hovered = $0 ? route : (hovered == route ? nil : hovered) }
-                .animation(.easeOut(duration: 0.12), value: hovered)
-                .accessibilityElement(children: .combine)
-                .accessibilityActions {
-                    if record.routes.count > 1 {
-                        if index > 0 { Button("设为首选") { model.app.setRoutes(host.id, [route] + record.routes.filter { $0 != route }) } }
-                        Button("移除") { model.app.setRoutes(host.id, record.routes.filter { $0 != route }) }
-                    }
-                }
+                            detail: used ? (tunnel ? host.routeLabel : String(localized: "正在使用")) : nil, first: index == 0) { EmptyView() }
             }
         }
-    }
-
-    /// A light action at a row's end, in words.
-    private func linkButton(_ title: String, color: NSColor = Theme.t2, action: @escaping () -> Void) -> some View {
-        Button(title, action: action).buttonStyle(.plain).font(.orzenMeta).foregroundStyle(Color(color))
     }
 
     /// The route in use, or that it is this Mac, and whether the Host needs an update to work with
@@ -335,8 +310,10 @@ private struct TunnelRows<Routes: View>: View {
     @ViewBuilder var routes: Routes
     @State private var tunnel: ExtensionInfo?
 
+    /// A stack, not a group: a group's task runs for each view in it, and this Mac's card, with no
+    /// routes of its own, had none until the task had read the tunnel, so it never did (2026-12-16).
     var body: some View {
-        Group {
+        VStack(alignment: .leading, spacing: 0) {
             if hasRoutes || tunnel != nil { SettingsSubLabel(text: String(localized: "连接")) }
             routes
             if let tunnel {

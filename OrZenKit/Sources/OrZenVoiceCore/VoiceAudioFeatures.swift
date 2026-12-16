@@ -23,9 +23,37 @@ public final class VoiceHTKFbank: @unchecked Sendable {
     private let melWHi: [Double]
 
     private var pcmBuffer: [Int16] = []
+    private var pendingSkip = 0
     private var hist: [[Double]] = []
     private var histHead = 0
     private var histSum: [Double]
+
+    public static let sampleRateRange = 8_000...192_000
+    public static let winSamplesRange = 16...4_096
+    public static let hopSamplesRange = 1...4_096
+    public static let nFftRange = 16...4_096
+    public static let numMelBinsRange = 1...512
+    public static let cmsWindowRange = 0...10_000
+
+    public static func validate(
+        sampleRate: Int,
+        winSamples: Int,
+        hopSamples: Int,
+        nFft: Int,
+        numMelBins: Int,
+        preemphasis: Double,
+        cmsWindow: Int
+    ) throws {
+        guard sampleRateRange.contains(sampleRate),
+              winSamplesRange.contains(winSamples),
+              hopSamplesRange.contains(hopSamples),
+              nFftRange.contains(nFft),
+              numMelBinsRange.contains(numMelBins),
+              cmsWindowRange.contains(cmsWindow),
+              preemphasis.isFinite, preemphasis >= 0, preemphasis <= 1 else {
+            throw VoiceServiceError("声学特征参数超出有效范围")
+        }
+    }
 
     public init(
         sampleRate: Int = 16_000,
@@ -37,15 +65,16 @@ public final class VoiceHTKFbank: @unchecked Sendable {
         preemphasis: Double = 0.97,
         cmsWindow: Int = 50
     ) {
-        self.sampleRate = max(8_000, sampleRate)
-        self.winSamples = max(16, winSamples)
-        self.hopSamples = max(1, hopSamples)
-        let fftSize = Self.nextPowerOfTwo(max(self.winSamples, nFft))
+        self.sampleRate = min(Self.sampleRateRange.upperBound, max(Self.sampleRateRange.lowerBound, sampleRate))
+        self.winSamples = min(Self.winSamplesRange.upperBound, max(Self.winSamplesRange.lowerBound, winSamples))
+        self.hopSamples = min(Self.hopSamplesRange.upperBound, max(Self.hopSamplesRange.lowerBound, hopSamples))
+        let clampedFft = min(Self.nFftRange.upperBound, max(self.winSamples, nFft))
+        let fftSize = Self.nextPowerOfTwo(clampedFft)
         self.nFft = fftSize
-        self.numMelBins = max(1, numMelBins)
+        self.numMelBins = min(Self.numMelBinsRange.upperBound, max(Self.numMelBinsRange.lowerBound, numMelBins))
         self.appendEnergy = appendEnergy
-        self.preemphasis = preemphasis
-        self.cmsWindow = max(0, cmsWindow)
+        self.preemphasis = preemphasis.isFinite ? min(1.0, max(0.0, preemphasis)) : 0.97
+        self.cmsWindow = min(Self.cmsWindowRange.upperBound, max(Self.cmsWindowRange.lowerBound, cmsWindow))
 
         let pi = Double.pi
         var ham = [Double](repeating: 0, count: self.winSamples)
@@ -102,6 +131,7 @@ public final class VoiceHTKFbank: @unchecked Sendable {
 
     public func reset() {
         pcmBuffer.removeAll(keepingCapacity: true)
+        pendingSkip = 0
         hist.removeAll(keepingCapacity: true)
         histHead = 0
         for i in 0..<histSum.count { histSum[i] = 0 }
@@ -111,11 +141,16 @@ public final class VoiceHTKFbank: @unchecked Sendable {
     public func push(pcmBytes: Data) -> (frames: [Float], numFrames: Int) {
         let count = pcmBytes.count / 2
         if count > 0 {
-            pcmBytes.withUnsafeBytes { raw in
-                let ptr = raw.bindMemory(to: Int16.self)
-                pcmBuffer.reserveCapacity(pcmBuffer.count + count)
-                for i in 0..<count {
-                    pcmBuffer.append(Int16(littleEndian: ptr[i]))
+            let skip = min(pendingSkip, count)
+            pendingSkip -= skip
+            let take = count - skip
+            if take > 0 {
+                pcmBytes.withUnsafeBytes { raw in
+                    let ptr = raw.bindMemory(to: Int16.self)
+                    pcmBuffer.reserveCapacity(pcmBuffer.count + take)
+                    for i in skip..<count {
+                        pcmBuffer.append(Int16(littleEndian: ptr[i]))
+                    }
                 }
             }
         }
@@ -148,7 +183,12 @@ public final class VoiceHTKFbank: @unchecked Sendable {
             pos += hopSamples
         }
         if pos > 0 {
-            pcmBuffer.removeFirst(pos)
+            if pos <= pcmBuffer.count {
+                pcmBuffer.removeFirst(pos)
+            } else {
+                pendingSkip += pos - pcmBuffer.count
+                pcmBuffer.removeAll(keepingCapacity: true)
+            }
         }
         return (out, produced)
     }
@@ -373,6 +413,20 @@ public enum VoiceWhisperMel {
         )
     }
 
+    public static func validate(
+        sampleRate: Int,
+        nFft: Int,
+        hopSamples: Int,
+        numMelBins: Int
+    ) throws {
+        guard VoiceHTKFbank.sampleRateRange.contains(sampleRate),
+              VoiceHTKFbank.nFftRange.contains(nFft),
+              VoiceHTKFbank.hopSamplesRange.contains(hopSamples),
+              VoiceHTKFbank.numMelBinsRange.contains(numMelBins) else {
+            throw VoiceServiceError("梅尔频谱参数超出有效范围")
+        }
+    }
+
     public static func extract(
         samples: [Float],
         sampleRate: Int = 16_000,
@@ -382,7 +436,13 @@ public enum VoiceWhisperMel {
         normalize: Bool = true
     ) -> (features: [Float], numFrames: Int) {
         let n = samples.count
-        guard n >= 2 else { return ([], 0) }
+        guard n >= 2,
+              VoiceHTKFbank.sampleRateRange.contains(sampleRate),
+              VoiceHTKFbank.nFftRange.contains(nFft),
+              VoiceHTKFbank.hopSamplesRange.contains(hopSamples),
+              VoiceHTKFbank.numMelBinsRange.contains(numMelBins) else {
+            return ([], 0)
+        }
         let tbl = tables(sampleRate: sampleRate, nFft: nFft, numMelBins: numMelBins)
         let pad = nFft / 2
         var padded = [Float](repeating: 0, count: n + 2 * pad)

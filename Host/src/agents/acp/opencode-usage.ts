@@ -46,13 +46,23 @@ export function parseOpenCodeUsage(body: unknown, now: Date): UsageLimits | null
 /// environment gives it.
 export async function openCodeKey(environment: NodeJS.ProcessEnv): Promise<string | null> {
   const folder = join(environment.XDG_DATA_HOME || join(environment.HOME || homedir(), '.local', 'share'), 'opencode');
-  const saved = JSON.parse(await readFile(join(folder, 'auth.json'), 'utf8').catch(() => '{}')) as Record<string, Record<string, unknown>>;
+  const saved = readAuthFile(await readFile(join(folder, 'auth.json'), 'utf8').catch(() => ''));
   for (const provider of PROVIDERS) {
     const entry = saved[provider];
     const key = entry?.type === 'api' ? entry.key : entry?.type === 'oauth' ? entry.access : entry?.type === 'wellknown' ? entry.token : null;
     if (typeof key === 'string' && key) return key;
   }
   return databaseKey(join(folder, 'opencode.db')) ?? (environment.OPENCODE_API_KEY || null);
+}
+
+function readAuthFile(text: string): Record<string, Record<string, unknown>> {
+  if (!text.trim()) return {};
+  try {
+    const parsed: unknown = JSON.parse(text);
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed as Record<string, Record<string, unknown>> : {};
+  } catch {
+    return {};
+  }
 }
 
 /// OpenCode 2's sign-ins with its own command (2.4.5, 2026-12-07): a `credential` row each, the one

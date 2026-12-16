@@ -18,7 +18,7 @@ struct VoiceCoreTests {
         }
 
         // Opus mode: 16 kHz, 20 ms frames, 6 frames per batch, 200 ms lead silence (10 frames).
-        let opusSpec = VoiceAudioSpec(format: .opus, sampleRate: 16_000, frameMs: 20, chunkFrames: 6, leadSilenceMs: 200, bitrate: 64_000, application: .audio)
+        let opusSpec = VoiceAudioSpec(format: .opus, sampleRate: 16_000, frameMs: 20, chunkFrames: 6, leadSilenceMs: 200, bitrate: 64_000)
         let opusFramer = try VoiceAudioFramer(inputSampleRate: Double(rate), spec: opusSpec)
         var chunks: [VoiceEncodedChunk] = []
         try samples.withUnsafeBufferPointer { ptr in
@@ -52,6 +52,37 @@ struct VoiceCoreTests {
         #expect(wav.count > 44 + 30_000)
         #expect(String(decoding: wav[0..<4], as: UTF8.self) == "RIFF")
         #expect(String(decoding: wav[8..<12], as: UTF8.self) == "WAVE")
+    }
+
+    @Test func wavRecordingCapEmitsFullOnce() async throws {
+        // Framer hits isFull at 5 minutes and caps WAV size exactly at 5 minutes of PCM.
+        let framer = try VoiceAudioFramer(inputSampleRate: 16_000, spec: VoiceAudioSpec(format: .wav, sampleRate: 16_000, frameMs: 20))
+        let oneSecond = [Float](repeating: 0.05, count: 16_000)
+        try oneSecond.withUnsafeBufferPointer { buf in
+            for i in 0..<301 {
+                _ = try framer.push(buf.baseAddress!, count: buf.count)
+                if i < 299 { #expect(!framer.isFull) }
+            }
+        }
+        #expect(framer.isFull)
+        let wav = try #require(try framer.flush().wav)
+        let expectedBytes = 44 + 16_000 * 2 * 300
+        #expect(wav.count == expectedBytes)
+
+        // OpenAISpeechSession emits `.full` exactly once when the 5-minute cap is reached.
+        let collector = EventCollector()
+        let config = VoiceOpenAIConfig(baseURL: "http://127.0.0.1:1/v1", apiKey: "sk-test")
+        let session = try OpenAISpeechSession(sampleRate: 16_000, config: config) { event in
+            collector.append(event)
+        }
+        oneSecond.withUnsafeBufferPointer { buf in
+            for _ in 0..<301 {
+                session.push(buf.baseAddress!, count: buf.count)
+            }
+        }
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(collector.fullCount() == 1)
+        session.cancel()
     }
 
     // MARK: 2. Custom Service Manifest Inspection
@@ -370,7 +401,7 @@ final class EventCollector: @unchecked Sendable {
         let toResume: [CheckedContinuation<VoiceEvent, Error>] = lock.withLock {
             events.append(event)
             switch event {
-            case .partial, .status:
+            case .partial, .status, .full:
                 return []
             case .final, .failure:
                 terminal = event
@@ -385,6 +416,14 @@ final class EventCollector: @unchecked Sendable {
     func partials() -> [String] {
         lock.withLock {
             events.compactMap { if case .partial(let s) = $0 { return s } else { return nil } }
+        }
+    }
+
+    func fullCount() -> Int {
+        lock.withLock {
+            events.reduce(into: 0) { count, event in
+                if case .full = event { count += 1 }
+            }
         }
     }
 

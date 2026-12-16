@@ -36,30 +36,12 @@ extension MarkdownBlocks {
     /// reads the same. Code, fenced or in a line, is left as it is.
     static func closingEmphasis(_ text: String) -> String {
         guard text.contains("**") || text.contains("__") else { return text }
-        // The marks that opened the code block it is in: only as many of the same, alone, close it.
-        var fence: Substring?
-        return text.split(separator: "\n", omittingEmptySubsequences: false).map { line -> String in
-            let trimmed = line.drop { $0 == " " }
-            if let mark = trimmed.first, mark == "`" || mark == "~" {
-                let marks = trimmed.prefix { $0 == mark }
-                if marks.count >= 3 {
-                    if let open = fence {
-                        if open.first == mark, marks.count >= open.count, trimmed.dropFirst(marks.count).allSatisfy(\.isWhitespace) { fence = nil }
-                    } else {
-                        fence = marks
-                    }
-                    return String(line)
-                }
+        return CodeSpans.mapProse(text) { prose in
+            guard prose.contains("**") || prose.contains("__") else { return String(prose) }
+            return String(prose).replacing(/(\*\*|__)([^\s*_](?:[^*_\n]*?[^\s*_])?)(\p{P}+)\1(?=[^\s\p{P}])/) { match in
+                match.output.1 + match.output.2 + match.output.1 + match.output.3
             }
-            guard fence == nil, line.contains("**") || line.contains("__") else { return String(line) }
-            // Between code spans only: even pieces are prose, odd ones code.
-            return line.split(separator: "`", omittingEmptySubsequences: false).enumerated().map { index, piece in
-                index % 2 == 1 ? String(piece) : String(piece).replacing(
-                    /(\*\*|__)([^\s*_](?:[^*_\n]*?[^\s*_])?)(\p{P}+)\1(?=[^\s\p{P}])/) { match in
-                        match.output.1 + match.output.2 + match.output.1 + match.output.3
-                    }
-            }.joined(separator: "`")
-        }.joined(separator: "\n")
+        }
     }
 }
 
@@ -279,10 +261,12 @@ public enum MarkdownBlocks {
         for child in paragraph.children {
             switch child {
             case let image as Markdown.Image:
-                guard let source = image.source, !source.isEmpty else { return nil }
-                refs.append(MediaRef(source: source, alt: image.plainText.isEmpty ? label : image.plainText, kind: imageKind(source)))
+                let source = MathBlocks.restore(image.source ?? "", spans: spans), alt = MathBlocks.restore(image.plainText, spans: spans)
+                guard !source.isEmpty else { return nil }
+                refs.append(MediaRef(source: source, alt: alt.isEmpty ? label : alt, kind: imageKind(source)))
             case let link as Markdown.Link:
-                guard let ref = named(link.destination ?? "", alt: link.plainText == link.destination ? "" : link.plainText) else { return nil }
+                let destination = MathBlocks.restore(link.destination ?? "", spans: spans), words = MathBlocks.restore(link.plainText, spans: spans)
+                guard let ref = named(destination, alt: words == destination ? "" : words) else { return nil }
                 refs.append(ref)
             case let code as InlineCode:
                 guard let ref = named(MathBlocks.restore(code.code, spans: spans), alt: "") else { return nil }
@@ -337,9 +321,9 @@ public enum MarkdownBlocks {
             words = []
         }
         for child in paragraph.children {
-            if let image = child as? Markdown.Image, let source = image.source, !source.isEmpty {
+            if let image = child as? Markdown.Image, let source = image.source.map({ MathBlocks.restore($0, spans: spans) }), !source.isEmpty {
                 close()
-                blocks.append(.media([MediaRef(source: source, alt: image.plainText, kind: imageKind(source))]))
+                blocks.append(.media([MediaRef(source: source, alt: MathBlocks.restore(image.plainText, spans: spans), kind: imageKind(source))]))
             } else if let word = child as? InlineMarkup {
                 words.append(word)
             }
@@ -424,7 +408,8 @@ public enum MarkdownBlocks {
             case is SoftBreak, is LineBreak:
                 append("\n", style)
             case let html as InlineHTML where rich:
-                guard let tag = HTMLTag(html.rawHTML[...]) else { return }
+                let raw = MathBlocks.restore(html.rawHTML, spans: spans)
+                guard let tag = HTMLTag(raw[...]) else { return }
                 tag.apply(to: &tagged)
                 if tag.name == "br" { append("\n", style) }
                 if let image = tag.image { picture(image, style) }
@@ -433,21 +418,24 @@ public enum MarkdownBlocks {
                 broken = true
             case let html as InlineHTML:
                 append(MathBlocks.restore(html.rawHTML, spans: spans), style)
-            case let image as Markdown.Image where rich && (MediaKind.of(image.source ?? "") ?? .image) == .image && image.source?.isEmpty == false:
-                picture(InlineImage(source: image.source ?? "", alt: image.plainText), style)
-            case let image as Markdown.Image where rich:
-                // A video, a sound or a PDF is a link to where it opens.
-                var linked = style
-                linked.link = image.source
-                append(image.plainText.isEmpty ? (image.source ?? "") : image.plainText, linked)
             case let image as Markdown.Image:
-                append(image.plainText.isEmpty ? (image.source ?? "") : image.plainText, style)
+                let source = MathBlocks.restore(image.source ?? "", spans: spans), alt = MathBlocks.restore(image.plainText, spans: spans)
+                if rich, !source.isEmpty, (MediaKind.of(source) ?? .image) == .image {
+                    picture(InlineImage(source: source, alt: alt), style)
+                } else if rich {
+                    // A video, a sound or a PDF is a link to where it opens.
+                    var linked = style
+                    linked.link = image.source == nil ? nil : source
+                    append(alt.isEmpty ? source : alt, linked)
+                } else {
+                    append(alt.isEmpty ? source : alt, style)
+                }
             default:
                 var next = style
                 if node is Strong { next.bold = true }
                 if node is Emphasis { next.italic = true }
                 if node is Strikethrough { next.strike = true }
-                if let link = node as? Markdown.Link { next.link = link.destination }
+                if let link = node as? Markdown.Link { next.link = link.destination.map { MathBlocks.restore($0, spans: spans) } }
                 for child in node.children { walk(child, next) }
             }
         }

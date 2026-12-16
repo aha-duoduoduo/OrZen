@@ -120,6 +120,8 @@ struct MarkdownTests {
         #expect(centered.map(\.alignment) == [.center, .center])
         let fenced = "````\n```\n**原因：**里\n````\n**原因：**外"
         #expect(MarkdownBlocks.closingEmphasis(fenced) == "````\n```\n**原因：**里\n````\n**原因**：外")
+        let multiTick = "`` **原因：**里 `` **原因：**外"
+        #expect(MarkdownBlocks.closingEmphasis(multiTick) == "`` **原因：**里 `` **原因**：外")
         guard case .paragraph(let struck) = MarkdownBlocks.parse("~~`a`~~").first else { Issue.record("no paragraph"); return }
         #expect(struck.first?.code == true && struck.first?.strike == true)
         #expect(JSONValue.number(1e300).int == nil && JSONValue.number(3.9).int == 3)

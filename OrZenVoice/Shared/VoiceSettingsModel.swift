@@ -25,7 +25,7 @@ final class VoiceScriptSyncCoordinator {
     ) {
         guard !isImportingURL else { return }
         isImportingURL = true
-        let choiceBefore = (VoicePreferences.mode, VoicePreferences.selectedCustomServiceID())
+        let choiceBefore = (VoicePreferences.mode, VoicePreferences.custom.selectedID())
         importTask = Task {
             defer {
                 self.isImportingURL = false
@@ -35,8 +35,8 @@ final class VoiceScriptSyncCoordinator {
                 let source = try await VoiceScriptFetcher.fetch(url: url, allowLoopbackHTTP: allowLoopbackHTTP)
                 try Task.checkCancellation()
                 let unchanged = VoicePreferences.mode == choiceBefore.0
-                    && VoicePreferences.selectedCustomServiceID() == choiceBefore.1
-                let record = try VoicePreferences.importCustom(source: source, sourceURL: url.absoluteString, select: unchanged)
+                    && VoicePreferences.custom.selectedID() == choiceBefore.1
+                let record = try VoicePreferences.custom.importService(source: source, sourceURL: url.absoluteString, select: unchanged)
                 if !record.manifest.models.isEmpty {
                     _ = VoiceModelManager.shared.state(for: record)
                 }
@@ -45,8 +45,7 @@ final class VoiceScriptSyncCoordinator {
             } catch is CancellationError {
                 onFinish(nil)
             } catch {
-                let msg = (error as? VoiceServiceError)?.message ?? error.localizedDescription
-                onFinish(msg)
+                onFinish(VoiceSettingsModel.message(for: error))
             }
         }
     }
@@ -57,7 +56,7 @@ final class VoiceScriptSyncCoordinator {
         onFinish: @escaping @MainActor (String?) -> Void
     ) {
         guard !updatingServiceIDs.contains(id) else { return }
-        guard let rawURL = VoicePreferences.customSourceURL(for: id) else {
+        guard let rawURL = VoicePreferences.custom.sourceURL(for: id) else {
             onFinish(String(localized: "未找到该服务的来源链接"))
             return
         }
@@ -83,7 +82,7 @@ final class VoiceScriptSyncCoordinator {
             do {
                 let source = try await VoiceScriptFetcher.fetch(url: validURL, allowLoopbackHTTP: allowLoopbackHTTP)
                 try Task.checkCancellation()
-                let outcome = try VoicePreferences.updateCustom(id: id, source: source)
+                let outcome = try VoicePreferences.custom.update(id: id, source: source)
                 if outcome.modelsChanged {
                     VoiceModelManager.shared.clearModels(for: outcome.record, interrupting: false)
                 }
@@ -92,8 +91,7 @@ final class VoiceScriptSyncCoordinator {
             } catch is CancellationError {
                 onFinish(nil)
             } catch {
-                let msg = (error as? VoiceServiceError)?.message ?? error.localizedDescription
-                onFinish(msg)
+                onFinish(VoiceSettingsModel.message(for: error))
             }
         }
     }
@@ -122,9 +120,22 @@ final class VoiceSettingsModel {
 
     private(set) var customServices: [VoiceCustomServiceRecord] = []
     private(set) var selectedCustomID: String?
-    var customFieldValues: [String: String] = [:]
+    private var fieldEditor = VoiceCustomFieldEditor()
+    var customFieldValues: [String: String] {
+        get { fieldEditor.values }
+        set { fieldEditor.values = newValue }
+    }
     var importError: String?
+    private(set) var listLoadError: String?
+    var openAIError: String?
+    private var openAIKeyUnreadable = false
     private var lastAppliedSyncRevision = VoiceScriptSyncCoordinator.shared.revision
+
+    var customError: String? {
+        listLoadError
+            ?? importError
+            ?? fieldEditor.firstError(in: customServices, selected: selectedCustomService)
+    }
 
     var selectedCustomService: VoiceCustomServiceRecord? {
         if let sid = selectedCustomID, let found = customServices.first(where: { $0.id == sid }) {
@@ -144,28 +155,73 @@ final class VoiceSettingsModel {
     init() {
         mode = VoicePreferences.mode
         openAIBaseURL = VoicePreferences.openAIBaseURL
-        openAIAPIKey = VoicePreferences.openAIAPIKey
+        openAIAPIKey = ""
         openAIModel = VoicePreferences.openAIModel
         openAILanguage = VoicePreferences.openAILanguage
+        loadOpenAIAPIKey()
         reloadCustomServices()
     }
 
     func selectMode(_ next: VoiceServiceMode) {
         guard next != mode else { return }
-        flushPendingCustomFields()
+        if mode == .openAI {
+            saveOpenAIBaseURL()
+            saveOpenAIAPIKey()
+            saveOpenAIModel()
+            saveOpenAILanguage()
+        } else if mode == .custom {
+            flushPendingCustomFields()
+        }
         mode = next
         importError = nil
         VoicePreferences.mode = next
+        if next == .custom {
+            reloadCustomServices()
+        } else if next == .openAI, openAIKeyUnreadable, openAIAPIKey.isEmpty {
+            loadOpenAIAPIKey()
+        }
     }
 
+    /// Each address has its own key: the key field shows the one kept for the new address.
     func saveOpenAIBaseURL() {
+        let before = VoicePreferences.openAIBaseURL
         VoicePreferences.openAIBaseURL = openAIBaseURL
         openAIBaseURL = VoicePreferences.openAIBaseURL
+        if openAIBaseURL != before {
+            loadOpenAIAPIKey()
+            openAIError = nil
+        }
     }
 
     func saveOpenAIAPIKey() {
-        VoicePreferences.openAIAPIKey = openAIAPIKey
-        openAIAPIKey = VoicePreferences.openAIAPIKey
+        let trimmed = openAIAPIKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty, openAIKeyUnreadable {
+            openAIAPIKey = ""
+            openAIError = nil
+            return
+        }
+        do {
+            try VoicePreferences.setOpenAIAPIKey(openAIAPIKey)
+            openAIKeyUnreadable = false
+            openAIAPIKey = trimmed
+            openAIError = nil
+        } catch {
+            openAIError = Self.message(for: error)
+        }
+    }
+
+    private func loadOpenAIAPIKey() {
+        switch VoicePreferences.openAIAPIKeyState {
+        case .value(let key):
+            openAIAPIKey = key
+            openAIKeyUnreadable = false
+        case .missing:
+            openAIAPIKey = ""
+            openAIKeyUnreadable = false
+        case .failed:
+            openAIAPIKey = ""
+            openAIKeyUnreadable = true
+        }
     }
 
     func saveOpenAIModel() {
@@ -181,8 +237,14 @@ final class VoiceSettingsModel {
     func selectCustomService(_ id: String) {
         guard id != selectedCustomID else { return }
         flushPendingCustomFields()
-        VoicePreferences.selectCustomService(id: id)
-        importError = nil
+        do {
+            if try VoicePreferences.custom.select(id: id) {
+                VoiceCustomRuntime.shared.teardown(reason: String(localized: "已切换自定义识别服务"))
+            }
+            importError = nil
+        } catch {
+            importError = Self.message(for: error)
+        }
         reloadCustomServices()
     }
 
@@ -224,14 +286,14 @@ final class VoiceSettingsModel {
     func importCustom(source: String) {
         flushPendingCustomFields()
         do {
-            let record = try VoicePreferences.importCustom(source: source)
+            let record = try VoicePreferences.custom.importService(source: source)
             importError = nil
             reloadCustomServices()
             if !record.manifest.models.isEmpty {
                 _ = VoiceModelManager.shared.state(for: record)
             }
         } catch {
-            importError = (error as? VoiceServiceError)?.message ?? error.localizedDescription
+            importError = Self.message(for: error)
         }
     }
 
@@ -247,10 +309,20 @@ final class VoiceSettingsModel {
     }
 
     func removeCustomService(_ id: String) {
+        if id != selectedCustomID {
+            flushPendingCustomFields()
+        }
         VoiceScriptSyncCoordinator.shared.cancelUpdate(serviceID: id)
         VoiceModelManager.shared.cancelForRemoval(serviceID: id)
-        VoicePreferences.removeCustomService(id: id)
-        importError = nil
+        do {
+            if try VoicePreferences.custom.remove(id: id) {
+                VoiceCustomRuntime.shared.teardown(reason: String(localized: "自定义识别服务已移除"))
+            }
+            fieldEditor.clearService(id)
+            importError = nil
+        } catch {
+            importError = Self.message(for: error)
+        }
         reloadCustomServices()
     }
 
@@ -263,21 +335,33 @@ final class VoiceSettingsModel {
     }
 
     func saveCustomField(serviceID: String, field: VoiceFieldSpec, value: String) {
-        guard let record = selectedCustomService, record.id == serviceID,
+        guard mode == .custom,
+              let record = selectedCustomService, record.id == serviceID,
               record.manifest.fields.contains(where: { $0.key == field.key && $0.type == field.type }) else { return }
-        customFieldValues[field.key] = value
-        guard VoicePreferences.customFieldValue(serviceID: record.id, field: field) != value else { return }
-        VoicePreferences.setCustomFieldValue(value, serviceID: record.id, field: field)
+        let outcome = fieldEditor.save(
+            value,
+            field: field,
+            of: record,
+            in: VoicePreferences.custom,
+            formatError: Self.message(for:)
+        )
+        if outcome.changed, VoicePreferences.custom.selectedID() == record.id {
+            VoiceCustomRuntime.shared.teardown(reason: String(localized: "语音识别设置已更改"))
+        }
     }
 
-    func flushPendingCustomFields() {
-        guard let record = selectedCustomService else { return }
-        for field in record.manifest.fields {
-            guard let value = customFieldValues[field.key] else { continue }
-            if VoicePreferences.customFieldValue(serviceID: record.id, field: field) != value {
-                VoicePreferences.setCustomFieldValue(value, serviceID: record.id, field: field)
-            }
+    @discardableResult
+    func flushPendingCustomFields() -> Bool {
+        guard let record = selectedCustomService else { return true }
+        let outcome = fieldEditor.flush(
+            for: record,
+            in: VoicePreferences.custom,
+            formatError: Self.message(for:)
+        )
+        if outcome.changed, VoicePreferences.custom.selectedID() == record.id {
+            VoiceCustomRuntime.shared.teardown(reason: String(localized: "语音识别设置已更改"))
         }
+        return outcome.saved
     }
 
     func downloadModels(redownload: Bool = false) {
@@ -307,23 +391,29 @@ final class VoiceSettingsModel {
         }
     }
 
-    private func reloadCustomServices() {
-        lastAppliedSyncRevision = VoiceScriptSyncCoordinator.shared.revision
-        customServices = VoicePreferences.customServices()
-        selectedCustomID = VoicePreferences.selectedCustomServiceID()
-        VoiceModelManager.shared.refresh(for: customServices)
-        if let selected = selectedCustomService {
-            loadCustomFieldValues(for: selected)
-        } else {
-            customFieldValues = [:]
+    nonisolated static func message(for error: Error) -> String {
+        switch error {
+        case VoiceSettingsError.listUnreadable: String(localized: "识别服务列表无法读取")
+        case VoiceSettingsError.notSaved: String(localized: "设置没有保存")
+        case let error as VoiceServiceError: error.message
+        default: error.localizedDescription
         }
     }
 
-    private func loadCustomFieldValues(for record: VoiceCustomServiceRecord) {
-        var values: [String: String] = [:]
-        for field in record.manifest.fields {
-            values[field.key] = VoicePreferences.customFieldValue(serviceID: record.id, field: field)
+    private func reloadCustomServices() {
+        lastAppliedSyncRevision = VoiceScriptSyncCoordinator.shared.revision
+        switch VoicePreferences.custom.loadState() {
+        case .unreadable:
+            listLoadError = Self.message(for: VoiceSettingsError.listUnreadable)
+            customServices = []
+            selectedCustomID = nil
+            fieldEditor.clearActive()
+        case .loaded(let contents):
+            listLoadError = nil
+            customServices = contents.services
+            selectedCustomID = contents.selectedID
+            VoiceModelManager.shared.refresh(for: customServices)
+            fieldEditor.reload(services: customServices, selected: selectedCustomService, in: VoicePreferences.custom)
         }
-        customFieldValues = values
     }
 }

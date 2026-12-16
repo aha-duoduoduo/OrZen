@@ -158,27 +158,33 @@ extension HostModel {
     // MARK: Sections
 
     /// With their long messages and answers whole, which arrive cut: for what is looked for in them.
-    func wholeSections(_ starts: [Int], of model: ConversationModel) async -> (found: [SectionContent], complete: Bool) {
-        var (found, _, complete) = await readSections(starts, of: model)
+    func wholeSections(_ starts: [Int], of model: ConversationModel) async -> (found: [SectionContent], complete: Bool, gap: Bool) {
+        var (found, _, complete, gap) = await readSections(starts, of: model)
         var missing: Set<Int> = []
         for (at, section) in found.enumerated() {
             for (index, item) in section.items.enumerated() where Self.isCut(item) {
                 if let full: ItemResult = try? await connection.request("item.get", ["id": .string(item.id)]) { found[at].items[index].data = full.item.data } else { missing.insert(section.start) }
             }
         }
-        return (found.filter { !missing.contains($0.start) }, complete && missing.isEmpty)
+        return (found.filter { !missing.contains($0.start) }, complete && missing.isEmpty, gap)
     }
 
     private static func isCut(_ item: Item) -> Bool {
         (item.truncated ?? []).contains("text") && (item.kind == "assistant" || item.kind == "user") && item.status != "running"
     }
 
-    /// The sections these items are in, when they are not here.
-    func sections(of items: [String], in model: ConversationModel) async -> [Int] {
+    /// The sections these items are in, when they are not here; nil when the Host was not reached.
+    func sections(of items: [String], in model: ConversationModel) async -> [Int]? {
         var starts: [Int] = []
         for id in items where model.items[id] == nil {
-            guard let place: PlaceResult = try? await connection.request("conversation.place", ["id": .string(model.id), "itemId": .string(id)]) else { continue }
-            if let start = place.start { starts.append(start) }
+            do {
+                let place: PlaceResult = try await connection.request("conversation.place", ["id": .string(model.id), "itemId": .string(id)])
+                if let start = place.start { starts.append(start) }
+            } catch let error as HostErrorBody where error.code == "not_found" {
+                continue
+            } catch {
+                return nil
+            }
         }
         return starts
     }
@@ -188,10 +194,12 @@ extension HostModel {
     }
 
     /// Sections as they are now, from this device where they have not changed since they were read,
-    /// else from the Host; `complete` when all of them came, less those no longer cut so.
-    func readSections(_ starts: [Int], of model: ConversationModel) async -> (found: [SectionContent], seq: Int, complete: Bool) {
+    /// else from the Host; `complete` when all of them came, `gap` when the Host omitted one or cut
+    /// the conversation anew.
+    func readSections(_ starts: [Int], of model: ConversationModel) async -> (found: [SectionContent], seq: Int, complete: Bool, gap: Bool) {
         let started = ContinuousClock.now
         let id = model.id, epoch = model.records.epoch, store = store.sections
+        let unique = Set(starts)
         let wanted = starts.compactMap { start in
             model.records.index(at: start).map { model.records.outline[$0] }.flatMap { $0.start == start ? (start, $0.seq) : nil }
         }
@@ -202,43 +210,62 @@ extension HostModel {
         if found.isEmpty { seq = .max }
         let here = Set(found.map(\.start))
         let missing = wanted.map(\.0).filter { !here.contains($0) }
-        var complete = true
+        var complete = Set(wanted.map(\.0)).count == unique.count
+        var gap = !complete
         if !missing.isEmpty {
             if isConnected, let result = await sections(missing, of: id) {
                 if result.epoch == epoch, model.records.epoch == epoch {
                     found += result.sections
                     seq = min(seq, result.seq)
                     store.save(result.sections, of: id)
+                    let received = Set(result.sections.map(\.start))
+                    if missing.contains(where: { !received.contains($0) }) {
+                        complete = false
+                        gap = true
+                    }
                 } else {
-                    model.take([], epoch: result.epoch, seq: result.seq)
+                    complete = false
+                    gap = true
+                    if result.epoch != model.records.epoch { model.take([], epoch: result.epoch, seq: result.seq) }
                 }
             } else {
                 complete = false
             }
         }
+        if gap, model.records.epoch == epoch { model.markOutlineStale() }
         #if ORZEN_TEST_HOOKS
         ScaleProbe.read(starts, of: id)
         #endif
         Perf.log.info("sections read=\(here.count) fetched=\(missing.count) ms=\(Perf.milliseconds(since: started), format: .fixed(precision: 0))")
-        return (model.records.epoch == epoch ? found : [], seq, complete)
+        return (model.records.epoch == epoch ? found : [], seq, complete, gap)
     }
 
     /// Brings sections to the transcript. One fetch at a time; `then` is told after it, to ask for
     /// what is wanted by then.
     func fetchSections(_ starts: [Int], of model: ConversationModel, then: @escaping @MainActor () -> Void) {
-        guard !model.fetchingSections, !starts.isEmpty else { return }
+        let ask = starts.filter { model.canFetchSection($0) }
+        guard !model.fetchingSections, !ask.isEmpty else { return }
+        let beforeEpoch = model.records.epoch
         model.fetchingSections = true
         Task {
-            let (found, seq, complete) = await readSections(starts, of: model)
+            let (found, seq, complete, gap) = await readSections(ask, of: model)
             model.fetchingSections = false
+            let received = Set(found.map(\.start))
+            for start in received { model.sectionGaps[start] = nil }
             if !found.isEmpty {
                 model.take(found, epoch: model.records.epoch, seq: seq)
                 fetchTruncated(in: model, found.flatMap { $0.items + $0.around })
                 fetchOpened(in: model, found.flatMap(\.items))
             }
-            refreshOutline(of: model)
-            // Not reached: asked again as the text moves, or once connected.
-            if complete { then() }
+            var retryAfterRefresh = true
+            if gap, model.records.epoch == beforeEpoch {
+                for start in ask where !received.contains(start) { model.sectionGaps[start, default: 0] += 1 }
+                retryAfterRefresh = ask.contains { !received.contains($0) && (model.sectionGaps[$0] ?? 0) < ConversationModel.maxSectionGaps }
+            }
+            if !gap || retryAfterRefresh { refreshOutline(of: model) }
+            // Not reached: asked again as the text moves, or once connected; missing sections wait
+            // for the outline to refresh unless it already moved to a new epoch while reading.
+            if complete || (gap && model.records.epoch != beforeEpoch && !model.records.isStale) { then() }
         }
     }
 
@@ -248,9 +275,16 @@ extension HostModel {
         return found?.starts
     }
 
-    func sections(showingMediaIn model: ConversationModel) async -> [Int] {
-        let found: FindResult? = try? await connection.request("conversation.media", ["id": .string(model.id)])
-        return found?.starts ?? []
+    /// Where the sections start that may show pictures, videos or PDFs; nil when the Host was not reached.
+    func sections(showingMediaIn model: ConversationModel) async -> [Int]? {
+        do {
+            let found: FindResult = try await connection.request("conversation.media", ["id": .string(model.id)])
+            return found.starts
+        } catch let error as HostErrorBody where error.code == "not_found" {
+            return []
+        } catch {
+            return nil
+        }
     }
 
     /// Asks for what changed of the sections: when something in one not here changed, when the last
@@ -265,7 +299,10 @@ extension HostModel {
             if model.records.isSectioned { try? await Task.sleep(for: .seconds(1)) }
             guard opened[model.id] === model,
                   let outline: SectionOutline = try? await connection.request("conversation.outline", ["id": .string(model.id), "known": model.known]) else { return }
-            if model.records.begins(outline) { return model.cut(outline) }
+            if model.records.begins(outline) {
+                model.fetchingOutline = false
+                return model.cut(outline)
+            }
             // Some newest items, which need not begin where a section does: the last ones whole.
             guard let result: WatchResult = try? await connection.request("conversation.open", ["id": .string(model.id), "limit": 80, "known": model.known]),
                   opened[model.id] === model, !model.records.isSectioned, result.conversation.deletedAt == nil else { return }

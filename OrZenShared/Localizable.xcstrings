@@ -1736,6 +1736,16 @@
         }
       }
     },
+    "仅用于 Tailcat，局域网仍直连": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tailcat only; local network stays direct"
+          }
+        }
+      }
+    },
     "今天": {
       "localizations": {
         "en": {
@@ -1814,16 +1824,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Reach This Host Remotely"
-          }
-        }
-      }
-    },
-    "从外面连接时不尝试直连": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Don’t try direct connections when away"
           }
         }
       }
@@ -5587,6 +5587,16 @@
         }
       }
     },
+    "改动写到 %@；%@ 未读取，不写入": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Changes go to %1$@; %2$@ wasn’t read and won’t be changed"
+          }
+        }
+      }
+    },
     "改动同步到每台主机。新对话马上生效，进行中的对话空闲 30 分钟后生效。": {
       "localizations": {
         "en": {
@@ -8859,16 +8869,6 @@
         }
       }
     },
-    "设为首选": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Make Preferred"
-          }
-        }
-      }
-    },
     "设为默认": {
       "localizations": {
         "en": {
@@ -9660,16 +9660,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Folder on this Mac"
-          }
-        }
-      }
-    },
-    "这台 Mac 从外面连其他主机时不尝试直连": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "This Mac doesn’t try direct connections to other hosts when away"
           }
         }
       }

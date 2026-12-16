@@ -58,6 +58,9 @@ export interface AgentCapabilities {
   /// Which of its models OrZen offers, their names and order are the user's to choose in OrZen
   /// (`core/model-choice.ts`).
   modelChoice?: boolean;
+  /// Compacts without notifying the client, so handoff asks `compactionSummary` when older
+  /// history does not fit rather than waiting for a compaction item.
+  silentCompaction?: boolean;
 }
 
 /// A branch of a native session: it keeps the first `keep` of the turns the session ran.
@@ -118,6 +121,10 @@ export interface LimitsRead {
   fresh?: boolean;
 }
 
+/// Which models a window counts when an agent splits its quota into pools (Antigravity's Gemini
+/// models vs. its Claude and GPT ones).
+export type UsageWindowGroup = 'gemini' | 'non-gemini';
+
 export interface UsageWindow {
   id: string;
   label: string;
@@ -126,8 +133,20 @@ export interface UsageWindow {
   windowMinutes: number | null;
   /// The model whose own window this is (Claude's Fable), beside the account's windows.
   model?: string | null;
+  /// Structured model group when the window covers one pool of an agent's models, not matched
+  /// against the display `model` label.
+  group?: UsageWindowGroup;
   /// When a reply told of it, later than `UsageLimits.checkedAt`.
   checkedAt?: string;
+}
+
+/// Whether `model` (null: the agent's default) counts in `window`: by its `group` when split into
+/// pools, else by its single-model name (`model`), else every model of the account.
+export function windowCoversModel(window: Pick<UsageWindow, 'model' | 'group'>, model: string | null): boolean {
+  if (window.group === 'gemini') return !model || /gemini/i.test(model);
+  if (window.group === 'non-gemini') return model !== null && model !== '' && !/gemini/i.test(model);
+  if (window.model) return model !== null && model.toLowerCase().includes(window.model.toLowerCase());
+  return true;
 }
 
 export interface UsageReset {
@@ -629,9 +648,11 @@ export interface AgentDriver {
   /// Its program on this machine changed: what is known or kept running of the old one goes, as soon
   /// as that interrupts nothing.
   updated?(): void;
-  /// What a native session's last compaction left, in words another agent can read; null when it
-  /// has not compacted. An agent that seals it may ask its model, which takes a while and may fail.
-  compactionSummary?(nativeId: string, cwd: string): Promise<string | null>;
+  /// What a native session's last compaction left, or a summary of its context for an agent
+  /// whose compactions are not reported (`capabilities.silentCompaction`), in words another agent
+  /// can read; null when none can be had. May ask the model, so it can take a while and fail;
+  /// `timeoutMs` caps how long the caller can wait.
+  compactionSummary?(nativeId: string, cwd: string, options?: { timeoutMs?: number }): Promise<string | null>;
   /// Branches a native session, leaving the original as it was.
   branch?(input: BranchInput): Promise<BranchResult>;
   /// The native sessions this machine has, newest first.

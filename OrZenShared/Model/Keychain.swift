@@ -24,18 +24,41 @@ struct Keychain: Sendable {
         self.synced = synced
     }
 
-    func read(_ account: String) -> String? {
+    enum ReadResult {
+        case value(String)
+        case missing
+        case failed
+    }
+
+    func readResult(_ account: String) -> ReadResult {
+        var sawMissing = false
         for (index, place) in places.enumerated() {
             var query = query(account, place)
             query[kSecReturnData as String] = true
             query[kSecMatchLimit as String] = kSecMatchLimitOne
             var result: CFTypeRef?
-            guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess, let data = result as? Data else { continue }
-            // Kept on this Mac before it could sync (the owner's key the machines were enrolled
-            // with): moved where the owner's other devices get it.
-            if index > 0 { move(account, data) }
-            return String(data: data, encoding: .utf8)
+            let status = SecItemCopyMatching(query as CFDictionary, &result)
+            if status == errSecSuccess {
+                guard let data = result as? Data, let text = String(data: data, encoding: .utf8) else {
+                    return .failed
+                }
+                // Kept on this Mac before it could sync (the owner's key the machines were enrolled
+                // with): moved where the owner's other devices get it.
+                if index > 0 { move(account, data) }
+                return .value(text)
+            }
+            if status == errSecItemNotFound {
+                sawMissing = true
+                continue
+            }
+            if status == errSecMissingEntitlement, !place.isEmpty { continue }
+            return .failed
         }
+        return sawMissing ? .missing : .failed
+    }
+
+    func read(_ account: String) -> String? {
+        if case .value(let text) = readResult(account) { return text }
         return nil
     }
 
@@ -81,8 +104,19 @@ struct Keychain: Sendable {
         return found.sorted()
     }
 
-    func remove(_ account: String) {
-        for place in places { SecItemDelete(query(account, place) as CFDictionary) }
+    @discardableResult
+    func remove(_ account: String) -> Bool {
+        var deletedAnyPlace = false
+        for place in places {
+            let status = SecItemDelete(query(account, place) as CFDictionary)
+            if status == errSecSuccess || status == errSecItemNotFound {
+                deletedAnyPlace = true
+                continue
+            }
+            if status == errSecMissingEntitlement, !place.isEmpty { continue }
+            return false
+        }
+        return deletedAnyPlace
     }
 
     /// Where an item may be: synced first, for a kind that syncs, then this device's own.

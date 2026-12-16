@@ -46,6 +46,8 @@ final class TranscriptSelection {
     private weak var controller: TranscriptController?
     private var anchor: End?
     private var focus: End?
+    /// A row holding a selection of its own (double-click, select-all), also when scrolled off screen.
+    private weak var single: (any ChosenWords)?
 
     init(controller: TranscriptController) {
         self.controller = controller
@@ -110,7 +112,11 @@ final class TranscriptSelection {
         let start = End(id: row.id, index: view.place(at: local))
         controller?.chosenCame = nil
         let extending = event.modifierFlags.contains(.shift) && anchor != nil
-        if !extending { anchor = start }
+        if !extending {
+            anchor = start
+            if let last = single, last !== view { last.choose(nil, runsOn: false) }
+            single = nil
+        }
         focus = start
         window.makeFirstResponder(view)
         controller?.existingPassageBar?.hide()
@@ -167,12 +173,19 @@ final class TranscriptSelection {
         words.choose(range(forTableRow: index, length: words.length), runsOn: spansRows)
     }
 
-    private func applyVisible() {
-        guard let table else { return }
-        let visible = table.rows(in: table.visibleRect)
-        for index in visible.location..<NSMaxRange(visible) {
-            if let words = words(atTableRow: index) { show(words, tableRow: index) }
+    private func availableWords() -> [(index: Int, words: any ChosenWords)] {
+        guard let table else { return [] }
+        var found: [(Int, any ChosenWords)] = []
+        table.enumerateAvailableRowViews { rowView, index in
+            guard let row = row(atTableRow: index), Self.takesPart(row),
+                  let cell = rowView.view(atColumn: 0) as? NSView, let words = Self.firstWords(in: cell) else { return }
+            found.append((index, words))
         }
+        return found
+    }
+
+    private func applyVisible() {
+        for (index, words) in availableWords() { show(words, tableRow: index) }
     }
 
     /// A row's cell made again as it scrolls in: its part of the passage, if it has one.
@@ -181,13 +194,21 @@ final class TranscriptSelection {
         show(words, tableRow: index)
     }
 
-    func clear() {
+    /// Records a view holding a local selection, after any other selection was cleared.
+    func noteLocal(_ view: any ChosenWords) { single = view }
+
+    func clear(except keep: (any ChosenWords)? = nil) {
         controller?.existingPassageBar?.hide()
-        guard anchor != nil else { return }
         controller?.chosenCame = nil
         anchor = nil
         focus = nil
-        applyVisible()
+        if let last = single, last !== keep {
+            last.choose(nil, runsOn: false)
+            single = nil
+        }
+        for (_, words) in availableWords() where words !== keep && words.hasChosen {
+            words.choose(nil, runsOn: false)
+        }
     }
 
     // MARK: Copying

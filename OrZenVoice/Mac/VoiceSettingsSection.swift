@@ -120,6 +120,15 @@ struct VoiceSettingsRows: View {
                 onCommit: model.saveOpenAILanguage
             )
         }
+        if let error = model.openAIError {
+            HStack {
+                Text(error).font(.orzenMeta).foregroundStyle(Color(Theme.fail))
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, Theme.rowPad)
+            .padding(.vertical, 8)
+            .overlay(alignment: .top) { SettingsLine() }
+        }
     }
 
     @ViewBuilder private var customRows: some View {
@@ -149,7 +158,7 @@ struct VoiceSettingsRows: View {
                     .id("\(selected.id):\(field.key):\(field.type.rawValue)")
             }
         }
-        if let error = model.importError {
+        if let error = model.customError {
             HStack {
                 Text(error).font(.orzenMeta).foregroundStyle(Color(Theme.fail))
                 Spacer(minLength: 0)
@@ -345,8 +354,8 @@ struct VoiceSettingsRows: View {
             case .choice:
                 Picker("", selection: Binding(
                     get: {
-                        guard model.selectedCustomService?.id == serviceID else { return field.defaultValue ?? field.choices.first?.value ?? "" }
-                        return model.customFieldValues[field.key] ?? field.defaultValue ?? field.choices.first?.value ?? ""
+                        let stored = model.selectedCustomService?.id == serviceID ? model.customFieldValues[field.key] : nil
+                        return VoiceServiceRegistry.effectiveFieldValue(stored: stored, field: field)
                     },
                     set: { model.saveCustomField(serviceID: serviceID, field: field, value: $0) }
                 )) {

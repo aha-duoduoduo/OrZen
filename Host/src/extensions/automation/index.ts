@@ -219,7 +219,7 @@ export function automation({ afterResetMs = 30_000, afterRestartMs = 10_000, fol
             if (!others) return { text: byUser ? 'The user wrote to you during this turn: answer them.' : 'Only for a turn a schedule, a follow-up or another conversation started; this one is not.', isError: true };
             host.noAnswer(context.conversationId);
             const more = byUser ? ' The user, who wrote too, still reads yours.' : senders.length > 1 ? ' What you were asked before it is still answered: go on with that if it is not done, and end with its answer.' : ' End the turn now, without a word about it.';
-            return `No answer goes to the message you read last.${more} ` +
+            return `No answer goes to the message from another conversation you read last.${more} ` +
               'What you find or finish later that one of them needs, send it then with conversation_send; work you left running in the background answers them by itself once it is done.';
           }
           host.noAnswer(context.conversationId);

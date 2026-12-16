@@ -94,10 +94,10 @@ enum VoiceCustomShim {
         appendBytes: function(p, data) { return __nativeMFAppendBytes(String(p || ''), data); },
         remove: function(p) { __nativeMFRemove(String(p || '')); },
         copySlice: function(src, offset, length, dst, append) {
-          return __nativeMFCopySlice(String(src || ''), Number(offset || 0), Number(length || 0), String(dst || ''), Boolean(append));
+          return __nativeMFCopySlice(String(src || ''), offset === undefined ? 0 : offset, length === undefined ? 0 : length, String(dst || ''), Boolean(append));
         },
         transposeInt8: function(src, offset, rows, cols, dst, append) {
-          return __nativeMFTransposeInt8(String(src || ''), Number(offset || 0), rows | 0, cols | 0, String(dst || ''), Boolean(append));
+          return __nativeMFTransposeInt8(String(src || ''), offset === undefined ? 0 : offset, rows, cols, String(dst || ''), Boolean(append));
         },
         extractZip: function(src, dst, onlyEntries) {
           return __nativeMFExtractZip(String(src || ''), String(dst || ''), onlyEntries || null);
@@ -124,7 +124,7 @@ enum VoiceCustomShim {
         createKVCache: function(opts) {
           opts = opts || {};
           var id = __nativeOnnxCreateKV(
-            opts.layers | 0, opts.maxLen | 0, opts.kvHeads | 0, opts.headDim | 0, String(opts.dtype || 'float32')
+            opts.layers, opts.maxLen, opts.kvHeads, opts.headDim, String(opts.dtype || 'float32')
           );
           return {
             __orzenKvId: id,
@@ -165,7 +165,7 @@ enum VoiceCustomShim {
                   kvId: runOpts.kv.cache.__orzenKvId,
                   inputNames: runOpts.kv.inputNames || [],
                   outputNames: runOpts.kv.outputNames || [],
-                  position: Number(runOpts.kv.position || 0)
+                  position: runOpts.kv.position === undefined ? 0 : runOpts.kv.position
                 };
               }
               try {

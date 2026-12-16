@@ -11,10 +11,6 @@ const shown = (item: Item): string => text(item.data.text).trim();
 export const emptyShape = (): Shape =>
   ({ messages: 0, messageLines: 0, messageUnits: 0, blocks: 0, lines: 0, units: 0, code: 0, rows: 0, small: 0 });
 
-export function addShape(to: Shape, from: Shape): void {
-  for (const key of Object.keys(to) as (keyof Shape)[]) to[key] += from[key];
-}
-
 function units(line: string): number {
   let width = 0;
   for (let index = 0; index < line.length; index += 1) width += line.charCodeAt(index) >= 0x2e80 ? 2 : 1;

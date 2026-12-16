@@ -75,6 +75,7 @@ struct MathBlocksTests {
             "I spent $5 and $10 today.",
             "Range is ($5, $10) or $5-$10.",
             "变量 $HOME 和 $PATH 不会变。",
+            "路径在 $HOME/$USER 下。",
             "转义 \\$x^2\\$ 保持原样。"
         ]
         for sample in samples {
@@ -87,6 +88,26 @@ struct MathBlocksTests {
         guard case .paragraph(let runs) = mixed.first else { Issue.record("expected paragraph"); return }
         let maths = runs.compactMap(\.math)
         #expect(maths == ["x = 15"])
+        // A price with a slash before a formula, and Chinese a formula sets as text.
+        for (text, latex) in [("价格 $5/月，公式为$x+1$", ["x+1"]), ("速度 $\\text{速度} = v$", ["\\text{速度} = v"])] {
+            guard case .paragraph(let runs) = MarkdownBlocks.parse(text).first else { Issue.record("expected paragraph"); continue }
+            #expect(runs.compactMap(\.math) == latex, "\(text) -> \(runs)")
+        }
+    }
+
+    /// A formula in an image's address or caption, or a link's address, shows as written there.
+    @Test func formulasInAddressesAndCaptionsStayWritten() {
+        #expect(MarkdownBlocks.parse("![面积 $x^2$](/tmp/$a+b$.png)") == [.media([MediaRef(source: "/tmp/$a+b$.png", alt: "面积 $x^2$", kind: .image)])])
+        #expect(MarkdownBlocks.parse("见 ![面积 $x^2$](/tmp/$a+b$.png)") == [
+            .paragraph([InlineRun("见")]),
+            .media([MediaRef(source: "/tmp/$a+b$.png", alt: "面积 $x^2$", kind: .image)])
+        ])
+        guard case .paragraph(let runs) = MarkdownBlocks.parse("见 [说明](https://e.com/$a+b$)").first else { Issue.record("expected paragraph"); return }
+        #expect(runs.compactMap(\.link) == ["https://e.com/$a+b$"])
+        let doc = MarkdownDocument.parse("![面积 $x^2$](/tmp/$a+b$.png) [说明](https://e.com/$a+b$)")
+        guard case .paragraph(let docRuns)? = doc.first?.block else { Issue.record("expected document paragraph"); return }
+        #expect(docRuns.compactMap(\.image) == [InlineImage(source: "/tmp/$a+b$.png", alt: "面积 $x^2$")])
+        #expect(docRuns.compactMap(\.link) == ["https://e.com/$a+b$"])
     }
 
     @Test func ignoresCodeBlocksAndInlineCode() {

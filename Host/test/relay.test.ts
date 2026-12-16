@@ -250,7 +250,7 @@ test('an answer over the limit says where it was cut, to the one who gets it and
 });
 
 test('a message and an answer carry files as attachments, and a file that cannot be read stops the message', async () => {
-  await open('claude', 'a', '开始');
+  const a = await open('claude', 'a', '开始');
   const sender = claude.latest;
   const b = await open('codex', 'b', '在运行');
   const receiver = codex.latest;
@@ -272,6 +272,12 @@ test('a message and an answer carry files as attachments, and a file that cannot
   assert.equal(replied.isError, false, replied.text);
   const answer = await waitFor(() => sender.steered.find(input => input.text === '存档在附件里'));
   assert.deepEqual([...readFileSync(answer.attachments[0]!.path)], [1, 2, 3]);
+  // Its sender gone, the answer with files is not reported as sent.
+  sender.end();
+  await waitFor(() => host.store.conversation(a.conversationId)?.status === 'idle');
+  await host.service.delete(a.conversationId);
+  const unsent = await callTool(receiver, 'conversation_reply', { text: '再一份', files: [join(project('b'), 'out.sav')] });
+  assert.equal(unsent.isError, true, unsent.text);
 });
 
 // 20 test logs went whole into a coordinator's context, 110,000 bytes read again by every later

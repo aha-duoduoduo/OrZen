@@ -9,7 +9,7 @@ data="${ORZEN_CARDS_DATA:-$(mktemp -d "${TMPDIR:-/tmp}/orzen-cards.XXXXXX")}"
 tools="$root/build/cards-shots"
 mkdir -p "$tools"
 link_from_main Host/node_modules
-for source in demo/capture/stage demo/capture/window mac-scroll; do
+for source in mac-stage mac-window mac-scroll; do
   tool="$tools/$(basename "$source" | sed 's/^mac-//')"
   [ "$tool" -nt "$root/scripts/$source.swift" ] || swiftc -suppress-warnings -O -o "$tool" "$root/scripts/$source.swift"
 done

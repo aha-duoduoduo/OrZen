@@ -48,7 +48,7 @@ export interface AcpAgentConfig {
   /// setting; null when the user left it to the agent.
   titleModel?: () => Promise<string | null>;
   /// Whether it is signed in on this machine, for one built in that keeps its sign-in where it can be seen.
-  signedIn?: () => Promise<boolean | null>;
+  signedIn?: (version?: string | null) => Promise<boolean | null>;
   /// Its own servers and skills, for one built in whose configuration is known.
   nativeConfig?: NativeConfig;
   /// Folders whose sessions are internal to OrZen (such as Antigravity's quota probe) and left out

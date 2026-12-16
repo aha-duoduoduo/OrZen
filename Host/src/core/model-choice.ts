@@ -40,7 +40,8 @@ export class ModelChoices {
 
   /// All of an agent's models in the order kept, the offered ones before the others: among
   /// hundreds, those chosen are then together, to order them.
-  async read(agent: string): Promise<{ models: ManagedModel[]; default: string | null; chosenDefault: string | null }> {
+  /// `ownDefault` is the agent's own, from which the page works out the default as `#default` does.
+  async read(agent: string): Promise<{ models: ManagedModel[]; default: string | null; chosenDefault: string | null; ownDefault: string | null }> {
     const driver = this.#managed(agent);
     const models = this.#ordered(agent, (await driver.status()).models);
     const offered = this.#offered(agent, models);
@@ -49,7 +50,8 @@ export class ModelChoices {
     return {
       models: [...offered, ...models.filter(model => !shown.has(model.id))].map(model => ({ id: model.id, name: model.name, ...(names[model.id] ? { alias: names[model.id] } : {}), shown: shown.has(model.id) })),
       default: this.#default(agent, offered),
-      chosenDefault: this.#saved(agent)?.default ?? null
+      chosenDefault: this.#saved(agent)?.default ?? null,
+      ownDefault: this.#own(agent)
     };
   }
 
@@ -113,9 +115,13 @@ export class ModelChoices {
     const choice = this.#saved(agent);
     const has = (id: string | null | undefined) => Boolean(id) && offered.some(model => model.id === id);
     if (has(choice?.default)) return choice!.default;
-    const own = this.#agents.get(agent)?.ownModel?.() ?? null;
+    const own = this.#own(agent);
     if (has(own)) return own;
     return own || choice?.shown ? offered[0]?.id ?? null : null;
+  }
+
+  #own(agent: string): string | null {
+    return this.#agents.get(agent)?.ownModel?.() ?? null;
   }
 
   #managed(agent: string): AgentDriver {

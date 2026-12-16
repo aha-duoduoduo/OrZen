@@ -29,28 +29,36 @@ const APPS: Record<string, DesktopApp[]> = {
 /// How long an app found or not is taken as so: the apps ask for the agents every 30 seconds while
 /// one is not available.
 const LOOK_AGAIN_MS = 30_000;
-const looked = new Map<string, { at: number; app: DesktopApp | null }>();
+const looked = new Map<string, { at: number; app: Promise<DesktopApp | null> }>();
 
 /// The agent's desktop app on this Mac.
-function desktopApp(agent: string, home: string, search: AppSearch, now: number): DesktopApp | null {
-  const key = `${agent} ${home} ${search.folders?.join(':') ?? ''}`;
-  const known = looked.get(key);
+function desktopApp(agent: string, home: string, search: AppSearch, now: number): Promise<DesktopApp | null> {
+  const custom = typeof search.spotlight === 'function';
+  const key = `${agent} ${home} ${search.folders?.join(':') ?? ''} ${custom ? '' : String(search.spotlight ?? true)}`;
+  const known = custom ? null : looked.get(key);
   if (known && now - known.at < LOOK_AGAIN_MS) return known.app;
-  const app = (APPS[agent] ?? []).find(app => app.files.some(file => macApp(file, app.id, home, search))) ?? null;
-  looked.set(key, { at: now, app });
+  const app = findDesktopApp(agent, home, search);
+  if (!custom) looked.set(key, { at: now, app });
   return app;
 }
 
+async function findDesktopApp(agent: string, home: string, search: AppSearch): Promise<DesktopApp | null> {
+  for (const app of APPS[agent] ?? []) {
+    if (await macApp(app.files, app.id, home, search)) return app;
+  }
+  return null;
+}
+
 /// Whether the agent's desktop app is on this Mac.
-export function hasDesktopApp(agent: string, home: string, search: AppSearch = appSearch(), now = Date.now()): boolean {
-  return Boolean(APPS[agent]) && desktopApp(agent, home, search, now) !== null;
+export async function hasDesktopApp(agent: string, home: string, search: AppSearch = appSearch(), now = Date.now()): Promise<boolean> {
+  return Boolean(APPS[agent]) && await desktopApp(agent, home, search, now) !== null;
 }
 
 /// What is left to do in a terminal for an agent whose desktop app is here: install its CLI, or
 /// sign it in. Null when nothing is, or there is no such app.
-export function agentSetup(agent: string, state: { installed: boolean; signedIn: boolean | null }, home: string, search: AppSearch = appSearch()): AgentSetup | null {
+export async function agentSetup(agent: string, state: { installed: boolean; signedIn: boolean | null }, home: string, search: AppSearch = appSearch()): Promise<AgentSetup | null> {
   if (!APPS[agent] || (state.installed && state.signedIn !== false)) return null;
-  const app = desktopApp(agent, home, search, Date.now());
+  const app = await desktopApp(agent, home, search, Date.now());
   if (!app || (state.installed && !app.signIn)) return null;
   return { missing: state.installed ? 'signIn' : 'program', install: app.install, signIn: app.signIn };
 }

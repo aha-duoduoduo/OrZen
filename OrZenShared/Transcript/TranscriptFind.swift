@@ -84,7 +84,9 @@ extension TranscriptRows {
             var starts = await host.sections(holding: query, in: model)
             // An answer shown translated is searched as it shows.
             let translated = model.showingTranslation.filter { model.translations[$0]?.range(of: query, options: [.caseInsensitive, .widthInsensitive]) != nil }
-            if !translated.isEmpty { starts? += await host.sections(of: Array(translated), in: model) }
+            if !translated.isEmpty {
+                if let extra = await host.sections(of: Array(translated), in: model) { starts? += extra } else { starts = nil }
+            }
             guard let self, self.found.query == query, self.model === model else { return }
             // Not reached: what this device has of them is searched.
             if let starts { self.found.wait(for: Set(starts).filter { !model.records.held.contains($0) }) }
@@ -107,7 +109,8 @@ extension TranscriptRows {
         let starts = Array(order.prefix(Self.batch))
         readingFound = true
         Task { [weak self] in
-            let (contents, complete) = await host.wholeSections(starts, of: model)
+            let (contents, complete, gap) = await host.wholeSections(starts, of: model)
+            if gap { host.refreshOutline(of: model) }
             let built = await self?.build(contents, of: model) ?? [:]
             guard let self else { return }
             self.readingFound = false
@@ -172,19 +175,72 @@ extension TranscriptRows {
         }
         shown[at, default: []] += MediaGallery.items(of: own, host: host.id, scope: scope, webAllowed: web)
         let here = shown.first { $0.value.contains { $0.id == item.id } }?.key ?? at, held = model.records.held
+        let initial = shown
         gallery.more = { [weak self] found in
-            Task {
+            Task { @MainActor in
+                var shown = initial
+                func currentAll() -> [MediaItem] {
+                    var seen = Set<String>()
+                    return shown.keys.sorted().flatMap { shown[$0]! }.filter { seen.insert($0.id).inserted }
+                }
+                @MainActor func waitForRetry() async -> Bool {
+                    try? await Task.sleep(for: .seconds(2))
+                    guard self?.model === model, found(currentAll()) else { return false }
+                    while !host.isConnected {
+                        try? await Task.sleep(for: .seconds(1))
+                        guard self?.model === model, found(currentAll()) else { return false }
+                    }
+                    return true
+                }
                 // Those named by what they say, and those with a step open, whose pictures only it tells.
-                let open = await host.sections(of: model.openedSteps.filter { !$0.contains(":") && !$0.contains("#") }, in: model)
-                var waiting = Set(await host.sections(showingMediaIn: model) + open).filter { !held.contains($0) }.sorted { abs($0 - here) < abs($1 - here) }
+                let openIds = Array(model.openedSteps.filter { !$0.contains(":") && !$0.contains("#") })
+                var waiting: [Int]
+                var fetched: Set<Int> = []
+                while true {
+                    guard let self, self.model === model else { return }
+                    if host.isConnected,
+                       let media = await host.sections(showingMediaIn: model),
+                       let open = await host.sections(of: openIds, in: model) {
+                        waiting = Set(media + open).filter { !held.contains($0) }.sorted { abs($0 - here) < abs($1 - here) }
+                        break
+                    }
+                    guard await waitForRetry() else { return }
+                }
+                var missingAttempts: [Int: Int] = [:]
                 while !waiting.isEmpty, let self, self.model === model {
                     let starts = Array(waiting.prefix(Self.batch))
-                    waiting.removeFirst(starts.count)
-                    let built = await self.build(host.wholeSections(starts, of: model).found, of: model)
+                    let (contents, complete, gap) = await host.wholeSections(starts, of: model)
+                    let built = await self.build(contents, of: model)
                     for (start, rows) in built { shown[start] = MediaGallery.items(of: rows, host: host.id, scope: scope, webAllowed: web) }
-                    var seen = Set<String>()
-                    let all = shown.keys.sorted().flatMap { shown[$0]! }.filter { seen.insert($0.id).inserted }
-                    guard found(all) else { return }
+                    let done = Set(built.keys)
+                    if complete {
+                        fetched.formUnion(starts)
+                        waiting.removeAll { starts.contains($0) }
+                        for start in starts { missingAttempts[start] = nil }
+                    } else {
+                        fetched.formUnion(done)
+                        waiting.removeAll { done.contains($0) }
+                        for start in done { missingAttempts[start] = nil }
+                        if gap {
+                            host.refreshOutline(of: model)
+                            for start in starts where !done.contains(start) {
+                                let count = (missingAttempts[start] ?? 0) + 1
+                                missingAttempts[start] = count
+                                if count >= ConversationModel.maxSectionGaps { waiting.removeAll { $0 == start } }
+                            }
+                        }
+                    }
+                    guard found(currentAll()) else { return }
+                    if !complete, !waiting.isEmpty {
+                        guard await waitForRetry() else { return }
+                        if gap, host.isConnected,
+                           let media = await host.sections(showingMediaIn: model),
+                           let open = await host.sections(of: openIds, in: model) {
+                            waiting = Set(media + open)
+                                .filter { !held.contains($0) && !fetched.contains($0) && (missingAttempts[$0] ?? 0) < ConversationModel.maxSectionGaps }
+                                .sorted { abs($0 - here) < abs($1 - here) }
+                        }
+                    }
                 }
             }
         }

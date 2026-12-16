@@ -101,17 +101,24 @@ final class ComposerView: NSView {
     /// Messages come back into the edit of an earlier one (taken off the queue, or not steered in):
     /// their conversation's draft once the edit ends without them.
     var takenBack: [(text: String, files: [PendingAttachment])] = []
+    typealias KeptEdit = (target: MessageTarget, text: String, files: [PendingAttachment], takenBack: [(text: String, files: [PendingAttachment])])
     /// An edit sent that did not go: it opens again as it was written, not as the message was.
-    var unsent: (target: MessageTarget, text: String, files: [PendingAttachment], takenBack: [(text: String, files: [PendingAttachment])])?
+    var unsent: KeptEdit?
+    /// An edit left for another conversation: it opens again as it was written, while it is still the edit.
+    var editLeft: KeptEdit?
     /// Quotes changing open or close the box over a moment.
     var quotes: [QuoteDraft] = [] { didSet { morphNext = true } }
     var draftQuotes: [String: [QuoteDraft]] = [:]
+    /// Failed sends put back into a conversation's draft, removed once the Host records them or
+    /// their failed turn is retried.
+    var returnedSends: [String: ReturnedSend] = [:]
+    var lastRetriedSeq = 0
     var sending = false
     var lastHeight: CGFloat = 0
     /// What the shown suggestions, or the ones on their way, were asked for.
     var asked: String?
     /// The left button held on the text listens.
-    private var voice: ComposerVoice?
+    var voice: ComposerVoice?
 
     init(app: AppModel, ui: WindowState) {
         self.app = app
@@ -243,6 +250,8 @@ final class ComposerView: NSView {
 
     private func refresh() {
         let current = app.current
+        let previousHost = host?.id
+        let previousEdit = editBanner.target
         host = current?.host ?? app.host(app.draft.host)
         conversation = current?.conversation
         model = current.map { $0.host.open($0.id) }
@@ -253,14 +262,25 @@ final class ComposerView: NSView {
         seenCatchUp = catchUp
         if switched {
             recall.reset()
-            if let draftKey { drafts[draftKey] = draftText }
-            if let draftKey { draftAttachments[draftKey] = attachments; draftQuotes[draftKey] = quotes }
+            if let draftKey {
+                // Left while editing an earlier message: the field has the message, not the draft,
+                // which is on disk as it was.
+                if let target = editBanner.target {
+                    editLeft = (target, field.text, attachments, takenBack)
+                    takenBack = []
+                    (drafts[draftKey], draftAttachments[draftKey]) = (nil, nil)
+                } else {
+                    (drafts[draftKey], draftAttachments[draftKey]) = (draftText, attachments)
+                }
+                draftQuotes[draftKey] = quotes
+            }
             flying = nil
             draftKey = key
             // What this conversation had in the field, this session or, after a restart, on disk.
             let saved = DraftStore.shared.reopen(key, on: host)
             field.text = drafts[key] ?? saved?.text ?? ""
             attachments = draftAttachments[key] ?? tiles(saved)
+            (drafts[key], draftAttachments[key]) = (nil, nil)
             tray.show(attachments)
             quotes = draftQuotes[key] ?? []
             quoteTray.show(quotes, width: bounds.width - 16)
@@ -269,6 +289,12 @@ final class ComposerView: NSView {
             DispatchQueue.main.async { [weak self] in self?.field.focus() }
         }
         followEditing(current?.id)
+        reconcileReturnedSend()
+        if let retried = app.retriedMessage, retried.seq != lastRetriedSeq {
+            lastRetriedSeq = retried.seq
+            clearRetried(retried.target)
+        }
+        if switched || host?.id != previousHost || editBanner.target != previousEdit { voice?.leftTarget() }
         // Chosen while a turn runs, they are for the next.
         harness.agent = agentId
         let modelText = settings.modelText(lastRun: agentId.flatMap { model?.lastModel(harness: $0) })

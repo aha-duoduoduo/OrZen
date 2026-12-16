@@ -43,18 +43,18 @@ export async function generateOnce(server: CodexAppServer, input: GenerateInput,
 }
 
 /// A summary of a thread from a copy of it Codex never saves, leaving the thread as it is.
-export async function summarizeThread(server: CodexAppServer, threadId: string, cwd: string, listen: Listen): Promise<string> {
+export async function summarizeThread(server: CodexAppServer, threadId: string, cwd: string, listen: Listen, timeoutMs = GENERATE_TIMEOUT_MS): Promise<string> {
   const forked = await server.request('thread/fork', { threadId, cwd, ephemeral: true, excludeTurns: true, approvalPolicy: 'never', sandbox: 'read-only' });
-  return answerOnce(server, String(forked.thread.id), SUMMARY_PROMPT, { effort: 'low' }, listen);
+  return answerOnce(server, String(forked.thread.id), SUMMARY_PROMPT, { effort: 'low' }, listen, timeoutMs);
 }
 
-async function answerOnce(server: CodexAppServer, threadId: string, prompt: string, settings: Record<string, unknown>, listen: Listen): Promise<string> {
+async function answerOnce(server: CodexAppServer, threadId: string, prompt: string, settings: Record<string, unknown>, listen: Listen, timeoutMs = GENERATE_TIMEOUT_MS): Promise<string> {
   let stop = () => {};
   let timer: NodeJS.Timeout | undefined;
   try {
     const answered = new Promise<string>((resolve, reject) => {
       let answer = '';
-      timer = setTimeout(() => reject(new Error('Codex 生成超时')), GENERATE_TIMEOUT_MS);
+      timer = setTimeout(() => reject(new Error('Codex 生成超时')), timeoutMs);
       stop = listen(threadId, (method, params) => {
         if (method === 'item/completed' && params.item?.type === 'agentMessage') answer = String(params.item.text ?? '');
         if (method !== 'turn/completed') return;
@@ -70,6 +70,6 @@ async function answerOnce(server: CodexAppServer, threadId: string, prompt: stri
     // A turn that did not start has no answer to time out.
     clearTimeout(timer);
     stop();
-    await server.request('thread/unsubscribe', { threadId }).catch(() => undefined);
+    void server.request('thread/unsubscribe', { threadId }).catch(() => undefined);
   }
 }

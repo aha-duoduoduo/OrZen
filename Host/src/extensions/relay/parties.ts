@@ -127,3 +127,21 @@ export function pairKey(one: string, other: string): string {
 export function answeredKey(turnId: string): string {
   return `answered:${turnId}`;
 }
+
+export function withFiles(count: number): string {
+  return count ? `, with ${count === 1 ? 'the file' : `${count} files`} kept there as attachments` : '';
+}
+
+export function answerText(notice: boolean): string {
+  return notice ? 'No answer comes back.' : 'Its answer will come to you as a message; do not wait for it.';
+}
+
+export function olderText(machine: string): string {
+  return `The Host on ${machine} is older than files between conversations, so nothing was sent. Send it without files, or once that Host is updated.`;
+}
+
+export function deliveryText(delivery: string): string {
+  return delivery === 'compacting' ? 'Its context is compacted first, in a turn of its own; then it takes the message.'
+    : delivery === 'queued' ? 'Its agent cannot take a message while it runs, so the message waits for its turn to end.'
+    : delivery === 'steered' ? 'It was running, and the message joined its turn.' : 'It has started on the message.';
+}

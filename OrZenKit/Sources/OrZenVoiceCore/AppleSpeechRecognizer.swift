@@ -312,7 +312,7 @@ public final class AppleSpeechSession: VoiceRecognition, @unchecked Sendable {
         let shouldSend: Bool = lock.withLock {
             guard !cancelled, !settled else { return false }
             switch event {
-            case .partial, .status: return true
+            case .partial, .status, .full: return true
             case .final, .failure:
                 settled = true
                 return true
