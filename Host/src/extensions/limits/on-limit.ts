@@ -5,12 +5,6 @@ import { optional } from '../../contracts/extensions.ts';
 import type { Conversation, Turn } from '../../contracts/records.ts';
 import type { LimitReads } from './reads.ts';
 
-// Past the default, which stays as it is (a turn that runs out stops, and goes on once the limit
-// resets), a conversation can have a rule for when it runs out: steps tried in order, each to
-// switch to an agent's model, use one of the account's resets, or go on with credits. Anyone may
-// set it, for their own conversation or another's; it holds until changed or cancelled, or until
-// the turn it was set in ends, or a time. The Host carries it out: no agent keeps it in mind.
-
 export interface LimitStep {
   do: 'switch' | 'reset' | 'credits';
   agent?: string;
@@ -20,18 +14,13 @@ export interface LimitStep {
 
 export interface LimitRule {
   steps: LimitStep[];
-  /// What it ran on when the rule was set, which it goes back to once that has usage again; its
-  /// permissions and speed as they were when the rule moved off it, which another agent's defaults replace.
   primary: { agent: string; model: string | null; effort: string | null; permissionMode?: string | null; fast?: boolean };
-  /// `turn`: until a turn after `sincePosition` ends other than at its limit; else an ISO time.
   until: 'turn' | string | null;
   sincePosition: number;
   setAt: string;
-  /// When `primary` ran out and the rule moved off it, and when its failure said it resets.
   out?: { at: string; until: string | null };
 }
 
-/// What a continuation the rule sent keeps on its turn: what was tried since the turn that ran out.
 interface Continued {
   continued: true;
   tried: string[];
@@ -104,7 +93,6 @@ export function limitRuleTool(host: HostApi): ToolDefinition {
   };
 }
 
-/// The rule's tasks: carrying it out for a turn that ran out, and its end at its time.
 export function handleRules(host: HostApi, reads: LimitReads): void {
   host.tasks.handle('expire', async task => {
     const conversation = task.conversationId ? host.read.conversation(task.conversationId) : null;
@@ -146,7 +134,6 @@ export function handleRules(host: HostApi, reads: LimitReads): void {
         void reads.read(conversation.agent, { force: true });
         line(host, conversation.id, turn.id, `${now} 额度用完`, `用了一张${reset.label}接着做`);
       } else {
-        // Credits are not read for: only what was read already says whether there are any.
         const credits = (await reads.read(conversation.agent))?.credits;
         if (!credits || !(credits.unlimited || (credits.balance ?? 0) > 0)) continue;
         line(host, conversation.id, turn.id, `${now} 额度用完`, '用积分接着做');
@@ -159,8 +146,6 @@ export function handleRules(host: HostApi, reads: LimitReads): void {
   });
 }
 
-/// After a turn ends: one that ran out is handled by the rule; one that finished goes back to
-/// what the rule was set on, once that has usage again, and ends a rule set for one turn's work.
 export async function onTurnEnded(host: HostApi, reads: LimitReads, conversation: Conversation, turn: Turn): Promise<void> {
   const continued = turn.ext.limits as Continued | undefined;
   if (continued?.continued && turn.status === 'completed' && conversation.queueHeld) {
@@ -190,8 +175,6 @@ export function ruleOf(conversation: Conversation): LimitRule | null {
   return (conversation.ext.limits as { rule?: LimitRule } | undefined)?.rule ?? null;
 }
 
-/// Whether what the rule was set on has usage again: by a read since it ran out, its windows or else
-/// its balance; with nothing to read, once the time its failure gave has passed.
 async function recovered(reads: LimitReads, rule: LimitRule): Promise<boolean> {
   const out = rule.out;
   if (out?.until && Date.parse(out.until) > Date.now()) return false;
@@ -202,7 +185,6 @@ async function recovered(reads: LimitReads, rule: LimitRule): Promise<boolean> {
   return Boolean(out?.until);
 }
 
-/// Whether an agent's model has usage left, by its windows: none read counts as some.
 function hasRoom(limits: UsageLimits | null, model: string | null): boolean {
   return !(limits?.windows ?? []).some(window => window.usedPercent >= 100 && windowCoversModel(window, model));
 }
@@ -218,7 +200,6 @@ function goOn(host: HostApi, turn: Turn, tried: string[]) {
   });
 }
 
-/// Ends the rule, going back to what it was set on: the default holds again.
 async function clear(host: HostApi, conversation: Conversation, why: string): Promise<void> {
   const primary = ruleOf(conversation)!.primary;
   host.setConversationData(conversation.id, {});
@@ -244,8 +225,6 @@ function runKey(agent: string, model: string | null): string {
   return `switch:${agent}/${model ?? ''}`;
 }
 
-/// A line in the conversation, in the turn given, else the one running or the last one: a line in
-/// no turn is not shown.
 function line(host: HostApi, conversationId: string, turnId: string | null, title: string, text: string): void {
   const turn = turnId ?? (host.read.runningTurn(conversationId) ?? host.read.latestTurn(conversationId))?.id ?? null;
   host.putItem({ conversationId, key: `rule:${randomUUID()}`, kind: 'x.limits.rule', status: 'completed', turnId: turn, data: { display: { title, text } } });

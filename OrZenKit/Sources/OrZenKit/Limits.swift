@@ -1,21 +1,15 @@
 import Foundation
 
-// The agents' accounts and how much of each window is left (`limits.get`).
-
 public struct LimitWindow: Codable, Sendable, Equatable, Hashable, Identifiable {
     public var id: String
     public var label: String
     public var usedPercent: Double
     public var resetsAt: String?
     public var windowMinutes: Int?
-    /// The model whose own window this is (Claude's Fable), beside the account's.
     public var model: String?
 
-    /// What is left of the window, in percent: what the app shows, as a battery does.
     public var leftPercent: Double { max(0, min(100, 100 - usedPercent)) }
 
-    /// The window by its length, in the app's language: "5 小时", "每周"; a model's own by the
-    /// model's name alone: "Fable".
     public var displayLabel: String {
         if let model { return model }
         return switch windowMinutes {
@@ -27,10 +21,6 @@ public struct LimitWindow: Codable, Sendable, Equatable, Hashable, Identifiable 
         }
     }
 
-    /// The windows shown at a glance (the rings, the sidebar's popover, the phone's menu), shortest
-    /// first: the account's shortest and longest up to a week (OpenCode's weekly, not its monthly),
-    /// or, with only one of the account's, a model's own inside it (Claude's Fable when there is no
-    /// 5-hour window).
     public static func glance(_ windows: [LimitWindow]) -> [LimitWindow] {
         let account = windows.filter { $0.model == nil }.sorted { ($0.windowMinutes ?? 0) < ($1.windowMinutes ?? 0) }
         let longest = account.last { ($0.windowMinutes ?? 0) <= 10080 } ?? account.last
@@ -50,7 +40,6 @@ public struct ResetsQuery: Codable, Sendable, Equatable, Hashable {
     }
 }
 
-/// What the plan let be spent past its windows this month; `limit` nil has no cap.
 public struct ExtraUsage: Codable, Sendable, Equatable, Hashable {
     public var used: Double
     public var limit: Double?
@@ -59,16 +48,13 @@ public struct ExtraUsage: Codable, Sendable, Equatable, Hashable {
     public func text(_ amount: Double) -> String { amount.formatted(.currency(code: currency)) }
 }
 
-/// Credits to go on with once the windows are used up.
 public struct LimitCredits: Codable, Sendable, Equatable, Hashable {
     public var balance: Double?
     public var unlimited: Bool
 }
 
-/// A reset the account was given: used, the windows it clears are empty again.
 public struct LimitReset: Codable, Sendable, Equatable, Hashable, Identifiable {
     public var id: String
-    /// Its name as the Host words it: "全量重置", "Fable 重置".
     public var label: String?
     public var count: Int
     public var clears: [String]
@@ -80,7 +66,6 @@ public struct LimitsQueryResult: Codable, Sendable {
 }
 
 public struct LimitsResetResult: Codable, Sendable {
-    /// `reset`, `nothingToReset`, `noCredit` or `alreadyRedeemed`.
     public var outcome: String
     public var limits: AgentLimits?
 }
@@ -91,7 +76,6 @@ public struct LimitsAccount: Codable, Sendable, Equatable, Hashable {
 }
 
 public struct AgentLimits: Codable, Sendable, Equatable, Hashable {
-    /// Whose limits these are; a Host older than this does not say.
     public var account: LimitsAccount?
     public var plan: String?
     public var windows: [LimitWindow]?
@@ -101,10 +85,8 @@ public struct AgentLimits: Codable, Sendable, Equatable, Hashable {
     public var resetsQuery: ResetsQuery?
     public var checkedAt: String?
 
-    /// How many resets there are, of every kind.
     public var resetCount: Int { (resets ?? []).reduce(0) { $0 + max(0, $1.count) } }
 
-    /// What a reset fills up again, by the windows' names: "每周和 Fable 恢复满额".
     public func restores(_ reset: LimitReset) -> String {
         let names = reset.clears.compactMap { id in windows?.first { $0.id == id }?.displayLabel }
         return String(localized: "\(names.joined(separator: String(localized: "和", bundle: .module)))恢复满额", bundle: .module)
@@ -117,9 +99,6 @@ public struct LimitsEntry: Codable, Sendable, Equatable, Hashable {
 }
 
 extension LimitsEntry {
-    /// One entry per account, the latest asked: machines signed in to one account report the same
-    /// limits, asked at different moments. A Host that does not say its account counts by its plan
-    /// and when its windows reset.
     public static func perAccount(_ entries: [LimitsEntry]) -> [LimitsEntry] {
         var latest: [String: LimitsEntry] = [:]
         for entry in entries {
@@ -135,7 +114,6 @@ extension LimitsEntry {
 public struct LimitsResult: Codable, Sendable { public var agents: [LimitsEntry] }
 
 extension LimitReset {
-    /// When it runs out, and how many it is when more than one: "12月11日 06:00 到期 · 2 次".
     public var expiry: String {
         var parts: [String] = []
         if let date = TimeText.reset(expiresAt) { parts.append(String(localized: "\(date) 到期", bundle: .module)) }
@@ -145,7 +123,6 @@ extension LimitReset {
 }
 
 extension LimitsResetResult {
-    /// What to say when a reset did not reset; nothing when it did, the limits showing it.
     public static func notice(_ outcome: String) -> String? {
         switch outcome {
         case "reset": nil
@@ -162,13 +139,9 @@ extension LimitCredits {
     }
 }
 
-/// Which agents' usage rings show, and in what order: the Mac's sidebar foot and the phone's menu
-/// alike, set once in either app's settings. Kept by every machine's Host as a shared setting
-/// (`limitsDisplay`); the latest one set counts. Agents not in `order` follow in their own order.
 public struct LimitsDisplay: Codable, Sendable, Equatable {
     public var order: [String]
     public var hidden: [String]
-    /// When it was set, ISO 8601: the newest of the machines' copies wins.
     public var at: String
 
     public init(order: [String] = [], hidden: [String] = [], at: String = "") {
@@ -179,7 +152,6 @@ public struct LimitsDisplay: Codable, Sendable, Equatable {
 
     public func shows(_ agent: String) -> Bool { !hidden.contains(agent) }
 
-    /// The agents in the chosen order, those not placed yet after them as they came.
     public func arranged(_ agents: [String]) -> [String] {
         let place = Dictionary(order.enumerated().map { ($1, $0) }, uniquingKeysWith: { first, _ in first })
         return agents.enumerated().sorted { (place[$0.element] ?? order.count + $0.offset, $0.offset) < (place[$1.element] ?? order.count + $1.offset, $1.offset) }

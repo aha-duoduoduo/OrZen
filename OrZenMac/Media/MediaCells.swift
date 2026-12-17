@@ -1,21 +1,16 @@
 import AppKit
 import OrZenKit
 
-/// A row that shows media says where each piece is, for the viewer to open from it and close to it.
 @MainActor
 protocol MediaRow: NSView {
     func frame(ofMedia id: String) -> CGRect?
 }
 
-/// One or several pictures, each where the row's layout puts it: a click opens the viewer, a box
-/// shows while one loads. A picture that could not be read is a line saying so, alone in its row.
 final class ImageCell: TranscriptCell, MediaRow {
-    /// A picture clicked, by its place in the row.
     var onOpen: ((Int) -> Void)?
     var onMenu: ((Int) -> NSMenu?)?
     private var shown: [ShownPicture] = []
     private var labels: [NSAttributedString] = []
-    /// Under a step, the image starts where the step's text does.
     private var indent: CGFloat = 0
 
     func configure(_ shown: [ShownPicture], indent: CGFloat = 0) {
@@ -51,7 +46,6 @@ final class ImageCell: TranscriptCell, MediaRow {
                 underlay.setFill()
                 path.fill()
             }
-            // Filled to its box: in a row of several the box is rounded to whole points.
             image.draw(in: MediaMetrics.filling(image.size, in: box), from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
             NSGraphicsContext.restoreGraphicsState()
         }
@@ -74,7 +68,6 @@ final class ImageCell: TranscriptCell, MediaRow {
         for item in shown where !item.failed { addCursorRect(box(item), cursor: .pointingHand) }
     }
 
-    /// Several pictures are told apart, each its own button.
     override func isAccessibilityElement() -> Bool { shown.count == 1 }
     override func accessibilityRole() -> NSAccessibility.Role? { shown.count == 1 ? .button : .group }
     override func accessibilityPerformPress() -> Bool {
@@ -106,8 +99,6 @@ private final class PictureElement: NSAccessibilityElement {
     }
 }
 
-/// A video: its picture with a button to play it where it is, and how long it runs. Playing, the
-/// stage covers the picture; scrolled away, it stops.
 final class VideoCell: TranscriptCell, MediaRow {
     private let poster = NSImageView()
     private let button = PlayMark()
@@ -190,7 +181,6 @@ final class VideoCell: TranscriptCell, MediaRow {
         lengthPill.isHidden = length.stringValue.isEmpty
     }
 
-    /// Off the screen it stops. Going to the viewer, the viewer has it by then.
     override func viewWillMove(toWindow newWindow: NSWindow?) {
         super.viewWillMove(toWindow: newWindow)
         guard newWindow == nil, let stage else { return }
@@ -205,7 +195,6 @@ final class VideoCell: TranscriptCell, MediaRow {
     }
 }
 
-/// A sound, played where it is: a button, a line to move along, the time.
 final class AudioCell: TranscriptCell {
     private let box = FillView(fill: Theme.raise, radius: Theme.codeRadius)
     private let button = PlayButton()
@@ -257,7 +246,6 @@ final class AudioCell: TranscriptCell {
         needsLayout = true
     }
 
-    /// How long it runs, read once from the file's head.
     private func readLength(_ item: MediaItem, _ context: MediaContext) {
         Task { [weak self] in
             guard let seconds = await MediaPlayback.length(of: item, context: context), let self, self.item?.id == item.id else { return }
@@ -318,7 +306,6 @@ final class AudioCell: TranscriptCell {
     }
 }
 
-/// A file: a picture of its first page or a mark for its kind, its name, and what else is known.
 final class FileCell: TranscriptCell, MediaRow {
     var onOpen: (() -> Void)?
     var onMenu: (() -> NSMenu?)?
@@ -382,7 +369,6 @@ final class FileCell: TranscriptCell, MediaRow {
     }
 }
 
-/// The round mark over a video not playing yet, on glass.
 private final class PlayMark: NSView {
     private let glass = NSGlassEffectView()
     private let shade = NSView()

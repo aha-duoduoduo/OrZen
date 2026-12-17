@@ -7,17 +7,11 @@ type AcpMapped =
   | AgentEvent
   | { type: 'commands'; commands: { name: string; description: string }[] };
 
-/// Turns ACP session updates into items. ACP streams text without a closing message, so a text
-/// item ends when something else starts (a tool call, thinking) or the turn ends, and its full
-/// text is reported then. Native IDs carry this session's prefix: agents number tool calls per
-/// session, and one conversation can span several sessions.
 export class AcpUpdateMapper {
   #prefix: string;
   #count = 0;
-  /// The turn the session is in: each turn's plan is an item of its own.
   #turn = 0;
   #open: { nativeId: string; kind: 'assistant' | 'reasoning'; text: string } | null = null;
-  /// Each tool call as last reported, with every field an update has sent so far.
   #tools = new Map<string, { status: ItemStatus; call: ToolCallUpdate }>();
 
   constructor(prefix: string) {
@@ -26,7 +20,6 @@ export class AcpUpdateMapper {
 
   beginTurn(): void {
     this.#turn += 1;
-    // A permission request asks about a running call: the finished ones are not looked up again.
     for (const [id, tool] of this.#tools) if (tool.status !== 'running') this.#tools.delete(id);
   }
 
@@ -34,7 +27,6 @@ export class AcpUpdateMapper {
     return `${this.#prefix}:${toolCallId}`;
   }
 
-  /// What a tool call is, for a permission request about it.
   tool(call: ToolCallUpdate): ToolItem {
     return toolItem({ ...this.#tools.get(call.toolCallId)?.call, ...defined(call) });
   }
@@ -92,7 +84,6 @@ export class AcpUpdateMapper {
     }
   }
 
-  /// Closes the text item being streamed with its full text.
   finish(): AgentEvent[] {
     const open = this.#open;
     this.#open = null;
@@ -101,8 +92,6 @@ export class AcpUpdateMapper {
   }
 }
 
-/// A tool call by ACP's tool kind. Agents that wrap Claude Code name the underlying tool in
-/// `_meta`, which says more than the kind.
 function toolItem(call: ToolCallUpdate): ToolItem {
   const title = call.title ?? '';
   const input = (call.rawInput ?? {}) as Record<string, unknown>;
@@ -156,6 +145,5 @@ function output(content: ToolCallContent[] | undefined, rawOutput: unknown): { o
   if (!parts.length && rawOutput !== undefined && rawOutput !== null) {
     parts.push(typeof rawOutput === 'string' ? rawOutput : JSON.stringify(rawOutput, null, 2));
   }
-  // A picture or file a tool writes into its text is left out, as for the other agents.
   return parts.length ? { output: withoutInlineData(parts.join('\n')) } : {};
 }

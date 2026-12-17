@@ -1,10 +1,3 @@
-// A Pi extension OrZen installs into Pi's own extensions folder, so Pi run in a terminal applies
-// it as the Host's sessions do. Each run it looks up the model in `model-prompts/models.json`
-// beside that folder and applies the model's template, a Markdown file there: `append` adds it as
-// a section of its own after Pi's prompt; `replace` stands in for the global instructions (the
-// agent folder's AGENTS.md or CLAUDE.md), the project's own staying. The files are read each run,
-// so a changed template applies from the next message. OrZen writes this file; it runs inside Pi.
-
 import { readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';

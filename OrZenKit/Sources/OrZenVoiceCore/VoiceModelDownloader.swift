@@ -1,7 +1,6 @@
 import CryptoKit
 import Foundation
 
-/// High-level readiness and download progress for a custom service's declared on-device models.
 public enum VoiceModelState: Sendable, Equatable {
     case notNeeded
     case notDownloaded(totalBytes: Int64?, resumableBytes: Int64)
@@ -45,13 +44,11 @@ public final class VoiceModelDownloader: NSObject, @unchecked Sendable {
         dir.resolvingSymlinksInPath().standardizedFileURL.path
     }
 
-    /// Returns true while `downloadAndPrepare` is actively running for `modelsDir`.
     public static func isActive(modelsDir: URL) -> Bool {
         let key = dirKey(modelsDir)
         return activeDirsLock.withLock { activeDirs.contains(key) }
     }
 
-    /// Marks `url` as excluded from iCloud / Time Machine backups (re-downloadable model weights).
     public static func excludeFromBackup(_ url: URL) {
         var target = url
         var values = URLResourceValues()
@@ -59,10 +56,6 @@ public final class VoiceModelDownloader: NSObject, @unchecked Sendable {
         try? target.setResourceValues(values)
     }
 
-    // MARK: Inspection & Cleanup
-
-    /// Computes a deterministic signature for a manifest's model declarations and prepare digest
-    /// so changing model URLs, hashes, or prepare behavior automatically invalidates an older ready marker.
     public static func manifestSignature(for manifest: VoiceCustomManifest) -> String {
         struct Payload: Encodable {
             let models: [VoiceModelAssetSpec]
@@ -79,8 +72,6 @@ public final class VoiceModelDownloader: NSObject, @unchecked Sendable {
         return SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
     }
 
-    /// Whether a new version of a service needs its models downloaded and prepared again: the
-    /// downloads changed, or `prepare` / `prepareVersion` did.
     public static func modelsNeedRefresh(from old: VoiceCustomManifest, to new: VoiceCustomManifest) -> Bool {
         manifestSignature(for: old) != manifestSignature(for: new)
     }
@@ -116,12 +107,10 @@ public final class VoiceModelDownloader: NSObject, @unchecked Sendable {
         return .notDownloaded(totalBytes: expectedTotal, resumableBytes: 0)
     }
 
-    /// Removes all downloaded models, partial files, and markers for one service.
     public static func clearModels(in modelsDir: URL) {
         try? FileManager.default.removeItem(at: modelsDir)
     }
 
-    /// Downloads (or resumes), verifies, extracts, and prepares all declared model assets for one service.
     public static func downloadAndPrepare(
         manifest: VoiceCustomManifest,
         source: String,
@@ -163,7 +152,6 @@ public final class VoiceModelDownloader: NSObject, @unchecked Sendable {
             let destURL = try sandbox.resolve(destRel)
             let assetDoneStamp = downloadingDir.appendingPathComponent("\(asset.id).done")
 
-            // Skip already-verified assets when resuming a multi-asset service download.
             if fm.fileExists(atPath: assetDoneStamp.path), fm.fileExists(atPath: destURL.path) {
                 completedBytes += asset.size ?? 0
                 continue
@@ -288,7 +276,6 @@ public final class VoiceModelDownloader: NSObject, @unchecked Sendable {
         onProgress(.ready(diskBytes: directorySize(modelsDir)))
     }
 
-    /// Runs archive extraction on a utility background queue while promptly honoring Swift task cancellation.
     private static func extractArchiveCancellable(
         archiveURL: URL,
         format: VoiceModelExtractFormat,
@@ -327,8 +314,6 @@ public final class VoiceModelDownloader: NSObject, @unchecked Sendable {
         }
     }
 
-    // MARK: Integrity & Sizing Helpers
-
     private static func verifyDownloadedFile(_ fileURL: URL, asset: VoiceModelAssetSpec, allowHTML: Bool) throws {
         let actualSize = fileSize(fileURL)
         guard actualSize > 0 else {
@@ -338,7 +323,6 @@ public final class VoiceModelDownloader: NSObject, @unchecked Sendable {
             throw VoiceServiceError("模型“\(asset.name)”文件大小不符，已自动清理，请重试")
         }
 
-        // Magic-byte check for archives & HTML/XML error-page sniff when no size/hash was declared.
         let headFH = try FileHandle(forReadingFrom: fileURL)
         let head = (try? headFH.read(upToCount: 512)) ?? Data()
         try? headFH.close()

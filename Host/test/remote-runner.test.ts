@@ -10,8 +10,6 @@ import type { MachineHandlers, MachineInfo, MachineNetwork } from '../src/contra
 import { serveRpc } from '../src/server/mcp.ts';
 import { folderName, RemoteRunner } from '../src/server/remote-runner.ts';
 
-/// The machine connections, by what the runner asks of them: the handlers it takes, and the events
-/// a test sends.
 function network(machines: MachineInfo[]) {
   let handlers: MachineHandlers = {};
   const listeners = new Map<string, ((machine: MachineInfo) => void)[]>();

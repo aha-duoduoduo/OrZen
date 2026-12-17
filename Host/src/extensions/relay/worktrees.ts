@@ -4,10 +4,6 @@ import { existsSync } from 'node:fs';
 import { addWorktree, deleteBranch, hasBranch, isClean, isMerged, removeWorktree } from '../shared/worktree.ts';
 import { keep, kept } from './directory.ts';
 
-// A conversation's own worktree, opened and closed by the Host, so the project's other
-// conversations, and its coordinator before a release, can see where it works and whether its
-// branch is merged.
-
 export function registerWorktrees(host: HostApi): void {
   host.tool({
     name: 'worktree_open',
@@ -37,7 +33,6 @@ export function registerWorktrees(host: HostApi): void {
       const worktree = kept(self).worktree;
       if (!worktree) return { text: 'This conversation has no worktree.', isError: true };
       const force = args.discard === true;
-      // What an earlier close left: the folder, the branch, or both.
       const folder = existsSync(worktree.path);
       const branch = await hasBranch(worktree);
       if (!force) {
@@ -47,8 +42,6 @@ export function registerWorktrees(host: HostApi): void {
         }
         if (branch && !await isMerged(worktree)) return { text: `Branch ${worktree.branch} is not merged into what ${worktree.repository} has checked out. Merge it first, or discard.`, isError: true };
       }
-      // Without discard git itself refuses to remove what has changes; whatever it refuses stays
-      // registered, to close again.
       try {
         if (folder) await removeWorktree(worktree, { force });
         if (branch) await deleteBranch(worktree, { force });

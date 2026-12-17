@@ -2,27 +2,18 @@ import AppKit
 import OrZenKit
 import SwiftUI
 
-/// A card's own composer, for a side question and a subagent the Host runs: a box rounded as the
-/// main composer, its field and a send button that stops the conversation while it works and
-/// nothing is written. What the agent asks (permission, a question) is asked at the top of the
-/// box, on the main composer's request card (`RequestPanel`): decided there, or declined or
-/// answered in what is written.
 @MainActor
 final class CardComposer: NSView {
     static var minimum: CGFloat { Theme.composerControl + 12 }
 
-    /// Words to send; `done(taken)` once the Host has them, those not taken back in the field.
     var onSend: ((String, _ done: @escaping @MainActor (Bool) -> Void) -> Void)?
-    /// Its height may have changed: the card lays it out again.
     var onChange: (() -> Void)?
     var placeholder = "" { didSet { refresh() } }
-    /// Words on their way, not to be sent twice.
     var sending = false { didSet { if sending != oldValue { refresh() } } }
     let field = ComposerField()
     private let send = RoundButton()
     private let app: AppModel
     private let host: HostModel
-    /// The conversation written to, once there is one.
     private var conversation: Conversation?
     private var request: ComposerAsk?
     private var requestHost: NSHostingController<RequestPanel>?
@@ -66,14 +57,12 @@ final class CardComposer: NSView {
     private var written: String { field.text.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     func focus() {
-        // Once the card has put it on screen.
         DispatchQueue.main.async { [weak self] in
             guard let self, let window = self.window else { return }
             window.makeFirstResponder(self.field.documentView)
         }
     }
 
-    /// Follows the conversation written to: its requests, whether it works.
     func follow(_ conversation: Conversation?) {
         self.conversation = conversation
         let waiting = conversation.map { host.open($0.id).waitingRequests } ?? []
@@ -109,8 +98,6 @@ final class CardComposer: NSView {
         needsLayout = true
     }
 
-    // MARK: Sending
-
     private func sendOrStop() {
         if written.isEmpty, asking == nil, let conversation, conversation.status != .idle {
             host.interrupt(conversation.id)
@@ -120,11 +107,9 @@ final class CardComposer: NSView {
     }
 
     private func submit() {
-        // A question asked by the agent goes on to its next with what is chosen or written.
         if let questions = asking?.questions, questions.canGoOn(writing: field.text) { return questions.goOn() }
         let text = written
         guard !text.isEmpty, !sending, host.isConnected else { return }
-        // Written while the agent asks permission: declined, with the words for it.
         if let conversation, let waiting = host.open(conversation.id).pendingRequest, asking?.takesWords == true {
             request?.sent = true
             self.text = ""
@@ -141,13 +126,10 @@ final class CardComposer: NSView {
         self.text = ""
         onSend?(text) { [weak self] taken in
             guard let self else { return }
-            // What was sent comes back, to be sent again.
             if !taken, field.text.isEmpty { self.text = text }
             refresh()
         }
     }
-
-    // MARK: The agent's requests
 
     private func showRequest(_ waiting: Item?) {
         requestHost?.view.removeFromSuperview()
@@ -195,15 +177,11 @@ final class CardComposer: NSView {
         }
     }
 
-    // MARK: Layout
-
-    /// The request card's height at the box's width; nothing while none is asked.
     private func requestHeight(width: CGFloat) -> CGFloat {
         guard asking != nil, let requestHost, width > 0 else { return 0 }
         return ceil(requestHost.sizeThatFits(in: CGSize(width: width, height: .greatestFiniteMagnitude)).height) + 4
     }
 
-    /// Its height at a width: the request over the field, the field as high as what is written.
     func height(width: CGFloat) -> CGFloat {
         requestHeight(width: width) + max(Self.minimum, min(field.height, 160) + 14)
     }

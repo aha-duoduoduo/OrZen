@@ -2,16 +2,12 @@ import CoreGraphics
 import Foundation
 import OrZenKit
 
-/// Where what an answer shows goes in its row. Several pictures share rows of one height that
-/// fill the column; a video is a picture until it plays; a sound and a file are one line.
 enum MediaMetrics {
     static let gap: CGFloat = 6
     static let soundHeight: CGFloat = 52
-    /// A sound and a file are one width: one under the other, they line up.
     static let soundWidth: CGFloat = 400
     static let fileHeight: CGFloat = 68
     static let fileWidth: CGFloat = soundWidth
-    /// Until a video's first frame says its shape.
     static let videoShape = CGSize(width: 1280, height: 720)
     #if os(macOS)
     private static let rowHeight: CGFloat = 220
@@ -19,14 +15,12 @@ enum MediaMetrics {
     private static let rowHeight: CGFloat = 148
     #endif
 
-    /// A picture of `size` filling `box`, centered, cut where it runs over.
     static func filling(_ size: CGSize, in box: CGRect) -> CGRect {
         let scale = max(box.width / size.width, box.height / size.height)
         let width = size.width * scale, height = size.height * scale
         return CGRect(x: box.midX - width / 2, y: box.midY - height / 2, width: width, height: height)
     }
 
-    /// Each ref's frame in the column, and their height.
     static func layout(_ refs: [MediaRef], column: CGFloat, scope: String) -> (frames: [CGRect], height: CGFloat) {
         guard let first = refs.first else { return ([], 0) }
         let store = ImageStore.shared
@@ -67,7 +61,6 @@ enum MediaMetrics {
                 end += 1
                 let room = column - gap * CGFloat(end - start - 1)
                 height = room / total
-                // A last picture does not take a row alone: it joins this one.
                 if height <= rowHeight, shapes.count - end != 1 { break }
             }
             height = floor(min(height, rowHeight))

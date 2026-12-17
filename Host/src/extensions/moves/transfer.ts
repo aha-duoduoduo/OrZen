@@ -15,29 +15,22 @@ import { pulled, readPiece } from '../shared/pieces.ts';
 const READY_MS = 5_000;
 /// How long the sender waits for the other machine again when the answer to `receive` was lost.
 const RECONNECT_MS = 30_000;
-/// How long the receiver remembers how a move it took ended, for a sender that did not hear.
 const REMEMBER_MS = 10 * 60_000;
 /// Records go a page at a time, and bytes a piece at a time (`pieces.ts`), so no message is too large.
 const PAGE = 500;
 
-/// A conversation on its way to another machine: what it takes from here.
 interface Sending {
   exported: ConversationExport;
-  /// The chat's folder, and the files in it, relative to it.
   folder: string | null;
   files: ListedFile[];
 }
 
-/// A file of a chat's folder as it was when the move began: one that changed since stays here.
 interface ListedFile { path: string; size: number; mtimeMs: number }
 
-/// What the receiving machine is asked to take: the counts of the records it fetches, and what it
-/// needs before it has them.
 interface Offer {
   token: string;
   folder: string;
   agent: string | null;
-  /// The agent the conversation ran on there.
   ranOn: string;
   next: string | null;
   from: { project: string; chat: boolean };
@@ -48,7 +41,6 @@ interface Offer {
 }
 
 export interface Transfers {
-  /// Moves a top conversation, not running, to `folder` on another machine, and deletes it here.
   transfer(conversation: Conversation, machine: string, folder: string, options: { next?: string | null; agent?: string | null }): Promise<{ conversationId: string; machine: string; cwd: string }>;
 }
 
@@ -58,7 +50,6 @@ export interface Transfers {
 /// conversation here refuses messages, so nothing comes in that would be deleted with it.
 export function transfers(host: HostApi): Transfers {
   const sending = new Map<string, Sending>();
-  /// The moves this machine took or is taking, by token: how each ended, for `received`.
   const taken = new Map<string, Promise<{ cwd: string } | null>>();
 
   host.machines.handle({
@@ -127,8 +118,6 @@ export function transfers(host: HostApi): Transfers {
   };
 }
 
-/// Takes a conversation another machine offers: its records and files come over, it is written
-/// here, and its agent is sent on when the move asked for it.
 async function receive(host: HostApi, from: MachineInfo, offer: Offer): Promise<{ conversationId: string; cwd: string }> {
   const path = folderPath(host.paths.home, String(offer.folder ?? ''));
   if (!path) throw new HostError('invalid', '文件夹的名字不对');
@@ -181,14 +170,12 @@ async function receive(host: HostApi, from: MachineInfo, offer: Offer): Promise<
     return { conversationId: conversation.id, cwd: path };
   } catch (error) {
     if (copied) await rm(copied, { recursive: true, force: true }).catch(() => undefined);
-    // The folders made for it go again, the innermost first; one something else is in stays.
     if (parentMade) await removeEmpty(join(path, MOVED_CHATS), parentMade);
     if (made) await removeEmpty(path, made);
     throw error;
   }
 }
 
-/// A piece of an attachment or a chat file of a conversation on its way.
 async function piece(host: HostApi, out: Sending, params: Record<string, unknown>): Promise<{ data: string; done: boolean }> {
   let path: string | null = null;
   if (typeof params.attachment === 'string' && out.exported.attachments.some(ref => ref.id === params.attachment)) path = host.attachmentPath(params.attachment);
@@ -197,7 +184,6 @@ async function piece(host: HostApi, out: Sending, params: Record<string, unknown
   return readPiece(path, Number(params.offset) || 0);
 }
 
-/// The bytes of a file of the conversation on its way, from the other machine.
 function pulledFrom(host: HostApi, machine: string, which: Record<string, string>): Readable {
   return pulled(offset => host.machines.call<{ data: string; done: boolean }>(machine, 'piece', { ...which, offset }));
 }
@@ -209,8 +195,6 @@ async function tookIt(host: HostApi, machine: string, token: string): Promise<{ 
   return host.machines.call<{ cwd: string } | null>(machine, 'received', { token }).catch(() => null);
 }
 
-/// Deletes from a chat's folder, which went to another machine, the files that went: one written
-/// or changed since it was listed stays, and so does the folder then. Returns what stayed.
 async function removeListed(folder: string, listed: ListedFile[]): Promise<string[]> {
   const sent = new Map(listed.map(file => [file.path, file]));
   const now = await filesIn(folder).catch(() => null);
@@ -226,7 +210,6 @@ async function removeListed(folder: string, listed: ListedFile[]): Promise<strin
   return left;
 }
 
-/// Removes the empty folders under `folder`.
 async function pruneEmpty(folder: string): Promise<void> {
   for (const entry of await readdir(folder, { withFileTypes: true })) {
     if (!entry.isDirectory()) continue;
@@ -236,7 +219,6 @@ async function pruneEmpty(folder: string): Promise<void> {
   }
 }
 
-/// Removes `path` and the folders above it up to `top`, the first `mkdir` made, while they are empty.
 async function removeEmpty(path: string, top: string): Promise<void> {
   for (let folder = path; inside(top, folder) || folder === top; folder = dirname(folder)) {
     if (await rmdir(folder).then(() => false, () => true)) return;

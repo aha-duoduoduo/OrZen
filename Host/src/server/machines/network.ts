@@ -19,18 +19,13 @@ export function closeReason(text: string): string {
 const PING_MS = 15_000;
 const RETRY_MS = [1_000, 2_000, 5_000, 10_000, 30_000];
 const TICKET_MS = 10 * 60_000;
-/// Closes the second of two connections both Hosts opened at once.
 const DUPLICATE = 4009;
 
-/// What a Host says of itself when two meet.
 interface Hello {
   hostId: string;
   name: string;
-  /// This run of its Host: another means it restarted.
   epoch: string;
-  /// The other Host's run, as this one last saw it.
   peerEpoch: string | null;
-  /// How many of the other's messages it has, of that run.
   received: number;
   /// Which numbering of the other's those count (`Channel`): after the other reset its side, the
   /// count says nothing of what it sends now.
@@ -40,7 +35,6 @@ interface Hello {
   routes: string[];
   machines: KnownMachine[];
   revoked: Signed[];
-  /// Keys handed over to the owner's: a Host of the other owner's comes in by them.
   handovers?: Handover[];
 }
 
@@ -51,7 +45,6 @@ interface Peer {
   epoch: string | null;
   channel: Channel;
   socket: WebSocket | null;
-  /// Which Host opened the connection in use.
   dialer: string | null;
   dialing: boolean;
   changed: Set<() => void>;
@@ -61,12 +54,9 @@ export interface NetworkOptions {
   store: Store;
   hostId: string;
   name: string;
-  /// Where this Host answers, as it tells the other machines.
   routes: () => string[];
-  /// This Host has the source the others update from.
   source: boolean;
   log: Log;
-  /// The owner took out another Host or a device, as the owner said or another Host passed on.
   revoked?: (id: string) => void;
 }
 
@@ -114,20 +104,16 @@ export class Machines implements MachineNetwork {
     return this.#name;
   }
 
-  /// The owner renamed this Host: the machines connected now are told at once, the others when
-  /// they next meet it.
   rename(name: string): void {
     this.#name = name;
     for (const peer of this.#peers.values()) if (peer.socket) peer.channel.note('machines.named', { name });
   }
 
-  /// Starts connecting to the machines this Host knows, once it answers itself.
   start(): void {
     this.#started = true;
     for (const machine of this.identity.machines()) this.#dial(this.#peer(machine.hostId, machine.name));
   }
 
-  /// What the owner sees of this Host among the machines.
   state() {
     return {
       hostId: this.id, name: this.#name, key: this.identity.key, enrolled: this.identity.certificate !== null,
@@ -138,7 +124,6 @@ export class Machines implements MachineNetwork {
     };
   }
 
-  /// The owner's certificate for this Host, and the machines the owner knows, with their routes.
   enroll(owner: string, certificate: Signed, machines: unknown): ReturnType<Machines['state']> {
     const before = this.identity.owner;
     this.identity.enroll(owner, certificate);
@@ -149,8 +134,6 @@ export class Machines implements MachineNetwork {
     return this.state();
   }
 
-  /// Two owners made one (docs/connection.md): this Host now trusts both keys, takes the machines
-  /// the other owner had, and the others are told.
   handover(handover: Handover, machines: unknown): ReturnType<Machines['state']> {
     if (!this.#handedOver(handover, machines) && !this.identity.handovers().some(known => known.payload === handover.payload)) {
       throw new HostError('invalid', '移交无效：两把密钥的签名不对，或和这台主机的主人无关');
@@ -160,7 +143,6 @@ export class Machines implements MachineNetwork {
 
   /// The owner took a Host out: it is dropped here, and the others are told.
   revoke(revocation: Signed): void {
-    // One it has is taken again: the client keeps the revocation until a Host takes it.
     if (!this.#revoked(revocation) && !this.identity.has(revocation)) throw new HostError('invalid', '撤销无效');
   }
 
@@ -169,7 +151,6 @@ export class Machines implements MachineNetwork {
     return [...ids].map(id => this.#info(id));
   }
 
-  /// By its id or its name; then by a name it had before it was renamed.
   find(idOrName: string): MachineInfo | null {
     const wanted = idOrName.trim().toLowerCase();
     const machines = this.list();
@@ -190,7 +171,6 @@ export class Machines implements MachineNetwork {
   call<T = any>(id: string, method: string, params: unknown = {}, signal?: AbortSignal): Promise<T> {
     const peer = this.#peers.get(id);
     if (!peer) return Promise.reject(new HostError('not_found', '不认识这台主机'));
-    // Stopped, it connects no more: a call would wait for ever, as sessions closing at shutdown do.
     if (this.#stopped) return Promise.reject(new HostError('busy', 'Host 正在关闭'));
     return peer.channel.call<T>(method, params, signal);
   }
@@ -225,14 +205,12 @@ export class Machines implements MachineNetwork {
     throw failure;
   }
 
-  /// The machine an HTTP ticket was given to, while it holds.
   ticket(token: string): string | null {
     const now = Date.now();
     for (const [key, ticket] of this.#tickets) if (ticket.expires < now) this.#tickets.delete(key);
     return this.#tickets.get(token)?.machine ?? null;
   }
 
-  /// Another Host connected: each proves its key, the owner's certificate says whose it is.
   accept(socket: WebSocket): void {
     // A connection that breaks is closed; unheard, its error would stop the Host.
     socket.on('error', error => {
@@ -290,14 +268,11 @@ export class Machines implements MachineNetwork {
     }
   }
 
-  /// The Host that said `hello`, when its certificate and proof hold: what it knows of the other
-  /// machines is taken, and it counts as one of them, restarted when its run changed.
   #admit(hello: Hello, nonce: string, proof: string): Peer {
     for (const revocation of Array.isArray(hello?.revoked) ? hello.revoked : []) this.#revoked(revocation);
     for (const handover of Array.isArray(hello?.handovers) ? hello.handovers : []) this.#handedOver(handover, []);
     const body = this.identity.certified(hello?.certificate);
     if (!body || body.hostId !== hello.hostId || !this.identity.proven(body.key, nonce, proof)) throw new Error('证书或签名不对');
-    // A Host that listens on its machine only has no routes to tell: what the owner gave stays.
     const routes = Array.isArray(hello.routes) && hello.routes.length ? hello.routes : this.#known(hello.hostId)?.routes ?? [];
     const learned = this.identity.learn([
       ...(Array.isArray(hello.machines) ? hello.machines : []),
@@ -333,7 +308,6 @@ export class Machines implements MachineNetwork {
     let unanswered = false;
     socket.on('pong', () => { alive = true; heard = Date.now(); });
     socket.on('message', () => { heard = Date.now(); });
-    // Judged once what has arrived is read, as the apps' connections are (server/http.ts).
     const ping = setInterval(() => setImmediate(() => {
       if (!alive) {
         unanswered = true;
@@ -371,13 +345,10 @@ export class Machines implements MachineNetwork {
     };
   }
 
-  /// Keeps trying to reach the machine while there is no connection to it.
   #dial(peer: Peer): void {
     if (peer.dialing || this.#stopped || !this.#started || !this.identity.certificate) return;
     peer.dialing = true;
     void (async () => {
-      // A machine just admitted has its connection adopted right after, in the same step: looked at
-      // once that is done, it is not dialed for nothing.
       await null;
       let failures = 0;
       while (!this.#stopped && this.#peers.get(peer.id) === peer) {
@@ -440,7 +411,6 @@ export class Machines implements MachineNetwork {
     }
   }
 
-  /// Another Host the owner renamed: known by its new name from now on, and passed on as newer.
   #named(id: string, name: unknown): void {
     const peer = this.#peers.get(id);
     if (!peer || typeof name !== 'string' || !name.trim()) return;
@@ -467,8 +437,6 @@ export class Machines implements MachineNetwork {
     return true;
   }
 
-  /// A handover, from the owner or another Host: when new, the machines that came with it are
-  /// reached, and the connected machines are told.
   #handedOver(handover: unknown, machines: unknown): boolean {
     if (!this.identity.handover(handover)) return false;
     this.identity.learn(machines);
@@ -518,7 +486,6 @@ export class Machines implements MachineNetwork {
     }
   }
 
-  /// Until the peer's connection changes, or `waitMs` passes.
   #changed(peer: Peer, waitMs?: number): Promise<void> {
     return new Promise(resolve => {
       const done = () => {

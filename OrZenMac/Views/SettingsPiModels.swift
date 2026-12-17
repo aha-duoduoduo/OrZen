@@ -5,8 +5,6 @@ private struct PiModels: Decodable, Sendable {
     var models: [PiModel]
 }
 
-/// A provider: its name, its models, their order and settings, and the one Pi starts with. Saved,
-/// the change goes to every machine whose copy of the provider is the same as `source`'s.
 struct PiModelsSheet: View {
     var provider: String
     var source: HostModel
@@ -17,7 +15,6 @@ struct PiModelsSheet: View {
     @State private var name = ""
     @State private var models: [PiModel] = []
     @State private var original: [String] = []
-    /// Each model as it was loaded or added, to send only what was changed of it.
     @State private var baseline: [String: PiModel] = [:]
     @State private var editing: String?
     @State private var preferred: String?
@@ -98,7 +95,6 @@ struct PiModelsSheet: View {
             models = answer.models
             original = answer.models.map(\.id)
             baseline = Dictionary(uniqueKeysWithValues: answer.models.map { ($0.id, $0) })
-            // The one Pi starts with, when it is this provider's.
             let starting = source.agent("pi")?.models.first { $0.default == true }?.id
             preferred = starting.flatMap { $0.hasPrefix(provider + "/") ? String($0.dropFirst(provider.count + 1)) : nil }
             originalPreferred = preferred

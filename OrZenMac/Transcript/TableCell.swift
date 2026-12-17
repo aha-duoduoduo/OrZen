@@ -1,9 +1,6 @@
 import AppKit
 import OrZenKit
 
-/// A Markdown table, drawn directly: header in the meta size, a hairline under each row. Its words
-/// are chosen as the text around it is (`ChosenWords`), marked on a view of their own behind it,
-/// made once something is: drawing the table, and drawing it again as it is dragged over, stays apart.
 final class TableCell: TranscriptCell {
     private var table: TableLayout?
     /// The table, drawn in a view of its own at the column: the window getting wider or narrower
@@ -24,7 +21,6 @@ final class TableCell: TranscriptCell {
     func configure(_ table: TableLayout, answer: (() -> String?)?) {
         self.table = table
         grid.answer = answer
-        // Drawn, not laid out in views: read out a row a line, its cells in order.
         let read = table.rows.map { $0.cells.map(\.string).joined(separator: String(localized: "，")) }.joined(separator: "\n")
         grid.show(table, same: read == accessibilityValue() as? String)
         setAccessibilityValue(read)
@@ -51,7 +47,6 @@ final class TableCell: TranscriptCell {
     }
 }
 
-/// What is chosen in a table, in the color of chosen text (`ChosenTextLayout`).
 private final class TableMarks: NSView {
     var rects: [CGRect] = [] { didSet { if rects != oldValue { needsDisplay = true } } }
     override var isFlipped: Bool { true }
@@ -63,10 +58,8 @@ private final class TableMarks: NSView {
     }
 }
 
-/// A table drawn from its top left, its words chosen by the pointer and copied.
 final class TableGrid: NSView, NSMenuItemValidation {
     private var table: TableLayout?
-    /// Made once something is chosen: a table only read needs none.
     private var counted: TableWords?
     private var words: TableWords? {
         if counted == nil { counted = table.map(TableWords.init) }
@@ -77,13 +70,11 @@ final class TableGrid: NSView, NSMenuItemValidation {
     var answer: (() -> String?)?
     var columnWidth: CGFloat = 0 { didSet { if columnWidth != oldValue { needsDisplay = true } } }
     private var links: [TextLink] = []
-    /// A link pressed, opened when let go on it; dragged off, the press chooses words instead.
     private var pressed: (link: TextLink, event: NSEvent)?
 
     override var isFlipped: Bool { true }
     override var acceptsFirstResponder: Bool { true }
 
-    /// `same`: the words it already shows, laid out anew; what is chosen in them stays.
     func show(_ table: TableLayout, same: Bool) {
         self.table = table
         counted = nil
@@ -93,8 +84,6 @@ final class TableGrid: NSView, NSMenuItemValidation {
 
     func placeLinks() { links = table?.links(at: .zero) ?? [] }
 
-    /// A row grown taller as its cells wrap anew is drawn again, or the part it grew by stays blank
-    /// until it scrolls away and back.
     override func setFrameSize(_ newSize: NSSize) {
         let changed = newSize != frame.size
         super.setFrameSize(newSize)
@@ -104,8 +93,6 @@ final class TableGrid: NSView, NSMenuItemValidation {
     override func draw(_ dirtyRect: NSRect) {
         table?.draw(at: .zero, width: columnWidth, line: 1, scale: window?.backingScaleFactor ?? 2)
     }
-
-    // MARK: The pointer
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
@@ -123,8 +110,6 @@ final class TableGrid: NSView, NSMenuItemValidation {
 
     private var selection: TranscriptSelection? { transcriptController?.selection }
 
-    /// As in the text around it: a press and a drag choose, over other rows too; a double click
-    /// chooses a word, a triple click the cell; a link opens when let go on it.
     override func mouseDown(with event: NSEvent) {
         let point = convert(event.locationInWindow, from: nil)
         pressed = nil
@@ -158,7 +143,6 @@ final class TableGrid: NSView, NSMenuItemValidation {
         transcriptActions?.openLink(link.link)
     }
 
-    /// The word under a point, or all its cell holds.
     private func word(at point: NSPoint, wholeCell: Bool) -> TableChoice? {
         guard let table, let words else { return nil }
         let place = words.places.place(table.index(at: point, in: words))
@@ -167,8 +151,6 @@ final class TableGrid: NSView, NSMenuItemValidation {
         let range = wholeCell ? NSRange(location: 0, length: text.length) : text.doubleClick(at: min(place.offset, text.length - 1))
         return .words(row: place.row, column: place.column, range: range)
     }
-
-    // MARK: Copying
 
     @objc func copy(_ sender: Any?) {
         if selection?.copyPassage() != true, let chosen { words?.copy(chosen) }
@@ -182,8 +164,6 @@ final class TableGrid: NSView, NSMenuItemValidation {
 
     func validateMenuItem(_ item: NSMenuItem) -> Bool { item.action != #selector(copy(_:)) || chosen != nil }
 
-    /// The text's menu, and the whole table copied. A right click on what is chosen keeps it;
-    /// elsewhere it chooses the word there, as in the text.
     override func menu(for event: NSEvent) -> NSMenu? {
         guard let words else { return nil }
         let point = convert(event.locationInWindow, from: nil)

@@ -8,8 +8,6 @@ import UIKit
 /// returns the active recognition session or nil when it cannot start.
 typealias VoiceRecognizer = @Sendable (Double) -> (any VoiceRecognition)?
 
-/// Routes a voice hold to this device's chosen recognition source: built-in OS on-device speech
-/// (default), OpenAI-compatible format, or a user-imported custom recognition service.
 @MainActor
 enum VoiceRecognizers {
     private static var lifecycleHooked = false
@@ -20,8 +18,6 @@ enum VoiceRecognizers {
         lifecycleHooked = true
         #if os(iOS)
         NotificationCenter.default.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { _ in
-            // Release immediately when idle; if finishing an utterance, let it finish under the
-            // iOS background task and tear down as soon as it settles.
             VoiceCustomRuntime.shared.teardownWhenIdle()
         }
         NotificationCenter.default.addObserver(forName: UIApplication.didReceiveMemoryWarningNotification, object: nil, queue: .main) { _ in
@@ -47,7 +43,6 @@ enum VoiceRecognizers {
         }
     }
 
-    /// Gets ready as a press begins, ahead of the first spoken words.
     static func prewarm() {
         #if ORZEN_TEST_HOOKS
         if ScriptedWords.given != nil || ScriptedWords.forcedFailure != nil { return }
@@ -171,8 +166,6 @@ struct VoiceUnavailable: Error {
 }
 
 #if ORZEN_TEST_HOOKS
-/// Deterministic stand-in for UI tests (`-OrZenVoiceWords <text>`), so UI tests verify hold, rise,
-/// cancel and settings without contacting external services or needing simulator speech assets.
 final class ScriptedWords: VoiceRecognition, @unchecked Sendable {
     static var given: String? { UserDefaults.standard.string(forKey: "OrZenVoiceWords") }
     static var forcedFailure: String? { UserDefaults.standard.string(forKey: "OrZenVoiceFail") }

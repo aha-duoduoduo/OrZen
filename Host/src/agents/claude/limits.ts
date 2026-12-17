@@ -15,14 +15,9 @@ const API = 'https://api.anthropic.com';
 /// Claude's program of resets, as its usage endpoint and claim name it.
 const PROGRAM = 'cedar_ember';
 const REQUEST_MS = 20_000;
-/// How long to leave the usage endpoint after it says too many, when it does not say how long.
 const RESETS_BACKOFF_MS = 5 * 60_000;
-/// Where the last answer about resets is kept, in the Host's data directory.
 const RESETS_FILE = 'claude-resets.json';
-/// Resets are given and used seldom: the answer kept is asked again after a day, and at once
-/// after one is used.
 const RESETS_FRESH_MS = 24 * 60 * 60_000;
-/// The window a model's own weekly limit is counted in, as resets and events name it.
 const MODEL_WINDOW = 'seven_day_overage_included';
 
 const WINDOWS: Record<string, { label: string; minutes: number }> = {
@@ -40,7 +35,6 @@ export interface PlanUsage {
   rate_limits: Record<string, any> | null;
 }
 
-/// The plan's windows, a model's own weekly windows (Fable's), and what extra usage has spent.
 export function planLimits(usage: PlanUsage): Pick<UsageLimits, 'plan' | 'windows' | 'extraUsage'> | null {
   const limits = usage.rate_limits;
   if (!usage.rate_limits_available || !limits) return null;
@@ -75,8 +69,6 @@ export interface RateLimitReport {
   unifiedWindows?: Record<string, { utilization?: number; resetsAt?: number } | undefined>;
 }
 
-/// The limits with the windows a report tells of as it says, the rest as they were; null when it
-/// tells nothing new.
 export function withReport(limits: UsageLimits, report: RateLimitReport, now = new Date()): UsageLimits | null {
   const told = new Map(Object.entries(report.unifiedWindows ?? {}));
   if (report.rateLimitType && typeof report.utilization === 'number') told.set(report.rateLimitType, report);
@@ -85,7 +77,6 @@ export function withReport(limits: UsageLimits, report: RateLimitReport, now = n
   for (const [type, window] of told) {
     if (typeof window?.utilization !== 'number') continue;
     const known = type === MODEL_WINDOW ? windows.find(entry => entry.model) : windows.find(entry => entry.id === type);
-    // One not in use was not in what was read: it is the plan's, and starts now.
     const started = WINDOWS[type];
     if (!known && !started) continue;
     const next = reported(known ?? { id: type, label: started!.label, usedPercent: 0, resetsAt: null, windowMinutes: started!.minutes },
@@ -101,8 +92,6 @@ function place(order: string[], id: string): number {
   return order.includes(id) ? order.indexOf(id) : order.length;
 }
 
-/// Spend past the plan, from `spend` (amounts in minor units with their exponent) or, from a CLI
-/// before it, `extra_usage` (cents); null while it is off.
 export function extraUsage(limits: Record<string, any>): UsageLimits['extraUsage'] {
   const spend = limits.spend;
   if (spend?.enabled && typeof spend.used?.amount_minor === 'number' && typeof spend.used.currency === 'string') {
@@ -134,10 +123,8 @@ export function claudeResets(block: any, windows: UsageWindow[], now = Date.now(
 export interface ClaudeAccountOptions {
   environment: () => Promise<NodeJS.ProcessEnv>;
   version: () => Promise<string | null>;
-  /// The Host's data directory, where the last answer about resets is kept.
   dataDirectory: string;
   log: Log;
-  /// The sign-in's token, when not where Claude Code keeps it (tests).
   token?: () => Promise<string | null>;
 }
 
@@ -167,8 +154,6 @@ export class ClaudeAccount {
     return { resets: claudeResets(saved?.block, windows), checkedAt: saved?.at ?? null };
   }
 
-  /// Asks the usage endpoint for the resets now and keeps the answer; asks running together share
-  /// one request.
   query(): Promise<void> {
     this.#querying ??= this.#ask().finally(() => { this.#querying = null; });
     return this.#querying;
@@ -213,16 +198,13 @@ export class ClaudeAccount {
     if (response.status === 401 || response.status === 403) throw new Error('请重新登录 Claude Code');
     if (!response.ok) throw new Error(`Claude 没有完成重置（${response.status}）`);
     const { result } = await response.json() as { result?: string };
-    // Unconfirmed, the same request id stays for the retry.
     if (result === 'unavailable' || !result) throw new Error('Claude 没有确认重置，稍后再试');
     this.#claims.delete(grant);
-    // What is left is asked again; asked too soon, the one used comes off what was kept.
     if (result === 'reset') await this.query().catch(() => this.#spent(grant));
     if (result === 'cooldown') throw new Error('重置正在冷却，稍后再试');
     return ({ reset: 'reset', not_limited: 'nothingToReset', already_used: 'alreadyRedeemed', ineligible: 'noCredit' } as const)[result as 'reset'] ?? 'noCredit';
   }
 
-  /// One use less of a reset, in the answer kept, without asking again.
   async #spent(grant: string): Promise<void> {
     const saved = await this.#load();
     const found = saved?.block?.grants?.find((entry: any) => entry?.id === grant);
@@ -244,13 +226,10 @@ export class ClaudeAccount {
     });
   }
 
-  /// On a Mac in the keychain, named for its folder when that is not the default; elsewhere in
-  /// `.credentials.json`.
   async #token(): Promise<string | null> {
     if (this.#options.token) return this.#options.token();
     const environment = await this.#options.environment();
     const folder = environment.CLAUDE_CONFIG_DIR;
-    // None saved, or none that reads, is signing in again to the user.
     let saved: string;
     try {
       if (process.platform === 'darwin') {

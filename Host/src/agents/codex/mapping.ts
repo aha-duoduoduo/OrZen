@@ -12,7 +12,6 @@ function isCodexItem(value: unknown): value is CodexItem {
 /// Codex thread items as Host items. Item IDs carry the thread ID, because a conversation can
 /// span several threads. User messages are skipped: the Host records them itself.
 export function itemEvent(threadId: string, value: unknown, phase: 'started' | 'completed'): AgentItemEvent | null {
-  // What Codex sends or kept: an item without its ID or type is none.
   if (!isCodexItem(value)) return null;
   const item = value;
   const nativeId = `${threadId}:${item.id}`;
@@ -21,7 +20,6 @@ export function itemEvent(threadId: string, value: unknown, phase: 'started' | '
     ({ type: 'item', nativeId, kind, status: done ? 'completed' : 'running', data });
   switch (item.type) {
     case 'agentMessage': {
-      // A question asked without waiting is said by its request instead, which the user answers.
       if (asyncQuestions(item).length) return text('assistant', { text: '' });
       const answerPhase = item.phase === 'final_answer' ? 'final' : item.phase === 'commentary' ? 'commentary' : undefined;
       return text('assistant', { text: String(item.text ?? ''), ...(answerPhase ? { phase: answerPhase } : {}) });
@@ -64,9 +62,6 @@ export function itemEvent(threadId: string, value: unknown, phase: 'started' | '
         ...(item.contentItems != null ? { output: textOf(item.contentItems) } : {})
       }), item.contentItems);
     case 'collabAgentToolCall':
-      // Every collaboration call is a step; the app counts only `spawnAgent` as a subagent. The
-      // agents it reaches and their last known states follow it, so a later `wait` can tell how
-      // an agent started earlier ended. The session adds a spawn's `taskName`.
       return tool(nativeId, 'subagent', item.status, done, {
         tool: String(item.tool ?? 'agent'), input: { prompt: item.prompt, model: item.model },
         ...(item.prompt ? { prompt: String(item.prompt) } : {}), ...(item.model ? { model: String(item.model) } : {}),
@@ -91,15 +86,11 @@ export function itemEvent(threadId: string, value: unknown, phase: 'started' | '
   }
 }
 
-/// The short name the agent gave a subagent it spawned, from the new thread's `thread/started`:
-/// the last part of its `agent_path`, as `hook_inventory` of `/root/hook_inventory`.
 export function subagentTaskName(thread: Record<string, any>): string | null {
   const path = thread.source?.subAgent?.thread_spawn?.agent_path;
   return typeof path === 'string' && path ? path.split('/').filter(Boolean).at(-1) ?? null : null;
 }
 
-/// The questions of a message Codex sends without waiting for the answer (`request_user_input_async`):
-/// the user's next message answers them.
 export function asyncQuestions(item: CodexItem): Question[] {
   const questions = Array.isArray(item.questions) ? item.questions as { title?: unknown; options?: unknown }[] : [];
   return questions.filter(question => String(question.title ?? '').trim()).map((question, index) => ({
@@ -111,8 +102,6 @@ export function asyncQuestions(item: CodexItem): Question[] {
   }));
 }
 
-/// `turn/plan/updated` as the turn's todo list. Codex says a step in progress is `inProgress`
-/// (0.174); the apps' is `in_progress`.
 export function todoEvent(threadId: string, params: Record<string, any>): AgentItemEvent {
   const steps = (Array.isArray(params.plan) ? params.plan : []) as { step?: string; status?: string }[];
   return {
@@ -139,7 +128,6 @@ function toolStatus(status: unknown, done: boolean): ItemStatus {
   return 'running';
 }
 
-/// The end of a turn as `turn/completed` reports it.
 export function turnEnded(turn: Record<string, any>, usage: ModelUsage[] | null, resetAt: string | null): AgentEvent {
   const status = turn.status === 'interrupted' ? 'interrupted' : turn.status === 'failed' ? 'failed' : 'completed';
   return {
@@ -196,8 +184,6 @@ function failureClass(code: string | null): FailureClass {
   }
 }
 
-/// A turn's usage, summed from `thread/tokenUsage/updated`: each report's `last` is one model
-/// request. Codex counts cached input inside `inputTokens`; the Host keeps them apart.
 export class TurnUsageCounter {
   #usage: ModelUsage | null = null;
 
@@ -221,7 +207,6 @@ export class TurnUsageCounter {
     };
   }
 
-  /// What the turn has used so far.
   get(): ModelUsage[] | null {
     return this.#usage ? [this.#usage] : null;
   }
@@ -233,7 +218,6 @@ export class TurnUsageCounter {
   }
 }
 
-/// Context use from a token report: the latest request's tokens against the model's window.
 export function contextOf(tokenUsage: Record<string, any>): { usedTokens: number; maxTokens: number } | null {
   const window = Number(tokenUsage.modelContextWindow);
   return Number.isFinite(window) && window > 0 ? { usedTokens: Number(tokenUsage.last?.totalTokens ?? 0), maxTokens: window } : null;

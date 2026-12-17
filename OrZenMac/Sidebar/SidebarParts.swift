@@ -1,27 +1,21 @@
 import AppKit
 import SwiftUI
 
-/// The rounded fill behind a conversation row: raised with a soft shadow when it is open, a
-/// tint under the pointer.
 enum RowBackground {
     enum State { case none, hover, picked, selected }
 
     static func draw(_ state: State, in rect: CGRect) {
         guard state != .none, let context = NSGraphicsContext.current?.cgContext else { return }
-        // A fill under the pointer or a chosen thing's corner, as anywhere: the panel's own,
-        // concentric with the window's, would leave nothing for the 8 a row stands in from it.
         let radius = Theme.fillRadius(rect.height)
         let path = RoundedRectangle(cornerRadius: radius, style: .continuous).path(in: rect).cgPath
         context.saveGState()
         if state == .selected {
-            // The shadow's offset is in the screen's space: down, whichever way the view is flipped.
             context.setShadow(offset: CGSize(width: 0, height: -1), blur: 2, color: NSColor.black.withAlphaComponent(0.3).cgColor)
         }
         context.addPath(path)
         context.setFillColor((state == .selected ? Theme.pick : Theme.hover).cgColor)
         context.fillPath()
         context.restoreGState()
-        // Picked with the open one: outlined, so it reads apart from the open one's raised fill.
         if state == .picked {
             context.addPath(RoundedRectangle(cornerRadius: radius - 0.5, style: .continuous).path(in: rect.insetBy(dx: 0.5, dy: 0.5)).cgPath)
             context.setStrokeColor(Theme.pickedEdge.cgColor)
@@ -31,16 +25,13 @@ enum RowBackground {
     }
 }
 
-/// A symbol that acts as a button: a project's plus, the settings at the sidebar foot.
 final class IconButton: PressView {
     private var image: NSImage?
     private var shown: (symbol: String, color: NSColor)
     private let size: () -> CGFloat
     private let weight: NSFont.Weight
-    /// Pressed by the first click into a window that is not the key one, as the row it sits in is.
     var takesFirstClick = false
 
-    /// `size` is asked for again at another text size.
     init(symbol: String, size: @escaping @autoclosure () -> CGFloat, weight: NSFont.Weight = .regular, color: NSColor) {
         shown = (symbol, color)
         self.size = size
@@ -51,7 +42,6 @@ final class IconButton: PressView {
     }
     required init?(coder: NSCoder) { fatalError() }
 
-    /// Another symbol or color, at the same size.
     func show(symbol: String, color: NSColor) {
         guard symbol != shown.symbol || color != shown.color else { return }
         shown = (symbol, color)
@@ -73,10 +63,6 @@ final class IconButton: PressView {
     override func isAccessibilityElement() -> Bool { alphaValue > 0.5 }
 }
 
-/// A group's conversations as plain dots, ending where the conversations' own dots sit
-/// (`SidebarModel.dots`): solid, told apart by color alone, a running one breathing; the ones
-/// to notice first at the start. One each up to five; past five a sixth fades out at the end, as
-/// if the row went on under a veil. Drawn by layers, so a breath costs no drawing.
 final class CountDots: NSView {
     static let diameter = StateDot.groupDiameter
     private static let gap: CGFloat = 3
@@ -113,10 +99,8 @@ final class CountDots: NSView {
 
     private var places: Int { marks.count + (more ? 1 : 0) }
 
-    /// The width of the dots, the fading one included.
     var width: CGFloat { places > 0 ? CGFloat(places) * (Self.diameter + Self.gap) - Self.gap : 0 }
 
-    /// The dots, in the colors of the appearance the view is in.
     override func updateLayer() {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
@@ -146,7 +130,6 @@ final class CountDots: NSView {
             dot.frame = CGRect(x: x, y: y, width: Self.diameter, height: Self.diameter)
             x += Self.diameter + Self.gap
         }
-        // From the middle of the last whole dot to the end, more and more of it fades away.
         veil.frame = bounds
         let from = bounds.width > 0 ? max(0, (bounds.width - Self.diameter * 1.5 - Self.gap) / bounds.width) : 0
         veil.locations = [0, NSNumber(value: Double(from)), 1]
@@ -157,19 +140,13 @@ final class CountDots: NSView {
     override func isAccessibilityElement() -> Bool { false }
 }
 
-/// A small control coming and going under the pointer, in place of the dots: it grows out of
-/// the size of the dot that sat where it is and fades in, and shrinks back into one as it goes,
-/// eased, without a bounce. Its frame stays put; only its layer's look moves, and faded out it
-/// takes no click (`alphaValue`).
 enum Pop {
-    /// A dot's size, as a share of the control's.
     private static let dot: CGFloat = 0.35
 
     static func show(_ view: NSView, delay: CFTimeInterval = 0) {
         view.wantsLayer = true
         guard let layer = view.layer else { return }
         let start = CACurrentMediaTime() + delay
-        // Coming back while still going: from where it is.
         let current = layer.presentation()
         let grow = CABasicAnimation(keyPath: "transform")
         grow.fromValue = (current?.opacity ?? 0) > 0.05 ? current!.transform : scaled(view.bounds, dot)
@@ -222,7 +199,6 @@ enum Pop {
         CATransaction.commit()
     }
 
-    /// Scaled about the view's middle.
     private static func scaled(_ bounds: CGRect, _ scale: CGFloat) -> CATransform3D {
         var transform = CATransform3DMakeTranslation(bounds.midX, bounds.midY, 0)
         transform = CATransform3DScale(transform, scale, scale, 1)
@@ -234,7 +210,6 @@ enum Pop {
 /// typed, Escape gives up. It is the drawn name made editable: no box, the same font and place,
 /// only the caret and the words chosen show it is being edited.
 final class RenameField: NSTextField, NSTextFieldDelegate {
-    /// The name as typed when editing ends, `nil` when it was given up.
     var onEnd: ((String?) -> Void)?
     private var cancelled = false
 
@@ -253,8 +228,6 @@ final class RenameField: NSTextField, NSTextFieldDelegate {
     }
     required init?(coder: NSCoder) { fatalError() }
 
-    /// Shows the field with the name chosen, in the font the name is drawn in when it changes,
-    /// once any menu that started it has closed: the table takes focus back when one does.
     func begin(_ name: String, font: NSFont? = nil) {
         cancelled = false
         if let font { self.font = font }
@@ -264,8 +237,6 @@ final class RenameField: NSTextField, NSTextFieldDelegate {
             MainActor.assumeIsolated {
                 guard let self, let window = self.window, !self.isHidden else { return }
                 window.makeFirstResponder(self)
-                // The window's shared field editor draws its own background, a dark box in the dark
-                // appearance, and the system's selection; AppKit sets its background again for each field.
                 if let editor = self.currentEditor() as? NSTextView {
                     editor.drawsBackground = false
                     editor.insertionPointColor = Theme.t1

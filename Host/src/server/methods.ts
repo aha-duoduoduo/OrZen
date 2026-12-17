@@ -28,14 +28,11 @@ const WINDOW = 60;
 const MAX_WINDOW = 500;
 const MAX_DELTA_ITEMS = 500;
 
-/// What a connection keeps between requests.
 export interface ConnectionState {
   readonly id: string;
   subscribed: boolean;
   readonly watching: Set<string>;
-  /// The app and device: a paired device's name, else as the client introduced itself in `hello`.
   client: string | null;
-  /// The language the app shows (`hello.language`), which the Host's own words are sent in.
   language: Language;
   readonly access: Access;
 }
@@ -58,23 +55,16 @@ export interface MethodDependencies {
   machines: Machines;
   installs: Installs;
   updates: Updates;
-  /// Where chats live: the folder an agent's commands are asked in for a conversation with none.
   chatRoot: string;
-  /// Gives this Host a new name, which every app and machine shows.
   rename: (name: string) => HostInfo;
 }
 
-/// An answer asked for again and again, mostly the same: a client that sends `known`, the tag it
-/// was given with the last one (or an empty one), gets only the tag back while nothing changed. One
-/// that sends none, older than this, gets the answer as it always was.
 function unlessKnown(params: Record<string, unknown>, answer: object): object {
   if (typeof params.known !== 'string') return answer;
   const tag = createHash('sha256').update(JSON.stringify(answer)).digest('base64url').slice(0, 22);
   return params.known === tag ? { tag, unchanged: true } : { ...answer, tag };
 }
 
-/// The protocol's methods: the kernel's own, then those extensions registered. Each decodes its
-/// parameters and calls one operation.
 export class Methods {
   #kernel: Record<string, Method>;
   #extensions: Map<string, MethodHandler>;
@@ -89,7 +79,6 @@ export class Methods {
   }
 
   resolve(name: string): Method | null {
-    // Its own methods only: a name such as `constructor` is not one.
     const kernel = Object.hasOwn(this.#kernel, name) ? this.#kernel[name] : undefined;
     if (kernel) return kernel;
     const extension = this.#extensions.get(name);
@@ -102,7 +91,6 @@ function kernelMethods(
   names: () => string[]
 ): Record<string, Method> {
   const user = userOf;
-  // The owner's devices do what the owner does: only they get certificates (docs/connection.md).
   const owner = (connection: ConnectionState) => {
     if (connection.access.kind !== 'owner' && connection.access.kind !== 'device') throw new HostError('forbidden', '只有主人的设备可以管理设备与扩展');
   };
@@ -114,20 +102,15 @@ function kernelMethods(
       }
       return {
         host: info, seq: store.seq, methods: names(),
-        // The last update's ID and outcome: a client that asked for an update reconnects and
-        // checks it, since being back alone does not tell a new version from a rolled-back one.
         update: updates.last(), updates: updates.available, latest: updates.latest(),
-        // The device this connection's token is for: one paired here before certificates trades it.
         ...(connection.access.kind === 'device' ? { device: connection.access.device.id } : {})
       };
     },
 
-    /// Updates this Host from its configured source while it is in use; see docs/host-updates.md.
     'host.update': () => updates.start(),
 
     'host.updateStatus': () => updates.status(),
 
-    /// The version an update would bring, asked again when someone checks for updates.
     'host.latest': () => ({ latest: updates.latest() }),
 
     'devices.list': (_params, connection) => {
@@ -135,15 +118,11 @@ function kernelMethods(
       return { devices: devices.list() };
     },
 
-    /// `{id, blob}`: an invitation for a new device (docs/connection.md): its contents, sealed with
-    /// a key only the link holds, wait here ten minutes for the device to take them once.
     'devices.invite': (params, connection) => {
       owner(connection);
       return invites.deposit(params.id, params.blob);
     },
 
-    /// `{name}`: the owner renames this machine; its apps, the owner's devices and its other
-    /// machines show the new name at once.
     'host.rename': (params, connection) => {
       owner(connection);
       const name = string(params.name, 'name').trim();
@@ -151,35 +130,26 @@ function kernelMethods(
       return rename(name);
     },
 
-    /// This Host among the owner's machines: its key for the owner to certify, whether it is
-    /// enrolled, its routes, and the machines it knows (docs/cross-machine-conversations.md).
     'machines.state': (_params, connection) => {
       owner(connection);
       return machines.state();
     },
 
-    /// `{owner, certificate, machines}`: the owner's key, the certificate it signed for this Host,
-    /// and the machines the owner knows with their routes.
     'machines.enroll': (params, connection) => {
       owner(connection);
       return machines.enroll(string(params.owner, 'owner'), signed(params.certificate, 'certificate'), params.machines);
     },
 
-    /// `{name?}`: a one-line command that installs a Host on a new Linux server and reports back,
-    /// for one machine within half an hour: `{id, command, expiresAt}`.
     'machines.install': (params, connection) => {
       owner(connection);
       return installs.prepare(params.name);
     },
 
-    /// `{id}`: what the new machine reported, `{joined: {hostId, name, routes, token} | null, expired}`.
     'machines.installStatus': (params, connection) => {
       owner(connection);
       return installs.status(params.id);
     },
 
-    /// `{handover, machines}`: two owners made one; the machines the one handing over had come with
-    /// it. The other machines are told.
     'machines.handover': (params, connection) => {
       owner(connection);
       const handover = params.handover as Partial<Handover> | null;
@@ -187,7 +157,6 @@ function kernelMethods(
       return machines.handover({ ...signed(handover, 'handover'), countersignature: handover.countersignature }, params.machines);
     },
 
-    /// `{revocation}`: the owner takes a Host or a device out; the other machines are told.
     'machines.revoke': (params, connection) => {
       owner(connection);
       machines.revoke(signed(params.revocation, 'revocation'));
@@ -199,7 +168,6 @@ function kernelMethods(
       return options.length ? { ...status, options } : status;
     }) }),
 
-    /// All of an agent's models, offered or not, for the page that chooses them.
     'agents.models': params => modelChoices.read(string(params.agent, 'agent')),
 
     'agents.setModels': (params, connection) => {
@@ -209,7 +177,6 @@ function kernelMethods(
       return {};
     },
 
-    /// For the first start: which agents this machine has installed and signed in, and whether UCU is.
     'agents.detect': () => detectAgents(agents, homedir()),
 
     'agents.configure': (params, connection) => {
@@ -243,8 +210,6 @@ function kernelMethods(
       return { extensions: extensions.list() };
     },
 
-    /// The agent's commands in a working directory, with that project's own skills; a chat, which
-    /// the apps send with no folder, gets them in the chats' folder (Codex lists no skills without one).
     'agents.commands': async params => {
       const id = string(params.agent, 'agent');
       const driver = agents.get(id);
@@ -255,9 +220,6 @@ function kernelMethods(
       return { commands: await driver.commands(cwd ?? chatRoot) };
     },
 
-    /// Conversation summaries changed after `since` (all active ones when 0); afterwards the
-    /// connection receives every change as it happens. `previews: false` leaves out the start of
-    /// each last answer, which a list does not show: most of a first sync's size.
     sync: (params, connection) => {
       const since = integer(params.since, 0);
       const seq = store.seq;
@@ -283,8 +245,6 @@ function kernelMethods(
     'conversation.history': params => {
       const id = string(params.id, 'id');
       const items = store.itemsBefore(id, integer(params.before, 0), Math.min(integer(params.limit, WINDOW), MAX_WINDOW));
-      // The turns of these items: the window carries only the last turns, and an earlier turn
-      // tells how long it took and how it ended.
       const turns = [...new Set(items.map(item => item.turnId))].flatMap(turnId => (turnId && store.turn(turnId)) || []);
       return { items: items.map(wireItem), turns, hasMoreBefore: items.length > 0 && store.itemsBefore(id, items[0]!.position, 1).length > 0 };
     },
@@ -304,7 +264,6 @@ function kernelMethods(
         .map(turn => ({ id: turn.id, text: turn.input.text, createdAt: turn.createdAt })) };
     },
 
-    /// Goes back to before `turnId`; with `text`, sends it next, which is how a message is edited.
     'conversation.rewind': (params, connection) => service.rewind(
       string(params.id, 'id'), string(params.turnId, 'turnId'), user(connection),
       typeof params.text === 'string' ? { text: params.text, ...(Array.isArray(params.attachmentIds) ? { attachmentIds: params.attachmentIds.map(String) } : {}) } : undefined
@@ -319,8 +278,6 @@ function kernelMethods(
       return null;
     },
 
-    /// Archived conversations, a page at a time: pass the last one's `activityAt` as `before`, and
-    /// `known` to hear only that it did not change.
     'conversation.archived': params => {
       // At least one: a page of none would always have more.
       const limit = Math.max(1, Math.min(integer(params.limit, 50), 200));
@@ -393,8 +350,6 @@ function openConversation(store: Store, params: Record<string, unknown>) {
   const since = integer(params.since, 0);
   const known = knownOutline(params.known);
   const outline = known && store.sections.outline(id, seq, known);
-  // What an app holds that has not had the sections yet is some newest items, which need not begin
-  // where a section does: it gets the last sections whole.
   if (since > 0 && !(known?.epoch === '' && outline?.sections.length)) {
     const items = store.itemsSince(id, since, MAX_DELTA_ITEMS + 1);
     if (items.length <= MAX_DELTA_ITEMS) {
@@ -437,8 +392,6 @@ function signed(value: unknown, name: string): Signed {
   return { payload: entry.payload, signature: entry.signature };
 }
 
-/// The fields of a change to a conversation, each of its type: a string where a yes or no belongs
-/// is refused, not taken as yes. Fields not given stay as they are.
 function conversationPatch(params: Record<string, unknown>): ConversationPatch {
   const patch: Record<string, unknown> = {};
   const take = (key: keyof ConversationPatch, fits: (value: unknown) => boolean, what: string) => {
@@ -463,7 +416,6 @@ function integer(value: unknown, fallback: number): number {
   return Number.isInteger(number) && number >= 0 ? number : fallback;
 }
 
-/// The user behind a connection, as messages they send name them.
 function userOf(connection: ConnectionState): Sender {
   return {
     kind: 'user', client: connection.client,

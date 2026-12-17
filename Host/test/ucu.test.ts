@@ -13,8 +13,6 @@ import { startHost } from '../src/app.ts';
 import { packageVersion } from '../src/server/version.ts';
 import { connect, FakeDriver, temporaryDirectory, testConfig, testHost, waitFor } from './helpers.ts';
 
-// A stand-in for `ucu requests`: it repeats the lines added to a file, and writes each command it
-// reads to another, answering as the test tells it.
 const STAND_IN = `
 import { appendFileSync, existsSync, readFileSync, watch } from 'node:fs';
 const [events, commands, replies] = process.argv.slice(2, 5);
@@ -113,7 +111,6 @@ test('an answer that is not one of the buttons is refused, and the request stays
 
 test('allowing and denying, from the lock screen or a notification, are the buttons that allow the least and refuse', async () => {
   const asking = await conversation();
-  // UCU's access to an app, its buttons as it gives them.
   const access = [
     { id: 'deny_always', label: '始终拒绝', style: 'destructive' }, { id: 'deny', label: '不允许' },
     { id: 'allow_session', label: '允许本次会话', style: 'primary' }, { id: 'allow_always', label: '始终允许' }
@@ -132,31 +129,32 @@ test('allowing and denying, from the lock screen or a notification, are the butt
   await waitFor(() => said().length === 2);
   assert.deepEqual(said()[1]!.answer, { id: 'r2', action: 'cancel' });
 
-  // Nothing to allow with: a password, or a question of UCU's own.
   const none: RequestChoice[][] = [[{ id: 'cancel', label: '取消' }, { id: 'password', label: '好', style: 'primary', password: true }], [{ id: 'cancel', label: '取消' }]];
   for (const actions of none) {
     assert.equal(quickChoices(actions), null);
   }
 });
 
-test('a system dialog no conversation is known for is the machine\'s own, written nowhere; UCU\'s own cards stay on the Mac', async () => {
+// The user may be away from the Mac: an approval of UCU's own that no conversation is known for,
+// from an agent run in a terminal or under Codex before it was told the conversation (2026-12-17),
+// waited on the Mac's screen alone.
+test('a request no conversation is known for, a system dialog or UCU\'s own, is the machine\'s own, written nowhere', async () => {
   const app = await connect(host.port);
   snapshot(request('card1'), request('card2', 'no-such-conversation'));
-  await new Promise(resolve => setTimeout(resolve, 60));
-  assert.deepEqual(host.service.machineRequests(), []);
+  await waitFor(() => host.service.machineRequests().length === 2);
+  say({ type: 'request.closed', id: 'card1', reason: 'withdrawn', callWaiting: false });
+  say({ type: 'request.closed', id: 'card2', reason: 'answered_on_mac', action: 'allow', callWaiting: false });
+  await waitFor(() => host.service.machineRequests().length === 0);
   say({ type: 'request.opened', request: request('d1', undefined, 'system') });
   say({ type: 'request.opened', request: request('d2', 'no-such-conversation', 'system') });
   await waitFor(() => host.service.machineRequests().length === 2);
-  // The apps are told the list as it changes, and can ask for it.
   const [first] = (await app.call('requests.list')).requests;
   assert.deepEqual([first.kind, first.status, first.data.title, first.data.choices.map((choice: { id: string }) => choice.id)], ['request', 'pending', '想操作 d1', ['deny', 'allow']]);
   assert.equal(app.pushed.filter(message => message.type === 'requests').at(-1)?.requests.length, 2);
-  // Answered as any request is, it goes back to UCU; closed on the Mac, it goes.
   assert.throws(() => host.service.respond(first.id, { choice: 'other' }, { kind: 'user' }), /没有这个选项/);
   await app.call('request.respond', { itemId: first.id, answer: { choice: 'allow' } });
   await waitFor(() => said().length === 1);
   assert.deepEqual(said()[0]!.answer, { id: 'd1', action: 'allow' });
-  // Denied from a notification's button: its own button that refuses.
   const second = host.service.machineRequests().find(each => each.id !== first.id)!;
   assert.deepEqual(requestDecisions(second), ['allow', 'deny']);
   await app.call('request.respond', { itemId: second.id, answer: { decision: 'deny' } });

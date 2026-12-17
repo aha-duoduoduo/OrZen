@@ -1,7 +1,6 @@
 import Foundation
 import Markdown
 
-/// A piece of inline text with its style.
 public struct InlineRun: Sendable, Equatable, Hashable {
     public var text: String
     public var bold = false
@@ -9,9 +8,7 @@ public struct InlineRun: Sendable, Equatable, Hashable {
     public var code = false
     public var strike = false
     public var link: String?
-    /// A picture in the line, in a document only; `text` is the mark it stands as.
     public var image: InlineImage?
-    /// A LaTeX formula in the line; `text` keeps the raw formula with delimiters for copy, search and fallback.
     public var math: String?
 
     public init(_ text: String, bold: Bool = false, italic: Bool = false, code: Bool = false, strike: Bool = false, link: String? = nil, image: InlineImage? = nil, math: String? = nil) {
@@ -20,20 +17,14 @@ public struct InlineRun: Sendable, Equatable, Hashable {
 }
 
 public struct ListEntry: Sendable, Equatable, Hashable {
-    /// Empty for an item's text going on after a code block or table it holds.
     public var marker: String
     public var depth: Int
-    /// The item's paragraphs: later ones line up with the first one's text, not its marker.
     public var paragraphs: [[InlineRun]]
 }
 
 public enum TableAlignment: Sendable, Equatable, Hashable { case leading, center, trailing }
 
 extension MarkdownBlocks {
-    /// Bold or italic that ends with a mark and runs straight on, as Chinese writes it
-    /// (`**原因：**顶栏…`): CommonMark does not take marks between a punctuation mark and a letter as
-    /// closing, so the stars showed. The punctuation moves out after them (`**原因**：顶栏`), which
-    /// reads the same. Code, fenced or in a line, is left as it is.
     static func closingEmphasis(_ text: String) -> String {
         guard text.contains("**") || text.contains("__") else { return text }
         return CodeSpans.mapProse(text) { prose in
@@ -45,19 +36,16 @@ extension MarkdownBlocks {
     }
 }
 
-/// One top-level block of a Markdown answer; the transcript gives each its own row.
 public enum MarkdownBlock: Sendable, Equatable, Hashable {
     case paragraph([InlineRun])
     case heading(level: Int, [InlineRun])
     case list([ListEntry])
     case quote([InlineRun])
-    /// `depth`: how many list levels it is set in, as an item's own code block or table is.
     case code(language: String?, text: String, depth: Int = 0)
     case table(alignments: [TableAlignment], header: [[InlineRun]], rows: [[[InlineRun]]], depth: Int = 0)
-    /// A standalone LaTeX display formula (`$$...$$` or `\[...\]`); `raw` keeps the original text.
     case math(latex: String, raw: String, depth: Int = 0)
-    /// Files shown on their own, by a paragraph that is only images, or only names them. Several
-    /// are all pictures, shown side by side; any other kind has a row of its own.
+    /// A Mermaid diagram whose fence has closed (`DiagramBlocks`); one still being written is `code`.
+    case diagram(text: String, depth: Int = 0)
     case media([MediaRef])
     case rule
 }
@@ -67,7 +55,7 @@ public enum MarkdownBlocks {
         let protected = MathBlocks.protect(text)
         let spans = protected.spans
         let document = Document(parsing: closingEmphasis(protected.text), options: [.disableSmartOpts])
-        return shownTogether(document.children.flatMap { child -> [MarkdownBlock] in
+        return DiagramBlocks.marked(text, shownTogether(document.children.flatMap { child -> [MarkdownBlock] in
             if let list = child as? ListItemContainer { return mediaList(list, spans: spans) ?? listBlocks(list, spans: spans) }
             if let paragraph = child as? Paragraph {
                 if let refs = media(paragraph, spans: spans) { return refs.map { .media([$0]) } }
@@ -75,10 +63,9 @@ public enum MarkdownBlocks {
                 return paragraphBlocks(paragraph, depth: 0, rich: false, spans: spans)
             }
             return block(child, spans: spans).map { [$0] } ?? []
-        })
+        }))
     }
 
-    /// Pictures one after another show side by side.
     private static func shownTogether(_ blocks: [MarkdownBlock]) -> [MarkdownBlock] {
         var result: [MarkdownBlock] = []
         for block in blocks {
@@ -92,7 +79,6 @@ public enum MarkdownBlocks {
         return result
     }
 
-    /// `rich`: read for a document, its pictures and HTML kept in the lines (`inline`).
     static func block(_ markup: Markup, rich: Bool = false, spans: [MathBlocks.Span] = []) -> MarkdownBlock? {
         switch markup {
         case let paragraph as Paragraph:
@@ -194,7 +180,6 @@ public enum MarkdownBlocks {
                 if let checkbox = item.checkbox { marker = checkbox == .checked ? "☑" : "☐" }
                 var paragraphs: [[InlineRun]] = []
                 var marked = false
-                // The item's text so far, under its marker the first time.
                 func close() {
                     guard !paragraphs.isEmpty || !marked else { return }
                     entries.append(ListEntry(marker: marked ? "" : marker, depth: depth, paragraphs: paragraphs.isEmpty ? [[]] : paragraphs))
@@ -235,7 +220,6 @@ public enum MarkdownBlocks {
         return blocks
     }
 
-    /// A list with nothing but files shown or named in it, an item each.
     private static func mediaList(_ list: ListItemContainer, spans: [MathBlocks.Span] = []) -> [MarkdownBlock]? {
         var blocks: [MarkdownBlock] = []
         for item in list.listItems {
@@ -309,7 +293,6 @@ public enum MarkdownBlocks {
             while let last = words.last, isBlank(last) { words.removeLast() }
             for var part in paragraphBlocks(Paragraph(words), depth: depth, spans: spans) {
                 if case .paragraph(var runs) = part {
-                    // The space that stood between the words and the picture has nothing to part now.
                     if let first = runs.first, first.math == nil, !first.code { runs[0].text = String(first.text.drop { $0 == " " }) }
                     if let last = runs.last, last.math == nil, !last.code, last.text.hasSuffix(" ") {
                         runs[runs.count - 1].text = String(last.text.reversed().drop { $0 == " " }.reversed())
@@ -332,7 +315,6 @@ public enum MarkdownBlocks {
         return blocks
     }
 
-    /// `label: path` written as one piece of text.
     private static func labelled(_ words: String) -> (label: String, path: String)? {
         guard let colon = words.firstIndex(where: { $0 == ":" || $0 == "：" }), words.distance(from: words.startIndex, to: colon) <= 24 else { return nil }
         let label = String(words[..<colon])
@@ -340,8 +322,6 @@ public enum MarkdownBlocks {
         return label.contains(" ") || label.contains("/") || path.contains(" ") || path.isEmpty || path.hasPrefix("//") ? nil : (label, path)
     }
 
-    /// What an image names: by its extension; a web address or inline data without one is a
-    /// picture, as is usual for images, and a file named this way with another extension is a file.
     private static func imageKind(_ source: String) -> MediaKind {
         if let kind = MediaKind.of(source) { return kind }
         let lowered = source.lowercased()
@@ -378,9 +358,7 @@ public enum MarkdownBlocks {
 
     private static func inlineParts(_ markup: Markup, rich: Bool = false, spans: [MathBlocks.Span] = []) -> [InlinePart] {
         var parts: [InlinePart] = []
-        // What the tags in the line have turned on so far, on top of the Markdown's.
         var tagged = InlineRun("")
-        // A `<br>` just before, in an answer: the space or the line's own end after it adds nothing.
         var broken = false
         func walk(_ node: Markup, _ outer: Style) {
             var style = outer
@@ -423,7 +401,6 @@ public enum MarkdownBlocks {
                 if rich, !source.isEmpty, (MediaKind.of(source) ?? .image) == .image {
                     picture(InlineImage(source: source, alt: alt), style)
                 } else if rich {
-                    // A video, a sound or a PDF is a link to where it opens.
                     var linked = style
                     linked.link = image.source == nil ? nil : source
                     append(alt.isEmpty ? source : alt, linked)
@@ -462,7 +439,6 @@ public enum MarkdownBlocks {
             }
         }
         for child in markup.children { walk(child, Style()) }
-        // One that ends the text has no line after it.
         if broken, case .run(var last)? = parts.last, last.text.hasSuffix("\n") {
             last.text.removeLast()
             parts.removeLast()

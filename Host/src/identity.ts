@@ -1,29 +1,20 @@
-// The app's identity (`Config/identity.xcconfig` in the repository): the names, folders, port
-// and addresses the Host's defaults come from. A staged runtime carries its own copy beside
-// `src/`, so a Host installed from one, here or on another machine, reads the same.
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 export interface Identity {
-  /// The Mac app's id.
   bundleId: string;
-  /// The Host's app id on a Mac, its LaunchAgent's label and the keychain item of its owner token.
   hostId: string;
-  /// The Host's folder in ~/Library/Application Support and ~/Library/Logs on a Mac.
   hostFolder: string;
   port: number;
-  /// The push service's address, as `https://host`.
   pushService: string;
   urlScheme: string;
-  /// The name Claude Code's requests carry with the quota fix on, and the fix's setting's name.
   claudeEntrypoint: string;
   claudeEntrypointLabel: string;
 }
 
 export const IDENTITY_FILE = 'identity.xcconfig';
 
-/// `NAME = value` lines, with `//` comments and `$(NAME)` taking an earlier value.
 export function parseIdentity(text: string): Record<string, string> {
   const values: Record<string, string> = {};
   for (const raw of text.split('\n')) {

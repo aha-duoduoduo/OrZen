@@ -26,8 +26,6 @@ public enum VoiceArchiveExtractor {
         }
     }
 
-    // MARK: ZIP (Store & Deflate, standard + ZIP64)
-
     @discardableResult
     public static func extractZip(
         from zipURL: URL,
@@ -45,7 +43,6 @@ public enum VoiceArchiveExtractor {
         try fh.seek(toOffset: fileSize - tailLen)
         guard let tail = try fh.read(upToCount: Int(tailLen)) else { throw VoiceServiceError("无法读取压缩包目录") }
 
-        // Locate End of Central Directory record (0x06054b50)
         var eocdPos = -1
         if tail.count >= 22 {
             var i = tail.count - 22
@@ -63,7 +60,6 @@ public enum VoiceArchiveExtractor {
         var cdSize = UInt64(readU32(tail, eocdPos + 12))
         var cdOffset = UInt64(readU32(tail, eocdPos + 16))
 
-        // Handle ZIP64 End of Central Directory locator if present right before EOCD
         if (cdOffset == 0xFFFF_FFFF || cdSize == 0xFFFF_FFFF || cdCount == 0xFFFF), eocdPos >= 20 {
             let loc = eocdPos - 20
             if tail[loc] == 0x50 && tail[loc + 1] == 0x4b && tail[loc + 2] == 0x06 && tail[loc + 3] == 0x07 {
@@ -116,7 +112,6 @@ public enum VoiceArchiveExtractor {
             }
             cursor = nameStart + nameLen + extraLen + commentLen
 
-            // Reject symlinks; skip directory entries.
             let unixMode = (extAttrs >> 16) & 0xF000
             if unixMode == 0xA000 {
                 throw VoiceServiceError("压缩包包含不允许的符号链接")
@@ -167,8 +162,6 @@ public enum VoiceArchiveExtractor {
         }
         return extracted
     }
-
-    // MARK: TAR (.tar.gz and .tar.bz2)
 
     private static func extractTarGz(from gzURL: URL, to destDir: URL, shouldCancel: (@Sendable () -> Bool)?) throws {
         guard let gz = gzopen(gzURL.path, "rb") else {
@@ -246,7 +239,6 @@ public enum VoiceArchiveExtractor {
             let size = parseTarOctal(header, offset: 124, length: 12)
             let pad = (512 - (size % 512)) % 512
 
-            // GNU long name ('L')
             if typeFlag == UInt8(ascii: "L"), size <= 65_536 {
                 var buf = [UInt8](repeating: 0, count: Int(size))
                 _ = try buf.withUnsafeMutableBytes { try readExact($0.baseAddress!, Int(size)) }
@@ -254,7 +246,6 @@ public enum VoiceArchiveExtractor {
                 pendingLongName = parseCString(buf)
                 continue
             }
-            // PAX extended header ('x')
             if typeFlag == UInt8(ascii: "x"), size <= 65_536 {
                 var buf = [UInt8](repeating: 0, count: Int(size))
                 _ = try buf.withUnsafeMutableBytes { try readExact($0.baseAddress!, Int(size)) }
@@ -273,7 +264,6 @@ public enum VoiceArchiveExtractor {
                 rawName = prefix.isEmpty ? name : "\(prefix)/\(name)"
             }
 
-            // Reject symlinks ('2') and hardlinks ('1'); only extract regular files ('0' or 0).
             if typeFlag == UInt8(ascii: "2") || typeFlag == UInt8(ascii: "1") {
                 throw VoiceServiceError("压缩包包含不允许的链接条目")
             }
@@ -308,8 +298,6 @@ public enum VoiceArchiveExtractor {
             if pad > 0 { try skipExact(pad) }
         }
     }
-
-    // MARK: Helpers
 
     private static func streamCopy(
         from src: FileHandle,
@@ -391,8 +379,6 @@ public enum VoiceArchiveExtractor {
                     if status != Z_OK {
                         throw VoiceServiceError("ZIP 解压数据损坏")
                     }
-                    // Keep inflating while output filled up: zlib can still hold decoded bytes
-                    // even after `avail_in` reaches zero.
                     if stream.avail_in == 0 && stream.avail_out > 0 {
                         break
                     }

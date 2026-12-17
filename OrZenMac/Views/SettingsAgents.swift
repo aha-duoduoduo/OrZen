@@ -1,10 +1,6 @@
 import OrZenKit
 import SwiftUI
 
-/// The machine's agents (the Harness page): what a new conversation starts with (the agent, and
-/// each agent's model and reasoning effort, kept by the Host for every device: the Mac's and the
-/// phone's new pages start from them), then each agent's sign-in, permission and how it runs
-/// there; under Pi, its providers and extensions across the machines.
 struct AgentsSection: View {
     var model: SettingsModel
 
@@ -24,7 +20,6 @@ struct AgentsSection: View {
                     .settingsMenu()
                 }
             }
-            // Only when there is a choice: one installed Harness is always the one shown.
             if host.installedAgents.count > 1 {
                 ComposerHarnessesCard(host: host)
             }
@@ -36,16 +31,12 @@ struct AgentsSection: View {
     }
 }
 
-/// One agent on the machine: the model and effort its new conversations start with, its sign-in,
-/// then its options as its adapter lets the user set them, such as the permission new
-/// conversations start in.
 private struct AgentCard: View {
     var model: SettingsModel
     var host: HostModel
     var agent: AgentInfo
     @State private var choosing = false
 
-    /// Every machine that has this agent, the page's first.
     private var targets: [HostModel] {
         let having = model.app.hosts.filter { $0.isConnected && $0.agent(agent.id)?.capabilities?.modelChoice == true }
         return having.filter { $0.id == host.id } + having.filter { $0.id != host.id }
@@ -56,7 +47,6 @@ private struct AgentCard: View {
         let modelId = agent.listed(chosen.model)
         let efforts = agent.model(modelId ?? agent.defaultModel?.id)?.efforts ?? []
         let hasModels = !agent.models.isEmpty
-        // One chosen before it was left out of the list still shows as what is chosen.
         let options = agent.models + (agent.hiddenModels?.filter { $0.id == modelId } ?? [])
         SectionLabelText(text: agent.name)
         SettingsCard {
@@ -65,7 +55,6 @@ private struct AgentCard: View {
                     Picker("", selection: Binding(get: { modelId ?? "" }, set: { id in
                         host.changeNewConversationDefaults { $0.agents[agent.id, default: .init()].model = id.isEmpty ? nil : id }
                     })) {
-                        // Unset, the agent's own default, by the name it goes by now.
                         Text(agent.defaultModel.map { String(localized: "\($0.displayName)（默认）") } ?? String(localized: "默认")).tag("")
                         ForEach(options) { Text($0.displayName).tag($0.id) }
                     }
@@ -114,7 +103,6 @@ private struct AgentCard: View {
         .sheet(isPresented: $choosing) { ModelChoiceSheet(agent: agent, targets: targets) }
     }
 
-    /// Who is signed in and until when: Claude Code's claude.ai sign-in ends some 30 days after it is made.
     static func detail(_ login: AgentLogin) -> String {
         guard login.signedIn else { return String(localized: "没有登录") }
         let account = login.account ?? ""

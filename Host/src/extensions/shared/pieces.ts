@@ -6,7 +6,6 @@ import { Readable } from 'node:stream';
 
 export const PIECE = 1024 * 1024;
 
-/// A piece of a file from `offset`, as the other machine asked for it.
 export async function readPiece(path: string, offset: number): Promise<{ data: string; done: boolean }> {
   const file = await open(path, 'r');
   try {
@@ -18,7 +17,6 @@ export async function readPiece(path: string, offset: number): Promise<{ data: s
   }
 }
 
-/// The bytes of a file on the other machine, each piece fetched with `fetch`.
 export function pulled(fetch: (offset: number) => Promise<{ data: string; done: boolean }>): Readable {
   return Readable.from((async function* () {
     for (let offset = 0; ;) {

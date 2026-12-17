@@ -1,15 +1,7 @@
 import CoreGraphics
 import Foundation
 
-/// A simple SVG picture drawn in its colors: what a project's logo needs, where the platform has
-/// no SVG reader of its own (the phone's ImageIO has none; the Mac's AppKit reads SVG itself). It
-/// draws the shapes logos are made of (paths, rectangles, circles, ellipses, lines, polygons) in
-/// document order, filled and stroked in flat colors, with their groups' colors and transforms;
-/// gradients are drawn black, and text, images, clips and masks left out. The result is a picture
-/// for `LogoMark` to make its mark from.
 enum SVGMark {
-    /// The picture drawn `size` pixels on its longer side; nil when the text is not SVG or holds
-    /// no shape.
     static func render(_ data: Data, size: Int = 256) -> CGImage? {
         guard let text = String(data: data, encoding: .utf8) else { return nil }
         let tags = Tag.all(in: text)
@@ -22,13 +14,11 @@ enum SVGMark {
         guard let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
                                       space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
         else { return nil }
-        // SVG's y runs down; the bitmap's runs up.
         context.translateBy(x: 0, y: CGFloat(height))
         context.scaleBy(x: scale, y: -scale)
         context.translateBy(x: -box.minX, y: -box.minY)
 
         var styles = [Style()]
-        // Inside definitions (gradients, clips, masks, symbols): nothing there is drawn in place.
         var hidden = 0
         var drew = false
         for tag in tags {
@@ -60,7 +50,6 @@ enum SVGMark {
     private static let definitions: Set<String> = ["defs", "clipPath", "mask", "symbol", "pattern", "marker", "linearGradient",
                                                    "radialGradient", "filter", "title", "desc", "metadata", "style", "text"]
 
-    /// Draws one shape; whether anything was drawn.
     private static func draw(_ shape: CGPath, _ style: Style, in context: CGContext) -> Bool {
         context.saveGState()
         defer { context.restoreGState() }
@@ -122,7 +111,6 @@ enum SVGMark {
         return values.count == 4 ? CGRect(x: values[0], y: values[1], width: values[2], height: values[3]) : nil
     }
 
-    /// A length as written, without its unit.
     static func number(_ text: String?) -> CGFloat? {
         guard let text = text?.trimmingCharacters(in: .whitespaces) else { return nil }
         let digits = text.prefix { $0.isNumber || $0 == "." || $0 == "-" || $0 == "+" || $0 == "e" || $0 == "E" }
@@ -134,7 +122,6 @@ enum SVGMark {
     }
 }
 
-/// What a shape is drawn with: its own attributes over its groups'.
 private struct Style {
     /// SVG fills black unless told otherwise, and strokes nothing.
     var fill: CGColor? = CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 1)
@@ -160,7 +147,6 @@ private struct Style {
         if let width = SVGMark.number(values["stroke-width"]) { next.strokeWidth = width }
         if let value = SVGMark.number(values["fill-opacity"]) { next.fillOpacity = value }
         if let value = SVGMark.number(values["stroke-opacity"]) { next.strokeOpacity = value }
-        // A group's opacity carries to what is in it, shape by shape: near enough for a logo.
         if let value = SVGMark.number(values["opacity"]) { next.opacity = opacity * value }
         if let rule = values["fill-rule"] ?? values["clip-rule"] { next.evenOdd = rule == "evenodd" }
         switch values["stroke-linecap"] {
@@ -179,7 +165,6 @@ private struct Style {
         return next
     }
 
-    /// A flat color; nothing is nil, and a gradient, a pattern or an unlisted name black.
     private static func color(_ text: String) -> CGColor? {
         let value = text.trimmingCharacters(in: .whitespaces).lowercased()
         func rgb(_ r: CGFloat, _ g: CGFloat, _ b: CGFloat, _ a: CGFloat = 1) -> CGColor { CGColor(srgbRed: r, green: g, blue: b, alpha: a) }
@@ -210,7 +195,6 @@ private struct Style {
         return rgb(0, 0, 0)
     }
 
-    /// `matrix`, `translate`, `scale`, `rotate`, `skewX` and `skewY`; the last written applies first.
     private static func transform(_ text: String) -> CGAffineTransform {
         var result = CGAffineTransform.identity
         var rest = text[...]
@@ -237,8 +221,6 @@ private struct Style {
     }
 }
 
-/// A tag of the document, in order: its name, its attributes, and whether it opens, closes or
-/// stands alone.
 private struct Tag {
     var name: String
     var attributes: [String: String]
@@ -250,7 +232,6 @@ private struct Tag {
         var rest = text[...]
         while let start = rest.firstIndex(of: "<") {
             let after = rest[rest.index(after: start)...]
-            // Comments are passed over whole, declarations and CDATA with them.
             if after.hasPrefix("!--") {
                 guard let end = after.range(of: "-->") else { break }
                 rest = after[end.upperBound...]

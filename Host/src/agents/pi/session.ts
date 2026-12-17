@@ -27,10 +27,6 @@ interface PiSessionDependencies {
   onProcess?: (child: ChildProcess) => void;
 }
 
-/// One conversation as a Pi session in RPC mode. The Host names the session, so a later process
-/// resumes it with the same `--session-id`. Pi asks nothing by itself; in the `ask` mode the
-/// bridge extension asks the Host before a tool changes anything, and the question extension
-/// gives the model a tool to ask the user.
 export class PiSession implements AgentSession {
   readonly nativeId: string;
   readonly canSteer = true;
@@ -40,13 +36,8 @@ export class PiSession implements AgentSession {
   #mapper: PiEventMapper;
   #log: Log;
   #running = false;
-  /// What was sent into the running turn. One that comes as Pi's run ends stays in Pi's queue,
-  /// taken only with the next message; it is taken back and sent again, the turn going on with it,
-  /// so it is answered in the turn it joined.
   #steered: Promise<Record<string, unknown>>[] = [];
-  /// Pi's run has settled and the turn is being ended.
   #ending = false;
-  /// How many commands the bash extension has going on in the background.
   #background = 0;
   #allowed = new Set<string>();
   #pending = new Map<string, string>();
@@ -64,8 +55,6 @@ export class PiSession implements AgentSession {
     this.#emit = emit;
     this.#log = log;
     this.model = model;
-    // Pi numbers messages per process: a resumed session needs its own prefix, or its items would
-    // take the IDs of earlier ones.
     this.#mapper = new PiEventMapper(`${nativeId.slice(0, 8)}-${randomUUID().slice(0, 6)}`);
     rpc.on('event', record => this.#event(record));
     rpc.on('exit', code => this.#exited(code));
@@ -114,7 +103,6 @@ export class PiSession implements AgentSession {
     this.#steered = [];
     this.#userMessages ??= await this.#forkPoints().then(points => points?.length ?? null);
     this.#running = true;
-    // Pi compacts through its own command; the turn ends when the compaction does.
     const command = parseCommand(input.text);
     if (command?.name === 'compact') {
       // Pi declines to compact a short session; that is an answer, not a failed turn.
@@ -127,7 +115,6 @@ export class PiSession implements AgentSession {
       this.#settled({ aborted: false });
       return;
     }
-    // The bridge's command; sent alone, as what the Host adds before a message would hide it.
     if (command?.name === 'reload') {
       const failed = await this.#rpc.command('prompt', { message: '/reload' }).then(() => null, (error: unknown) => error);
       this.#emit({
@@ -139,12 +126,10 @@ export class PiSession implements AgentSession {
       this.#settled({ aborted: false });
       return;
     }
-    // Pi may have just begun a run of its own, for a command that ended: this then follows it.
     const response = await this.#rpc.command('prompt', { ...await message(input), streamingBehavior: 'followUp' }).catch(error => {
       this.#running = false;
       throw error;
     });
-    // An extension command handles the prompt without starting a run.
     if (response?.disposition === 'handled') this.#settled({ aborted: false });
   }
 
@@ -178,11 +163,9 @@ export class PiSession implements AgentSession {
   #event(record: PiRecord): void {
     if (record.type === 'extension_ui_request') return this.#dialog(record);
     if (record.type === 'agent_settled') return this.#settled(record);
-    // The bridge took it as no usage; what was reported, for knowing which provider does it.
     if (record.type === 'message_end' && record.message?.[IMPLAUSIBLE_USAGE]) {
       this.#log('pi.usage.implausible', { model: `${record.message.provider}/${record.message.model}`, reported: record.message[IMPLAUSIBLE_USAGE] });
     }
-    // Not for a message of the Host's: Pi began a run by itself, as when a background command ended.
     if (record.type === 'agent_start' && !this.#running) {
       this.#mapper.beginTurn();
       this.#running = true;
@@ -190,7 +173,6 @@ export class PiSession implements AgentSession {
     }
     for (const event of this.#mapper.map(record)) {
       this.#emit(event);
-      // A compaction within a turn leaves the session smaller now, not when the turn ends.
       if (compacted(event)) this.#reportContext();
     }
   }
@@ -201,8 +183,6 @@ export class PiSession implements AgentSession {
     void this.#end(record);
   }
 
-  /// Ends the turn once Pi's run has settled. What was sent into it and is still in Pi's queue, as
-  /// a message that came while the run ended, is sent again first and the turn goes on with it.
   async #end(record: PiRecord): Promise<void> {
     const points = await this.#forkPoints();
     const left: Record<string, unknown>[] = [];
@@ -250,9 +230,6 @@ export class PiSession implements AgentSession {
     return Array.isArray(response?.messages) ? response.messages : null;
   }
 
-  /// The bridge's approval dialog becomes a permission request, the question extension's input
-  /// dialog the questions; other extensions' dialogs have nobody to answer them here. What an extension tells the user, as `/mcp` reports its servers
-  /// in RPC mode, becomes a notice in the conversation, and its footer status the conversation's.
   #dialog(record: PiRecord): void {
     if (record.method === 'setStatus' && record.statusKey === BACKGROUND_STATUS) {
       const before = this.backgroundWork;
@@ -260,7 +237,6 @@ export class PiSession implements AgentSession {
       if (this.backgroundWork !== before) this.#emit({ type: 'info', background: this.backgroundWork });
       return;
     }
-    // A line for the footer of Pi's terminal; shown under the composer instead.
     if (record.method === 'setStatus' && typeof record.statusKey === 'string') {
       const text = typeof record.statusText === 'string' && record.statusText.trim() ? record.statusText.trim() : null;
       this.#emit({ type: 'info', status: { key: record.statusKey, text } });
@@ -323,7 +299,6 @@ export class PiSession implements AgentSession {
   }
 }
 
-/// A prompt record: context first, files by path, images as image blocks.
 async function message(input: AgentTurnInput): Promise<Record<string, unknown>> {
   const files = input.attachments.filter(attachment => !isImage(attachment)).map(fileNote);
   const images = await Promise.all(input.attachments.filter(attachment => isImage(attachment)).map(async image => ({

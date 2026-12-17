@@ -26,7 +26,6 @@ afterEach(async () => {
 
 const user = { kind: 'user' as const };
 const send = (conversationId: string, text: string) => host.service.send({ requestId: crypto.randomUUID(), from: user, conversationId, text });
-/// The agent answers and ends its turn.
 const answer = (driver: FakeDriver, text: string) => {
   driver.latest.emit({ type: 'item', nativeId: `${driver.id}-${text}`, kind: 'assistant', status: 'completed', data: { text } });
   driver.latest.end();
@@ -57,7 +56,6 @@ test('going back before a turn sets it and later ones aside, and each agent cont
   assert.deepEqual(claude.latest.sent.at(-1)?.context, [], '分支已经包含保留的内容，被回退的不交接');
   answer(claude, 'ALPHA 和 BETA');
 
-  // Editing a message: go back before it and send the new text in its place.
   const edited = await host.service.rewind(id, next.turnId, user, { text: '改成问 ALPHA' });
   assert.equal(edited.sent?.delivery, 'started');
   await waitFor(() => claude.latest.sent.at(-1)?.text === '改成问 ALPHA');
@@ -137,7 +135,6 @@ test('a fork keeps its own sessions and settings: going back in it branches its 
   await host.service.rewind(fork.id, later.turnId, user);
   assert.deepEqual(claude.branches.at(-1), { from: `${original}~2`, keep: 2 }, '截的是分支自己的会话');
 
-  // Forking a conversation in a git worktree keeps its project (the repository root).
   const repo = join(directory.path, 'repo');
   const tree = join(directory.path, 'tree');
   mkdirSync(repo);

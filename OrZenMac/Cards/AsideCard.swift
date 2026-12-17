@@ -1,24 +1,16 @@
 import AppKit
 import OrZenKit
 
-/// A side question about a conversation, on a card of its own, as Claude Code's /btw: asked
-/// without adding to the conversation, its answer coming in as it is written; the agent may do
-/// what it may in the conversation, whose permission mode the side question follows. Follow-ups go
-/// to the same side question; another one is another card. Asked in the card's composer
-/// (`CardComposer`), where what the agent asks is asked too.
 @MainActor
 final class AsideController: NSViewController, CardContent {
     var onCardChange: (() -> Void)?
     private let app: AppModel
     private let host: HostModel
-    /// What is asked, as both cards ask it.
     let question: AsideQuestion
-    /// The side question, once its first question is asked.
     var asideId: String? { question.asideId }
     /// Its first question on its way to the Host: the side question listed meanwhile is this one.
     var isAsking: Bool { question.sending }
     private let expand = BarButton(symbol: StepSymbols.openInMain, label: String(localized: "在主区域打开"), help: String(localized: "在主区域打开"), symbolSize: 12)
-    /// What was asked and answered, laid out as the main transcript is.
     private let transcript = TranscriptController()
     private let note = ScaledLabel(wrappingLabelWithString: "")
     private let composer: CardComposer
@@ -60,8 +52,6 @@ final class AsideController: NSViewController, CardContent {
         view = root
     }
 
-    // Follows its side question only while it shows. Laid out as tiles, only one card is followed:
-    // the rest show what they fetched on appearing.
     override func viewWillAppear() {
         super.viewWillAppear()
         observing = Observing { [weak self] in self?.refresh() }
@@ -87,7 +77,6 @@ final class AsideController: NSViewController, CardContent {
         if let asideId { host.showBeside(asideId) }
     }
 
-    /// Words from the conversation, quoted at the start of the question.
     func ask(quote: String) {
         _ = view
         composer.text = AsideQuestion.quoting(quote, before: composer.text)
@@ -98,8 +87,6 @@ final class AsideController: NSViewController, CardContent {
         _ = view
         composer.focus()
     }
-
-    // MARK: Following
 
     private func refresh() {
         if let unavailable = question.unavailable { return show(nil, note: unavailable) }
@@ -115,8 +102,6 @@ final class AsideController: NSViewController, CardContent {
         view.needsLayout = true
     }
 
-    /// The side question's own questions and answers, as the main transcript lays them out: a
-    /// fork's copied turns are the conversation it came from, and are left out.
     private func show(_ model: ConversationModel?, note text: String?) {
         note.stringValue = text ?? ""
         note.isHidden = text == nil
@@ -124,8 +109,6 @@ final class AsideController: NSViewController, CardContent {
         guard let model else { return }
         transcript.bind(model: model, host: host, app: app, agentsKey: host.agents.map(\.id).joined(separator: ","))
     }
-
-    // MARK: Actions
 
     private func ask(_ text: String, done: @escaping @MainActor (Bool) -> Void) {
         guard question.canAsk(text) else { return done(false) }
@@ -139,20 +122,15 @@ final class AsideController: NSViewController, CardContent {
         refresh()
     }
 
-    /// The side question exists now: the card follows it, and offers to open it.
     private func asked() {
         if view.window != nil { host.showBeside(asideId) }
         onCardChange?()
     }
 
-    /// The side question in the main column, as any conversation, for what the card does not
-    /// show: its steps, a request to answer.
     private func openInMain() {
         guard let asideId else { return }
         app.selection = .conversation(host: host.id, id: asideId)
     }
-
-    // MARK: Layout
 
     private func place() {
         let bounds = view.bounds
@@ -161,7 +139,6 @@ final class AsideController: NSViewController, CardContent {
         composer.frame = CGRect(x: 12, y: bounds.height - 12 - boxHeight, width: width, height: boxHeight)
         let shown = CGRect(x: 0, y: 0, width: bounds.width, height: max(0, composer.frame.minY - 8))
         transcript.scrollView.frame = shown
-        // The text fades out at the card's title row and over the question box.
         transcript.setInsets(NSEdgeInsets(top: 8, left: 0, bottom: 16, right: 0),
                              fades: TranscriptFades(top: 0...12, bottom: (shown.height - 16)...shown.height))
         let noteHeight = note.sizeThatFits(CGSize(width: bounds.width - 32, height: .greatestFiniteMagnitude)).height

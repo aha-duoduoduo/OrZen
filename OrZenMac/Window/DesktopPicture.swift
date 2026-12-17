@@ -14,7 +14,6 @@ final class DesktopPicture {
         let clips: Bool
         let fill: NSColor
 
-        /// Where the picture lies on a screen of this frame, in the same coordinates.
         func rect(on screen: CGRect) -> CGRect {
             let size = CGSize(width: image.width, height: image.height)
             guard size.width > 0, size.height > 0, scaling != .scaleAxesIndependently else { return screen }
@@ -28,10 +27,8 @@ final class DesktopPicture {
 
     private(set) var snapshot: Snapshot?
     private var loading: (url: URL, dark: Bool)?
-    /// A picture was read.
     var onLoad: (() -> Void)?
 
-    /// The picture the screen shows now, if it is the one already read.
     func current(for screen: NSScreen) -> Snapshot? {
         guard let snapshot, snapshot.url == NSWorkspace.shared.desktopImageURL(for: screen), snapshot.dark == Self.dark else { return nil }
         return snapshot
@@ -62,15 +59,11 @@ final class DesktopPicture {
 
     private struct Read: @unchecked Sendable { let image: CGImage? }
 
-    /// The system's appearance, which picks the image of a picture that follows it; the app's
-    /// own appearance is always dark.
     private static var dark: Bool { UserDefaults.standard.string(forKey: "AppleInterfaceStyle") == "Dark" }
 
-    /// Heavily blurred once shown, so a 1024-pixel copy is enough.
     nonisolated private static func read(_ url: URL, dark: Bool) -> CGImage? {
         guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
         var index = CGImageSourceGetPrimaryImageIndex(source)
-        // A picture that follows the appearance names its light and dark images ("l" and "d").
         if let metadata = CGImageSourceCopyMetadataAtIndex(source, 0, nil),
            let tag = CGImageMetadataCopyTagWithPath(metadata, nil, "apple_desktop:apr" as CFString),
            let text = CGImageMetadataTagCopyValue(tag) as? String, let data = Data(base64Encoded: text),

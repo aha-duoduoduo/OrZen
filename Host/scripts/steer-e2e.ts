@@ -32,7 +32,6 @@ const slow: Extension = {
   }
 };
 
-/// When Claude Code began on each message, by its ID.
 const begun = new Map<string, number>();
 
 interface Scene {
@@ -42,7 +41,6 @@ interface Scene {
   byUser?: boolean;
   /// What the message says before the word it asks for; without it Claude makes an ended call again.
   says?: string;
-  /// What each call comes to, and the longest the message may wait, in seconds.
   calls: string[];
   within: number;
   check?: (cwd: string) => void;
@@ -82,7 +80,6 @@ await runE2E('steer', {
       const cwd = join(e2e.project, name);
       mkdirSync(join(cwd, '.claude'), { recursive: true });
       writeFileSync(join(cwd, 'kiwi.txt'), 'quartz\n');
-      // Reading a file and sending a message take no time by themselves.
       writeFileSync(join(cwd, '.claude/settings.json'), JSON.stringify({ hooks: { PreToolUse: [{ matcher: 'Read|mcp__orzen__conversation_send', hooks: [{ type: 'command', command: 'sleep 5' }] }] } }));
       return cwd;
     };
@@ -122,7 +119,6 @@ await runE2E('steer', {
       const answer = items.filter(item => item.kind === 'assistant').map(item => String(item.data.text)).at(-1) ?? '';
       console.log(`\n▶ ${name}：消息等了 ${waited ?? '（中断后重新送）'} 秒；操作 ${outcome.join('，')}\n  结果：${result}\n  回答：${answer.slice(0, 300)}`);
       const wrong = (what: string) => failures.push(`${name}：${what}`);
-      // Another conversation's message may be answered with conversation_reply.
       const replied = items.some(item => item.data.tool === 'mcp__orzen__conversation_reply' && JSON.stringify(item.data.input).includes(word));
       if (!answer.includes(word) && !replied) wrong(`没有照加入的消息做：${items.filter(item => item.kind === 'assistant' || item.kind === 'tool').map(item => item.data.text ?? item.data.tool).join(' / ').slice(0, 900)}`);
       if (/user doesn't want/.test(result)) wrong('操作被说成用户拒绝');

@@ -78,7 +78,6 @@ try {
   const question = await start(`Run exactly this shell command: ${command('question', 5)}`, { permissionMode: 'default' });
   const stopped = await start(`Run exactly this shell command in the foreground and wait until it ends: ${command('stopped', 120)}`);
   const background = await start(`Use the Agent tool (subagent) with run_in_background set to true, once, with this prompt: "Run this shell command in the foreground and wait until it ends: ${command('background', 100)} . Then reply OVER." As soon as it is started, reply with the single word STARTED and end your turn.`);
-  // A conversation of the first Host's own asks one of the second's, whose agent is scripted.
   const answerer = await start('等着', { agent: 'scripted' });
   scripted.latest.end();
   ownConversation = (await client.call('message.send', {
@@ -148,7 +147,6 @@ try {
   console.error(launched.lines.filter(line => /launcher\.|host\.|agent\.|failed/.test(line)).slice(-30).join('\n').slice(0, 6_000));
   throw error;
 } finally {
-  // Their native sessions go with them.
   for (const id of made) {
     await app.call('turn.interrupt', { conversationId: id }).catch(() => undefined);
     await until(() => idle(id), '停下', 20_000).catch(() => undefined);

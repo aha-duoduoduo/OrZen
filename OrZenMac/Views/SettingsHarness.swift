@@ -2,7 +2,6 @@ import AppKit
 import OrZenKit
 import SwiftUI
 
-/// The page: every MCP server and skill, by machine and Harness.
 struct HarnessSection: View {
     var model: SettingsModel
     @State private var matrix = HarnessMatrix()
@@ -12,7 +11,6 @@ struct HarnessSection: View {
     private static let groups: [(kind: String, title: String)] = [("mcp", "MCP"), ("skill", String(localized: "harness.skills", defaultValue: "Skill"))]
     private static let column: CGFloat = 30
     private static let machineGap: CGFloat = 8
-    /// A machine with one Harness still has room for its name.
     private static let machineWidth: CGFloat = 44
 
     private var hosts: [HostModel] { model.app.hosts }
@@ -61,7 +59,6 @@ struct HarnessSection: View {
             Text("已打开的对话要重新打开才会读到改动").font(.orzenMeta).foregroundStyle(Color(Theme.t3))
                 .padding(EdgeInsets(top: 10, leading: 16, bottom: 0, trailing: 0))
         }
-        // Placed on a view that is always here: the groups come and go.
         Color.clear.frame(height: 0)
             .confirmationDialog(title(matrix.pending), isPresented: Binding(get: { matrix.pending != nil }, set: { if !$0 { matrix.pending = nil } }),
                                 titleVisibility: .visible, presenting: matrix.pending) { pending in
@@ -84,7 +81,6 @@ struct HarnessSection: View {
             : String(localized: "把哪一份“\(pending.row.name)”装到 \(place)？")
     }
 
-    /// Where the copy is, and what tells it from the others.
     private func versionTitle(_ version: HarnessMatrix.Version, _ pending: HarnessMatrix.Pending) -> String {
         var parts = ["\(version.host.name) · \(version.agent.name)"]
         if let modified = version.item.modified, modified > 0 {
@@ -116,7 +112,6 @@ struct HarnessSection: View {
         }
         .padding(EdgeInsets(top: 10, leading: 16, bottom: 6, trailing: 16))
         .frame(maxWidth: .infinity)
-        // Opaque, as it stays over the rows scrolling under it; neutral, as the cards are.
         .background(Color(Theme.float), in: Rectangle())
     }
 
@@ -190,13 +185,11 @@ struct HarnessSection: View {
     }
 }
 
-/// A new MCP server or skill: what it is, and which Harnesses get it.
 private struct AddHarnessItemSheet: View {
     var matrix: HarnessMatrix
     var hosts: [HostModel]
     @Environment(\.dismiss) private var dismiss
     @State private var kind = "mcp"
-    // MCP
     @State private var name = ""
     @State private var remote = false
     @State private var command = ""
@@ -204,7 +197,6 @@ private struct AddHarnessItemSheet: View {
     @State private var environment = ""
     @State private var address = ""
     @State private var headers = ""
-    // Skill
     @State private var fromGit = false
     @State private var folder: URL?
     @State private var gitAddress = ""
@@ -226,7 +218,6 @@ private struct AddHarnessItemSheet: View {
         return fromGit ? !gitAddress.isEmpty : folder != nil
     }
 
-    /// What installing would replace.
     private var replaces: Bool {
         let wanted = kind == "mcp" ? name : (fromGit ? "" : folder?.lastPathComponent ?? "")
         return !wanted.isEmpty && matrix.rows.contains { $0.kind == kind && $0.name == wanted }

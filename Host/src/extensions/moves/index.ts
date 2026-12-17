@@ -8,18 +8,10 @@ import { optional } from '../../contracts/extensions.ts';
 import { folderPath, holdsFiles, inChats, MOVED_CHATS } from '../shared/files.ts';
 import { transfers, type Transfers } from './transfer.ts';
 
-/// A move a conversation's agent asked for, waiting for its turn to end: a conversation does not
-/// move while it runs. Here, to `path` (made for it when `made`); or to another machine, by its
-/// Host's id, to `folder` as that machine reads it. `next` is sent to its agent there.
 type PendingMove = { path: string; next: string; made: boolean } | { machine: string; folder: string; next: string };
 
 const READY_MS = 5_000;
 
-/// Conversations moving to another project, on this machine or another (docs/cross-machine-conversations.md):
-/// the agent moves its own conversation when the user asks, and the apps move one to another
-/// machine. On this machine the conversation and its native sessions move (`conversation.move`);
-/// to another, its records go there with their ids, its agent starts a session of its own there
-/// with the history handed over, and it is deleted here.
 export function moves(): Extension {
   return {
     name: 'moves',
@@ -30,7 +22,6 @@ export function moves(): Extension {
       host.on('turnEnded', (conversation, turn) => {
         const pending = host.state.get<PendingMove>('move', conversation.id);
         if (!pending) return;
-        // Stopped by the user: it stays. A turn the Host goes on with moves when that ends.
         if (turn.status === 'interrupted' && turn.failure?.class !== 'host_restart') {
           host.state.set('move', null, conversation.id);
           if ('made' in pending && pending.made) void rmdir(pending.path).catch(() => undefined);
@@ -86,9 +77,6 @@ export function moves(): Extension {
         }
       });
 
-      /// `{conversationId, machine, cwd, agent?}`: moves a conversation that is not running to a
-      /// folder on another machine, by its Host's id; `agent` when that machine has not the one it
-      /// ran on. Returns where it is now.
       host.method('transfer', async params => {
         const conversation = host.read.requireConversation(params.conversationId);
         const cwd = optional(params.cwd);
@@ -99,8 +87,6 @@ export function moves(): Extension {
   };
 }
 
-/// Moves the conversation now its turn has ended, and sends its agent on there. A message already
-/// queued starts first, and the conversation moves when that turn ends.
 async function movePending(host: HostApi, mover: Transfers, conversation: Conversation, pending: PendingMove): Promise<void> {
   if ('machine' in pending) {
     const moved = await mover.transfer(conversation, pending.machine, pending.folder, { next: pending.next }).catch((error: unknown) => error);

@@ -11,8 +11,6 @@ const INSTRUCTIONS = [
   'When the user wants to take this chat into a project, new or existing, use move_to_project.'
 ].join(' ');
 
-/// Chats, conversations without a project, each work in a folder of their own under the chat
-/// root: the agent is told how to use it, and a chat moved into a project leaves it tidy.
 export function chats(): Extension {
   return {
     name: 'chats',
@@ -29,9 +27,6 @@ export function chats(): Extension {
   };
 }
 
-/// A chat's folder once its conversation has moved into `project`: removed when nothing is left
-/// in it, else moved into the project under `OrZen Chats`; kept while a conversation still works
-/// in it.
 async function settle(host: HostApi, folder: string, project: string): Promise<{ folder: 'removed' | 'moved' | 'kept'; path: string }> {
   if (host.read.conversations({ includeArchived: true }).some(conversation => conversation.cwd === folder)) return { folder: 'kept', path: folder };
   if (!(await stat(folder).then(info => info.isDirectory(), () => false))) return { folder: 'removed', path: folder };
@@ -43,7 +38,6 @@ async function settle(host: HostApi, folder: string, project: string): Promise<{
   await mkdir(parent, { recursive: true });
   const target = await freePath(parent, basename(folder));
   await rename(folder, target).catch(async error => {
-    // Across volumes, a copy and then the original gone.
     if ((error as NodeJS.ErrnoException).code !== 'EXDEV') throw error;
     await cp(folder, target, { recursive: true });
     await rm(folder, { recursive: true, force: true });

@@ -1,6 +1,3 @@
-/// What this app asks of a Host, to tell a Host older than the app: one that offers some of a
-/// group's methods (`conversation.*`, `files.*`) but not one the app uses. A group the Host does
-/// not offer at all is an extension it does not run, not an old Host.
 public enum HostMethods {
     public static let used: Set<String> = [
         "agents.commands", "agents.configure", "agents.list", "agents.models", "agents.setModels", "aside.ask", "attachments.hold", "checkpoints.diff", "checkpoints.restore", "checkpoints.startOver",
@@ -20,7 +17,6 @@ public enum HostMethods {
         "usage.conversations", "usage.day", "usage.summary", "webhooks.follow",
     ]
 
-    /// The methods the app uses that this Host should have and does not, sorted.
     public static func missing(from offered: [String]) -> [String] {
         let have = Set(offered)
         let groups = Set(offered.map(group))

@@ -10,9 +10,6 @@ import { openCodeLimits } from './opencode-usage.ts';
 import type { AcpFlavor } from './flavor.ts';
 import type { AcpAgentConfig } from './session.ts';
 
-/// OpenCode through its own ACP server (`opencode acp`), the way it offers itself to editors. Its
-/// sessions are listed, read back and resumed through the protocol, so its history imports and an
-/// imported conversation goes on in the same session.
 export const openCodeFlavor: AcpFlavor = {
   modes: {
     build: { name: '直接动手', description: '按 OpenCode 自己的权限设置修改文件、运行命令' },
@@ -22,11 +19,7 @@ export const openCodeFlavor: AcpFlavor = {
   // With its own config's `small_model`, or the title agent's model (1.19.3).
   namesSessions: 'list',
   choosesModels: true,
-  // Its build mode asks only what its own settings say to ask; as for Antigravity, OrZen's mode
-  // that asks nothing allows those requests as they come.
   fullAccess: { mode: { id: 'bypassPermissions', name: '完全放开', description: '不再询问，所有操作直接执行' }, native: 'build' },
-  // Its protocol takes no instructions: its own config's `instructions` names files it adds to
-  // the system prompt, and a config given in OPENCODE_CONFIG_CONTENT is merged over the user's.
   launchInstructions: {
     extension: '.md',
     content: instructions => instructions,
@@ -56,7 +49,6 @@ function exited(said: string[]): string | null {
   return null;
 }
 
-/// A long path's end, so that what is wrong in the file still fits after it.
 function shortFile(path: string): string {
   return path.length > 60 ? `…/${path.split('/').slice(-2).join('/')}` : path;
 }
@@ -82,27 +74,22 @@ function wrongField(line: string): string {
   return other ? `${other[1]} 写得不对` : line;
 }
 
-/// OpenCode as an ACP agent when `opencode` is installed on this machine; null when it is not.
 export async function openCodeAgent(environment: () => Promise<NodeJS.ProcessEnv>): Promise<AcpAgentConfig | null> {
   const command = await findProgram('opencode', [join(homedir(), '.opencode', 'bin'), '/opt/homebrew/bin', '/usr/local/bin'], { environment });
   if (!command) return null;
   const program = openCodeProgram(command, environment);
   return {
     id: 'opencode', name: 'OpenCode', command, args: ['acp'],
-    // OrZen updates it by hand, as the other agents.
     env: { OPENCODE_DISABLE_AUTOUPDATE: 'true' },
     flavor: openCodeFlavor,
     program,
-    // Its Go subscription's limits, with the key it signed in with.
     limits: async () => openCodeLimits(await environment()),
     nativeConfig: openCodeNativeConfig(environment, program.version),
     titleModel: () => openCodeTitleModel(environment),
-    // Its user-wide rules, in its own folder (docs: opencode.ai/docs/rules).
     rulesFile: async () => {
       const values = await environment();
       return rulesFile(openCodeFolder(values), ['AGENTS.md']);
     },
-    // Its protocol closes sessions but does not delete them; its own command does.
     deleteSession: async sessionId => {
       await promisify(execFile)(command, ['session', 'delete', sessionId], { env: { ...(await environment()), OPENCODE_DISABLE_AUTOUPDATE: 'true' }, timeout: 30_000 });
     }

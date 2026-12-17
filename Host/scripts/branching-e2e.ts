@@ -56,7 +56,6 @@ await runE2E('branching', {
 
     const run = (conversationId: string, text: string) => turn(client, { conversationId, text }, { timeoutMs: 300_000 });
     const codewords = (answer: string) => ['ALPHA', 'BETA', 'GAMMA'].filter(word => answer.toUpperCase().includes(word));
-    /// The agent's newest session is a branch the Host made, not a fresh one that only got the history.
     const branched = (conversationId: string, agent: string) => {
       const thread = host.store.latestThreads(conversationId).find(entry => entry.agent === agent);
       assert.ok(thread?.branchedFrom && thread.nativeId, `${agent} 没有原生分支：${logs.filter(line => line.includes('branch.failed')).join('；')}`);

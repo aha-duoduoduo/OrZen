@@ -2,8 +2,6 @@ import Foundation
 import Testing
 @testable import OrZenKit
 
-/// The Host writes these samples from its own tests (`Host/protocol/fixtures`); decoding them here
-/// catches a protocol change on either side.
 struct ProtocolFixtureTests {
     static let fixtures = URL(fileURLWithPath: #filePath)
         .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
@@ -25,7 +23,6 @@ struct ProtocolFixtureTests {
         #expect(list.agents.first?.permissionModes.first?.name == "默认")
     }
 
-    /// The list as an older Host gives it, with the Host's tag, and the tag alone while nothing changed.
     @Test func listsSentOnlyAsTheyChange() throws {
         let older: Tagged<AgentsList> = try load("agents.list.result.json")
         #expect(older.tag == nil && older.result?.agents.isEmpty == false)
@@ -35,7 +32,6 @@ struct ProtocolFixtureTests {
         #expect(same.tag == "a" && same.result == nil)
     }
 
-    /// What the settings window reads: extensions with each kind of setting, usage, subagents.
     @Test func settingsAndSubagents() throws {
         let list: ExtensionsList = try load("extensions.list.result.json")
         #expect(list.extensions.contains { $0.name == "automation" && $0.settings.first?.type == "boolean" })
@@ -46,7 +42,6 @@ struct ProtocolFixtureTests {
         #expect(tree.first?.role == "subagent" && tree.first?.status == .running)
     }
 
-    /// A project's board, and a conversation's role in its project.
     @Test func team() throws {
         let board: TeamBoard = try load("relay.team.result.json")
         #expect(board.tasks.first?.title == "审一下报告" && board.tasks.first?.release == "1.0" && board.tasks.first?.assignee == nil)
@@ -83,25 +78,20 @@ struct ProtocolFixtureTests {
         #expect(full.item.data["output"]?.string?.isEmpty == false)
     }
 
-    /// What the apps read from the methods they call: a turn's change to one file, the archive,
-    /// the shared settings, the commands, a pairing code and the QR code made from it.
     @Test func methodResults() throws {
         let diff: DiffResult = try load("checkpoints.diff.result.json")
         #expect(diff.patch.contains("+# 报告"))
         let archived: ArchivedPage = try load("conversation.archived.result.json")
         #expect(archived.conversations.first?.archivedAt != nil)
-        // Only what the apps keep there is read; another device's settings are passed over.
         let shared: SharedPreferences = try load("preferences.get.result.json")
         #expect(shared.projectNames.isEmpty)
         #expect(shared.newConversation == NewConversationDefaults(agent: "claude"))
-        // Written back one setting at a time: only what changed, one set back to the agent's own taken away.
         let before = NewConversationDefaults(agent: "pi", agents: ["pi": .init(model: "newapi/glm"), "codex": .init(effort: "high")])
         let after = NewConversationDefaults(agent: "pi", agents: ["pi": .init(model: "newapi/glm", effort: "low"), "codex": .init()])
         #expect(after.changes(from: before) == [.set(["agents", "codex", "effort"], nil), .set(["agents", "pi", "effort"], "low")])
         #expect(PreferenceChange.set(["projectNames", "/a"], "A").params == ["path": .array([.string("projectNames"), .string("/a")]), "value": .string("A")])
         let commands: CommandsResult = try load("agents.commands.result.json")
         #expect(commands.commands.isEmpty)
-        // An invitation link opens the app with where to reach the machines, and nothing else's link does.
         let secret = "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc"
         let tunnel = "tailcat://tunnel/" + String(repeating: "tcpGFwWCD4QkvT8s", count: 16)
         let invitation = Invitation(routes: ["ws://mac.local:8765", tunnel], secret: secret)
@@ -109,11 +99,9 @@ struct ProtocolFixtureTests {
         #expect(Invitation.parse(link, scheme: "orzen") == invitation)
         #expect(Invitation.parse(link, scheme: "orzen-me") == nil)
         #expect(Invitation.parse("orzen://join?s=\(secret)", scheme: "orzen") == nil)
-        // Short enough for a light QR code: the secret and the routes, nothing more.
         #expect(link.count < 60 + secret.count + invitation.routes.joined().count)
     }
 
-    /// What the test scripts seal in Node (scripts/test-owner.mjs) opens here, under the same id.
     @Test func invitationsSealedElsewhereOpen() throws {
         let secret = try #require(InviteSeal.data(base64url: "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc"))
         #expect(InviteSeal.id(secret) == "wc5t9ojmq44OlATutp0wJ1lTQ12x9r1WAq8bhereCMw")
@@ -133,15 +121,12 @@ struct ProtocolFixtureTests {
             }
             #expect(pushed.name == "probe" && pushed.event == event && pushed.data != nil)
         }
-        // The Host answers a call by its id; the sample leaves the id out.
         guard case .object(var reply) = try load("error.json", as: JSONValue.self) else { Issue.record("not an object"); return }
         reply["id"] = 7
         guard case .error(7, let error) = Incoming.parse(try JSONEncoder().encode(JSONValue.object(reply))) else { Issue.record("not an error"); return }
         #expect(error.code == "not_found" && !error.message.isEmpty)
     }
 
-    /// An extension's items in a conversation: a turn's changes become its changes line; a task
-    /// handed to a subagent outside any turn reads by what the extension says of it.
     @Test func extensionItems() throws {
         let builder = TranscriptBuilder(cwd: "/work", agentName: { $0 }, modelName: { model, _ in model }, toggled: [],
                                         markdown: { MarkdownBlocks.parse($0.text) })
@@ -149,7 +134,6 @@ struct ProtocolFixtureTests {
         let summary = builder.rows(items: [changes], turns: [:], defaultAgent: "codex").compactMap { row -> Summary? in
             if case .summary(let summary) = row.content { summary } else { nil }
         }.first
-        // One file: no name until it is opened, its lines only.
         #expect(summary?.icon == .file && summary?.key != nil && summary?.added == 1 && summary?.removed == 0)
         let task: Item = try load("item.x.delegate.task.json")
         #expect(TranscriptBuilder.startsSubagent(task))

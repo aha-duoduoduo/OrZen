@@ -19,7 +19,6 @@ enum Tunnel {
 
     private static let relayOnlyKey = "orzen.tunnel.relayOnly"
 
-    /// Lets connections open tunnels; once, at launch.
     static func install() {
         OZTunnelSetRelayOnly(relayOnly ? 1 : 0)
         if let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first {
@@ -39,7 +38,6 @@ enum Tunnel {
         }
     }
 
-    /// The local address carrying a Host's socket, starting the forward if it has none.
     private static func localURL(address: String) async throws -> URL {
         let status = try await Task.detached(priority: .userInitiated) { try open(address) }.value
         guard let port = status.port, let url = URL(string: "ws://127.0.0.1:\(port)/v2/socket") else {
@@ -77,7 +75,6 @@ enum Tunnel {
         return try? JSONDecoder().decode(Status.self, from: Data(String(cString: text).utf8))
     }
 
-    /// How a connection through the tunnel is going, in words.
     static func label(_ status: Status?) -> String {
         var parts = ["Tailcat"]
         switch status?.path {

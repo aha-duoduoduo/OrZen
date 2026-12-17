@@ -62,18 +62,15 @@ test('a turn another conversation started is not news, unless its agent says so;
   assert.ok(unread(member.id));
   await read(member.id);
 
-  // The coordinator gives the member work and ends its turn: it waits for the answer.
   assert.equal((await callTool(lead.session, 'conversation_send', { to: member.id, text: '请做任务' })).isError, false);
   const work = claude.latest;
   assert.match(work.sent.at(-1)?.context.join('\n') ?? '', /not notified when this turn ends/);
   lead.session.end();
   await waitFor(() => record(lead.id).status === 'idle');
   assert.equal(record(lead.id).continues, 'reply', '等回话时在后台继续');
-  // The user started that turn: it is told as it ends, though it waits for the answer.
   const asked = await waitFor(() => ended(lead.id)[0]) as { turn?: { quiet: boolean }; conversation?: { continues?: string | null } };
   assert.deepEqual([asked.turn!.quiet, asked.conversation!.continues], [false, 'reply']);
 
-  // The member's turn, started by the coordinator, is quiet: no news, and it stays read.
   work.emit({ type: 'item', nativeId: 'a', kind: 'assistant', status: 'completed', data: { text: '收到，做完了' } });
   work.end();
   await waitFor(() => record(member.id).status === 'idle' && ended(member.id).length === 2);
@@ -81,7 +78,6 @@ test('a turn another conversation started is not news, unless its agent says so;
   assert.equal(record(member.id).lastTurnQuiet, true);
   assert.equal(unread(member.id), false, '已读的对话不因别的对话发起的一轮变成未读');
 
-  // The answer wakes the coordinator; that turn is quiet too, and nothing is left to wait for.
   await waitFor(() => record(lead.id).status === 'running' && lead.session.sent.some(input => input.text.includes('收到，做完了')));
   lead.session.end();
   await waitFor(() => record(lead.id).status === 'idle' && ended(lead.id).length === 2);
@@ -89,7 +85,6 @@ test('a turn another conversation started is not news, unless its agent says so;
   assert.equal(ended(lead.id)[1]!.turn!.quiet, true);
   assert.ok(unread(lead.id), '用户发起的那一轮还没读，仍是未读');
 
-  // Asked to, the agent of a quiet turn tells the user, with why.
   await read(member.id);
   assert.equal((await callTool(lead.session, 'conversation_send', { to: member.id, text: '再做一件' })).isError, false);
   const second = claude.latest;
@@ -119,7 +114,6 @@ test('a fork made while its source waits for an answer does not wait for it: the
   assert.equal(copy.data.awaiting, undefined);
   assert.equal((copy.data.display as { status: string }).status, 'info');
   assert.deepEqual(host.store.awaitingItems(fork.id), []);
-  // A turn of its own ends with nothing left to go on with.
   await host.service.send({ requestId: 'fork-turn', from: { kind: 'user' }, conversationId: fork.id, text: '壬癸' });
   await waitFor(() => record(fork.id).status === 'running');
   claude.latest.end();
@@ -133,7 +127,6 @@ test('a fork made while its source waits for an answer does not wait for it: the
   await waitFor(() => record(lead.id).status === 'idle' && record(lead.id).continues == null);
   assert.equal(host.store.conversationTurns(fork.id).length, 2, '回答只回到原对话');
 
-  // A copy an earlier Host left waiting ends as the Host starts.
   host.store.write(tx => {
     tx.putItem({ ...copy, status: 'running', completedAt: null, data: { ...copy.data, awaiting: true, display: { ...copy.data.display as object, status: 'running' } } });
     tx.putConversation({ ...record(fork.id), continues: 'reply' });
@@ -171,14 +164,12 @@ test('waiting ends when the other conversation is stopped without answering, or 
   member.session.end();
   await waitFor(() => record(member.id).status === 'idle');
 
-  // Stopped by the user, the other conversation answers nothing.
   await callTool(lead.session, 'conversation_send', { to: member.id, text: '做一件' });
   lead.session.end();
   await waitFor(() => record(lead.id).continues === 'reply');
   await host.service.interrupt(member.id, { kind: 'user' });
   await waitFor(() => record(lead.id).continues == null);
 
-  // A message left in the queue of a conversation then archived is not answered either.
   member.session.canSteer = false;
   await host.service.send({ requestId: 'busy', from: { kind: 'user' }, conversationId: member.id, text: '先忙这个' });
   await host.service.send({ requestId: 'again', from: { kind: 'user' }, conversationId: lead.id, text: '再派一件' });
@@ -209,8 +200,6 @@ test('what its own subagent sends back goes on from the turn that gave it the wo
   assert.equal(ended(parent.id)[1]!.turn!.quiet, false, '用户交给主对话的事由子代理做完，照常通知');
 });
 
-/// Two conversations in one project, the first set to coordinate it, the other a member with a
-/// role; both started by the user and read.
 async function coordinated() {
   const cwd = `${directory.path}/团队项目`;
   mkdirSync(cwd, { recursive: true });
@@ -243,7 +232,6 @@ test('in a project with a coordinator, what a member has for the user goes to th
   assert.equal(ended(member.id)[1]!.turn!.quiet, true);
   assert.equal(record(member.id).lastTurnAlert, undefined);
   assert.equal(unread(member.id), false, '成员不变未读');
-  // The coordinator gets it with the answer, and decides what the user is told.
   await waitFor(() => lead.session.sent.some(input => /由你决定告诉用户什么.*登录页要用户定一下配色。/s.test(input.text)));
   lead.session.end();
 });
@@ -305,7 +293,6 @@ test('a session opened before the extensions changed opens again for its next tu
   await waitFor(() => record(one.id).status === 'idle');
   assert.equal(first.closed, false, '扩展没变，会话接着用');
 
-  // An update takes extensions on without a restart.
   await host.extensions.setEnabled('webhooks', false);
   await host.extensions.setEnabled('webhooks', true);
   await host.service.send({ requestId: 'after', from: { kind: 'user' }, conversationId: one.id, text: '更新之后' });

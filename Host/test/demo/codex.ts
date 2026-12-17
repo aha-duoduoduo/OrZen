@@ -44,14 +44,12 @@ interface Run {
   turn: StoredTurn;
   stopped: boolean;
   steered: string[];
-  /// Wakes a pause or a request waiting when the turn is interrupted.
   wake: () => void;
   woken: Promise<void>;
 }
 
 const STOP = new Error('stopped');
 const threads = new Map<string, Thread>();
-/// Requests waiting for the Host's answer, with the thread they are for.
 const answers = new Map<number, { threadId: string; settle: (result: unknown) => void }>();
 let nextRequest = 0;
 let nextItem = 0;
@@ -79,7 +77,6 @@ function model(id: string, name: string, isDefault: boolean): Record<string, unk
   };
 }
 
-/// The Host's MCP servers, from the `mcp_servers.<name>.url` overrides a thread is started with.
 function serversOf(config: Record<string, unknown> | undefined): HostServer[] {
   const servers = new Map<string, HostServer>();
   for (const [key, value] of Object.entries(config ?? {})) {
@@ -131,7 +128,6 @@ function opened(thread: Thread, params: Record<string, any>): Record<string, unk
 /// What the user wrote: the last text part, after the context the Host puts first (a fork's history, a handover).
 const textOf = (input: unknown) => String((Array.isArray(input) ? input : []).filter(part => part?.type === 'text').at(-1)?.text ?? '');
 
-/// What the Host sends and Codex answers; null where the answer is an empty success.
 async function answer(method: string, params: Record<string, any>): Promise<unknown> {
   switch (method) {
     case 'initialize':
@@ -216,7 +212,6 @@ async function answer(method: string, params: Record<string, any>): Promise<unkn
       return {};
     }
     default:
-      // config/value/write, thread/archive, thread/unarchive, thread/inject_items, thread/name/set…
       return {};
   }
 }
@@ -225,7 +220,6 @@ function userMessage(text: string): Item {
   return { type: 'userMessage', id: itemId('user'), clientId: null, content: [{ type: 'text', text, text_elements: [] }] };
 }
 
-/// A turn starts: the thread is busy and the Host hears of it.
 function begin(thread: Thread, prompt: string | null): Run {
   let wake = () => {};
   const woken = new Promise<void>(resolve => { wake = resolve; });
@@ -252,13 +246,11 @@ function completed(run: Run, item: Item): void {
   notify('item/completed', { item, threadId: run.thread.id, turnId: run.turn.id, completedAtMs: Date.now() });
 }
 
-/// A pause the interrupt cuts short.
 async function pause(run: Run, seconds: number, kept = false): Promise<void> {
   await Promise.race([sleep(seconds, kept), run.woken]);
   if (run.stopped) throw STOP;
 }
 
-/// A request to the Host, answered by the user; null when the turn was interrupted first.
 function ask(run: Run, method: string, params: Record<string, unknown>): Promise<Record<string, any> | null> {
   const id = nextRequest++;
   return new Promise(resolve => {
@@ -272,14 +264,12 @@ function ask(run: Run, method: string, params: Record<string, unknown>): Promise
   });
 }
 
-/// As Codex shows a shell command: single quotes, or double ones around text that has single quotes.
 const quote = (text: string) => (text.includes("'") && !/["$`\\]/.test(text) ? `"${text}"` : `'${text.replaceAll("'", `'\\''`)}'`);
 const pathOf = (run: Run, step: ToolStep) => {
   const path = String(step.input.path ?? '.');
   return isAbsolute(path) ? path : join(run.thread.cwd, path);
 };
 
-/// A command, read or search as the shell command Codex runs for it, with what Codex makes of it.
 function shell(run: Run, step: ToolStep): { command: string; actions: Record<string, unknown>[] } {
   const path = String(step.input.path ?? '.');
   const inner = step.name === 'read' ? `sed -n '1,200p' ${path}`
@@ -291,7 +281,6 @@ function shell(run: Run, step: ToolStep): { command: string; actions: Record<str
   return { command: `/bin/zsh -lc ${quote(inner)}`, actions: [action] };
 }
 
-/// One tool step as Codex's item for it, asking first when `permission`; false when refused.
 async function tool(run: Run, step: ToolStep, permission: boolean): Promise<boolean> {
   const id = itemId('call');
   const begun = Date.now();
@@ -352,7 +341,6 @@ async function tool(run: Run, step: ToolStep, permission: boolean): Promise<bool
     });
     return true;
   }
-  // Any other tool is an MCP server's: `server/tool`, or a tool of a server named `tools`.
   const [server, name] = step.name.includes('/') ? step.name.split('/', 2) as [string, string] : ['tools', step.name];
   const item: Item = {
     type: 'mcpToolCall', id, server, environmentId: null, tool: name, status: 'inProgress', arguments: step.input, appContext: null,
@@ -426,10 +414,8 @@ async function think(run: Run, text: string): Promise<void> {
   }
 }
 
-/// Codex's plan steps are camelCase where the playbook's are snake_case.
 const PLAN_STATUS: Record<string, string> = { pending: 'pending', in_progress: 'inProgress', completed: 'completed' };
 
-/// Plays a turn's steps, then those of each message sent into it, and ends it.
 async function play(run: Run, steps: Step[], context: number | undefined): Promise<void> {
   let status = 'completed';
   try {
@@ -465,7 +451,6 @@ async function play(run: Run, steps: Step[], context: number | undefined): Promi
   finish(run, status, context ?? run.thread.context + 3_000 + Math.floor(steps.length * 900));
 }
 
-/// Compaction is a turn of its own whose one item is the compaction.
 async function compact(run: Run): Promise<void> {
   const item: Item = { type: 'contextCompaction', id: itemId('compact') };
   started(run, item);

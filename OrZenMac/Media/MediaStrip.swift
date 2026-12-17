@@ -1,7 +1,6 @@
 import AppKit
 import OrZenKit
 
-/// A round button of glass at the side of the viewer, faint when there is nothing that way.
 final class RoundArrow: PressView {
     var isEnabled = true { didSet { alphaValue = isEnabled ? 1 : 0.3 } }
     private let glass = NSGlassEffectView()
@@ -26,7 +25,6 @@ final class RoundArrow: PressView {
     override var canPress: Bool { isEnabled }
 }
 
-/// Everything the viewer goes through, small, along its foot, the current one marked.
 final class ThumbnailStrip: NSView {
     static let tile: CGFloat = 48
     var onPick: ((Int) -> Void)?
@@ -119,7 +117,6 @@ final class ThumbnailTile: PressView {
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        // The current one's ring stands clear of its picture, which may be as white as the ring.
         let ring = NSBezierPath(roundedRect: bounds.insetBy(dx: 1, dy: 1), xRadius: 9, yRadius: 9)
         let path = isCurrent ? NSBezierPath(roundedRect: bounds.insetBy(dx: 4, dy: 4), xRadius: 6, yRadius: 6) : NSBezierPath(roundedRect: bounds.insetBy(dx: 1, dy: 1), xRadius: 9, yRadius: 9)
         NSGraphicsContext.saveGraphicsState()

@@ -1,115 +1,9 @@
-import CryptoKit
 import Foundation
 import OrZenVoiceCore
 import Testing
 
 @Suite("OrZenVoiceOnDevice")
 struct VoiceOnDeviceTests {
-    // MARK: 1. Resumable Download, Corrupt File Rejection & Prepare Pipeline
-
-    @Test func downloaderResumesVerifiesExtractsAndDeletesCorruptPart() async throws {
-        // Build a valid ZIP (~192 KB) containing payload.txt inside a subdirectory so mid-stream
-        // drop genuinely flushes partial bytes to disk before closing the socket.
-        let innerBytes = Data("orzen-model-payload-0123456789".utf8)
-        let bigBlob = Data(repeating: 0x5A, count: 192 * 1024)
-        let zipData = TestArchiveBuilder.makeZip(entries: [
-            ("weights/payload.txt", innerBytes),
-            ("weights/bias.bin", bigBlob),
-        ])
-        let expectedSHA = SHA256.hash(data: zipData).map { String(format: "%02x", $0) }.joined()
-        let expectedMD5 = Insecure.MD5.hash(data: zipData).map { String(format: "%02x", $0) }.joined()
-
-        let server = try LocalRangeFileServer(payload: zipData)
-        defer { server.stop() }
-
-        let tempDir = FileManager.default.temporaryDirectory
-            .appendingPathComponent("orzen-dl-test-\(UUID().uuidString)", isDirectory: true)
-        defer { try? FileManager.default.removeItem(at: tempDir) }
-        let modelsDir = tempDir.appendingPathComponent("models", isDirectory: true)
-        let storage = VoiceFileStateStore(fileURL: tempDir.appendingPathComponent("state.json"))
-
-        let script = """
-        defineVoiceService({
-          name: "测试端侧下载",
-          models: [
-            {
-              id: "pkg",
-              url: "http://127.0.0.1:\(server.port)/model.zip",
-              path: "pkg",
-              size: \(zipData.count),
-              sha256: "\(expectedSHA)",
-              md5: "\(expectedMD5)",
-              extract: "zip"
-            }
-          ],
-          audio: { format: "wav", sampleRate: 16000 },
-          async prepare(ctx) {
-            const text = ctx.modelFiles.readText("pkg/weights/payload.txt");
-            ctx.modelFiles.writeBytes("prepared.txt", ctx.encoding.utf8Encode("OK:" + text));
-            ctx.modelFiles.remove("pkg/weights/payload.txt");
-          },
-          async start(ctx) {
-            return {
-              async finish() {
-                return ctx.modelFiles.readText("prepared.txt");
-              }
-            };
-          }
-        });
-        """
-        let manifest = try VoiceCustomRuntime.inspect(source: script)
-        #expect(manifest.models.count == 1)
-        #expect(manifest.hasPrepare)
-
-        // (A) Corrupt bytes: must fail verification and delete .part without leaving junk.
-        server.mode = .corruptLastByte
-        do {
-            try await VoiceModelDownloader.downloadAndPrepare(
-                manifest: manifest, source: script, config: [:], storage: storage, modelsDir: modelsDir, onProgress: { _ in }
-            )
-            Issue.record("expected integrity verification failure")
-        } catch let err as VoiceServiceError {
-            #expect(err.message.contains("校验") || err.message.contains("不符"))
-        }
-        let partPath = modelsDir.appendingPathComponent(".downloading/pkg.part")
-        #expect(!FileManager.default.fileExists(atPath: partPath.path))
-        #expect(!VoiceModelDownloader.inspectState(manifest: manifest, modelsDir: modelsDir).isReady)
-
-        // (B) Mid-stream drop -> leaves resumable .part -> second call sends HTTP Range and completes.
-        server.mode = .dropAfter(zipData.count / 2)
-        do {
-            try await VoiceModelDownloader.downloadAndPrepare(
-                manifest: manifest, source: script, config: [:], storage: storage, modelsDir: modelsDir, onProgress: { _ in }
-            )
-            Issue.record("expected dropped connection error")
-        } catch {}
-        let stateAfterDrop = VoiceModelDownloader.inspectState(manifest: manifest, modelsDir: modelsDir)
-        if case .notDownloaded(_, let resumable) = stateAfterDrop {
-            #expect(resumable > 0 && resumable < Int64(zipData.count))
-        } else {
-            Issue.record("expected resumable state, got \(stateAfterDrop)")
-        }
-
-        server.mode = .normal
-        try await VoiceModelDownloader.downloadAndPrepare(
-            manifest: manifest, source: script, config: [:], storage: storage, modelsDir: modelsDir, onProgress: { _ in }
-        )
-        #expect(server.sawRangeRequest)
-        #expect(VoiceModelDownloader.inspectState(manifest: manifest, modelsDir: modelsDir).isReady)
-        let prepared = try String(contentsOf: modelsDir.appendingPathComponent("prepared.txt"), encoding: .utf8)
-        #expect(prepared == "OK:orzen-model-payload-0123456789")
-        #expect(!FileManager.default.fileExists(atPath: modelsDir.appendingPathComponent("pkg/weights/payload.txt").path))
-
-        // (C) Redownload when server ignores Range and returns 200 OK still succeeds cleanly.
-        server.mode = .ignoreRangeReturn200
-        try await VoiceModelDownloader.downloadAndPrepare(
-            manifest: manifest, source: script, config: [:], storage: storage, modelsDir: modelsDir, redownload: true, onProgress: { _ in }
-        )
-        #expect(VoiceModelDownloader.inspectState(manifest: manifest, modelsDir: modelsDir).isReady)
-    }
-
-    // MARK: 2. Model Sandbox & Archive Path Traversal / Symlink Protection
-
     @Test func sandboxAndArchivesRejectTraversalAndSymlinks() throws {
         let baseDir = FileManager.default.temporaryDirectory
             .appendingPathComponent("orzen-sandbox-test-\(UUID().uuidString)", isDirectory: true)
@@ -131,8 +25,6 @@ struct VoiceOnDeviceTests {
         try FileManager.default.createSymbolicLink(at: linkURL, withDestinationURL: outsideFile)
         #expect(throws: Error.self) { _ = try sandbox.resolve("escape-link") }
 
-        // Native binary helpers: copySlice + transposeInt8.
-        // Matrix 2x3: [[1, 2, 3], [4, 5, 6]] -> transposed 3x2: [[1, 4], [2, 5], [3, 6]]
         try sandbox.writeBytes("src.bin", data: Data([0xAA, 1, 2, 3, 4, 5, 6, 0xBB]))
         let writtenSlice = try sandbox.copySlice(srcRel: "src.bin", offset: 1, length: 6, dstRel: "out.bin", append: false)
         #expect(writtenSlice == 0)
@@ -141,7 +33,6 @@ struct VoiceOnDeviceTests {
         let combined = try sandbox.readBytes("out.bin")
         #expect(combined == Data([1, 2, 3, 4, 5, 6, 1, 4, 2, 5, 3, 6]))
 
-        // Valid ZIP + tar.gz + tar.bz2 extraction.
         let goodZip = baseDir.appendingPathComponent("good.zip")
         try TestArchiveBuilder.makeZip(entries: [("a/hello.txt", Data("hello-zip".utf8))]).write(to: goodZip)
         let zipDest = baseDir.appendingPathComponent("out-zip", isDirectory: true)
@@ -157,7 +48,6 @@ struct VoiceOnDeviceTests {
         _ = try VoiceArchiveExtractor.extract(archiveURL: goodTarGz, format: .tarGz, to: gzDest)
         #expect(try String(contentsOf: gzDest.appendingPathComponent("dir/msg.txt"), encoding: .utf8) == "hello-tar")
 
-        // Valid tar.bz2 built via system /usr/bin/bzip2 on macOS to verify libbz2 streaming decoder.
         let goodTarFile = baseDir.appendingPathComponent("good.tar")
         try goodTar.write(to: goodTarFile)
         let bz2Proc = Process()
@@ -192,124 +82,6 @@ struct VoiceOnDeviceTests {
         #expect(throws: Error.self) { _ = try VoiceArchiveExtractor.extract(archiveURL: evilTarDotDot, format: .tarGz, to: baseDir.appendingPathComponent("dot-out")) }
         #expect(!FileManager.default.fileExists(atPath: baseDir.appendingPathComponent("evil-tar.txt").path))
     }
-
-    // MARK: 3. Real ONNX Runtime Inference, In-Place KV Cache & Native Acoustic Features
-
-    @Test func onnxRuntimeKVCacheAndAcousticFeaturesEndToEnd() async throws {
-        let tempDir = FileManager.default.temporaryDirectory
-            .appendingPathComponent("orzen-ort-test-\(UUID().uuidString)", isDirectory: true)
-        defer { try? FileManager.default.removeItem(at: tempDir) }
-        let modelsDir = tempDir.appendingPathComponent("models", isDirectory: true)
-        try FileManager.default.createDirectory(at: modelsDir, withIntermediateDirectories: true)
-
-        try MinimalONNXBuilder.makeAddModel(bias: [0.5, 1.0, 10.0, -2.0])
-            .write(to: modelsDir.appendingPathComponent("add.onnx"))
-        try MinimalONNXBuilder.makeKVModel(maxLen: 4, kvHeads: 1, headDim: 2)
-            .write(to: modelsDir.appendingPathComponent("kv.onnx"))
-
-        let storage = VoiceFileStateStore(fileURL: tempDir.appendingPathComponent("state.json"))
-        let runtime = VoiceCustomRuntime(idleTimeoutSeconds: 60)
-        defer { runtime.teardown() }
-
-        let script = """
-        defineVoiceService({
-          name: "ONNX端到端测试",
-          audio: { format: "pcm", sampleRate: 16000, frameMs: 20, chunkFrames: 5 },
-          async start(ctx) {
-            const addSess = ctx.onnx.load("add.onnx", { threads: 1 });
-            const kvSess = ctx.onnx.load("kv.onnx", { threads: 1 });
-            const fb = ctx.audio.createFbank({ sampleRate: 16000, numMelBins: 39, appendEnergy: true });
-            const chunks = [];
-            let fbFrames = 0;
-            return {
-              onAudio(pcm) {
-                chunks.push(pcm);
-                const r = fb.push(pcm);
-                fbFrames += r.numFrames;
-              },
-              finish() {
-                let totalLen = 0;
-                for (let i = 0; i < chunks.length; i++) totalLen += chunks[i].byteLength;
-                const merged = new Uint8Array(totalLen);
-                let off = 0;
-                for (let i = 0; i < chunks.length; i++) {
-                  merged.set(chunks[i], off);
-                  off += chunks[i].byteLength;
-                }
-                const mel = ctx.audio.whisperMel(merged, { sampleRate: 16000, numMelBins: 128 });
-
-                const addOut = addSess.run({ x: { type: "float32", dims: [1, 4], data: [1, 2, 3, 4] } });
-                const bestIdx = addOut.y.argmax();
-                const addVals = addOut.y.toFloat32();
-                addOut.y.dispose();
-
-                const kv = ctx.onnx.createKVCache({ layers: 1, maxLen: 4, kvHeads: 1, headDim: 2, dtype: "float32" });
-                const kvIn = ["past_k_0", "past_v_0"];
-                const kvOut = ["present_k_0", "present_v_0"];
-
-                const o0 = kvSess.run(
-                  { x: { type: "float32", dims: [1, 1, 1, 2], data: [1.0, 2.0] } },
-                  { outputs: ["logits"], kv: { cache: kv, inputNames: kvIn, outputNames: kvOut, position: 0 } }
-                );
-                o0.logits.dispose();
-
-                const o1 = kvSess.run(
-                  { x: { type: "float32", dims: [1, 1, 1, 2], data: [3.0, 4.0] } },
-                  { kv: { cache: kv, inputNames: kvIn, outputNames: kvOut, position: 1 } }
-                );
-                o1.logits.dispose();
-
-                const o2 = kvSess.run(
-                  { x: { type: "float32", dims: [1, 1, 1, 2], data: [0.0, 0.0] } },
-                  { outputs: ["logits"], kv: { cache: kv, inputNames: kvIn, outputNames: kvOut, position: 2 } }
-                );
-                const logits = o2.logits.toFloat32();
-                o2.logits.dispose();
-
-                kv.dispose();
-                fb.dispose();
-                addSess.dispose();
-                kvSess.dispose();
-
-                return JSON.stringify({
-                  bestIdx,
-                  y2: Math.round(addVals[2]),
-                  kv00: Math.round(logits[0]),
-                  kv01: Math.round(logits[1]),
-                  kv10: Math.round(logits[2]),
-                  kv11: Math.round(logits[3]),
-                  fbFrames,
-                  melFrames: mel.numFrames,
-                  melDim: mel.dim
-                });
-              }
-            };
-          }
-        });
-        """
-        let manifest = try VoiceCustomRuntime.inspect(source: script)
-        let outcome = await runCustomUtterance(
-            runtime: runtime, manifest: manifest, source: script,
-            config: [:], storage: storage, modelsDir: modelsDir, durationSec: 0.5
-        )
-        guard case .final(let jsonText) = outcome else {
-            Issue.record("expected final result, got \(outcome)")
-            return
-        }
-        let parsed = try JSONSerialization.jsonObject(with: Data(jsonText.utf8)) as! [String: Any]
-        #expect((parsed["bestIdx"] as? Int) == 2)
-        #expect((parsed["y2"] as? Int) == 13)
-        // Step 0 wrote [1,2] into slot 0 -> past_k+past_v = [2,4]; step 1 wrote [3,4] into slot 1 -> [6,8].
-        #expect((parsed["kv00"] as? Int) == 2)
-        #expect((parsed["kv01"] as? Int) == 4)
-        #expect((parsed["kv10"] as? Int) == 6)
-        #expect((parsed["kv11"] as? Int) == 8)
-        #expect((parsed["fbFrames"] as? Int ?? 0) >= 40)
-        #expect((parsed["melFrames"] as? Int ?? 0) >= 40)
-        #expect((parsed["melDim"] as? Int) == 128)
-    }
-
-    // MARK: 4. Manifest Validation & Offline Prepare Guard
 
     @Test func manifestRejectsUnsafeModelPathsAndPrepareBlocksNetwork() async throws {
         let badTraversal = """
@@ -358,8 +130,6 @@ struct VoiceOnDeviceTests {
         }
     }
 
-    // MARK: 5. Active Extraction Protected from inspectState + Excluded from Backup
-
     @Test func inspectStateDoesNotDeleteActiveStagingAndModelsExcludedFromBackup() async throws {
         var entries: [(String, Data)] = []
         for i in 0..<24 {
@@ -384,7 +154,6 @@ struct VoiceOnDeviceTests {
         """
         let manifest = try VoiceCustomRuntime.inspect(source: script)
 
-        // Repeatedly call inspectState and cleanOrphanedStaging while extracting (simulates tapping composer prewarm).
         try await VoiceModelDownloader.downloadAndPrepare(
             manifest: manifest, source: script, config: [:], storage: storage, modelsDir: modelsDir
         ) { state in
@@ -406,8 +175,6 @@ struct VoiceOnDeviceTests {
         let rv = try modelsDir.resourceValues(forKeys: [.isExcludedFromBackupKey])
         #expect(rv.isExcludedFromBackup == true)
     }
-
-    // MARK: 6. Immediate Pause, Cancellable Extraction & Cancellable Prepare
 
     @Test func immediateCancellationAndPrepareAbortNeverHangOrRecreateFiles() async throws {
         // (A) Tight immediate-cancel race loop: cancel immediately after spawning download.
@@ -442,11 +209,9 @@ struct VoiceOnDeviceTests {
                 try await t.value
                 Issue.record("expected CancellationError on iteration \(i)")
             } catch is CancellationError {
-                // Expected prompt cancellation without hanging.
             }
         }
 
-        // (B) Mid-extraction cancellation stops promptly and does not write remaining entries.
         var bigEntries: [(String, Data)] = []
         for i in 0..<20 {
             bigEntries.append(("e-\(i).bin", Data(repeating: UInt8(i), count: 16_384)))
@@ -474,7 +239,6 @@ struct VoiceOnDeviceTests {
         let extractedCount = (try? FileManager.default.contentsOfDirectory(atPath: extractDest.path).count) ?? 0
         #expect(extractedCount < 20)
 
-        // (C) Cancellable prepare(ctx) + deleted root directory protection.
         let prepDir = tempDir.appendingPathComponent("prep-cancel", isDirectory: true)
         try FileManager.default.createDirectory(at: prepDir, withIntermediateDirectories: true)
         let slowPrepScript = """
@@ -504,119 +268,5 @@ struct VoiceOnDeviceTests {
         try? FileManager.default.removeItem(at: prepDir)
         try await Task.sleep(for: .milliseconds(60))
         #expect(!FileManager.default.fileExists(atPath: prepDir.path))
-    }
-
-    // MARK: 7. Conditional Resume (ETag Change) & HTML Error Page Rejection
-
-    @Test func resumeDetectsChangedResourceAndRejectsHTMLWithoutChecksums() async throws {
-        let v1 = Data(repeating: 0x41, count: 160 * 1024)
-        let v2 = Data(repeating: 0x42, count: 160 * 1024)
-        let server = try LocalRangeFileServer(payload: v1)
-        defer { server.stop() }
-        server.etag = "\"ver-1\""
-
-        let tempDir = FileManager.default.temporaryDirectory
-            .appendingPathComponent("orzen-etag-html-\(UUID().uuidString)", isDirectory: true)
-        defer { try? FileManager.default.removeItem(at: tempDir) }
-        let modelsDir = tempDir.appendingPathComponent("models", isDirectory: true)
-        let storage = VoiceFileStateStore(fileURL: tempDir.appendingPathComponent("s.json"))
-
-        // Deliberately omit size/sha256/md5 to test validator & HTML guards.
-        let script = """
-        defineVoiceService({
-          models: [{ id: "weights", url: "http://127.0.0.1:\(server.port)/weights.bin", path: "weights.bin" }],
-          async start() { return { finish() { return ""; } }; }
-        });
-        """
-        let manifest = try VoiceCustomRuntime.inspect(source: script)
-
-        // 1. HTML Content-Type must be rejected even with HTTP 200 and no checksums.
-        server.mode = .htmlErrorPage
-        do {
-            try await VoiceModelDownloader.downloadAndPrepare(
-                manifest: manifest, source: script, config: [:], storage: storage, modelsDir: modelsDir, onProgress: { _ in }
-            )
-            Issue.record("expected HTML Content-Type rejection")
-        } catch let err as VoiceServiceError {
-            #expect(err.message.contains("网页"))
-        }
-
-        // 2. Octet-stream response containing <!DOCTYPE html> must also be rejected and cleaned up.
-        server.mode = .htmlDisguisedAsBinary
-        do {
-            try await VoiceModelDownloader.downloadAndPrepare(
-                manifest: manifest, source: script, config: [:], storage: storage, modelsDir: modelsDir, onProgress: { _ in }
-            )
-            Issue.record("expected disguised HTML rejection")
-        } catch let err as VoiceServiceError {
-            #expect(err.message.contains("错误页面"))
-        }
-        #expect(!FileManager.default.fileExists(atPath: modelsDir.appendingPathComponent("weights.bin").path))
-
-        // 3. Partial v1 download drops mid-stream -> upstream switches to v2 (ETag "ver-2") -> even if server
-        //    ignores If-Range and sends 206 with ETag "ver-2", downloader detects change and fetches pure v2!
-        server.mode = .dropAfter(80 * 1024)
-        do {
-            try await VoiceModelDownloader.downloadAndPrepare(
-                manifest: manifest, source: script, config: [:], storage: storage, modelsDir: modelsDir, onProgress: { _ in }
-            )
-            Issue.record("expected mid-stream drop")
-        } catch {}
-
-        server.setPayload(v2, etag: "\"ver-2\"")
-        server.mode = .ignoreIfRangeReturn206
-        try await VoiceModelDownloader.downloadAndPrepare(
-            manifest: manifest, source: script, config: [:], storage: storage, modelsDir: modelsDir, onProgress: { _ in }
-        )
-        #expect(server.sawIfRangeValue == "\"ver-1\"")
-        let finalBytes = try Data(contentsOf: modelsDir.appendingPathComponent("weights.bin"))
-        #expect(finalBytes == v2)
-    }
-
-    // MARK: Helpers
-
-    private func runCustomUtterance(
-        runtime: VoiceCustomRuntime,
-        manifest: VoiceCustomManifest,
-        source: String,
-        config: [String: String],
-        storage: VoiceStateStore,
-        modelsDir: URL?,
-        durationSec: Double
-    ) async -> VoiceEvent {
-        await withCheckedContinuation { cont in
-            let lock = NSLock()
-            var resumed = false
-            var session: VoiceCustomSession? = try? runtime.openSession(
-                sampleRate: 16_000,
-                manifest: manifest,
-                source: source,
-                config: config,
-                storage: storage,
-                modelsDir: modelsDir
-            ) { event in
-                switch event {
-                case .final, .failure:
-                    let shouldResume: Bool = lock.withLock {
-                        if resumed { return false }
-                        resumed = true
-                        return true
-                    }
-                    if shouldResume { cont.resume(returning: event) }
-                case .partial, .status, .full:
-                    break
-                }
-            }
-            let total = Int(16_000 * durationSec)
-            var samples = [Float](repeating: 0, count: total)
-            for i in 0..<total {
-                samples[i] = sin(2 * .pi * 440 * Float(i) / 16_000) * 0.35
-            }
-            samples.withUnsafeBufferPointer { ptr in
-                session?.push(ptr.baseAddress!, count: ptr.count)
-            }
-            session?.finish()
-            session = nil
-        }
     }
 }

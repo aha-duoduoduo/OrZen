@@ -8,22 +8,16 @@ import { dshHome } from './deepseek-home.ts';
 
 /// The plugin a server is an entry of (dsh-mcp-client's README, dsh 0.2.1-rc.2).
 const CLIENT = '@deepseek-ai/dsh-mcp-client';
-/// What the common form covers; the timeout is not, as for the other agents.
 const COMMON = ['serverName', 'transport', 'command', 'args', 'env', 'cwd', 'url', 'headers'];
 const NAME = /^[A-Za-z0-9_-]{1,32}$/;
 
 interface Found {
   file: string;
   doc: Document;
-  /// The `insert` list it is in, and where.
   list: YAMLSeq;
   index: number;
 }
 
-/// DeepSeek Harness's servers and skill folders. A server is an entry of its MCP client plugin in a
-/// patch's `insert` list: the ACP profile's patch, which also points it at its endpoint, and the
-/// home's, applied after it for every profile, where new ones go so that the profile's is not
-/// touched. Skills are in its home's `skills/` and the shared folder (dsh-skill-filesystem).
 export function deepSeekNativeConfig(environment: () => Promise<NodeJS.ProcessEnv>): NativeConfig {
   const files = async () => {
     const home = dshHome(await environment());
@@ -72,7 +66,6 @@ export function deepSeekNativeConfig(environment: () => Promise<NodeJS.ProcessEn
   };
 }
 
-/// A patch: a list of rows. A missing file is an empty one.
 function load(file: string): Document {
   const text = existsSync(file) ? readFileSync(file, 'utf8') : '';
   const doc: Document = parseDocument(text.trim() ? text : '[]\n');

@@ -1,5 +1,3 @@
-// What the bash extension uses of Pi's package, which Pi provides to its extensions at run time;
-// the Host does not depend on it.
 declare module '@earendil-works/pi-coding-agent' {
   interface BashTool {
     description: string;

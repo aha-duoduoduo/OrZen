@@ -1,7 +1,5 @@
 import AppKit
 
-/// A subagent's face (`PixelFace`) in the text's ink. A working one moves on the shared clock while
-/// it is on screen; with less motion asked for, it holds still.
 final class PixelFaceView: NSView, PixelFaceTicking {
     private var face: PixelFace?
     private var mood = PixelFace.Mood.done

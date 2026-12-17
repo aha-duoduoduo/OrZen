@@ -11,11 +11,6 @@ import { alignRules, repeats, ruleItems, withItems } from './rules.ts';
 
 const KEY = 'layers';
 
-/// The agents' prompts in layers, the same on the owner's every machine (docs/prompts.md): each
-/// agent's global rules file, written where the agent runs; what the user adds for an agent, after
-/// what OrZen adds as a session opens; what is added for some of its models (Pi's kept in Pi's
-/// folder, where Pi applies them each turn; Claude Code's and Codex's added as a session opens).
-/// A change here goes to the other machines' Hosts; when machines meet, the later change is kept.
 export function prompts(): Extension {
   return {
     name: 'prompts',
@@ -28,7 +23,6 @@ export function prompts(): Extension {
         host.state.set(KEY, first);
         return first;
       })();
-      /// Changes go one after another, each from the one before.
       let queue: Promise<unknown> = Promise.resolve();
       const serial = <T>(work: () => Promise<T>): Promise<T> => {
         const next = queue.then(work, work);
@@ -36,7 +30,6 @@ export function prompts(): Extension {
         return next;
       };
 
-      /// Keeps `layers` here and puts them into the agents' files; true when they were new.
       const keep = async (layers: PromptLayers): Promise<boolean> => {
         if (sameLayers(layers, await current)) return false;
         current = Promise.resolve(layers);
@@ -44,7 +37,6 @@ export function prompts(): Extension {
         await apply(host, layers);
         return true;
       };
-      /// A machine's layers met here: what is kept, and whether the other machine should take it.
       const meetWith = async (other: PromptLayers): Promise<PromptLayers | null> => {
         const mine = await current;
         const kept = meet(other, mine);
@@ -85,9 +77,6 @@ export function prompts(): Extension {
         });
       });
 
-      // The user's own text and Claude Code's and Codex's model templates, after what OrZen adds.
-      // The rules file first, for an agent installed since the layers were last put in place; a file
-      // there already is left as it is, edited elsewhere maybe, and the settings show it differs.
       host.hooks.sessionOpen(async ({ conversation, agent }) => {
         const layers = await current;
         await writeRules(host, layers, agent, false).catch(error => host.log('apply.failed', { agent, error: errorText(error) }));
@@ -97,7 +86,6 @@ export function prompts(): Extension {
 
       host.method('get', async () => ({ layers: await current, files: await files(host, await current) }));
 
-      /// Each machine's rules files: this one and every other online.
       host.method('machines', async () => {
         const mine = await current;
         const others = await Promise.all(host.machines.list().map(async machine => ({
@@ -107,7 +95,6 @@ export function prompts(): Extension {
         return { machines: [{ machine: host.info.id, name: host.info.name, online: true, files: await files(host, mine) }, ...others] };
       });
 
-      /// The agent's rules as kept, else as this machine's file has them, and whether they are kept.
       host.method('rules', async params => {
         const agent = text(params.agent, 'Agent');
         const layers = await current;
@@ -120,13 +107,11 @@ export function prompts(): Extension {
         return { layers: await change(next => { next.rules[agent] = content.endsWith('\n') || !content ? content : `${content}\n`; }) };
       });
 
-      /// Stops writing the agent's rules file: each machine keeps the file it has.
       host.method('releaseRules', async params => {
         const agent = text(params.agent, 'Agent');
         return { layers: await change(next => { delete next.rules[agent]; }) };
       });
 
-      /// Lines of one agent's rules put into another's, each at the end of its section.
       host.method('copyRules', async params => {
         const from = text(params.from, '来源'), to = text(params.to, '目标');
         const lines = Array.isArray(params.lines) ? params.lines.map(String) : [];
@@ -151,14 +136,6 @@ export function prompts(): Extension {
         }) };
       });
 
-      host.method('templates', async params => {
-        const agent = typeof params.agent === 'string' ? params.agent : 'pi';
-        const folder = agent === 'pi' ? await host.agentDirectory('pi') : null;
-        return { templates: (await current).templates.filter(template => template.agent === agent), installed: folder ? new PiTemplates(folder).installed : false };
-      });
-
-      /// Saves a model template, `previous` its name before; a model goes to this template from
-      /// any other of the agent's.
       host.method('saveTemplate', async params => {
         const agent = typeof params.agent === 'string' ? params.agent : 'pi';
         const name = text(params.name, '模板名').trim();
@@ -174,7 +151,6 @@ export function prompts(): Extension {
         if (agent === 'pi' && models.some(model => !/^[^/\s]+\/\S+$/.test(model))) throw new HostError('invalid', 'Pi 的模型要写成“提供方/模型”');
         const saved: ModelTemplate = { agent, name, mode, content, models, updatedAt: new Date().toISOString() };
         await change(next => {
-          // Looked for in the change itself: two made at once with one name, the second is refused.
           if (previous !== name && next.templates.some(template => template.agent === agent && template.name === name)) {
             throw new HostError('invalid', `已有名为“${name}”的模板`);
           }
@@ -198,8 +174,6 @@ export function prompts(): Extension {
         return null;
       });
 
-      /// What an agent's model gets, in order, for a conversation (the latest of the agent's when
-      /// none is given), with the lines said twice.
       host.method('compose', async params => {
         const agent = text(params.agent, 'Agent');
         const statuses = await host.agents();
@@ -238,15 +212,12 @@ interface Block {
   locked: boolean;
 }
 
-/// What the prompts extension adds as a session opens: the user's text for the agent, then the
-/// model's templates (Pi's own extension applies Pi's).
 export function additions(layers: PromptLayers, agent: string, model: string | null): string {
   const parts = [layers.harness[agent]?.trim() ?? ''];
   if (agent !== 'pi') parts.push(...templatesFor(layers, agent, model).filter(template => template.mode === 'append').map(template => template.content.trim()));
   return parts.filter(Boolean).join('\n\n');
 }
 
-/// What a machine had before any change here: Pi's templates in its folder.
 async function fromThisMachine(host: HostApi): Promise<PromptLayers> {
   const layers = emptyLayers(host.info.id);
   const folder = await host.agentDirectory('pi').catch(() => null);
@@ -255,7 +226,6 @@ async function fromThisMachine(host: HostApi): Promise<PromptLayers> {
   return layers;
 }
 
-/// Puts the layers into this machine's agents: the rules files they keep, Pi's templates.
 async function apply(host: HostApi, layers: PromptLayers): Promise<void> {
   const statuses = await host.agents();
   for (const status of statuses) if (status.installed) await writeRules(host, layers, status.id);
@@ -273,8 +243,6 @@ async function apply(host: HostApi, layers: PromptLayers): Promise<void> {
   }
 }
 
-/// The agent's rules file as kept, when they are kept and the file is not so; a file there already
-/// only when `replace`.
 async function writeRules(host: HostApi, layers: PromptLayers, agent: string, replace = true): Promise<void> {
   const content = layers.rules[agent];
   const file = content === undefined ? null : await host.rulesFile(agent);
@@ -286,7 +254,6 @@ async function writeRules(host: HostApi, layers: PromptLayers, agent: string, re
   host.log('rules.written', { agent, file });
 }
 
-/// This machine's rules files: each local agent's, what it holds, and whether it is as kept.
 async function files(host: HostApi, layers: PromptLayers): Promise<{ agent: string; available: boolean; lines: number | null; kept: boolean }[]> {
   const statuses = await host.agents();
   return Promise.all(statuses.map(async status => {
@@ -300,7 +267,6 @@ async function files(host: HostApi, layers: PromptLayers): Promise<{ agent: stri
   }));
 }
 
-/// The agent's rules as kept, else as this machine's file has them.
 async function rulesText(host: HostApi, layers: PromptLayers, agent: string): Promise<string> {
   if (layers.rules[agent] !== undefined) return layers.rules[agent]!;
   const file = await host.rulesFile(agent);
@@ -312,8 +278,6 @@ function defaultModel(statuses: AgentStatus[], agent: string): string | null {
   return (models.find(model => model.default) ?? models[0])?.id ?? null;
 }
 
-/// The conversation a view of what an agent gets stands for: the one asked, else the latest
-/// project conversation on the agent, else the latest at all.
 function sample(host: HostApi, agent: string, id: string | null): Conversation | null {
   if (id) return host.read.conversation(id);
   const tops = host.read.conversations().filter(conversation => !conversation.parentId && !conversation.deletedAt)

@@ -5,7 +5,6 @@ import OrZenKit
 /// writes them, paragraphs apart, a code block fenced. The text the rows draw has a list's marks
 /// as a bullet or a number and a tab, its lines' own breaks as line separators.
 enum Passage {
-    /// `range` of a row's drawn text.
     static func of(_ text: NSAttributedString, range: NSRange) -> String {
         let string = text.string as NSString
         let words = NSMutableString(string: string.substring(with: range))
@@ -13,7 +12,6 @@ enum Passage {
         text.enumerateAttribute(TextStyles.listMarkerKey, in: range) { value, mark, _ in
             guard let depth = value as? Int else { return }
             let local = NSRange(location: mark.location - range.location, length: mark.length)
-            // A mark chosen only in part is left out.
             var whole = NSRange()
             _ = text.attribute(TextStyles.listMarkerKey, at: mark.location, longestEffectiveRange: &whole, in: NSRange(location: 0, length: text.length))
             guard whole == mark else { return replacements.append((local, "")) }
@@ -31,9 +29,8 @@ enum Passage {
         return (words as String).replacingOccurrences(of: "\u{2028}", with: "\n").withoutRoomMark
     }
 
-    /// A block drawn other than as text: a code block, fenced; a table, a line a row; a display formula as written.
     static func of(_ block: MarkdownBlock) -> String? {
-        switch block {
+        switch block.asCode {
         case .code(let language, let text, _): return "```\(language ?? "")\n\(text)\n```"
         case .math(_, let raw, _): return raw
         case .table(_, let header, let rows, _):

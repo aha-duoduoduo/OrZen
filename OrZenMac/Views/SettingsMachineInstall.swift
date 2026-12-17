@@ -2,13 +2,8 @@ import AppKit
 import OrZenKit
 import SwiftUI
 
-/// Adding a new Linux machine: the command to paste there, made as the sheet opens, then the wait
-/// for it to report back, after which the machine is added and enrolled and the sheet closes
-/// (`MachineInstall.swift`). The name, which few change, is given while it waits. The new machine
-/// reaches this Mac through its tunnel: when that is off, it is turned on from here.
 struct InstallMachineView: View {
     var model: SettingsModel
-    /// Whether its tab shows: hidden, it keeps waiting, its keys left to the other tab.
     var shown = true
     var done: () -> Void
     @State private var name = ""
@@ -35,7 +30,6 @@ struct InstallMachineView: View {
                     Text("在新服务器上，以运行 Host 的用户执行。")
                         .font(.system(size: Theme.capSize)).foregroundStyle(Color(Theme.t3))
                     if let expires = command.expires, error == nil {
-                        // Counted down; run out, the wait below says so and offers a new one.
                         TimelineView(.periodic(from: .now, by: 1)) { timeline in
                             let left = max(0, Int(expires.timeIntervalSince(timeline.date).rounded(.up)))
                             let time = "\(left / 60):" + String(format: "%02d", left % 60)
@@ -84,7 +78,6 @@ struct InstallMachineView: View {
             }
         }
         .task { await make() }
-        // Waiting for the machine ends with the sheet.
         .task(id: command) {
             guard let command else { return }
             step = String(localized: "等待服务器装好…")
@@ -93,8 +86,6 @@ struct InstallMachineView: View {
         }
     }
 
-    /// The command, from this Mac's Host. Without its tunnel up there is none: off, it is offered
-    /// to turn on; starting, it is waited for.
     private func make() async {
         making = true
         error = nil
@@ -106,7 +97,6 @@ struct InstallMachineView: View {
             return
         }
         tunnelOff = false
-        // Just turned on, the tunnel takes a few seconds to come up.
         for _ in 0..<10 {
             do {
                 command = try await model.installCommand()
@@ -122,7 +112,6 @@ struct InstallMachineView: View {
         error = String(localized: "这台 Mac 的远程连接还没有连上，请稍后重新生成。")
     }
 
-    /// Turns this Mac's tunnel on, then makes the command once it has started.
     private func openTunnel() {
         making = true
         Task {

@@ -40,7 +40,6 @@ await runE2E('replay', {
     const conversations: string[] = [];
     const settingsOf = (agent: string) => ({ agent, model: MODELS[agent], effort: EFFORTS[agent], permissionMode: MODES[agent] });
 
-    /// A turn in `agent`, switching to it first. What it answered and the turn's ID.
     const say = async (conversationId: string | null, agent: string, text: string, label: string) => {
       if (conversationId) await client.call('conversation.update', { id: conversationId, ...settingsOf(agent) });
       const sent = await turn(client, { text, ...(conversationId ? { conversationId } : { create: { ...settingsOf(agent), kind: 'project', cwd: project } }) }, { label, timeoutMs: 300_000 });
@@ -157,7 +156,6 @@ await runE2E('replay', {
       assert.equal(handover(color.turnId)?.replayed, 2);
 
       step('长历史：约 7 万 Token 写进另外两个 Harness');
-      // A message has a limit of its own, so the list comes in parts: words of about 8 letters, 7 parts.
       const part = (start: number) => Array.from({ length: 4_000 }, (_, index) => `item${start + index}`).join(' ');
       const long = await say(null, 'pi', `Reference list, keep it: ${part(0)}\nReply ok.`, 'Pi 长消息');
       for (let index = 1; index < 7; index += 1) await said(long.conversationId, `More of the list: ${part(index * 4_000)}\n${index === 3 ? 'The marker of this project is QUINCE-77. ' : ''}Reply ok.`);

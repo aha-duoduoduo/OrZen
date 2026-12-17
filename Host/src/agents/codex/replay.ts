@@ -1,7 +1,6 @@
 import type { ContextLimit, HistoryEntry } from '../../contracts/agents.ts';
 import { apiName, failedOutput } from '../replay.ts';
 
-/// History as the raw Responses items `thread/inject_items` takes.
 export function codexItems(entries: HistoryEntry[]): Record<string, unknown>[] {
   return entries.flatMap((entry): Record<string, unknown>[] => {
     switch (entry.type) {

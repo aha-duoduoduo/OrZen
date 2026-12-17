@@ -34,11 +34,8 @@ import type { AgentProcesses } from './agents/processes.ts';
 export const PROTOCOL_VERSION = 1;
 const RECEIPT_LIFETIME_MS = 24 * 60 * 60_000;
 const FINISHED_TASK_LIFETIME_MS = 7 * 24 * 60 * 60_000;
-/// An upload has this long to be sent before it counts as unused; one an app says is in a draft,
-/// this long after it last said so (`attachments.hold`).
 const UPLOAD_GRACE_MS = 60 * 60_000;
 const DRAFT_HOLD_MS = 30 * 24 * 60 * 60_000;
-/// A local extension's files are read once they have been still this long.
 const LOCAL_SETTLE_MS = 300;
 /// How long each step of closing may take. The launcher kills a Host that has not exited after a
 /// minute, so one that hangs must not keep the rest from being done.
@@ -63,26 +60,12 @@ export interface SharedClaude {
   uses?: { attach(machines: MachineNetwork): void; readonly usesLocal?: boolean };
 }
 
-/// Assembles the kernel and starts it. The port is bound before anything else runs, so a second
-/// Host on the same port exits without touching shared state. Extensions load before recovery,
-/// so they see the turns a restart ended.
-/// `extensions` are the built-in ones (found by `discover` for the real Host, chosen by tests);
-/// extensions in the data directory load after them, and again whenever its files change. Tests give `version`,
-/// the package's alone, so what they record does not change with each commit.
-/// Under the launcher (`launcher`), the Host then says it is prepared and waits for the commit
-/// before it serves clients, takes sessions back or runs tasks: a trial the launcher rolls back
-/// has changed nothing but what a new schema migrated.
-/// When the Mac app it came with (`app`) was replaced, it then has OrZen Host.app start again
-/// instead, before anything else goes on: so an update restarts the conversations' turns once.
-/// `processes` are those the agents run in: what the last Host left running ends before this one
-/// takes its conversations back, and none outlives this one's closing.
 export async function startHost({ config, agents, extensions = [], log, version = hostVersion(), launcher = null, app = null, remote = null, processes = null }: {
   config: Config; agents: AgentDriver[]; extensions?: (Extension | FoundExtension)[]; log: Log; version?: string; launcher?: LauncherLink | null; app?: CarryingApp | null;
   remote?: SharedClaude | null; processes?: AgentProcesses | null;
 }): Promise<Host> {
   const drivers = new Map(agents.map(agent => [agent.id, agent]));
   const store = new Store(join(config.dataDirectory, 'host.sqlite'), agent => drivers.get(agent)?.askingMode ?? null);
-  // The name the owner gave it outranks the one it was installed with (`ORZEN_HOST_NAME`) or the system's.
   const info: HostInfo = { id: store.hostId(), name: store.hostName() ?? config.hostName, version, protocol: PROTOCOL_VERSION, platform: process.platform };
   const agentOptions = new AgentOptions(store, drivers);
   agentOptions.apply();
@@ -104,14 +87,10 @@ export async function startHost({ config, agents, extensions = [], log, version 
     store, attachments, service, tasks, events, agents: drivers, modelChoices, info, log, disabled: config.disabledExtensions,
     paths: { dataDirectory: config.dataDirectory, chatRoot: config.chatRoot, defaultDirectory: config.defaultDirectory }
   });
-  // A device's paired record gone for its certificate's: its push key went with it, and it follows
-  // again under its own.
-  const devices = new Devices(store, config.token, id => events.emit('deviceRevoked', id));
-  // Where devices and other machines reach this Host: its own addresses, then its tunnel's.
+  const devices = new Devices(store, config.token);
   const ownRoutes = (): string[] => [...routes(config.routes, server.port, config.bindAddress), ...extensionHost.routes()];
   const machines = new Machines({
     store, hostId: info.id, name: info.name, source: Boolean(config.updateSource), routes: ownRoutes, log,
-    // A device taken out: its token stops answering, its connections close, extensions are told.
     revoked: id => {
       devices.revoke(id);
       server.disconnect(id);
@@ -123,7 +102,6 @@ export async function startHost({ config, agents, extensions = [], log, version 
   extensionHost.machines = machines;
   const installs = new Installs({
     routes: ownRoutes, name: () => info.name, source: config.updateSource,
-    // A new server runs its Claude Code here when this Host has it, as the others do.
     claudeHere: () => drivers.has('claude-code') && (!remote?.uses || remote.uses.usesLocal === true),
     relay: () => String(extensionHost.settings('tunnel').relay ?? '')
   });
@@ -132,7 +110,6 @@ export async function startHost({ config, agents, extensions = [], log, version 
   const runner = remote?.runs
     ? new RemoteRunner({ driver: remote.runs, dataDirectory: config.dataDirectory, localAddress: () => extensionHost.localAddress, machines, log })
     : null;
-  // A machine without the source fetches new versions from one that has it.
   const upstream = {
     known: () => machines.list().some(machine => machine.source),
     fetch: async (path: string, signal?: AbortSignal): Promise<Response> => {
@@ -141,13 +118,10 @@ export async function startHost({ config, agents, extensions = [], log, version 
       return machines.fetch(source.id, path, signal);
     }
   };
-  // Apps learn the Host's version and methods from `hello`; when extensions come and go, or the
-  // Host takes on a version without a restart, they are told again.
   const announce = () => server.deliver({ all: true }, { type: 'host', host: info, methods: methods.names() });
   const updates = new Updates({
     launcher, app, source: config.updateSource, log, running: () => store.runningTurns().length,
     ...(config.updateSource ? {} : { upstream }),
-    // A version that changes only extensions: its extensions run on this kernel.
     swap: source => {
       runOnThisKernel(source);
       return extensionHost.sync('built-in', scan(join(source, 'extensions'), 'built-in'));
@@ -164,7 +138,6 @@ export async function startHost({ config, agents, extensions = [], log, version 
     extensions: extensionHost, tasks, devices, machines, installs, chatRoot: config.chatRoot,
     updates,
     invites,
-    // Renamed by the owner: kept with its data, and every app and machine connected told now.
     rename: name => {
       store.setHostName(name);
       info.name = name;
@@ -197,7 +170,6 @@ export async function startHost({ config, agents, extensions = [], log, version 
     throw error;
   }
   await processes?.endLeftovers();
-  // Agents run on this machine and reach the MCP server over loopback when the Host listens there.
   const local = LOOPBACK.has(config.bindAddress) || ['0.0.0.0', '::'].includes(config.bindAddress) ? '127.0.0.1' : config.bindAddress;
   const answering = `${local.includes(':') ? `[${local}]` : local}:${server.port}`;
   extensionHost.mcpBaseUrl = `http://${answering}${MCP_PATH}`;
@@ -247,7 +219,6 @@ export async function startHost({ config, agents, extensions = [], log, version 
   }, 60 * 60_000);
   pruning.unref();
   let closing = false;
-  // After an update that cuts conversations anew, once the agents and apps are back.
   setTimeout(() => void prepareSections(store, () => closing).catch(error => log('sections.prepare.failed', { error: errorText(error) })), 3_000).unref();
   return {
     info,
@@ -264,7 +235,6 @@ export async function startHost({ config, agents, extensions = [], log, version 
       clearInterval(pruning);
       server.refuse();
       machines.leave();
-      // The agents first, with what starts them: the machines they reach or run for are still connected.
       await Promise.all([step('tasks', tasks.stop()), step('agents', service.shutdown()), step('remote', runner?.stop())]);
       await step('drivers', Promise.all(agents.map(agent => agent.stop?.().catch(() => undefined))));
       await step('processes', processes?.stop());
@@ -275,8 +245,6 @@ export async function startHost({ config, agents, extensions = [], log, version 
   };
 }
 
-/// Adds, loads again and removes the extensions of the data directory's `extensions` folder as its
-/// files change, once they have been still for a moment.
 function watchLocalExtensions(folder: string, extensions: ExtensionHost, log: Log): { close(): void } {
   mkdirSync(folder, { recursive: true });
   let waiting: NodeJS.Timeout | null = null;

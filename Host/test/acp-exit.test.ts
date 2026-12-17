@@ -21,7 +21,6 @@ afterEach(async () => {
   directory.remove();
 });
 
-/// An agent that says `stderr` and ends: as it starts, once it has a prompt, or as it is told to stop.
 async function failing(stderr: string, { when = 'start', code = 1, flavor = openCodeFlavor }: { when?: 'start' | 'prompt' | 'cancel'; code?: number; flavor?: AcpFlavor } = {}) {
   const path = join(directory.path, `agent-${hosts.length}.mjs`);
   writeFileSync(path, `#!/usr/bin/env node
@@ -89,7 +88,6 @@ test('an agent that ends during a turn: why, or its version and exit code when i
   assert.deepEqual([ended.status, ended.failure], ['interrupted', null]);
 });
 
-// The friend's actual cause: macOS kept OrZen Host out of ~/Documents, where chats have their folders.
 test('a conversation whose folder the Host may not read says so before any agent starts, and goes on once it may', async () => {
   const folder = join(directory.path, 'closed');
   mkdirSync(folder);

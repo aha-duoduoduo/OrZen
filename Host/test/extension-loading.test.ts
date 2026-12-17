@@ -46,7 +46,6 @@ afterEach(async () => {
 
 const builtIn: Extension = { name: 'greeter', setup: host => host.method('builtIn', () => 'built-in') };
 
-/// What `call` answers once it answers `expected`, within a few seconds.
 async function eventually(call: () => Promise<unknown>, expected: unknown): Promise<void> {
   const deadline = Date.now() + 5_000;
   let last: unknown;
@@ -168,14 +167,12 @@ test('extensions of another version run on this kernel, only changed ones load a
   host = await testHost(directory.path, [new FakeDriver()]);
   const source = join(directory.path, 'v2', 'src');
   mkdirSync(join(source, 'contracts'), { recursive: true });
-  // That version's own HostError: the kernel's is the one its extensions get.
   writeFileSync(join(source, 'contracts', 'errors.ts'), 'export class HostError extends Error {}\n');
   const extension = (name: string, body: string) => {
     mkdirSync(join(source, 'extensions', name), { recursive: true });
     writeFileSync(join(source, 'extensions', name, 'index.ts'),
       `import { HostError } from '../../contracts/errors.ts';\nimport { busy } from '../shared/busy.ts';\nexport default { name: '${name}', setup(host: any) { ${body} } };\n`);
   };
-  // Code the extensions share, in a folder that is no extension.
   const shared = (message: string) => {
     mkdirSync(join(source, 'extensions', 'shared'), { recursive: true });
     writeFileSync(join(source, 'extensions', 'shared', 'busy.ts'),

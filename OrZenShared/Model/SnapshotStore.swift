@@ -19,11 +19,8 @@ final class SnapshotStore: @unchecked Sendable {
         var hasMoreBefore: Bool
         var items: [Item]
         var turns: [Turn]
-        /// Work the Host will still do by itself; none in copies kept before they were.
         var tasks: [HostTask]?
         var scrollAnchor: ScrollAnchor?
-        /// Of a conversation that is cut, all its sections and the records of those it opens with, in
-        /// place of `items`, and how high the rows of the others are.
         var outline: SectionOutline?
         var sections: [SectionContent]?
         var heights: SectionHeights?
@@ -32,17 +29,14 @@ final class SnapshotStore: @unchecked Sendable {
     private let folder: URL
     let sections: SectionStore
     private let queue = DispatchQueue(label: "orzen.snapshots", qos: .utility)
-    /// By file, what makes its newest version; only read and changed on `queue`.
     private var pending: [String: @Sendable () -> Data?] = [:]
     private var leaving: NSObjectProtocol?
 
-    /// This app's folder in Application Support; the test copy (another bundle id) keeps its own.
     static let appFolder: URL = {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         return base.appendingPathComponent(Identity.appFolder, isDirectory: true)
     }()
 
-    /// Where a machine's copy is kept; its projects' marks are kept in it too.
     static func folder(_ hostKey: String) -> URL { appFolder.appendingPathComponent("Cache/\(hostKey)", isDirectory: true) }
 
     init(hostKey: String) {
@@ -58,7 +52,6 @@ final class SnapshotStore: @unchecked Sendable {
         if let leaving { NotificationCenter.default.removeObserver(leaving) }
     }
 
-    /// Writes what is waiting now, before returning.
     func flush() {
         queue.sync {
             for name in Array(pending.keys) { write(name) }
@@ -73,8 +66,6 @@ final class SnapshotStore: @unchecked Sendable {
 
     func loadConversation(_ id: String) -> ConversationSnapshot? { load("c/\(id).json") }
 
-    /// The archived conversations as the Host last listed them, and the tag it gave with them: they
-    /// are in the list kept here, so only a change of them is sent again.
     struct ArchivedListing: Codable, Sendable {
         var tag: String
         var ids: [String]
@@ -95,8 +86,6 @@ final class SnapshotStore: @unchecked Sendable {
             }
         }
     }
-    /// A conversation's copy, and its write waiting to happen: a write left waiting would put
-    /// the copy back after it went.
     func remove(_ id: String) {
         sections.remove(id)
         let name = "c/\(id).json"
@@ -107,7 +96,6 @@ final class SnapshotStore: @unchecked Sendable {
         }
     }
 
-    /// The copies of conversations other than these.
     func prune(keeping ids: Set<String>) {
         sections.prune(keeping: ids)
         SectionStore.trim()
@@ -137,7 +125,6 @@ final class SnapshotStore: @unchecked Sendable {
         }
     }
 
-    /// On `queue`.
     private func write(_ name: String) {
         guard let make = pending.removeValue(forKey: name), let data = make() else { return }
         do { try data.write(to: folder.appendingPathComponent(name), options: .atomic) } catch {
@@ -146,7 +133,6 @@ final class SnapshotStore: @unchecked Sendable {
     }
 }
 
-/// The cached list as the app uses it: by id, and in the sidebar's order.
 struct LoadedList: Sendable {
     var seq: Int
     var conversations: [String: Conversation]

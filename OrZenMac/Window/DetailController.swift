@@ -2,39 +2,28 @@ import AppKit
 import OrZenKit
 import SwiftUI
 
-/// The conversation or the new-conversation page, with the composer floating at the bottom.
-/// Text slides under the title and toward the composer and fades out there. The last few
-/// conversations shown keep their transcripts, built and drawn, so switching back to one only
-/// shows it.
 @MainActor
 final class DetailController: NSViewController {
     private static let keptTranscripts = 6
 
     private let app: AppModel
     private let ui: WindowState
-    /// Asks the window to open the subagent panel, from a transcript's line of subagents.
     var onShowAgents: (() -> Void)?
-    /// Newest last; only the last one shown is laid out, the others are hidden as they were.
     private var transcripts: [(id: String, controller: TranscriptController)] = []
     /// Built ahead for the pointer and not shown yet: at most two, and the first to go.
     private var ahead: [String] = []
     private static let keptAhead = 2
     var shown: TranscriptController?
-    /// Opened but still empty, waiting for the Host while the one before stays on screen.
     private var arriving: TranscriptController?
     let composer: ComposerView
-    /// Made the first time it opens: making it took some 5 ms of the window opening.
     private var findBar: FindBar?
     private let down = DownButton()
-    /// Kept once made, but out of the view tree while a conversation shows: hidden, it was still
-    /// laid out and drawn at every step of a window resize or full-screen change.
     private var newPage: NSHostingView<NewConversationView>?
     private var observing: Observing?
     private var prefetching: Observing?
     private var finding: Observing?
     private var transcriptInsets = NSEdgeInsets()
     private var fades = TranscriptFades()
-    /// Where the cards over the conversation start, in this view's coordinates.
     private var coveredFrom: CGFloat?
 
     init(app: AppModel, ui: WindowState) {
@@ -83,7 +72,6 @@ final class DetailController: NSViewController {
             if transcript === self.shown { self.findPending() }
         }
         NotificationCenter.default.addObserver(self, selector: #selector(fontScaleChanged), name: FontScale.didChangeNotification, object: nil)
-        // A new text size waits for the open conversation's layout, to show with it.
         FontScale.shared.leader = { [weak self] scale in self?.shown?.lead(scale) ?? false }
     }
 
@@ -93,16 +81,10 @@ final class DetailController: NSViewController {
 
     func focusComposer() { composer.focus() }
 
-    /// The composer's controls for the window's top right.
     var topControls: ConversationControls { composer.topControls }
 
-    // MARK: Finding
-
-    /// Files for the message being written, chosen in an open panel.
     func addFiles() { composer.chooseFiles() }
 
-    /// Opens the find bar over the conversation, or moves to the next or previous match when it
-    /// is open and `step` is given.
     func find(_ step: Int?) {
         guard let shown, app.current != nil else { return }
         let findBar = makeFindBar()
@@ -111,7 +93,6 @@ final class DetailController: NSViewController {
         shown.onMatches = { [weak self] count, current in self?.findBar?.show(count: count, current: current) }
         place()
         findBar.focus()
-        // Empty too: the transcript knows the bar is open (its message marks step aside).
         shown.searching(findBar.query)
     }
 
@@ -136,12 +117,6 @@ final class DetailController: NSViewController {
         composer.focus()
     }
 
-    /// Closed transcripts, hidden, taken out of the window once a second has passed with no other
-    /// one opened or built ahead (`settle`): taking one out of the window at once took some 4 ms of
-    /// the pass that built another one ahead for the pointer, and a second later it fell on the
-    /// frames of the next click. Kept till then, as their tables hold them only weakly. Text
-    /// arriving in the one shown does not put it off, or an answer being written would keep them
-    /// for as long as it runs.
     private var leaving: [TranscriptController] = []
     private var settling: Timer?
 
@@ -173,8 +148,6 @@ final class DetailController: NSViewController {
                 arriving = nil
                 return
             }
-            // A conversation not on this device yet has no text until the Host answers, usually
-            // within a tenth of a second. The one before stays until then, not an empty page.
             if transcript.isEmpty, shown != nil {
                 guard arriving !== transcript else { return }
                 arriving = transcript
@@ -198,7 +171,6 @@ final class DetailController: NSViewController {
             showDown(false, animated: false)
             let page = newPage ?? NSHostingView(rootView: NewConversationView(app: app, ui: ui))
             if newPage == nil {
-                // The page centers in the whole area, under the title too, as the design draws it.
                 page.safeAreaRegions = []
                 newPage = page
             }
@@ -209,8 +181,6 @@ final class DetailController: NSViewController {
         }
     }
 
-    /// The new-conversation page and a conversation are two pages: one gives way to the other over
-    /// a moment. One conversation to another changes at once.
     private func crossFade() {
         let fade = CATransition()
         fade.type = .fade
@@ -343,14 +313,9 @@ final class DetailController: NSViewController {
         return true
     }
 
-    /// From the composer to the window's bottom edge: not the 8 the sidebar's panel stands on,
-    /// which the user found too close to the edge; a line shared 250 points away is not seen.
     private static let composerBottom: CGFloat = 20
-    /// Between the reading column and the cards beside it.
     private static let cardGap: CGFloat = 24
 
-    /// The cards over the conversation start at `x`: the column and the composer move left as far
-    /// as they would be under them, then narrow, sliding there over a moment when `animated`.
     func cover(from x: CGFloat?, animated: Bool) {
         guard x != coveredFrom else { return }
         let moving: [NSView] = animated ? [shown?.scrollView, composer, findBar, down].compactMap { $0 } : []
@@ -360,7 +325,6 @@ final class DetailController: NSViewController {
         coveredFrom = x
         place()
         transcript?.rewrapsBeforeCardAnimation = false
-        // Each slides from where its middle was; the text is laid out once, at its new width.
         for (view, from) in zip(moving, before) {
             if let layer = view.layer { CardMotion.slide(layer, by: CGPoint(x: from - view.frame.midX, y: 0)) }
         }
@@ -370,9 +334,6 @@ final class DetailController: NSViewController {
     var textPlace: Double { shown?.scrollView.layer.map { Double(($0.presentation() ?? $0).frame.midX) } ?? 0 }
     #endif
 
-    /// The width the conversation centers in: all of it, or up to where its column clears the
-    /// cards (still the full column if it fits, else as wide as fits, down to a narrow one that
-    /// goes under the cards).
     private var room: CGFloat {
         let width = view.bounds.width
         guard let coveredFrom, coveredFrom < width else { return width }
@@ -389,10 +350,7 @@ final class DetailController: NSViewController {
         let bounds = view.bounds
         let top = Theme.topBar
         let composerHeight = composer.fittingHeight
-        // The text stops 40 above the composer and fades out over those 40; at the top it fades
-        // in over 28 below the title.
         let composerTop = bounds.height - Self.composerBottom - composerHeight
-        // With the find bar open, the text starts under it, so the first match can be read too.
         let below = top + (findBar?.isHidden ?? true ? 0 : FindBar.size.height + 8)
         transcriptInsets = NSEdgeInsets(top: below + 16, left: 0, bottom: bounds.height - composerTop + 40, right: 0)
         fades = TranscriptFades(top: below...(below + 28), bottom: (composerTop - 40)...composerTop)
@@ -413,7 +371,6 @@ final class DetailController: NSViewController {
     }
 }
 
-/// Back to the newest, over the composer: Claude's, ChatGPT's and Codex's windows have it.
 private final class DownButton: PressView {
     static let size: CGFloat = 30
 
@@ -436,7 +393,6 @@ private final class DownButton: PressView {
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        // Opaque, as the panels over the window are: the text it floats over does not show through.
         let ring = NSBezierPath(ovalIn: bounds.insetBy(dx: 0.5, dy: 0.5))
         (hovering ? Theme.pick : Theme.floatFill).setFill()
         ring.fill()
@@ -450,7 +406,6 @@ private final class DownButton: PressView {
 
 }
 
-/// The detail's view, clear over the window's ground, laid out when its size or safe area changes.
 private final class DetailRootView: NSView {
     var onLayout: (() -> Void)?
     /// Files or a picture dropped anywhere on the conversation go to the composer, which lights

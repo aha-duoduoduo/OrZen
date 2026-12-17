@@ -33,7 +33,6 @@ sleep 2
 [ -z "${ORZEN_CARDS_SAMPLE:-}" ] || { sample "$pid" "$((times * 5))" 1 -file "$out/sample.txt" > /dev/null 2>&1 & sleep 2; }
 touch "$out/passes.jsonl.go"
 wait "$recording" || true
-# The probe writes its record as it quits the copy.
 for _ in $(seq 1 120); do [ -s "$out/passes.jsonl" ] && break; sleep 0.25; done
 rm -f "$out/passes.jsonl.go"
 python3 -I "$root/scripts/lib/cards-motion.py" "$out"

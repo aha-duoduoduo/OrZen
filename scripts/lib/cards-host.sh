@@ -37,23 +37,19 @@ for _ in $(seq 1 300); do curl -sf "http://127.0.0.1:$port/healthz" > /dev/null 
 call() { ORZEN_PORT=$port ORZEN_TOKEN=test node "$root/scripts/host-call.mjs" "$@"; }
 new_id() { python3 -c 'import json,sys; print(json.load(sys.stdin)["conversationId"])'; }
 kept_chat() { cat "$data/chat" 2>/dev/null; }
-# A chat with a first turn, named; prints its id.
 new_chat() {
   local id
   id=$(call "[\"message.send\", {\"requestId\": \"$1\", \"create\": {\"agent\": \"pi\", \"model\": \"deepseek/deepseek-flash\", \"kind\": \"chat\"}, \"text\": \"这是$1\"}]" | new_id)
   call "[\"conversation.update\", {\"id\": \"$id\", \"title\": \"$1\"}]" > /dev/null
   echo "$id"
 }
-# new_subagent <chat> <title> <prompt>
 new_subagent() { call "[\"delegate.start\", {\"parentId\": \"$1\", \"title\": \"$2\", \"prompt\": \"$3\", \"agent\": \"pi\"}]" > /dev/null; }
-# new_side_question <chat> <question>: named as it is asked, so pictures tell them apart.
 new_side_question() {
   local id
   id=$(call "[\"aside.ask\", {\"conversationId\": \"$1\", \"text\": \"$2\", \"context\": false, \"requestId\": \"$2\"}]" | new_id)
   call "[\"conversation.update\", {\"id\": \"$id\", \"title\": \"$2\"}]" > /dev/null
 }
 
-# open_copy <chat> <dark|light> [--perf] [app arguments…]: the test copy on that chat; sets `pid` and `window`.
 open_copy() {
   local chat="$1" look="$2" perf=""; shift 2
   [ "${1:-}" = "--perf" ] && { perf=--perf; shift; }

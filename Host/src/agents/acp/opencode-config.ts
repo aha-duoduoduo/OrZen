@@ -6,11 +6,8 @@ import { HostError } from '../../contracts/errors.ts';
 import { atLeast } from '../program.ts';
 import { filled, ownFields, sharedSkillFolder, writeKept } from '../native-config.ts';
 
-/// What the common form covers. The timeout is not among them: a server copied from an agent with
-/// no such setting keeps the one it has.
 const COMMON = ['type', 'command', 'environment', 'cwd', 'url', 'headers'];
 
-/// OpenCode's own folder: `$XDG_CONFIG_HOME/opencode`.
 export function openCodeFolder(environment: NodeJS.ProcessEnv): string {
   return join(environment.XDG_CONFIG_HOME || join(environment.HOME || homedir(), '.config'), 'opencode');
 }
@@ -59,7 +56,6 @@ export async function openCodeTitleModel(environment: () => Promise<NodeJS.Proce
   return typeof model === 'string' && model ? model : null;
 }
 
-/// Its global configuration: `opencode.jsonc` is the one it reads when both are there.
 function configFile(environment: NodeJS.ProcessEnv): string {
   const jsonc = join(openCodeFolder(environment), 'opencode.jsonc');
   return existsSync(jsonc) ? jsonc : join(openCodeFolder(environment), 'opencode.json');
@@ -73,7 +69,6 @@ function fromEntry(entry: Record<string, any>): NativeServer {
   }) as NativeServer;
 }
 
-/// Its remote servers take either transport.
 function toEntry(server: NativeServer): Record<string, unknown> {
   const timeout = server.toolTimeoutSeconds === undefined ? undefined : server.toolTimeoutSeconds * 1000;
   if (server.url) return filled({ type: 'remote', url: server.url, headers: server.headers, timeout });
@@ -81,7 +76,6 @@ function toEntry(server: NativeServer): Record<string, unknown> {
   return filled({ type: 'local', command: [server.command, ...server.args ?? []], environment: server.env, cwd: server.cwd, timeout });
 }
 
-/// Its file, which may have comments and trailing commas.
 function read(file: string): Record<string, any> {
   if (!existsSync(file)) return {};
   return parseObject(stripTrailingCommas(stripComments(readFileSync(file, 'utf8'))), file);
@@ -103,12 +97,10 @@ function hasComments(text: string): boolean {
   return stripComments(text) !== text;
 }
 
-/// Removes `//` and `/* */` comments outside JSON strings.
 function stripComments(text: string): string {
   return text.replace(/("(?:\\.|[^"\\])*")|\/\/[^\n]*|\/\*[\s\S]*?\*\//g, (match, string: string | undefined) => string ?? '');
 }
 
-/// Removes trailing commas before `}` or `]` outside JSON strings.
 function stripTrailingCommas(text: string): string {
   return text.replace(/("(?:\\.|[^"\\])*")|,(\s*[}\]])/g, (match, string: string | undefined, close: string | undefined) => string ?? close ?? match);
 }

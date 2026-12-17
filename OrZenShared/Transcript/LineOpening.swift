@@ -6,7 +6,6 @@ import CoreGraphics
 /// to the conversation a line names takes room after the text too. A line shows its chevron, and
 /// answers a click or a tap, only while it opens.
 struct LineOpening: Equatable {
-    /// The room the mark to the line's conversation takes after its text.
     static let goToRoom: CGFloat = 20
 
     var whenCut = false

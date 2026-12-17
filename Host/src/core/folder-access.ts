@@ -8,7 +8,6 @@ import { MacApp, type CarryingApp } from './mac-app.ts';
 /// How long the user has to answer the system's own question before the turn says to.
 const ANSWER_MS = 20_000;
 
-/// The folders macOS keeps an app out of until the user allows it, by what the Finder calls them.
 const PROTECTED = { Documents: '文稿', Desktop: '桌面', Downloads: '下载' };
 
 interface FolderAccess {
@@ -20,7 +19,6 @@ interface FolderAccess {
 }
 
 const carrying = MacApp.carrying();
-/// The folders inside protected ones being opened now, by path.
 const opening = new Map<string, Promise<void>>();
 
 /// Whether this Host may read the conversation's folder, checked before an agent starts in it: an
@@ -61,8 +59,6 @@ async function openAndClose(path: string): Promise<void> {
   await (await opendir(path)).close();
 }
 
-/// Reads a folder macOS may ask about in a program of its own: in this process each unanswered
-/// question would keep one of Node's four file threads.
 function list(path: string): Promise<void> {
   return new Promise((resolve, reject) => {
     execFile('/bin/ls', ['-f', '--', path], { env: { LC_ALL: 'C' }, maxBuffer: Infinity }, (error, _stdout, stderr) => {

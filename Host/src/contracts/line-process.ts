@@ -20,9 +20,6 @@ export function readLines(stream: Readable, onLine: (line: string) => void): voi
   });
 }
 
-/// Ends a process and waits until it has: its stdin is closed, which asks it to end; `terminate`
-/// sends SIGTERM at once as well. What still runs is sent the next signal each `graceMs` (SIGTERM,
-/// then SIGKILL), so a process that ignores SIGTERM does not hold the stop for ever.
 export async function stopProcess(child: ChildProcess, { terminate, graceMs }: { terminate: boolean; graceMs: number }): Promise<void> {
   if (child.exitCode !== null || child.signalCode !== null) return;
   const exited = new Promise<void>(resolve => child.once('exit', () => resolve()));
@@ -34,11 +31,6 @@ export async function stopProcess(child: ChildProcess, { terminate, graceMs }: {
   for (const timer of timers) clearTimeout(timer);
 }
 
-/// A process spoken to in JSON objects, one per line over stdio, as Codex's app server, Pi's RPC
-/// mode, UCU's request stream and the tunnel are: what is sent, the calls waiting for their replies,
-/// and the process ending. The owner reads each message (`onMessage`) and settles the calls its
-/// replies answer. What the process says on stderr and lines that are no JSON go to `log` as
-/// `stderr` and `unparsed`.
 export class LineProcess {
   #child: ChildProcessWithoutNullStreams;
   #label: string;
@@ -46,7 +38,6 @@ export class LineProcess {
   #pending = new Map<string, { resolve: (value: any) => void; reject: (error: Error) => void; timer: NodeJS.Timeout }>();
   #exited = false;
 
-  /// `label` names the program in errors, such as `Codex`.
   private constructor(child: ChildProcessWithoutNullStreams, options: {
     label: string; log: Log; trace: AgentTrace | null; onMessage: (message: Record<string, any>) => void; onExit: (code: number | null) => void;
   }) {
@@ -79,7 +70,6 @@ export class LineProcess {
     });
   }
 
-  /// Starts the process and waits until it runs; `onStart` is given it then.
   static async start(command: string, args: string[], spawnOptions: SpawnOptionsWithoutStdio, options: {
     label: string; log: Log; trace?: AgentTrace | null; onStart?: (child: ChildProcess) => void;
     onMessage: (message: Record<string, any>) => void; onExit: (code: number | null) => void;
@@ -97,7 +87,6 @@ export class LineProcess {
     return !this.#exited;
   }
 
-  /// Sends a message that `settle` answers under `id`; `what` names it if no answer comes in time.
   call<T>(id: string | number, message: Record<string, unknown>, what: string, timeoutMs: number): Promise<T> {
     if (this.#exited) return Promise.reject(new Error(`${this.#label} 已退出`));
     const key = String(id);
@@ -111,7 +100,6 @@ export class LineProcess {
     });
   }
 
-  /// Answers the call waiting under `id` with a value or an error; false when none waits.
   settle(id: string | number, outcome: { value: unknown } | { error: Error }): boolean {
     const pending = this.#pending.get(String(id));
     if (!pending) return false;

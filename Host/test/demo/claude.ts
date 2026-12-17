@@ -17,7 +17,6 @@ const MODELS = [
   { value: 'claude-haiku-5-5', displayName: 'Haiku 5.5', description: 'Fastest for quick answers', supportsEffort: false }
 ];
 const DEFAULT_MODEL = 'claude-opus-5-5';
-/// Dollars per million tokens: input, output, cache read, cache write.
 const PRICES: Record<string, [number, number, number, number]> = {
   'claude-opus-5-5': [5, 25, 0.5, 6.25], 'claude-fable-5-2': [15, 75, 1.5, 18.75],
   'claude-sonnet-5-5': [3, 15, 0.3, 3.75], 'claude-haiku-5-5': [1, 5, 0.1, 1.25]
@@ -32,14 +31,12 @@ const COMMANDS = [
 const TOOLS = ['Task', 'Bash', 'Glob', 'Grep', 'Read', 'Edit', 'Write', 'WebFetch', 'WebSearch', 'TodoWrite', 'AskUserQuestion', 'ExitPlanMode'];
 const HOUR = 3600;
 const now = () => Math.floor(Date.now() / 1000);
-/// The plan's windows, as full as a busy week leaves them, resetting a while from now.
 const fiveHourReset = Math.ceil(now() / HOUR) * HOUR + 2 * HOUR;
 const weekReset = Math.ceil(now() / HOUR) * HOUR + 3 * 24 * HOUR;
 
 const args = process.argv.slice(2);
 const say = (message: object): void => { process.stdout.write(`${JSON.stringify(message)}\n`); };
 
-/// A flag's value, as the SDK writes it (`--model=x`) or a person would (`--model x`).
 function flag(name: string): string | null {
   for (let index = 0; index < args.length; index += 1) {
     const arg = args[index]!;
@@ -51,10 +48,8 @@ function flag(name: string): string | null {
 
 interface Run {
   stopped: boolean;
-  /// Settles when the run is stopped, so a pause or a wait for an answer ends with it.
   halted: Promise<null>;
   stop: () => void;
-  /// The can_use_tool request waiting for its answer.
   pending: string | null;
 }
 
@@ -69,7 +64,6 @@ async function serve(): Promise<void> {
   let permissionMode = flag('--permission-mode') ?? 'default';
   const partial = args.includes('--include-partial-messages');
   const servers = hostServers(flag('--mcp-config'));
-  /// Tokens the session holds: a new one's system prompt, tools and memory to start with.
   let context = 18_400;
   const totals: Record<string, Totals> = {};
   const answers = new Map<string, (response: Record<string, unknown> | null) => void>();
@@ -77,7 +71,6 @@ async function serve(): Promise<void> {
   let running: Run | null = null;
   let requests = 0;
 
-  // The open API message, and what the turn has done so far.
   let message: { id: string; index: number } | null = null;
   let turn = { calls: 0, output: 0, tools: 0, searches: 0, text: '' };
 
@@ -142,7 +135,6 @@ async function serve(): Promise<void> {
     });
   }
 
-  /// Asks the SDK whether a tool may run (`canUseTool`): its answer, or null when the run stopped.
   async function permit(name: string, input: Record<string, unknown>, toolUseId: string, run: Run, extra: object = {}): Promise<Record<string, unknown> | null> {
     const id = `${++requests}-${randomUUID()}`;
     const answer = new Promise<Record<string, unknown> | null>(resolve => answers.set(id, resolve));
@@ -176,7 +168,6 @@ async function serve(): Promise<void> {
     return true;
   }
 
-  /// One step; false when it ends the turn (a refusal, or a question not answered).
   async function play(step: Step, run: Run): Promise<boolean> {
     if ('think' in step) await block({ type: 'thinking', thinking: step.think }, run);
     else if ('say' in step) await block({ type: 'text', text: step.say }, run);
@@ -267,8 +258,6 @@ async function serve(): Promise<void> {
     });
   }
 
-  /// Messages are answered one after another: one that joins a running turn is answered when the
-  /// turn's script is done, under the same Host turn (its result names the message it answered).
   async function work(): Promise<void> {
     if (running) return;
     while (queue.length) {
@@ -346,7 +335,6 @@ async function serve(): Promise<void> {
       void work();
     }
   }
-  // The input closed: the Host is done with the session.
   process.exit(0);
 }
 
@@ -369,7 +357,6 @@ function toolId(): string {
   return `toolu_01${randomBytes(11).toString('base64url').slice(0, 22)}`;
 }
 
-/// A playbook tool as Claude Code's own tool of that kind, paths made whole in the session's folder.
 function nativeTool(step: ToolStep): { name: string; input: Record<string, unknown> } {
   const input = step.input;
   const path = (value: unknown) => {
@@ -399,12 +386,10 @@ function nativeTool(step: ToolStep): { name: string; input: Record<string, unkno
     case 'web_fetch':
       return { name: 'WebFetch', input: { url: input.url, ...(input.prompt ? { prompt: input.prompt } : {}) } };
     default:
-      // `server__tool` names its server; a bare name is a tool of a server called "tools".
       return { name: step.name.startsWith('mcp__') ? step.name : `mcp__${step.name.includes('__') ? step.name : `tools__${step.name}`}`, input };
   }
 }
 
-/// The rule Claude Code offers to allow for the rest of the session: a command by its first words.
 function suggestions(name: string, input: Record<string, unknown>): object[] {
   const rule = name === 'Bash' ? { toolName: name, ruleContent: `${String(input.command ?? '').split(/\s+/).slice(0, 2).join(' ')}:*` } : { toolName: name };
   return [{ type: 'addRules', rules: [rule], behavior: 'allow', destination: 'localSettings' }];

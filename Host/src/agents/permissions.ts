@@ -1,7 +1,6 @@
 import { DEFAULT_PERMISSION_OPTION, type PermissionMode } from '../contracts/agents.ts';
 import type { SettingSpec } from '../contracts/extensions.ts';
 
-/// Claude Code's, wherever it runs: here, or on another machine for this one.
 export const CLAUDE_PERMISSION_MODES: PermissionMode[] = [
   { id: 'default', name: '逐项确认', description: '修改文件、运行命令前先问你' },
   { id: 'acceptEdits', name: '自动接受修改', description: '直接修改文件，运行命令前先问你' },

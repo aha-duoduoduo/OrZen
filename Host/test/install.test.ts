@@ -26,7 +26,6 @@ test('a command serves its machine once, then says who joined', () => {
   assert.throws(() => installs.join(secret, { hostId: 'h', token: 't', routes: ['ws://1.2.3.4:1'] }), /不完整/);
   installs.join(secret, { hostId: 'h', name: 'vps-2', token: 't', routes: ['tailcat://tunnel/tcnew'] });
   assert.deepEqual(installs.status(id).joined, { hostId: 'h', name: 'vps-2', routes: ['tailcat://tunnel/tcnew'], token: 't' });
-  // Used: neither the script nor the Host is given again, nor another report taken.
   assert.equal(installs.allows(secret), false);
   assert.equal(installs.script(secret), null);
   assert.throws(() => installs.join(secret, { hostId: 'x', token: 't', routes: ['tailcat://tunnel/tcx'] }), /失效/);

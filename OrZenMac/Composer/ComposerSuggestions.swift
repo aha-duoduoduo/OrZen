@@ -40,7 +40,6 @@ extension ComposerView {
         onResize?()
     }
 
-    /// `keepAsked`: nothing matched, and the same word need not be asked again.
     func hideSuggestions(keepAsked: Bool = false) {
         if !keepAsked { asked = nil }
         guard !suggestions.isHidden else { return }
@@ -48,8 +47,6 @@ extension ComposerView {
         onResize?()
     }
 
-    /// A command in place of the message; a file's path in place of the word, quoted when it
-    /// has spaces, as Claude Code writes it; a folder's with “/” so its contents come next.
     func take(_ item: Suggestion) {
         switch item {
         case .command(let command):
@@ -79,7 +76,6 @@ extension ComposerView {
         return true
     }
 
-    /// What you sent in this conversation, the newest first, for ↑ and ↓ (`PromptRecall`).
     func recallPrompt(up: Bool) -> Bool {
         guard let model else { return false }
         let prompts = host?.promptsSent(in: model, beyond: recall.reached) ?? []

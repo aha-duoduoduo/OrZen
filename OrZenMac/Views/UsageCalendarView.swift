@@ -17,7 +17,6 @@ struct UsageCalendarView: View {
     private static let gap: CGFloat = 3
     private static let largest: CGFloat = 14
     private static let labels: CGFloat = 20
-    /// The shades of a day with usage, by level, on the brightest text color.
     private static let shades: [Double] = [0.2, 0.38, 0.6, 0.9]
 
     var body: some View {
@@ -29,7 +28,6 @@ struct UsageCalendarView: View {
             case .weekly, .cumulative: bars(grid, layout, cumulative: mode == .cumulative)
             }
             months(grid, layout)
-            // A button, as the settings window moves by its background and takes a plain click there.
             if mode == .daily {
                 Button {
                     guard let hovered, hovered / 7 < grid.columns.count else { return }
@@ -42,8 +40,6 @@ struct UsageCalendarView: View {
                 .frame(height: layout.height)
             }
         }
-        // Over the squares alone, not the frame below, which starts above them; and the tip takes no
-        // room, or it would push them down from the top rows.
         .overlay {
             ZStack(alignment: .topLeading) {
                 Color.clear.allowsHitTesting(false)
@@ -71,7 +67,6 @@ struct UsageCalendarView: View {
                     let path = Path(roundedRect: layout.cell(column, row), cornerRadius: layout.size * 0.28, style: .continuous)
                     let level = grid.level(cell)
                     context.fill(path, with: .color(level == 0 ? Color(Theme.sel) : Color(Theme.t1).opacity(Self.shades[level - 1])))
-                    // Today, and the day pointed at, are ringed.
                     if hovered == column * 7 + row || Calendar.current.isDateInToday(cell.date) {
                         context.stroke(path, with: .color(Color(hovered == column * 7 + row ? Theme.t1 : Theme.t3)), lineWidth: 1)
                     }
@@ -107,7 +102,6 @@ struct UsageCalendarView: View {
         .allowsHitTesting(false)
     }
 
-    /// What the pointed day or week used, over its column, kept inside the calendar's width.
     @ViewBuilder private func tip(_ grid: UsageCalendar, _ layout: Layout) -> some View {
         if let hovered, let text = tipText(grid, hovered) {
             let column = mode == .daily ? hovered / 7 : hovered
@@ -120,7 +114,6 @@ struct UsageCalendarView: View {
                 .alignmentGuide(.leading) { size in
                     -min(max(0, layout.x(column) + layout.size / 2 - size.width / 2), max(0, layout.width - size.width))
                 }
-                // Its own height and the gap above the square.
                 .offset(y: (mode == .daily ? layout.y(row) : 0) - 30)
                 .allowsHitTesting(false)
         }
@@ -146,8 +139,6 @@ struct UsageCalendarView: View {
         }
     }
 
-    /// Where the squares go: as many weeks as fill the width at `largest` points a square, or more
-    /// to reach the first day with usage, up to a year.
     private struct Layout {
         var width: CGFloat
         var weeks: Int
@@ -165,7 +156,6 @@ struct UsageCalendarView: View {
         func y(_ row: Int) -> CGFloat { CGFloat(row) * (size + UsageCalendarView.gap) }
         func cell(_ column: Int, _ row: Int) -> CGRect { CGRect(x: x(column), y: y(row), width: size, height: size) }
 
-        /// The day (column × 7 + row) or the week under the point.
         func index(at point: CGPoint, columns: Int, daily: Bool) -> Int? {
             let column = Int(point.x / (size + UsageCalendarView.gap))
             guard point.x >= 0, column < columns, point.y >= 0, point.y < height else { return nil }

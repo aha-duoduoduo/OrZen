@@ -29,7 +29,6 @@ await runE2E('pi', {
     let { host, client } = e2e;
     const { project } = e2e;
     await client.call('sync', { since: 0 });
-    // The conversation asks before tools run; every turn's requests are allowed as they come.
     const answered = new Set<string>();
     const settle = (turnId: string, label: string) => ended(client, turnId, label, { allowed: answered });
 
@@ -101,7 +100,6 @@ await runE2E('pi', {
     assert.deepEqual(answers().slice(0, earlier.length), earlier, '重启前的回答没有被覆盖');
     console.log(`  上下文用量：${JSON.stringify(host.store.conversation(conversationId)?.context)}`);
   },
-  // Pi keeps the test's sessions by its folder, which is gone now.
   cleanup: ({ project }) => {
     const sessions = join(agentDirectory(process.env), 'sessions');
     for (const name of existsSync(sessions) ? readdirSync(sessions) : []) {

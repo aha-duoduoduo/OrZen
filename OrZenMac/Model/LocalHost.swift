@@ -4,8 +4,6 @@ import Foundation
 /// identity's port and keeps its owner token in the login keychain under the identity's Host id.
 enum LocalHost {
     static let key = "local"
-    /// `-OrZenLocalHost <address>` points the app at another Host on this Mac, such as an empty
-    /// one to see what a first launch looks like.
     #if ORZEN_TEST_HOOKS
     static let url = UserDefaults.standard.string(forKey: "OrZenLocalHost").flatMap(URL.init(string:))
         ?? own

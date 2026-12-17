@@ -24,7 +24,6 @@ export class NoteQueue {
     if (!this.#busy) this.#later();
   }
 
-  /// The agent began or ended a run.
   running(busy: boolean): void {
     this.#busy = busy;
     if (busy) {
@@ -34,7 +33,6 @@ export class NoteQueue {
     else this.#pending = [];
   }
 
-  /// What to add to a result the agent gets while it works; each note shows in the conversation.
   forTool(): string | null {
     if (!this.#pending.length) return null;
     const notes = this.#pending.splice(0);

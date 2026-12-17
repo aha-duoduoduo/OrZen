@@ -17,16 +17,12 @@ const FORMAT_CHANGED = 'DeepSeek Harness 的会话格式变了，暂时读不了
 
 interface DshRecord { type: string; time?: number; data?: Record<string, any>; [key: string]: unknown }
 
-/// A session folder, with its log of this version or null when it has only another's.
 interface Found { id: string; file: string | null }
 
 type Listed = NativeSessionSummary & { root: boolean };
 
-/// DeepSeek Harness's own session files, listed and read back as the protocol's updates would
-/// have shown them, so an imported session reads as it ran. Subagents' sessions are left out.
 export function deepSeekHistory(environment: () => Promise<NodeJS.ProcessEnv>, transform?: (update: SessionUpdate) => SessionUpdate | null): AcpHistorySource {
   const home = async () => dshHome(await environment());
-  /// Each log's summary, by its path, while its size and time stay the same: listing reads every log.
   const summaries = new Map<string, { mtimeMs: number; size: number; summary: Listed | null }>();
   const summary = async (found: Found): Promise<Listed | null> => {
     if (!found.file) return null;
@@ -73,7 +69,6 @@ export function deepSeekHistory(environment: () => Promise<NodeJS.ProcessEnv>, t
   };
 }
 
-/// Every session folder, by the folder of the directory it ran in.
 async function sessionFolders(home: string): Promise<Found[]> {
   const root = join(home, 'sessions');
   const found: Found[] = [];
@@ -86,7 +81,6 @@ async function sessionFolders(home: string): Promise<Found[]> {
   return found;
 }
 
-/// One session's folder, looked for by its id in each directory's folder.
 async function sessionFolder(home: string, nativeId: string): Promise<Found | null> {
   const root = join(home, 'sessions');
   for (const folder of await directories(root)) {
@@ -157,12 +151,9 @@ function summaryOf(nativeId: string, records: DshRecord[]): NativeSessionSummary
   };
 }
 
-/// The log as the protocol's updates, through the same mapping as a live session, each turn with
-/// its own times, ending and model.
 function historyOf(nativeId: string, records: DshRecord[], transform?: (update: SessionUpdate) => SessionUpdate | null): Pick<NativeHistory, 'model' | 'turns'> {
   const updates: SessionUpdate[] = [];
   const turns = new Map<number, { startedAt: string | null; completedAt: string | null; status: 'completed' | 'interrupted' | 'failed'; model: string | null }>();
-  /// The turn each message the user sent ran in, in order.
   const asked: number[] = [];
   let turn = 0;
   let model: string | null = null;
@@ -182,7 +173,6 @@ function historyOf(nativeId: string, records: DshRecord[], transform?: (update: 
         break;
       }
       case 'request/context':
-        // As its ACP server names a model choice: the provider and the model.
         if (typeof data.model === 'string') model = JSON.stringify([String(data.provider ?? 'deepseek-official'), data.model]);
         break;
       case 'user/message': {
@@ -222,7 +212,6 @@ function historyOf(nativeId: string, records: DshRecord[], transform?: (update: 
   const read = acpTurns(updates, { prefix: nativeId, ...(transform ? { transform } : {}) });
   return {
     model,
-    // Each message the user sent starts a turn here; its times and ending are the turn it ran in.
     turns: read.map((entry, index) => {
       const ran = asked.length === read.length ? turns.get(asked[index]!) : undefined;
       return ran ? { ...entry, status: ran.status, model: ran.model, startedAt: ran.startedAt, completedAt: ran.completedAt } : entry;

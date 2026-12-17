@@ -1,9 +1,3 @@
-// A Pi extension the Host loads into every Pi session (`pi -e`). It runs inside Pi, not the Host,
-// and reads its settings from the environment: the session's MCP servers, and whether tools
-// need the user's approval. Approval goes through Pi's confirm dialog, which RPC mode forwards to
-// the Host as an `extension_ui_request`. It also gives the session `/reload`, which Pi handles
-// only in its terminal interface, and keeps a provider's impossible usage out of Pi's sums.
-
 import { PERMISSION_TITLE, QUESTION_TOOL, RELOAD_DESCRIPTION } from './protocol.ts';
 import { guardUsage, type UsageApi } from './usage.ts';
 
@@ -21,7 +15,6 @@ interface Context {
   ui: { confirm(title: string, message: string): Promise<boolean> };
 }
 
-/// Tools that only read, or ask the user something; they run without asking.
 const UNASKED = new Set(['read', 'grep', 'find', 'ls', QUESTION_TOOL]);
 
 export default function bridge(pi: Api): void {
@@ -34,7 +27,6 @@ export default function bridge(pi: Api): void {
   for (const { name, type, trusted: isTrusted, timeoutSeconds, ...server } of servers) {
     pi.registerMcpServer(String(name), {
       ...(type === 'http' ? { url: server.url, headers: server.headers } : server), exposure: 'direct',
-      // Pi gives up on a request after a minute.
       ...(timeoutSeconds ? { timeout: Number(timeoutSeconds) } : {})
     });
     if (isTrusted) trusted.push(`mcp__${String(name).replace(/[^A-Za-z0-9_]/g, '_')}__`);

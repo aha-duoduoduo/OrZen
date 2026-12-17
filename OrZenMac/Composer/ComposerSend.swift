@@ -1,23 +1,17 @@
 import AppKit
 import OrZenKit
 
-/// Sending from the composer (`MessageRoute`, shared with the phone): a reply to the request
-/// waiting, the edited message in place of its turn, a message into the conversation or the start
-/// of a new one; the queue's messages steered in or taken back; and editing one of your messages.
 extension ComposerView {
-    /// A kept draft's files and pastes, as tiles in the tray.
     func tiles(_ saved: DraftStore.Draft?) -> [PendingAttachment] {
         (host.map { tiles(saved?.attachments ?? [], host: $0) } ?? []) + (saved?.pasted ?? []).map(PendingAttachment.pasted)
     }
 
-    /// Files already on the Host, as tiles in the tray, ready to send again.
     func tiles(_ refs: [AttachmentRef], host: HostModel) -> [PendingAttachment] {
         let store = ImageStore.shared
         return refs.map { ref in
             let key = ImageStore.attachmentKey(host: host.id, id: ref.id)
             let tile = PendingAttachment(name: ref.name, type: ref.mimeType, preview: store.image(key))
             tile.state = .ready(ref)
-            // A picture not shown on this Mac yet: its thumbnail follows once it is fetched.
             if ref.isImage, tile.preview == nil {
                 store.request(key, fetch: { [weak host] in try await host?.attachment(ref.id) ?? Data() }) { [weak self, weak tile] in
                     guard let self, let tile, let image = store.image(key) else { return }
@@ -60,7 +54,6 @@ extension ComposerView {
     /// question is asked and something is chosen or written, it goes on to the next or answers.
     func submit(queue: Bool = false) {
         if answersRequest, let questions = asking?.questions, questions.canGoOn(writing: field.text) { return questions.goOn() }
-        // What was typed, then what was pasted as tiles, each its own paragraph.
         let typed = QuoteDraft.message(quotes, text: field.text)
         let message = ([typed] + attachments.compactMap(\.pasted) + [folderMentions])
             .filter { !$0.isEmpty }.joined(separator: "\n\n")
@@ -68,7 +61,6 @@ extension ComposerView {
         let files = attachments.compactMap(\.ref?.id)
         switch MessageRoute(editing: editBanner.target, text: message, files: files, waiting: model?.pendingRequest) {
         case .reply(let request):
-            // Should the words not get there, they are back where they were written, and so is the request.
             let written = (key: draftKey, text: typed, pasted: attachments.filter { $0.pasted != nil })
             onSend?()
             hideSuggestions()
@@ -111,19 +103,12 @@ extension ComposerView {
         case .send:
             break
         }
-        // Where it goes is settled now: what opens next while it travels does not move it.
         let isNew = self.isNew
         let draft = app.draft
         let target = app.current.map { ($0.host, $0.id) }
         let beforePosition = target.map { $0.0.open($0.1).lastStoredPosition } ?? 0
         let written = (key: draftKey, text: typed, attachments: attachments)
-        // Into a conversation at rest, it shows there at once, the words flying in from here; into
-        // a new one, once the Host has made it and it opens. One that joins a running turn, or waits
-        // for it, shows where the Host puts it; one starting a conversation in the background
-        // (⌘↩ on the new page) does not fly.
         let shown = !isNew && !queue && !running ? model : nil
-        // Flying, the field keeps the words under them until the message shows: emptied at once,
-        // its placeholder showed through them while a new conversation was being made.
         let fieldText = field.text
         let emptyField = { [weak self] in
             guard let self, self.flying == fieldText else { return }
@@ -152,7 +137,6 @@ extension ComposerView {
         if let local { land?(local) }
         Task { [weak self] in
             guard let self else { return }
-            // A new conversation shows the message as soon as the Host has made it, before it opens.
             let sent = isNew ? await self.app.start(text: message, attachments: files, open: !queue, draft: draft) { host, id in
                     land?(host.open(id).showSending(message, attachments: refs))
                 }
@@ -182,8 +166,6 @@ extension ComposerView {
         }
     }
 
-    /// A message that did not go comes back to where it was written, ahead of anything typed
-    /// there since, its files with it. Returns the prefix prepended ahead of later words, if any.
     @discardableResult
     func giveBack(_ text: String, _ files: [PendingAttachment], to key: String) -> String? {
         func joined(_ later: String) -> (text: String, prefix: String?) {
@@ -270,10 +252,6 @@ extension ComposerView {
         reportHeight()
     }
 
-    // MARK: Editing a message
-
-    /// While one of this conversation's messages is being edited: its text and files in the
-    /// composer, and a line saying that sending goes back to that turn.
     func followEditing(_ conversationId: String?) {
         let target = app.editing.flatMap { $0.conversationId == conversationId ? $0 : nil }
         func putBack(_ messages: [(text: String, files: [PendingAttachment])], for target: MessageTarget) {
@@ -320,7 +298,6 @@ extension ComposerView {
         }
     }
 
-    /// Sent: the quotes went with the message.
     func clearQuotes() {
         quotes = []
         quoteTray.show([], width: bounds.width - 16)

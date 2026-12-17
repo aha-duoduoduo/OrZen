@@ -5,7 +5,6 @@ import JavaScriptCore
 import Security
 import zlib
 
-/// Fast zero-boxing binary conversions between Swift `Data` and JavaScriptCore `Uint8Array` / `ArrayBuffer`.
 enum VoiceJSBytes {
     static func makeUint8Array(_ data: Data, in context: JSContext) -> JSValue {
         let ctxRef = context.jsGlobalContextRef!
@@ -49,7 +48,6 @@ enum VoiceJSBytes {
     }
 }
 
-/// Standard hashing, HMAC, randomness, and zlib/gzip helpers bridged to custom voice services.
 enum VoiceJSCryptoAndZlib {
     static func hash(algorithm: String, data: Data) -> Data? {
         switch algorithm.lowercased() {
@@ -84,32 +82,26 @@ enum VoiceJSCryptoAndZlib {
         return Data(bytes)
     }
 
-    /// Raw RFC 1951 deflate.
     static func deflateRaw(_ data: Data) -> Data? {
         processRawZlib(data, operation: COMPRESSION_STREAM_ENCODE)
     }
 
-    /// Raw RFC 1951 inflate.
     static func inflateRaw(_ data: Data) -> Data? {
         processRawZlib(data, operation: COMPRESSION_STREAM_DECODE)
     }
 
-    /// Standard RFC 1952 gzip compress (using Apple's system libz).
     static func gzipCompress(_ data: Data) -> Data? {
         zlibProcess(data, compress: true, windowBits: MAX_WBITS + 16)
     }
 
-    /// Standard RFC 1952 gzip decompress.
     static func gzipDecompress(_ data: Data) -> Data? {
         zlibProcess(data, compress: false, windowBits: MAX_WBITS + 32)
     }
 
-    /// Standard RFC 1950 zlib compress.
     static func zlibCompress(_ data: Data) -> Data? {
         zlibProcess(data, compress: true, windowBits: MAX_WBITS)
     }
 
-    /// Standard RFC 1950 zlib decompress.
     static func zlibDecompress(_ data: Data) -> Data? {
         zlibProcess(data, compress: false, windowBits: MAX_WBITS)
     }
@@ -194,8 +186,6 @@ enum VoiceJSCryptoAndZlib {
     }
 }
 
-/// Manages native `URLSession` HTTP requests and `URLSessionWebSocketTask` connections for a single
-/// `VoiceCustomRuntime` instance. All callbacks are delivered onto the runtime's serial JSC queue.
 final class VoiceNativeNetwork: NSObject, URLSessionWebSocketDelegate, @unchecked Sendable {
     private let jsQueue: DispatchQueue
     private lazy var session: URLSession = {
@@ -380,7 +370,6 @@ final class VoiceNativeNetwork: NSObject, URLSessionWebSocketDelegate, @unchecke
         }
     }
 
-    /// Aborts every open HTTP task and WebSocket and invalidates the underlying `URLSession`.
     func invalidateAll() {
         let (tasks, openSockets): ([URLSessionDataTask], [SocketEntry]) = lock.withLock {
             let t = Array(httpTasks.values)
@@ -397,8 +386,6 @@ final class VoiceNativeNetwork: NSObject, URLSessionWebSocketDelegate, @unchecke
         }
         session.invalidateAndCancel()
     }
-
-    // MARK: URLSessionWebSocketDelegate
 
     func urlSession(_ session: URLSession, webSocketTask: URLSessionWebSocketTask, didOpenWithProtocol protocol: String?) {
         let entry = findEntry(for: webSocketTask)

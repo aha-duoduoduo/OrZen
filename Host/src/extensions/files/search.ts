@@ -3,22 +3,16 @@ import { readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 
 export interface FoundEntry {
-  /// Relative to the project, “/” between folders.
   path: string;
   kind: 'file' | 'folder';
 }
 
-/// Enough for any project a person types a path in; a walk stops there.
 const MOST_ENTRIES = 50_000;
-/// Each typed letter asks again; the list is read once for a few seconds of typing.
 const KEPT_MS = 10_000;
-/// Folders a walk outside a git repository does not enter: dependencies and build output.
 const SKIPPED = new Set(['node_modules', 'build', 'dist', 'DerivedData', 'Pods', 'target', '__pycache__', 'venv']);
 
 const kept = new Map<string, { at: number; entries: Promise<FoundEntry[]> }>();
 
-/// A project's files and folders: as git has them, untracked ones included and ignored ones left
-/// out; outside a repository, a walk past hidden, dependency and build folders.
 export function projectEntries(base: string, now = Date.now()): Promise<FoundEntry[]> {
   const known = kept.get(base);
   if (known && now - known.at < KEPT_MS) return known.entries;
@@ -30,9 +24,6 @@ export function projectEntries(base: string, now = Date.now()): Promise<FoundEnt
   return entries;
 }
 
-/// What matches `query` best first: a name that starts with it, a name that contains it, a path
-/// that contains it, then the letters in order; shallower and shorter paths first within each.
-/// Without a query, what is at the top of the project, folders first.
 export function rank(entries: FoundEntry[], query: string, limit: number): FoundEntry[] {
   const wanted = query.toLowerCase();
   if (!wanted) {
@@ -69,7 +60,6 @@ function gitFiles(base: string): Promise<string[]> {
     execFile('git', ['-C', base, 'ls-files', '--cached', '--others', '--exclude-standard', '-z'],
       { maxBuffer: 64 * 1024 * 1024, timeout: 5000 }, (error, stdout) => {
         if (error) return reject(error);
-        // Deleted files stay listed until committed; a path git still lists is fine to mention.
         resolve([...new Set(stdout.split('\0').filter(Boolean))].slice(0, MOST_ENTRIES));
       });
   });
@@ -94,7 +84,6 @@ async function walk(base: string): Promise<string[]> {
   return found;
 }
 
-/// The files and every folder above them.
 function withFolders(files: string[]): FoundEntry[] {
   const folders = new Set<string>();
   for (const file of files) {

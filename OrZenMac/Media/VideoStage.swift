@@ -2,7 +2,6 @@ import AVKit
 import AppKit
 import OrZenKit
 
-/// A button that plays and pauses.
 final class PlayButton: PressView {
     var isPlaying = false { didSet { if isPlaying != oldValue { needsDisplay = true } } }
     var tint: NSColor = Theme.t1
@@ -19,7 +18,6 @@ final class PlayButton: PressView {
     override func accessibilityLabel() -> String? { isPlaying ? String(localized: "暂停") : String(localized: "播放") }
 }
 
-/// How fast it plays, which a click steps through.
 final class RateButton: PressView {
     var rate: Float = 1 { didSet { if rate != oldValue { needsDisplay = true } } }
     var tint: NSColor = Theme.t3
@@ -28,7 +26,6 @@ final class RateButton: PressView {
         LineText.draw(text(hovering ? Theme.t1 : tint), in: CGRect(x: 0, y: (bounds.height - 16) / 2, width: bounds.width, height: 16))
     }
 
-    /// Room for its speed: 1× in the room it always had, 1.25× not cut short.
     var fittingWidth: CGFloat { max(30, ceil(LineText.width(text(tint)))) }
 
     private func text(_ color: NSColor) -> NSAttributedString {
@@ -37,7 +34,6 @@ final class RateButton: PressView {
     override func accessibilityLabel() -> String? { String(localized: "播放速度") }
 }
 
-/// A thin line to move along what plays: the part played brighter, a knob under the pointer.
 final class MediaScrubber: HoverView {
     var fraction: Double = 0 { didSet { if fraction != oldValue { needsDisplay = true } } }
     var onChange: ((Double, Bool) -> Void)?
@@ -78,9 +74,6 @@ final class MediaScrubber: HoverView {
     override func accessibilityValue() -> Any? { fraction }
 }
 
-/// A video and what controls it, on a row, in the viewer or on a card: the one player of the app
-/// shows here while this is what plays. The controls are a capsule of glass over the foot, gone
-/// while it plays and the pointer rests.
 final class VideoStage: NSView {
     var onExpand: (() -> Void)? { didSet { expand.isHidden = onExpand == nil; needsLayout = true } }
     let item: MediaItem
@@ -100,13 +93,11 @@ final class VideoStage: NSView {
     private var controlsShown = true
     private let given: URL?
 
-    /// `file`: where it already is on this Mac, for a card.
     init(item: MediaItem, context: MediaContext, corner: CGFloat = 0, poster image: NSImage? = nil, file: URL? = nil) {
         self.item = item
         self.context = context
         given = file
         super.init(frame: .zero)
-        // Over a picture, whatever the app's appearance.
         appearance = NSAppearance(named: .darkAqua)
         wantsLayer = true
         layer?.cornerRadius = corner
@@ -150,7 +141,6 @@ final class VideoStage: NSView {
 
     func posterArrived() { if poster.image == nil { poster.image = ImageStore.shared.image(item.posterKey) } }
 
-    /// The app's player plays this, not something else.
     var isShowingPlayback: Bool { MediaPlayback.shared.key == item.id }
 
     func play() {
@@ -168,7 +158,6 @@ final class VideoStage: NSView {
         }
     }
 
-    /// Shows the player here, as it goes on from wherever it played.
     func take(playing: Bool = false) {
         guard isShowingPlayback, !MediaPlayback.shared.isInPicture else { return }
         let shared = MediaPlayback.shared.layer
@@ -218,15 +207,12 @@ final class VideoStage: NSView {
         if playback.isPlaying { scheduleHide() } else { showControls(keep: true) }
     }
 
-    /// Laid out again only for a text of another length: it changes ten times a second.
     private func setTime(_ text: String) {
         guard text != time.stringValue else { return }
         let resized = text.count != time.stringValue.count
         time.stringValue = text
         if resized { needsLayout = true }
     }
-
-    // MARK: Controls
 
     func showControls(keep: Bool = false) {
         hideTimer?.invalidate()
@@ -261,8 +247,6 @@ final class VideoStage: NSView {
         if event.clickCount == 1 { toggle() }
     }
 
-    // MARK: Layout
-
     private func placeLayer() {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
@@ -280,7 +264,6 @@ final class VideoStage: NSView {
         glass.frame = CGRect(x: bounds.midX - width / 2, y: bounds.height - 40 - 8, width: width, height: 40)
         bar.frame = CGRect(origin: .zero, size: glass.frame.size)
         button.frame = CGRect(x: 6, y: 5, width: 30, height: 30)
-        // On a narrow video what can wait goes: the line to move along stays.
         let narrow = width < 340
         time.isHidden = narrow
         speed.isHidden = narrow

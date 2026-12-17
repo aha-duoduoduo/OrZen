@@ -17,7 +17,6 @@ import (
 	"tailscale.com/tstest/integration"
 )
 
-// host is a stand-in for the Host: it answers each line with the line.
 func host(t *testing.T) string {
 	t.Helper()
 	listener, err := net.Listen("tcp4", "127.0.0.1:0")
@@ -58,7 +57,6 @@ func serving(t *testing.T, dir, target string, relayOnly bool) *Server {
 	return server
 }
 
-// through writes a line to the forward's port and expects it back.
 func through(port int, line string) error {
 	c, err := net.DialTimeout("tcp4", fmt.Sprintf("127.0.0.1:%d", port), 5*time.Second)
 	if err != nil {
@@ -129,7 +127,6 @@ func TestRelayOnlyStaysOnTheRelay(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitFor(t, "on the relay", 20, func() bool { return path(m, server.Address()) == "relay" })
-	// Two machines this close would be direct within seconds.
 	for i := 0; i < 15; i++ {
 		time.Sleep(time.Second)
 		if p := path(m, server.Address()); p == "direct" {
@@ -228,7 +225,6 @@ func TestAForwardCarryingDataIsKeptWhenItsChecksFail(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitFor(t, "a path", 40, func() bool { return path(m, server.Address()) != "" })
-	// A download through it, its checks failing all the while, as pings did behind one.
 	c, err := net.DialTimeout("tcp4", fmt.Sprintf("127.0.0.1:%d", status.Port), 5*time.Second)
 	if err != nil {
 		t.Fatal(err)
@@ -250,7 +246,6 @@ func TestAForwardCarryingDataIsKeptWhenItsChecksFail(t *testing.T) {
 	if s, _ := m.Status(server.Address()); s.State == "connecting" {
 		t.Fatal("replaced while carrying")
 	}
-	// Quiet, the failing checks replace it as before.
 	waitFor(t, "replaced once quiet", 90, func() bool {
 		s, _ := m.Status(server.Address())
 		return s.State == "connecting"
@@ -305,7 +300,6 @@ func TestOpenFindsAListenerTakenAwayWithoutNotice(t *testing.T) {
 	if err := through(status.Port, "before"); err != nil {
 		t.Fatal(err)
 	}
-	// As a phone does to a suspended app, and with the forward not yet told.
 	f := m.forwards[server.Address()]
 	f.mu.Lock()
 	f.listener.Close()
@@ -335,7 +329,6 @@ func TestABadMeasurementHasToHappenTwice(t *testing.T) {
 	defer func() { m.CloseAll(); setRelayOnly(false) }()
 	var measured atomic.Int32
 	m.measure = func(context.Context, *tailcat.Client) (int, error) {
-		// One burst, then clean.
 		if measured.Add(1) == 1 {
 			return 30, nil
 		}
@@ -441,7 +434,6 @@ func TestAClosedForwardTakesNoConnectionAndChecksNothing(t *testing.T) {
 	f := m.forwards[server.Address()]
 	m.mu.Unlock()
 	m.CloseAll()
-	// A connection whose first bytes come as the forward closes, and a check that was under way.
 	local, app := net.Pipe()
 	go app.Write([]byte("hello"))
 	f.carry(local)
@@ -494,7 +486,6 @@ func TestADirectPathIsNotLeftWhileItCarriesNorForAFailureOnAnotherNetwork(t *tes
 		t.Fatal("left the direct path while carrying")
 	}
 	c.Close()
-	// Quiet now: one failure, a network change, one more, each on its own network.
 	failing.Store(false)
 	time.Sleep(time.Duration(busyWindow))
 	waitFor(t, "a direct path", 40, func() bool { return path(m, server.Address()) == "direct" })

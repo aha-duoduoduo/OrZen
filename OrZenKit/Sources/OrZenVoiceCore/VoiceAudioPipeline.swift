@@ -2,7 +2,6 @@ import AudioToolbox
 import AVFoundation
 import Foundation
 
-/// Converts mono Float32 microphone samples into Int16 mono PCM at the requested sample rate.
 public final class VoiceResampler: @unchecked Sendable {
     private let inputFormat: AVAudioFormat
     private let outputFormat: AVAudioFormat
@@ -23,7 +22,6 @@ public final class VoiceResampler: @unchecked Sendable {
         self.ratio = targetSampleRate / inputSampleRate
     }
 
-    /// Converts a slice of Float32 mono samples into Int16 samples.
     public func convert(_ samples: UnsafePointer<Float>, count: Int) -> [Int16] {
         guard count > 0 else { return [] }
         if abs(inputFormat.sampleRate - outputFormat.sampleRate) < 0.5 {
@@ -69,8 +67,6 @@ public final class VoiceResampler: @unchecked Sendable {
     }
 }
 
-/// Encodes fixed-duration 16 kHz mono Int16 PCM frames into raw Opus packets using Apple's built-in
-/// AudioToolbox Opus encoder (`kAudioFormatOpus`), with zero external codec libraries.
 public final class VoiceOpusEncoder: @unchecked Sendable {
     private var converter: AudioConverterRef?
     private let samplesPerFrame: Int
@@ -126,7 +122,6 @@ public final class VoiceOpusEncoder: @unchecked Sendable {
         }
     }
 
-    /// Encodes one Int16 frame (`samplesPerFrame` samples) into a single raw Opus packet.
     public func encode(frame: [Int16]) throws -> Data {
         guard let converter else { throw VoiceServiceError("音频编码器已关闭") }
         let input: [Int16]
@@ -205,7 +200,6 @@ public final class VoiceOpusEncoder: @unchecked Sendable {
     }
 }
 
-/// Wraps raw mono 16-bit little-endian PCM bytes in a standard RIFF/WAVE container.
 public enum VoiceWAVWriter {
     public static func encode(pcmData: Data, sampleRate: Int = 16_000, channels: UInt16 = 1, bitsPerSample: UInt16 = 16) -> Data {
         let byteRate = UInt32(sampleRate) * UInt32(channels) * UInt32(bitsPerSample / 8)
@@ -237,14 +231,11 @@ public enum VoiceWAVWriter {
     }
 }
 
-/// Output chunk produced by `VoiceAudioFramer`.
 public enum VoiceEncodedChunk: Sendable, Equatable {
     case pcm(Data)
     case opus([Data])
 }
 
-/// Turns arbitrary-rate Float32 microphone samples into framed, optionally compressed audio chunks
-/// (or a whole WAV recording on flush), with optional leading silence frames for server VAD.
 public final class VoiceAudioFramer: @unchecked Sendable {
     private let spec: VoiceAudioSpec
     private let resampler: VoiceResampler
@@ -256,10 +247,8 @@ public final class VoiceAudioFramer: @unchecked Sendable {
     private var wavPCM = Data()
     private var queuedFramesInBatch = 0
     private var leadPrepended = false
-    /// Cap whole-utterance WAV accumulation at 5 minutes to protect RAM.
     private let maxWAVBytes: Int
 
-    /// The whole recording reached its limit; more samples are not kept.
     public var isFull: Bool { spec.format == .wav && wavPCM.count >= maxWAVBytes }
 
     public init(inputSampleRate: Double, spec: VoiceAudioSpec) throws {
@@ -277,7 +266,6 @@ public final class VoiceAudioFramer: @unchecked Sendable {
         }
     }
 
-    /// Feeds microphone samples and returns any complete batched chunks ready to send.
     public func push(_ samples: UnsafePointer<Float>, count: Int) throws -> [VoiceEncodedChunk] {
         var chunks: [VoiceEncodedChunk] = []
         if !leadPrepended {
@@ -304,8 +292,6 @@ public final class VoiceAudioFramer: @unchecked Sendable {
         return chunks
     }
 
-    /// Flushes any trailing partial frame (zero-padded) and remaining batched packets, returning
-    /// the tail chunk (for streaming) and/or full WAV bytes (for `.wav` format).
     public func flush() throws -> (tail: VoiceEncodedChunk?, wav: Data?) {
         var tail: VoiceEncodedChunk?
         if !pendingSamples.isEmpty {

@@ -5,8 +5,6 @@ import SwiftUI
 /// The transcript's rows as views: each row's cell, configured from what the build measured (the
 /// words of the one-line rows are `RowText`, shared with the phone), and what the cells' buttons do.
 extension TranscriptController {
-    /// Goes to the conversation a line names; on another machine, that machine's, when this app
-    /// reaches it.
     func goTo(link: String, on machine: String?) -> () -> Void {
         { [weak self] in
             guard let self, let app = self.app, let host = self.host else { return }
@@ -15,13 +13,10 @@ extension TranscriptController {
         }
     }
 
-    /// The answer a block is part of: blocks are named by its item and their place in it; a plan
-    /// waiting for you is not an answer.
     private func answerId(_ row: TranscriptRow) -> String? {
         row.id.contains("#plan") ? nil : row.id.split(separator: "#").first.map(String.init)
     }
 
-    /// The whole answer a block is part of, as written, to copy at once.
     private func answer(_ row: TranscriptRow) -> (() -> String?)? {
         answerId(row).map { id in { [weak self] in self?.model?.items[id]?.text } }
     }
@@ -41,7 +36,6 @@ extension TranscriptController {
             cell.onMenu = { [weak self, weak cell] in
                 guard let self, let app = self.app, let host = self.host, let model = self.model, let turnId = row.turnId else { return nil }
                 let target = MessageTarget(host: host.id, conversationId: model.id, turnId: turnId, text: message.text, attachments: message.attachments)
-                // A subagent's task, a message sent into a running turn or one you did not type is only copied.
                 return MessageMenu.make(app: app, target: target, faded: row.faded, joined: message.joined || model.readOnly || message.relayed, window: cell?.window)
             }
             cell.place(gap: gap, width: columnWidth)
@@ -72,8 +66,6 @@ extension TranscriptController {
                 cell.place(gap: gap, width: columnWidth)
                 return cell
             }
-            // Where a message came from opens to it, by the line itself; the conversation that
-            // sent it is the quiet mark's. No icon: its words start where the answers' do.
             if row.isSource {
                 cell.configure(RowText.step(step), id: row.id, glyph: nil, whenCut: step.opensWhenCut, open: step.opened,
                                goTo: step.link.map { goTo(link: $0, on: step.linkMachine) }) { [weak self] in
@@ -83,7 +75,6 @@ extension TranscriptController {
                 return cell
             }
             var open: (() -> Void)? = step.opens ? { [weak self] in self?.toggle(step: step.key ?? row.id, row: row.id) } : nil
-            // A changed file: its changes, on the right.
             if let path = step.diffPath, let turn = step.diffTurn {
                 open = { [weak self] in self?.scrollView.transcriptActions?.openLink(DiffLink.make(turn: turn, path: path)) }
             }
@@ -133,6 +124,14 @@ extension TranscriptController {
             }
             cell.place(gap: gap, width: columnWidth, indent: TextStyles.listIndent(depth))
             return cell
+        case .block(.diagram(let source, let depth)):
+            let cell = reuse(DiagramCell.self, tableView)
+            let item = MediaItem(diagram: source)
+            cell.onOpen = { [weak self] in self?.openMedia(item) }
+            cell.onMenu = { [weak self] in self?.diagramMenu(item, source: source) }
+            cell.configure(source, size: Diagrams.shared.size(source, fontSize: DiagramMetrics.fontSize) ?? .zero, mediaId: item.id)
+            cell.place(gap: gap, width: columnWidth, indent: TextStyles.listIndent(depth))
+            return cell
         case .block(.table(let alignments, let header, let body, let depth)):
             let cell = reuse(TableCell.self, tableView)
             let indent = TextStyles.listIndent(depth)
@@ -175,8 +174,6 @@ extension TranscriptController {
         }
     }
 
-    // MARK: What the cells' buttons do
-
     /// Sends a failed turn's message again, as “Start over from here” does: the turn is put
     /// back and the message sent anew.
     func retry(turnId: String?, window: NSWindow?) {
@@ -184,7 +181,6 @@ extension TranscriptController {
         app.retry(target) { files in await RewindReview.present(host: host, target: target, files: files, window: window) }
     }
 
-    /// A model that could not be used: the others, and once one is picked the message again.
     func modelMenu(turnId: String?, window: NSWindow?) -> NSMenu {
         let menu = NSMenu()
         guard let host, let model, let conversation = host.conversations[model.id] else { return menu }

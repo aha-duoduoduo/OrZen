@@ -1,22 +1,14 @@
 import AppKit
 import OrZenKit
 
-/// The open conversation's side questions and subagents, on a card every deck has, in the order
-/// `Subagents` lists them: each with its face (a side question its mark) and its title, the
-/// harness, model and effort it runs with, since when, its state, and what it last said. Each has a
-/// card of its own in the deck, which a click here turns to the front; a subagent's menu stops it,
-/// merges its branch or removes its worktree. Running subagents can all be stopped at once. The
-/// deck follows the list (`SubagentList`) and hands it here.
 @MainActor
 final class AgentsController: NSViewController, CardContent {
     var onCardChange: (() -> Void)?
-    /// A subagent picked: its card comes to the front.
     var onOpen: ((AgentEntry) -> Void)?
     private var count = 0
     var cardSymbol: String { "person.2" }
     var cardTitle: String { String(localized: "旁问与子代理") }
     var cardDetail: String { count > 0 ? "\(count)" : "" }
-    /// The list is of the open conversation, already followed.
     func cardCameForward() {}
     private let app: AppModel
     private let list = FlippedView()
@@ -25,7 +17,6 @@ final class AgentsController: NSViewController, CardContent {
     private let empty = ScaledLabel(labelWithString: String(localized: "没有旁问和子代理"))
     private var rows: [AgentRow] = []
     private var entries: [AgentEntry] = []
-    /// The open conversation's, which the stop, merge and cleanup go to.
     private weak var subagents: SubagentList?
 
     init(app: AppModel) {
@@ -58,9 +49,6 @@ final class AgentsController: NSViewController, CardContent {
         view.needsLayout = true
     }
 
-    // MARK: Showing the list
-
-    /// The open conversation's subagents, as the deck follows them; none without one open.
     func show(_ subagents: SubagentList?) {
         self.subagents = subagents
         let next = subagents?.entries ?? []
@@ -95,9 +83,6 @@ final class AgentsController: NSViewController, CardContent {
         view.needsLayout = true
     }
 
-    // MARK: Actions
-
-    /// A subagent's menu: stopping it, and for one on a branch of its own, merging or removing it.
     func menu(for entry: AgentEntry) -> NSMenu? {
         guard case .conversation(let id) = entry.source, let subagents else { return nil }
         let host = subagents.host
@@ -128,10 +113,7 @@ final class AgentsController: NSViewController, CardContent {
         }
     }
 
-    // MARK: Layout
-
     private func place() {
-        // The card puts this under its title, in the room the list has.
         let bounds = view.bounds
         let footerHeight = footer.isHidden ? 0 : PanelFooter.height
         footer.frame = CGRect(x: 0, y: bounds.height - footerHeight, width: bounds.width, height: footerHeight)
@@ -159,7 +141,6 @@ private final class PanelRootView: NSView {
     }
 }
 
-/// How many are running, and stopping them all.
 private final class PanelFooter: NSView {
     static let height: CGFloat = 40
     var running = 0 { didSet { if running != oldValue { needsDisplay = true } } }
@@ -215,7 +196,6 @@ private final class AgentRow: PressView {
     private static let avatarLeft: CGFloat = 6
     private static let textLeft: CGFloat = avatarLeft + avatar + 10
     private static let mark: CGFloat = 12
-    /// The title's line and the one under it, the face beside the two.
     private static var titleLine: CGFloat { max(18, (18 * Theme.fontScale).rounded()) }
     private static var detailLine: CGFloat { max(16, (16 * Theme.fontScale).rounded()) }
     private static var head: CGFloat { titleLine + detailLine }
@@ -246,7 +226,6 @@ private final class AgentRow: PressView {
         needsLayout = true
     }
 
-    /// The model, the effort and the time, those known.
     private func details(of entry: AgentEntry) -> String {
         [entry.model, entry.effort, entry.time].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
     }
@@ -285,7 +264,6 @@ private final class AgentRow: PressView {
         let left = Self.textLeft, width = max(0, bounds.width - left - Self.padding)
         let title = LineText.string(entry.title, font: Theme.ui(.medium), color: Theme.t1)
         LineText.draw(title, in: CGRect(x: left, y: Self.padding, width: max(0, dot.frame.minX - 8 - left), height: Self.titleLine))
-        // The harness's mark, then the model, the effort and the time, as quiet as the time.
         let markY = Self.padding + Self.titleLine + (Self.detailLine - Self.mark) / 2
         HarnessIcon.image(agent: entry.agent, size: Self.mark, color: Theme.t3).draw(in: CGRect(x: left, y: markY, width: Self.mark, height: Self.mark))
         let detailLeft = left + Self.mark + 5

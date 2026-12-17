@@ -1,29 +1,21 @@
 import AppKit
 import OrZenKit
 
-/// The messages waiting for the running turn, in rows along the top of the composer: each can
-/// join the turn now or come back to the field. After a stop or a failure the queue holds; a
-/// first row says so, with the sidebar's mark for it, and lets it go.
 @MainActor
 final class QueueTray: NSView {
     struct Entry: Equatable {
         var id: String
         var text: String
         var attachments: [AttachmentRef]
-        /// On one line; a message of files alone is named by its first file.
         var shown: String {
             text.isEmpty ? attachments.first?.name ?? "" : text.split(whereSeparator: \.isNewline).joined(separator: " ")
         }
     }
 
     static let rowHeight: CGFloat = 30
-    /// Up to five show; past that four do and one quiet line counts the rest, which move up as
-    /// these go (folding a single one would save almost nothing and hide it).
     static func shown(_ count: Int) -> Int { count <= 5 ? count : 4 }
-    /// The rows' glyphs sit over the add button and their text starts with the field's.
     var glyphCenter: CGFloat = 22
     var textLeft: CGFloat = 42
-    /// The buttons end on the send button's edge.
     var buttonsRight: CGFloat = 8
 
     var onSteer: ((Entry) -> Void)?
@@ -69,7 +61,6 @@ final class QueueTray: NSView {
             rows.append(row)
         }
         while rows.count > shown.count { rows.removeLast().removeFromSuperview() }
-        // Stopped, the conversation takes no word mid-turn: letting the queue go sends the first.
         for (row, entry) in zip(rows, shown) { row.show(entry, steers: !held) }
         heldRow.isHidden = !held
         resume.isHidden = !held
@@ -78,7 +69,6 @@ final class QueueTray: NSView {
         needsLayout = true
     }
 
-    /// The rows' words at the text size now.
     func refreshFont() {
         for row in rows { if let entry = row.entry { row.show(entry, steers: !held) } }
         heldRow.needsDisplay = true
@@ -111,7 +101,6 @@ final class QueueTray: NSView {
         }
     }
 
-    /// A line between the queue and what is being written under it.
     override func draw(_ dirtyRect: NSRect) {
         guard !entries.isEmpty || held else { return }
         Theme.line.setFill()
@@ -120,7 +109,6 @@ final class QueueTray: NSView {
     }
 }
 
-/// “Paused”, with the mark the sidebar shows for a conversation whose queue holds.
 private final class HeldRow: NSView {
     var glyphCenter: CGFloat = 22 { didSet { needsLayout = true } }
     var textLeft: CGFloat = 42 { didSet { needsDisplay = true } }
@@ -149,9 +137,6 @@ private final class HeldRow: NSView {
     }
 }
 
-/// One waiting message: an arrow for “next”, its text on one line, how many files go with it,
-/// and what can be done with it, which comes up under the pointer: a column of the same two words
-/// down every row drew the eye from the messages.
 private final class EntryRow: HoverView {
     var glyphCenter: CGFloat = 22
     var textLeft: CGFloat = 42
@@ -190,7 +175,6 @@ private final class EntryRow: HoverView {
 
     func show(_ entry: QueueTray.Entry, steers: Bool) {
         self.entry = entry
-        // A step above its buttons, so the message reads first.
         text = LineText.string(entry.shown, font: Theme.ui(), color: Theme.t1)
         files = entry.attachments.isEmpty ? NSAttributedString()
             : LineText.string("\(entry.attachments.count)", font: Theme.meta(), color: Theme.t3)
@@ -229,7 +213,6 @@ private final class EntryRow: HoverView {
     }
 }
 
-/// “N more”, under the rows shown.
 private final class MoreRow: NSView {
     static let height: CGFloat = 22
     var textLeft: CGFloat = 42 { didSet { needsDisplay = true } }

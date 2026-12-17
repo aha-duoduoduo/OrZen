@@ -8,6 +8,7 @@
 #   scripts/scale-check.sh [--answers] <folder>
 # --answers: only how evenly answers arrive (slowly, fast, in bursts), three minutes.
 # ORZEN_FRAME_RATE=30: what moves is drawn so often a second, to see it goes as fast at any rate.
+# ORZEN_SCALE_DIAGRAMS=1: one turn in ten answers with Mermaid diagrams (scripts/lib/diagram-answers.json).
 # ORZEN_SCALE_ITEMS="500 10000": only those lengths. ORZEN_SCALE_KEEP=<folder>: the Host keeps its
 # data there, and a run again finds the conversations it made.
 set -euo pipefail
@@ -19,6 +20,7 @@ results="$folder/results.json"; rm -f "$results" "$folder"/answers-*.txt
 source scripts/lib/checks.sh
 source scripts/lib/scale-world.sh
 export ORZEN_PORT=23996 ORZEN_TOKEN=test
+[ -z "${ORZEN_SCALE_DIAGRAMS:-}" ] || export ORZEN_SEED_DIAGRAMS=1 ORZEN_PI_ANSWERS="$root/scripts/lib/diagram-answers.json"
 data="${ORZEN_SCALE_KEEP:-$(mktemp -d "${TMPDIR:-/tmp}/orzen-scale.XXXXXX")}"
 link_from_main Host/node_modules
 mkdir -p "$data/projects/.chats"
@@ -36,7 +38,6 @@ trap 'scripts/dev-app.sh --quit > /dev/null 2>&1 || true; kill "$host_pid" ${log
 start_again
 read -ra _asked <<< "${ORZEN_SCALE_ITEMS:-500 10000 100000}"
 asked="${_asked[*]}"
-# What was made for one kind of run is kept apart from what another needs: answers alone make one short conversation.
 world="$data/ids-$([ -n "$answers" ] && echo answers || echo "${asked// /-}")"
 if [ -f "$world" ]; then scale_ids=$(cat "$world"); else scale_world; echo "$scale_ids" > "$world"; fi
 follow_log "$test_id" env

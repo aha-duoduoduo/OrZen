@@ -1,22 +1,14 @@
 import Foundation
 
-/// Where a message the user did not type came from, as its line says it (`docs/relayed-messages.md`):
-/// another conversation, here or on another machine, a subagent or the one above it; the Host's
-/// own continuing after a restart or a limit; a schedule; the task board handing out a task; any
-/// other extension by its name. A message the user typed has none.
 public struct RelaySource: Sendable, Equatable {
     public var name: String
-    /// The conversation it came from, to open, and the machine that one is on.
     public var conversation: String?
     public var machine: String?
 
-    /// `senders`: the conversations that sent messages here, by id, with their names; `turn`
-    /// says why the automation sent one.
     public static func of(_ item: Item, turn: Turn?, senders: [String: String]) -> RelaySource? {
         of(from: item.data["from"], turn: turn, senders: senders)
     }
 
-    /// `from`: who sent it, a message's or a queued turn's.
     public static func of(from: JSONValue?, turn: Turn?, senders: [String: String]) -> RelaySource? {
         switch from?["kind"]?.string {
         case "agent":
@@ -31,7 +23,6 @@ public struct RelaySource: Sendable, Equatable {
         }
     }
 
-    /// An extension's message, by what it is: the automation's by why it came.
     static func extensionSource(_ name: String, turn: Turn?) -> RelaySource {
         switch name {
         case "automation":

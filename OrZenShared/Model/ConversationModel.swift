@@ -2,76 +2,49 @@ import Foundation
 import Observation
 import OrZenKit
 
-/// One conversation's records on this device: what `conversation.watch` and later changes sent.
-/// The transcript listens for changes, coalesced to one notification per run of the main loop.
 @MainActor @Observable
 final class ConversationModel {
     let id: String
-    /// What of the conversation is on this device: the sections near the screen and the last ones.
     private(set) var records = HeldRecords()
     var items: [String: Item] { records.items }
     var turns: [String: Turn] { records.turns }
-    /// The agent's own subagents, wherever in the conversation they ran, and what each said last;
-    /// `agentsListed` once the Host has listed those of sections not here.
     private(set) var agents: [String: Item] = [:]
     private(set) var agentsSaid: [String: Item] = [:]
     @ObservationIgnored private(set) var agentsListed = false
-    /// How high the rows of sections not here are, or were.
     @ObservationIgnored var heights = SectionHeights()
     /// What was sent before the sections at the end that are here, newest first, as far back as it
     /// was asked for (`HostModel.promptsSent`).
     @ObservationIgnored var sentBefore: [PromptsResult.Prompt] = []
-    /// Sections being fetched, and asks that only one of goes out at a time (`HostModel`).
     @ObservationIgnored var fetchingSections = false
     @ObservationIgnored var fetchingOutline = false
-    /// Consecutive reads where the Host omitted a section or returned another epoch, by section start.
     @ObservationIgnored var sectionGaps: [Int: Int] = [:]
     static let maxSectionGaps = 3
 
-    /// Whether a section should be requested now: stops after repeated gaps, and waits while an
-    /// outline refresh triggered by an earlier gap is in flight.
     func canFetchSection(_ start: Int) -> Bool {
         let gaps = sectionGaps[start] ?? 0
         return gaps < Self.maxSectionGaps && !(gaps > 0 && fetchingOutline)
     }
-    /// Work the Host will do for this conversation by itself, such as sending a turn on once a
-    /// limit lifts.
     private(set) var tasks: [String: HostTask] = [:]
     private(set) var revision = 0
-    /// The answer whose words alone have come since `otherRevision`, the last one anything else changed at.
     private(set) var wordsOf: String?
     private(set) var otherRevision = 0
-    /// Everything up to here has been taken. It moves with the changes that come only while none is
-    /// missing before them: after time away, not until the Host has given what came in between.
     @ObservationIgnored private(set) var seq = 0
     @ObservationIgnored private var isBehind = true
     @ObservationIgnored var hasMoreBefore = false
-    /// Where the run of records loaded here starts, what history asks before: a request still
-    /// waiting from further back comes with the newest window, but the records between are not here.
     @ObservationIgnored private(set) var loadedFrom: Int?
-    /// Counts the times the records were taken whole from the Host: history asked for before that
-    /// does not join what came after.
     @ObservationIgnored private(set) var windows = 0
-    /// History on its way, a page or all of it: one at a time.
     @ObservationIgnored var historyLoad: Task<Void, Never>?
     var loadingHistory: Bool { historyLoad != nil }
     /// The transcript reached the top of what is loaded while the rest of the history was on its
     /// way: what has arrived goes in now rather than all at the end.
     @ObservationIgnored var historyWanted = false
-    /// Turns whose steps the user opened or closed.
     @ObservationIgnored var toggled: Set<String> = []
-    /// Long code blocks and step outputs the user opened in full.
     @ObservationIgnored var openedBlocks: Set<String> = []
-    /// Steps the user opened to see what they did.
     @ObservationIgnored var openedSteps: Set<String> = []
-    /// Answers and thoughts put into Chinese on this device, by item; `showingTranslation` those
-    /// shown so, `translating` those on their way.
     @ObservationIgnored var translations: [String: String] = [:]
     @ObservationIgnored var showingTranslation: Set<String> = []
     @ObservationIgnored var translating: Set<String> = []
-    /// Turns a new conversation is being branched from, until the Host has made it or could not.
     @ObservationIgnored private(set) var branching: Set<String> = []
-    /// Where the transcript was when the user left this conversation.
     @ObservationIgnored var scrollAnchor: ScrollAnchor?
     /// Opened from the notice of an ended turn: reading starts at the first answer that ended
     /// after the last read (`after`, nil when never read) and by the time the notice was opened
@@ -83,8 +56,6 @@ final class ConversationModel {
     /// An agent's own subagent read as a conversation (`SubagentStep`): its records are its
     /// conversation's, so nothing in it is sent again, edited or branched.
     @ObservationIgnored var readOnly = false
-    /// How many times its records were taken whole or caught up on from the Host: what came that
-    /// way was already there, not arriving now.
     @ObservationIgnored private(set) var catchUps = 0
 
     @ObservationIgnored private var listeners: [UUID: () -> Void] = [:]
@@ -95,28 +66,19 @@ final class ConversationModel {
     @ObservationIgnored private var requestIds: Set<String> = []
     @ObservationIgnored private var sendingIds: Set<String> = []
     @ObservationIgnored private var lastPosition = 0
-    /// Highest position among non-placeholder records received from the Host.
     @ObservationIgnored private(set) var lastStoredPosition = 0
-    /// The latest turn with a model, by Harness.
     @ObservationIgnored private var modelTurns: [String: String] = [:]
     @ObservationIgnored private var notifying = false
 
     init(id: String) { self.id = id }
 
-    /// What the composer can answer and ⌘↩ can allow; an extension's own buttons are pressed themselves.
-    /// The requests waiting, in order, agents' and extensions': the composer asks the first, and
-    /// counts them.
     var waitingRequests: [Item] {
         let items = items
         return requestIds.compactMap { items[$0] }.filter { $0.status == "pending" && !$0.deleted }.sorted { $0.position < $1.position }
     }
-    /// The first of them when an agent asked it: what words written in the composer reply to, and
-    /// ⌘↩ allows.
     var pendingRequest: Item? { waitingRequests.first.flatMap { $0.isAgentRequest ? $0 : nil } }
     var firstPosition: Int? { loadedFrom ?? items.values.filter { !Self.isSending($0.id) }.map(\.position).min() }
 
-    /// The model its latest turn in this Harness ran, as the agent resolved it: what an agent's
-    /// own default turned out to be.
     func lastModel(harness: String) -> String? {
         let turns = turns
         if let id = modelTurns[harness], let model = turns[id]?.model { return model }
@@ -124,7 +86,6 @@ final class ConversationModel {
             ?? records.outline.last { $0.agent == harness && $0.model != nil }?.model
     }
 
-    /// `sent` is told at once, before `showSending` returns, the id a message sent from here shows by.
     func listen(sent: ((String) -> Void)? = nil, _ action: @escaping () -> Void) -> UUID {
         let id = UUID()
         listeners[id] = action
@@ -137,8 +98,6 @@ final class ConversationModel {
         kept[id] = nil
     }
 
-    /// The sections each transcript of this conversation is keeping, by its listener: one shown twice
-    /// (a card of it over another page) is read once, and one let go only when neither needs it.
     @ObservationIgnored private var kept: [UUID: Set<Int>] = [:]
 
     func keep(_ starts: Set<Int>, for listener: UUID?, besides: Bool = false) {
@@ -146,7 +105,6 @@ final class ConversationModel {
         kept[listener] = besides ? starts.union(kept[listener] ?? []) : starts
     }
 
-    /// Those held that no transcript keeps, without the last ones, which always stay.
     var sectionsNotKept: Set<Int> {
         kept.values.reduce(records.held.subtracting(records.lastSections(holding: 80))) { $0.subtracting($1) }
     }
@@ -199,13 +157,9 @@ final class ConversationModel {
 
     nonisolated private static func snapshot(_ records: HeldRecords, tasks: [String: HostTask], seq: Int, hasMoreBefore: Bool, loadedFrom: Int?,
                                              scrollAnchor: ScrollAnchor?, heights: SectionHeights) -> SnapshotStore.ConversationSnapshot {
-        // Turns waiting in the queue have no items yet, and work the Host will do by itself, such
-        // as going on once a limit lifts, is only sent again when it changes.
         let waiting = tasks.values.filter { $0.status == "scheduled" || $0.status == "running" }
         let open = records.turns.values.filter { $0.isQueued || $0.isRunning }
         if records.isSectioned {
-            // The last sections, enough to open at the foot instantly, and those around a place kept
-            // further up; the rest are kept apart as they are fetched (`SectionStore`).
             var kept = Set(records.lastSections(holding: 80))
             if let anchor = scrollAnchor, !anchor.atBottom {
                 let place = anchor.section ?? anchor.turnId.flatMap { records.sections(of: $0) }.map { records.outline[$0.lowerBound].start }
@@ -237,6 +191,16 @@ final class ConversationModel {
     /// `fresh`: sections on screen that changed since the records here, fetched with the window so
     /// that they do not go blank meanwhile.
     func replace(with watch: WatchResult, fresh: [SectionContent] = []) {
+        // Returning to a conversation, its subscription's answer often brings nothing new. Counted
+        // as a catch-up and a change, it built the whole transcript again just after the first
+        // frame, which scale-check took for a stale return, and the next words of an answer showed
+        // at once instead of paced (2026-12-17).
+        if watch.mode == "delta", watch.items.isEmpty, watch.requests?.isEmpty ?? true, watch.turns.isEmpty, watch.tasks?.isEmpty ?? true,
+           watch.outline.map(holds) ?? true {
+            isBehind = false
+            seq = max(seq, watch.seq)
+            return
+        }
         catchUps += 1
         isBehind = false
         if watch.mode == "delta" {
@@ -283,15 +247,17 @@ final class ConversationModel {
         changed()
     }
 
-    // MARK: Sections
-
-    /// What this device has of the outline, for the Host to tell what changed of it since.
     var known: JSONValue { ["epoch": .string(records.epoch), "since": .number(Double(records.outlineSeq))] }
 
     func markOutlineStale() { records.markStale() }
 
-    /// The conversation's sections as the Host has them cut now.
+    /// Already held as `outline` describes it: nothing to change.
+    private func holds(_ outline: SectionOutline) -> Bool {
+        records.alreadyHolds(outline) && !hasMoreBefore && loadedFrom == nil
+    }
+
     func cut(_ outline: SectionOutline) {
+        if holds(outline) { return }
         let beforeEpoch = records.epoch
         let beforeSeqs: [Int: Int] = sectionGaps.isEmpty ? [:] : Dictionary(uniqueKeysWithValues: sectionGaps.keys.compactMap { start in
             records.index(at: start).flatMap { records.outline[$0].start == start ? (start, records.outline[$0].seq) : nil }
@@ -312,7 +278,6 @@ final class ConversationModel {
         changed()
     }
 
-    /// Sections asked for, near the screen; `seq`, what the Host had when they were read.
     func take(_ sections: [SectionContent], epoch: String, seq: Int) {
         records.take(sections, epoch: epoch, seq: seq)
         noted(sections.flatMap(\.items))
@@ -320,7 +285,6 @@ final class ConversationModel {
         changed()
     }
 
-    /// Sections far from the screen let go, their rows as high as they were.
     func drop(_ starts: Set<Int>) {
         records.drop(starts)
         #if ORZEN_TEST_HOOKS
@@ -330,7 +294,6 @@ final class ConversationModel {
         changed()
     }
 
-    /// The subagents it ran, as the Host lists them.
     func take(agents listed: [SubagentsResult.Entry]) {
         for entry in listed {
             if (agents[entry.item.id]?.seq ?? .min) <= entry.item.seq { agents[entry.item.id] = entry.item }
@@ -340,7 +303,6 @@ final class ConversationModel {
         changed()
     }
 
-    /// A subagent read on a page of its own (`SubagentStep`).
     func pin(_ item: Item, inner: [Item]) {
         records.pin(item, inner: inner)
         noted(inner)
@@ -357,8 +319,6 @@ final class ConversationModel {
         noted(inner)
         changed()
     }
-
-    // MARK: A message on its way
 
     /// A message sent from here shows at once, as the last of the conversation, until the Host's
     /// record of it arrives (`recorded`) or it did not go (`dropSending`). Its id, which its row
@@ -389,7 +349,6 @@ final class ConversationModel {
     /// it finds it, also when the record came before the message's row was ever shown.
     @ObservationIgnored private(set) var recordOf: [String: String] = [:]
 
-    /// The Host's records of messages sent from here take their place.
     private func recorded(_ arrived: [Item]) {
         for item in arrived where item.kind == "user" && !sendingIds.isEmpty {
             if let local = sendingIds.compactMap({ items[$0] }).first(where: { $0.text == item.text }) {
@@ -410,7 +369,6 @@ final class ConversationModel {
         }
     }
 
-    /// The task waiting to send the last turn on by itself.
     var pendingResume: HostTask? {
         tasks.values.filter { $0.kind.hasSuffix(".resume") && $0.status == "scheduled" }.min { ($0.dueAt ?? 0) < ($1.dueAt ?? 0) }
     }
@@ -419,8 +377,6 @@ final class ConversationModel {
         prepend(history.items, turns: history.turns, hasMoreBefore: history.hasMoreBefore)
     }
 
-    /// Older items and their turns, all at once: one rebuild of the transcript, one change of the
-    /// scroller. What is here already is as new or newer.
     func prepend(_ older: [Item], turns olderTurns: [Turn], hasMoreBefore more: Bool) {
         records.prepend(items: older, turns: olderTurns)
         noted(older)
@@ -433,7 +389,6 @@ final class ConversationModel {
     /// Streamed text. `offset` counts UTF-16 units, as the Host's JavaScript strings do; a piece
     /// that does not continue the local text waits for the next stored record.
     func apply(_ delta: Delta) {
-        // What a subagent not opened writes, for the list of them.
         guard var item = items[delta.itemId] ?? agentsSaid.values.first(where: { $0.id == delta.itemId }), case .object(var data) = item.data else { return }
         let text = data["text"]?.string ?? ""
         guard text.utf16.count == delta.offset else { return }
@@ -444,7 +399,6 @@ final class ConversationModel {
         changed(words: item.id)
     }
 
-    /// These records in place of what it held: a subagent's, taken from its conversation.
     func show(items newItems: [Item], turns newTurns: [Turn]) {
         let nextItems = Dictionary(newItems.map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
         let nextTurns = Dictionary(newTurns.map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
@@ -493,24 +447,19 @@ final class ConversationModel {
         changed()
     }
 
-    /// Nothing came back: the item shows its own words again.
     func dropTranslation(_ id: String) {
         translations[id] = nil
         showingTranslation.remove(id)
         changed()
     }
 
-    /// Opened from the notice of an ended turn, last read at `readAt`. A transcript already showing
-    /// it is told too, to go there.
     func readFrom(_ readAt: String?) {
         unread = (TimeText.date(readAt), Date())
         changed()
     }
 
-    /// Gone to, or the reader scrolled first, or left.
     func dropUnread() { unread = nil }
 
-    /// Between an item's translation and its own words.
     func flipTranslation(_ id: String) {
         if showingTranslation.contains(id) { showingTranslation.remove(id) } else { showingTranslation.insert(id) }
         changed()
@@ -530,21 +479,15 @@ final class ConversationModel {
     }
 }
 
-/// A scroll position kept by row, so it survives rows being added above or below. It is saved
-/// with the local copy, so a conversation opens where it was left after it leaves memory too.
 struct ScrollAnchor: Codable, Sendable {
     var rowId: String
     var turnId: String?
     var offset: CGFloat
     var atBottom: Bool
-    /// The section it is in, of a conversation that is cut.
     var section: Int?
 }
 
 extension Conversation {
-    /// A turn runs, also while a card waits inside it. A question the agent did not wait for, or an
-    /// extension's card (asked in no turn, such as the login reminder in the machine's own
-    /// conversation), keeps the conversation waiting with nothing running.
     @MainActor func isRunning(in model: ConversationModel?) -> Bool {
         guard status != .idle else { return false }
         guard status == .waiting, let model else { return true }

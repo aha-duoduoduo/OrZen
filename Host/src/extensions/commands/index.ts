@@ -1,15 +1,10 @@
 import type { Extension } from '../../contracts/extensions.ts';
 import { HostError } from '../../contracts/errors.ts';
 
-/// A message that starts with `/name` and a space or nothing after it; a path such as `/Users/…`
-/// is not a command.
 const COMMAND = /^\/([^\s/]+)(?=\s|$)/;
 
 type Used = Record<string, Record<string, number>>;
 
-/// When the user last sent each slash command, by agent, which the phone's command list puts
-/// first. A turn the user starts with `/name` counts, from any device; one an agent or an
-/// extension sends does not. `commands.recent({agent})` gives `{ used: { name: ms } }`.
 export function commands(): Extension {
   return {
     name: 'commands',

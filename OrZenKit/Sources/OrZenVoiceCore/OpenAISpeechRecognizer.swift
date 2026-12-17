@@ -1,8 +1,5 @@
 import Foundation
 
-/// Standard OpenAI-compatible audio transcription session (`POST /audio/transcriptions` with
-/// multipart/form-data WAV upload). Works with OpenAI, Groq, Fish Audio REST, local Whisper
-/// servers, and any OpenAI-compatible gateway.
 public final class OpenAISpeechSession: VoiceRecognition, @unchecked Sendable {
     private let endpoint: URL
     private let config: VoiceOpenAIConfig
@@ -57,7 +54,6 @@ public final class OpenAISpeechSession: VoiceRecognition, @unchecked Sendable {
             return result ?? nil
         }
         guard let wav else { return }
-        // Less than ~80 ms of audio (44-byte header + < 2560 bytes PCM): treat as empty utterance.
         if wav.count <= 44 + 2_560 {
             emit(.final(""))
             return
@@ -113,7 +109,6 @@ public final class OpenAISpeechSession: VoiceRecognition, @unchecked Sendable {
             let text = try Self.extractText(from: data)
             emit(.final(text))
         } catch is CancellationError {
-            // Cancelled.
         } catch let serviceError as VoiceServiceError {
             if !isCancelled {
                 emit(.failure(serviceError.message))

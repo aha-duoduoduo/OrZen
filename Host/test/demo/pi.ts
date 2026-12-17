@@ -13,13 +13,11 @@ if (args.includes('--version')) {
   process.exit(0);
 }
 
-/// A title for a conversation from the Host's request for one, or a message.
 function titleFor(prompt: string): string {
   const message = prompt.includes('User message:\n') ? prompt.split('User message:\n').at(-1)! : prompt;
   return message.trim().split('\n')[0]!.slice(0, 20) || '新对话';
 }
 
-// Print mode (`-p`) is the Host's single answer, such as a title.
 if (args.includes('-p')) {
   process.stdout.write(`${titleFor(args.at(-1) ?? '')}\n`);
   process.exit(0);
@@ -43,22 +41,18 @@ const cwd = process.cwd();
 const write = (record: Record<string, unknown>) => process.stdout.write(`${JSON.stringify(record)}\n`);
 const dialogs = new Map<string, (answer: Record<string, any>) => void>();
 const userEntries: string[] = [];
-/// Messages steered into the running turn, played after its own steps.
 const steering: string[] = [];
 let running = false;
 let aborted = false;
 let contextTokens = 0;
 let ids = 0;
-/// Ends the pause the run is in, when it is aborted.
 let wake: (() => void) | null = null;
 
-/// A pause an abort ends: a wait of an hour or more is a turn left running until it is stopped.
 function pause(seconds: number, kept = false): Promise<void> {
   if (aborted) return Promise.resolve();
   return Promise.race([sleep(seconds, kept), new Promise<void>(resolve => { wake = resolve; })]).finally(() => { wake = null; });
 }
 
-/// The assistant message being written: its blocks so far, streamed as they come.
 let blocks: Record<string, unknown>[] | null = null;
 let said = 0;
 
@@ -89,7 +83,6 @@ async function speak(words: string, kind: 'text' | 'thinking'): Promise<void> {
   if (kind === 'text') said += words.length;
 }
 
-/// A playbook tool as Pi's own tool, or an extension's.
 function native(step: ToolStep): { name: string; args: Record<string, unknown> } {
   const input = step.input;
   switch (step.name) {
@@ -124,7 +117,6 @@ function run(step: ToolStep): Promise<void> {
   });
 }
 
-/// A dialog of the Host's extensions; what the Host answered, or null once the run is aborted.
 function dialog(record: Record<string, unknown>): Promise<Record<string, any> | null> {
   const id = `dialog_${++ids}`;
   write({ type: 'extension_ui_request', id, ...record });
@@ -140,7 +132,6 @@ async function ask(questions: Question[]): Promise<boolean> {
   return answer !== null;
 }
 
-/// One step; false when the turn ends with it.
 async function play(step: Step): Promise<boolean> {
   if ('think' in step) await speak(step.think, 'thinking');
   else if ('say' in step) await speak(step.say, 'text');
@@ -160,7 +151,6 @@ async function play(step: Step): Promise<boolean> {
     await tool(call, step.args, () => callHost(servers, call, step.args).then(
       result => ({ text: result.text, failed: !result.ok }), error => ({ text: String(error), failed: true })));
   } else if ('todo' in step) {
-    // Pi keeps no list of its own; an extension's tool by Claude Code's name shows as one.
     const todos = step.todo.map(entry => ({ content: entry.title, status: entry.status }));
     await tool('TodoWrite', { todos }, async () => ({ text: 'Todos updated', failed: false }));
   } else if ('wait' in step) await pause(step.wait, true);
@@ -203,7 +193,6 @@ process.stdin.setEncoding('utf8').on('data', (chunk: string) => {
       case 'get_session_stats': respond({ contextUsage: { tokens: contextTokens, contextWindow: WINDOW } }); break;
       case 'get_fork_messages': respond({ messages: userEntries.map(entryId => ({ entryId, text: '' })) }); break;
       case 'prompt':
-        // An extension's command, such as the bridge's `/reload`: handled, with no run.
         if (String(command.message).startsWith('/')) { respond({ disposition: 'handled' }); break; }
         userEntries.push(`entry-${userEntries.length}`);
         if (running) {

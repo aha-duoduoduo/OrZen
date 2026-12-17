@@ -1,9 +1,6 @@
 import AppKit
 
-// The pointer and the trackpad over the cards: resizing the front card by its edges, a card behind
-// lifting under the pointer, swiping through the stack.
 extension CardStackController {
-    // MARK: Resizing
 
     struct ResizeEdges: OptionSet {
         let rawValue: Int
@@ -11,7 +8,6 @@ extension CardStackController {
         static let bottom = ResizeEdges(rawValue: 2)
     }
 
-    /// The front card's left and bottom edges, and their corner, where dragging resizes it.
     func resizeEdges(at point: CGPoint) -> ResizeEdges {
         guard isShown, !tiled, let front = deck?.cards.first?.view, front.superview != nil else { return [] }
         let frame = front.frame
@@ -34,7 +30,6 @@ extension CardStackController {
         if resizing.edges.contains(.left) { size.width = resizing.size.width - (point.x - resizing.start.x) }
         if resizing.edges.contains(.bottom) {
             let height = resizing.size.height + (point.y - resizing.start.y)
-            // Close to the window's foot, it reaches the foot again, as the window grows too.
             size.height = height >= room - 12 ? 0 : max(Self.minimumSize.height, height)
         }
         if size.width < Self.minimumSize.width { size.width = Self.minimumSize.width }
@@ -49,10 +44,6 @@ extension CardStackController {
         arrange(animated: false)
     }
 
-    // MARK: Pointer over the stack
-
-    /// A card behind rises under the pointer until its title shows, saying which it is and that it
-    /// can be picked.
     func hover(at point: CGPoint?) {
         guard !tiled else { return }
         let card = point.flatMap { point in
@@ -67,15 +58,8 @@ extension CardStackController {
         arrange(animated: true)
     }
 
-    // MARK: Swiping
-
-    /// A sideways swipe of two fingers over the cards moves the front card with them: far enough,
-    /// it goes to the back, swinging out the way it was thrown, and the next comes forward. Over
-    /// what scrolls sideways itself (a page, wide code), the swipe stays with it. Laid out, the
-    /// cards scroll up and down instead.
     func scrolled(_ event: NSEvent) -> Bool {
         guard let window = view.window, event.window === window else { return false }
-        // The viewer over the window has its own swipes.
         var hit = window.contentView?.hitTest(event.locationInWindow)
         while let view = hit {
             if view is MediaViewer { return false }
@@ -83,7 +67,6 @@ extension CardStackController {
         }
         if tiled { return scrollTiles(event) }
         guard event.hasPreciseScrollingDeltas else { return false }
-        // The glide after fingers lift belongs to the swipe that ended.
         if !event.momentumPhase.isEmpty { return swipeEnded }
         if event.phase == .began || event.phase == .mayBegin {
             swipeEnded = false
@@ -99,7 +82,6 @@ extension CardStackController {
             }
             return true
         }
-        // Each gesture is decided once, by its first movement: sideways over the cards is a swipe.
         guard gesture == nil, event.phase == .began || event.phase == .changed,
               event.scrollingDeltaX != 0 || event.scrollingDeltaY != 0 else { return false }
         gesture = false
@@ -117,7 +99,6 @@ extension CardStackController {
         guard let swipe else { return }
         self.swipe = nil
         swipeEnded = true
-        // Either way the front card is thrown to the back, the way the fingers threw it.
         if abs(swipe.offset) > 60 {
             next(side: swipe.offset < 0 ? -1 : 1)
         } else {
@@ -125,7 +106,6 @@ extension CardStackController {
         }
     }
 
-    /// The card follows the fingers, less and less the further it goes.
     private static func resisted(_ offset: CGFloat) -> CGFloat {
         let free: CGFloat = 90
         guard abs(offset) > free else { return offset }
@@ -145,15 +125,12 @@ extension CardStackController {
     }
 }
 
-/// The stack's view, over the whole window: only the cards, and the front card's edges where
-/// dragging resizes it, take the pointer; everywhere else it falls through to the conversation.
 @MainActor
 final class CardStackView: NSView {
     weak var controller: CardStackController?
 
     override init(frame: NSRect) {
         super.init(frame: frame)
-        // A layer of its own, to clip the tiles to their room.
         wantsLayer = true
     }
     required init?(coder: NSCoder) { fatalError() }
@@ -175,7 +152,6 @@ final class CardStackView: NSView {
         guard let controller else { return nil }
         let local = convert(point, from: superview)
         if !controller.resizeEdges(at: local).isEmpty { return self }
-        // The front card first, then those behind, as they lie.
         let cards = subviews.compactMap { $0 as? CardView }.filter { !$0.isHidden && $0.alphaValue > 0 }
             .sorted { $0.depth < $1.depth }
         for card in cards { if let hit = card.hitTest(local) { return hit } }
@@ -204,7 +180,6 @@ final class CardStackView: NSView {
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
-        // Added once, following the visible rect by itself.
         guard pointerArea == nil else { return }
         let area = NSTrackingArea(rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self)
         addTrackingArea(area)

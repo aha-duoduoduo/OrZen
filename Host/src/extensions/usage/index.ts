@@ -7,7 +7,6 @@ import { emptyTally, Ledger, merge, ranHere, used, type LedgerEntry, type Tally 
 
 const PAGE = 1_000;
 const DAY = 86_400_000;
-/// The days the `week` period covers, today the last of them.
 const WEEK = 7;
 
 export type UsagePeriod = 'today' | 'week' | 'all';
@@ -20,24 +19,17 @@ export interface ConversationUsage extends Tally {
 
 export interface UsageSummary {
   timeZone: string;
-  /// Inclusive calendar dates in timeZone; lifetime starts at the first recorded usage.
   range: { period: UsagePeriod; from: string | null; to: string };
   totals: Tally;
   peakDay: { date: string; tokens: number } | null;
   activeDays: number;
-  /// Days in a row with usage, up to today (or yesterday, when today has none yet).
   streak: number;
   days: ({ date: string } & Tally)[];
-  /// `name`: the model's name in its agent's list when last used, for when the list no longer has it.
   models: ({ model: string; name?: string; agents: string[]; share: number } & Tally)[];
   agents: ({ agent: string } & Tally)[];
   clients: ({ client: string } & Tally)[];
 }
 
-/// Usage across every agent and model: totals, each day, each model, agent and device, from the
-/// ledger each ended turn adds to. Clients draw the usage page, and the new-conversation page's
-/// calendar, from `usage.summary`. Agents read how their project's conversations stand from
-/// `team_usage` (`team-usage.ts`).
 export function usage(): Extension {
   return {
     name: 'usage',
@@ -67,30 +59,15 @@ export function usage(): Extension {
         readLists();
       });
       host.on('conversationDeleted', clear);
-      // A Pi provider renamed: what its models used stays theirs.
       host.on('modelsRenamed', (agent, names) => {
         if (ledger.rename(agent, names)) clear();
       });
-      /// The agent's models known by other ids now (`names`, old id to new), in its conversations,
-      /// their turns and the usage counted.
-      host.method('renameModels', params => {
-        const agent = typeof params.agent === 'string' ? params.agent : '';
-        const names = Object.fromEntries(Object.entries(params.names && typeof params.names === 'object' ? params.names : {})
-          .filter((pair): pair is [string, string] => typeof pair[1] === 'string' && pair[1] !== '' && pair[1] !== pair[0]));
-        if (!agent || !Object.keys(names).length) return { conversations: 0, turns: 0, tallies: 0 };
-        const tallies = ledger.rename(agent, names);
-        const renamed = host.renameModels(agent, names);
-        clear();
-        return { ...renamed, tallies };
-      });
-      /// The top conversations that finished a turn on a day (`YYYY-MM-DD`).
       host.method('day', params => {
         const timeZone = zoneOf(params.timeZone);
         const date = typeof params.date === 'string' ? params.date : '';
         if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return { conversations: [] };
         return { conversations: conversationsOnDate(host.read, timeZone, date) };
       });
-      /// A model's usage by conversation, most first: the first `limit`, and how many there are.
       host.method('conversations', params => {
         const timeZone = zoneOf(params.timeZone);
         const period: UsagePeriod = params.period === 'today' || params.period === 'week' ? params.period : 'all';
@@ -125,8 +102,6 @@ export function usage(): Extension {
   };
 }
 
-/// A model's name in an agent's list. Turns record the model they ran (`claude-haiku-5-5`) while
-/// the list may offer an alias (`haiku`, named "Haiku 5.5"), so a name that ends the id also counts.
 export function listedName(models: AgentModel[], id: string): string | null {
   const named = (model: AgentModel | undefined) => model && model.id !== 'default' && model.name && model.name !== id ? model.name : null;
   const exact = models.find(model => model.id === id);
@@ -167,7 +142,6 @@ export function summarize(source: Iterable<LedgerEntry>, timeZone: string, now: 
     if (date > to || (from !== null && date < from)) continue;
     const model = at(models, entry.model, () => ({ ...emptyTally(), agents: new Set<string>() } as Tally & { agents: Set<string>; name?: string; named?: string }));
     model.agents.add(entry.agent);
-    // The name it went by most lately.
     if (entry.name && (!model.named || entry.hour > model.named)) {
       model.name = entry.name;
       model.named = entry.hour;
@@ -193,8 +167,6 @@ export function summarize(source: Iterable<LedgerEntry>, timeZone: string, now: 
   };
 }
 
-/// Each conversation's part of a model's usage in the period, by the day its turns ended, as the
-/// chart counts them; most first.
 function conversationUsage(read: Pick<HostReader, 'conversation'>, source: Iterable<Turn>, timeZone: string, now: Date,
   period: UsagePeriod, model: string): ConversationUsage[] {
   const day = dayFormat(timeZone);
@@ -227,15 +199,12 @@ export function periodRange(day: (date: Date) => string, now: Date, period: Usag
   return { from, to };
 }
 
-/// The calendar date `count` days before `date` ("YYYY-MM-DD"). Days go by date, not by 24 hours,
-/// which across a change to or from summer time lands on the wrong day.
 function dateBefore(date: string, count: number): string {
   return new Date(Date.parse(`${date}T12:00:00.000Z`) - count * DAY).toISOString().slice(0, 10);
 }
 
 export function conversationsOnDate(read: Pick<HostReader, 'conversations' | 'conversationTurns'>, timeZone: string, date: string) {
   const day = dayFormat(timeZone);
-  // Any time zone's start of this date is later than UTC minus fourteen hours.
   const earliest = Date.parse(`${date}T00:00:00.000Z`) - 14 * 3_600_000;
   return read.conversations({ includeArchived: true })
     .filter(conversation => !conversation.deletedAt && conversation.parentId === null && Date.parse(conversation.activityAt) >= earliest)

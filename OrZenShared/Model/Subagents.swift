@@ -1,17 +1,12 @@
 import Foundation
 import OrZenKit
 
-/// One side question or subagent of the open conversation, as its list and its card show it.
 struct AgentEntry: Equatable {
     enum Source: Equatable {
-        /// A conversation the Host started for it (delegated work, a team member).
         case conversation(String)
-        /// The agent's own subagent, kept as a step of this conversation.
         case step(String)
-        /// A side question about it, a conversation of its own.
         case aside(String)
 
-        /// Stable across refreshes, for lists and decks.
         var key: String {
             switch self {
             case .conversation(let id): "c|\(id)"
@@ -21,20 +16,14 @@ struct AgentEntry: Equatable {
         }
     }
     var source: Source
-    /// What its agent called it: the task title it was handed out with, Claude Code's short
-    /// description, Codex's task name.
     var title: String
-    /// The harness it runs on, and the model and effort it runs with, in words, when known.
     var agent: String
     var model: String?
     var effort: String?
-    /// Since when it works, or how long it took.
     var time: String
     var now: String
     var glyph: Glyph
     var branch: String?
-    /// Its face, its own in the conversation, and where in its beat it moves. A side question
-    /// shows the side question's mark instead.
     var face: PixelFace
     var seed: Double
 
@@ -48,7 +37,6 @@ struct AgentEntry: Equatable {
     var isAside: Bool { if case .aside = source { true } else { false } }
 
     var mood: PixelFace.Mood { PixelFace.Mood(glyph) }
-    /// Working, or waiting for an answer: stopping it means something.
     var isActive: Bool { glyph == .running || glyph == .awaiting || glyph == .needs }
 }
 
@@ -82,11 +70,8 @@ enum Subagents {
                                    glyph: SidebarModel.glyph(child), branch: node?.worktree?.branch, face: PixelFace(0), seed: 0)
             return Ordered(entry: entry, started: child.createdAt, active: child.activityAt)
         }
-        // Run on each streamed piece while the cards show: the model keeps the subagents' records
-        // and what each said last apart from the rest.
         host.fetchAgents(of: model)
         let records = model.agents.values.filter { !$0.deleted }.sorted { $0.position < $1.position }
-        // What a Codex agent's later calls (waiting for it, writing to it) last reported about it.
         var states: [String: JSONValue] = [:]
         for item in records {
             for (agent, state) in item.data["states"]?.object ?? [:] { states[agent] = state }
@@ -104,7 +89,6 @@ enum Subagents {
             case "errored", "notFound": running = false; failed = true
             default: break
             }
-            // What it last said itself; its tool result may only say that it started.
             let last = lastSaid[item.id]
             let said = last?.text
             // The model its messages came from; until it says something, the one it was asked to
@@ -113,9 +97,7 @@ enum Subagents {
             let modelName = last?.data["model"]?.string.flatMap { host.agent(parentAgent)?.modelName($0) }
                 ?? (asked == "inherit" ? parent.flatMap { host.runsWith($0).model } : asked.flatMap { host.agent(parentAgent)?.modelName($0) })
             let output = state?["message"]?.string ?? said ?? TranscriptBuilder.report(item.data["output"]?.string ?? "")
-            // While it works, the line Claude Code writes now and then on what it is doing.
             let progress = running ? item.data["progress"]?.string.map(firstLine) : nil
-            // Done, how long it took; until then, when it started.
             let time = !running ? item.data["durationMs"]?.double.map { String(localized: "处理了 \(TimeText.duration(milliseconds: $0))") } : nil
             let entry = AgentEntry(source: .step(item.id), title: stepTitle(item), agent: parentAgent, model: modelName,
                                    effort: item.data["effort"]?.string.map(ComposerSettings.effortName),
@@ -123,7 +105,6 @@ enum Subagents {
                                    glyph: running ? .running : failed ? .failed : .done, branch: nil, face: PixelFace(0), seed: 0)
             return Ordered(entry: entry, started: item.createdAt, active: item.completedAt ?? last?.createdAt ?? item.createdAt)
         }
-        // Each its face by when it started, so a face stays the subagent's as the list reorders.
         let faces = PixelFace.assign(subagents.sorted { $0.started < $1.started }.map(\.entry.id))
         let entries = asides.sorted(by: Ordered.precedes).map(\.entry) + subagents.sorted(by: Ordered.precedes).map { ordered in
             var entry = ordered.entry
@@ -134,13 +115,11 @@ enum Subagents {
         return (entries, entries.filter { $0.isActive && !$0.isAside }.count, Set(children.map(\.id)))
     }
 
-    /// An entry with the times it is listed by.
     private struct Ordered {
         var entry: AgentEntry
         var started: String
         var active: String
 
-        /// Those at work first, newest started first; then the one active last first.
         static func precedes(_ a: Ordered, _ b: Ordered) -> Bool {
             if a.entry.isActive != b.entry.isActive { return a.entry.isActive }
             let (x, y) = a.entry.isActive ? (a.started, b.started) : (a.active, b.active)
@@ -148,26 +127,20 @@ enum Subagents {
         }
     }
 
-    /// An agent's own subagent's title: the task name Codex gave it, Claude Code's short
-    /// description, or else the first line of its task.
     static func stepTitle(_ item: Item) -> String {
         if let name = item.data["taskName"]?.string, !name.isEmpty { return name.replacingOccurrences(of: "_", with: " ") }
         return firstLine(item.data["description"]?.string ?? item.data["prompt"]?.string ?? "")
     }
 
-    /// Whether the agent ran subagents of its own in the conversation, done or not.
     static func hasSteps(in model: ConversationModel) -> Bool {
         model.agents.values.contains { !$0.deleted && isStep($0, in: model) } || model.records.outline.contains { ($0.agents ?? 0) > 0 }
     }
 
-    /// One of the agent's own subagents, as a step of the conversation. A rewound turn's subagents
-    /// went with it: the turn is still there, folded, to look back at.
     private static func isStep(_ item: Item, in model: ConversationModel) -> Bool {
         item.kind == "subagent" && item.parentId == nil && TranscriptBuilder.startsSubagent(item)
             && !(item.turnId.flatMap { model.turns[$0] }?.isReverted ?? false)
     }
 
-    /// The first line of what a subagent was asked or said, without its markdown marks.
     private static func firstLine(_ text: String) -> String {
         let line = TranscriptBuilder.unmarked(text.trimmingCharacters(in: .whitespacesAndNewlines).split(separator: "\n", maxSplits: 1).first.map(String.init) ?? "")
         return line.count > 120 ? String(line.prefix(120)) + "…" : line
@@ -175,8 +148,6 @@ enum Subagents {
 }
 
 extension HostModel {
-    /// The model and effort a subagent's conversation runs with, in words: its own choice, or the
-    /// agent's default model and that model's default effort.
     func runsWith(_ conversation: Conversation) -> (model: String?, effort: String?) {
         guard let agent = agent(conversation.agent) else { return (conversation.model, conversation.effort.map(ComposerSettings.effortName)) }
         let model = agent.model(conversation.model) ?? (conversation.model == nil ? agent.defaultModel : nil)

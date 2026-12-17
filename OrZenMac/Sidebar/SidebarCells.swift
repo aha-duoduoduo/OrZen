@@ -2,8 +2,6 @@ import AppKit
 import OrZenKit
 import SwiftUI
 
-/// A sidebar row's view. Rows sit 8 in from the sidebar's edges and draw their own text; the
-/// space a row keeps above itself is at its top.
 class SidebarCell: HoverView {
     static let inset: CGFloat = 8
 
@@ -12,16 +10,12 @@ class SidebarCell: HoverView {
 
     @MainActor func configure(_ row: SidebarRow, app: AppModel, ui: WindowState, now: Date) {}
 
-    /// The row's own box: inside the side insets, below the space above it.
     var box: CGRect {
         CGRect(x: Self.inset, y: bounds.height - contentHeight, width: max(0, bounds.width - Self.inset * 2), height: contentHeight)
     }
     var contentHeight: CGFloat { bounds.height }
 
-    /// Where a group's name starts, after its mark; a conversation's title starts there too, so
-    /// the conversations read as the group's.
     var nameX: CGFloat { box.minX + 8 + Self.markBox + Self.markGap }
-    /// A mark's box and the space after it: 14 and 6 at 100%, growing with the text.
     static var markBox: CGFloat { Theme.scaled(14) }
     static var markGap: CGFloat { Theme.scaled(6) }
     /// By time, where a conversation's project mark's box starts: every mark centred in it, so marks
@@ -36,8 +30,6 @@ class SidebarCell: HoverView {
     /// group's name is after what the group's mark draws (about 1.5 in from its box, measured).
     var markedTitleX: CGFloat { nameX + Self.markGap + Theme.scaled(1.5) }
 
-    /// Where a row's state sits, 8 in from its end: every row keeps it, so times, counts and
-    /// chevrons line up down the list.
     var slot: CGRect {
         CGRect(x: box.maxX - 8 - Theme.iconSize, y: box.midY - Theme.iconSize / 2, width: Theme.iconSize, height: Theme.iconSize)
     }
@@ -61,15 +53,10 @@ final class EmptyCell: SidebarCell {
     }
 }
 
-/// Past a folded group's tenth conversation: the next one's title, its lower half fading away,
-/// over a chevron that shows the rest; after an unfolded group's last, the chevron alone, up, that
-/// folds it again. A click anywhere on the row does it; under the pointer the chevron brightens.
 final class FoldCell: SidebarCell {
     var onPress: (() -> Void)?
     private var title: NSAttributedString?
-    /// By time the titles follow their projects' marks, and the next one's lines up with them.
     private var marked = false
-    /// How far the chevron under a half-shown title is lowered from its line's middle.
     private static let drop: CGFloat = 4.5
 
     override func configure(_ row: SidebarRow, app: AppModel, ui: WindowState, now: Date) {
@@ -92,7 +79,6 @@ final class FoldCell: SidebarCell {
 
     override func draw(_ dirtyRect: NSRect) {
         if let title, let context = NSGraphicsContext.current?.cgContext {
-            // Where a conversation's row would be, its text cut to nothing before its row's end.
             let row = CGRect(x: box.minX, y: 0, width: box.width, height: Theme.row)
             context.beginTransparencyLayer(in: row, auxiliaryInfo: nil)
             let start = marked ? markedTitleX : childTitleX

@@ -1,8 +1,5 @@
 import Foundation
 
-/// Code in Markdown, fenced or in a line, found where CommonMark finds it: what is written there
-/// stays as written by what reads the rest before CommonMark does, the formulas taken out
-/// (`MathBlocks`) and the emphasis mended (`MarkdownBlocks.closingEmphasis`).
 enum CodeSpans {
     struct Fence {
         var char: Character
@@ -11,11 +8,9 @@ enum CodeSpans {
         var nextLine: String.Index
     }
 
-    /// Tracks whether the line being scanned lies inside a fenced code block.
     struct FenceState {
         private var open: (char: Character, count: Int)?
 
-        /// When `start` opens, closes or lies inside a fenced code block, returns where that line ends.
         mutating func consumeLine(in s: String, from start: String.Index) -> String.Index? {
             if let line = CodeSpans.fenceLine(in: s, from: start) {
                 if let current = open {
@@ -29,7 +24,6 @@ enum CodeSpans {
         }
     }
 
-    /// The text with each stretch outside code made anew by `prose`; the code as it is.
     static func mapProse(_ text: String, _ prose: (Substring) -> String) -> String {
         var out = ""
         out.reserveCapacity(text.utf8.count)
@@ -62,7 +56,6 @@ enum CodeSpans {
         return out
     }
 
-    /// A fenced code delimiter line at `start` (leading spaces allowed for fences inside lists).
     static func fenceLine(in s: String, from start: String.Index) -> Fence? {
         let end = s.endIndex
         var i = start

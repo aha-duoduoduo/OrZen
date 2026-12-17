@@ -1,10 +1,6 @@
 import AppKit
 import OrZenKit
 
-/// What can be done to a conversation from its row's menu and the 对话 menu: rename it in place,
-/// pin it to the top of its project, mark it unread to come back to, choose what it notifies of,
-/// archive it out of the list, move it to another folder (its row's menu), set its role in its
-/// project, delete it everywhere.
 @MainActor
 enum ConversationMenu {
     static func make(app: AppModel, ui: WindowState, host: HostModel, id: String, in window: NSWindow?) -> NSMenu? {
@@ -12,13 +8,11 @@ enum ConversationMenu {
         let menu = NSMenu()
         menu.autoenablesItems = false
         menu.addItem(ActionItem(String(localized: "重命名")) { ui.rename(.conversation(host: host.id, id: id), in: app) })
-        // A title from what the conversation became, by the Host's titles extension when it runs it.
         if host.offers("titles.regenerate") {
             menu.addItem(ActionItem(String(localized: "重新生成标题")) { host.regenerateTitle(id) })
         }
         if conversation.archivedAt == nil {
             menu.addItem(ActionItem(conversation.pinnedAt == nil ? String(localized: "置顶") : String(localized: "取消置顶")) { togglePin(host: host, id: id, in: window) })
-            // Only a finished one is read or not; running, it shows that instead.
             if conversation.status == .idle {
                 if conversation.isUnread {
                     menu.addItem(ActionItem(String(localized: "标为已读")) { host.setRead(id, true) })
@@ -32,20 +26,17 @@ enum ConversationMenu {
             menu.addItem(ActionItem(String(localized: "取消归档")) { toggleArchive(host: host, id: id, in: window) })
         }
         if conversation.parentId == nil { menu.addItem(moveItem(app: app, ui: ui, host: host, conversation: conversation)) }
-        // What it is responsible for in its project's team.
         if conversation.isProject, conversation.parentId == nil, host.hasTeams {
             menu.addItem(ActionItem(String(localized: "设置角色…")) { TeamSheets.askRole(app: app, host: host, conversation: conversation, in: window) })
         }
         menu.addItem(.separator())
         let delete = ActionItem(String(localized: "删除…")) { confirmDelete(app: app, host: host, id: id, in: window) }
-        // The Host refuses to delete a conversation while it runs.
         delete.isEnabled = conversation.status == .idle
         if !delete.isEnabled { delete.toolTip = String(localized: "先停止这个对话") }
         menu.addItem(delete)
         return menu
     }
 
-    /// Several picked at once: what makes sense for all of them together.
     static func make(app: AppModel, ui: WindowState, picked: Set<Selection>, in window: NSWindow?) -> NSMenu {
         let all = picked.compactMap { selection -> (host: HostModel, conversation: Conversation)? in
             guard case .conversation(let key, let id) = selection, let host = app.host(key), let conversation = host.conversations[id] else { return nil }
@@ -67,14 +58,12 @@ enum ConversationMenu {
         menu.addItem(.separator())
         let idle = all.filter { $0.conversation.status == .idle }
         let delete = ActionItem(String(localized: "删除 \(all.count) 个对话…")) { confirmDelete(app: app, ui: ui, all, in: window) }
-        // The Host refuses to delete a conversation while it runs.
         delete.isEnabled = idle.count == all.count
         if !delete.isEnabled { delete.toolTip = String(localized: "先停止正在运行的对话") }
         menu.addItem(delete)
         return menu
     }
 
-    /// 通知: what it notifies of, the one it has ticked.
     private static func notificationsItem(host: HostModel, conversation: Conversation) -> NSMenuItem {
         let item = NSMenuItem(title: String(localized: "通知"), action: nil, keyEquivalent: "")
         let menu = NSMenu()
@@ -89,10 +78,6 @@ enum ConversationMenu {
         return item
     }
 
-    /// Another project on its machine, or any folder there: the conversation works there from now
-    /// on, its agents' sessions with it. A chat leaves its folder behind, emptied or moved into the
-    /// project. Or a project or folder on another machine, each under its name: the conversation
-    /// goes there and is gone here. Only when it is not running.
     private static func moveItem(app: AppModel, ui: WindowState, host: HostModel, conversation: Conversation) -> NSMenuItem {
         let item = NSMenuItem(title: String(localized: "移到"), action: nil, keyEquivalent: "")
         let menu = NSMenu()
@@ -107,8 +92,6 @@ enum ConversationMenu {
         for other in others {
             menu.addItem(.separator())
             menu.addItem(.sectionHeader(title: other.name))
-            // A machine without the conversation's agent lists the ones it has, each opening its
-            // folders: the conversation runs on the one chosen there.
             guard let substitutes = other.substitutes(for: conversation.agent) else {
                 for item in folderItems(ui: ui, on: other, { app.transfer(host: host, id: conversation.id, to: other, cwd: $0) }) { menu.addItem(item) }
                 continue
@@ -128,26 +111,21 @@ enum ConversationMenu {
             }
         }
         item.submenu = menu
-        // The Host refuses to move a conversation while it runs.
         item.isEnabled = conversation.status == .idle
         if !item.isEnabled { item.toolTip = String(localized: "先停止这个对话") }
         return item
     }
 
-    /// Another machine's recent projects and any folder there, to send a conversation to.
     private static func folderItems(ui: WindowState, on machine: HostModel, _ go: @escaping (String) -> Void) -> [NSMenuItem] {
         machine.projectsToMoveTo(from: "").map { cwd in ActionItem(machine.placeName(cwd)) { go(cwd) } }
             + [ActionItem(String(localized: "其他文件夹…")) { FolderChoice.ask(ui, host: machine.id, start: nil) { go($0) } }]
     }
 
-    /// The machines a conversation can go to from its own: connected, while its Host moves
-    /// conversations between machines.
     static func otherMachines(app: AppModel, from host: HostModel) -> [HostModel] {
         guard host.offers("moves.transfer") else { return [] }
         return app.hosts.filter { $0 !== host && $0.isConnected && $0.connection.hostId != nil }
     }
 
-    /// Archives or brings back several at once; one ⌘Z puts them all back.
     private static func archive(_ all: [(host: HostModel, conversation: Conversation)], _ archiving: Bool, in window: NSWindow?) {
         for (host, conversation) in all { host.archive(conversation.id, archiving) }
         undoable(archiving ? String(localized: "归档") : String(localized: "取消归档"), in: window) { archive(all, !archiving, in: window) }
@@ -187,8 +165,6 @@ enum ConversationMenu {
         undoable(archiving ? String(localized: "归档") : String(localized: "取消归档"), in: window) { toggleArchive(host: host, id: id, in: window) }
     }
 
-    /// ⌘Z, and the Edit menu's “撤销…”, put it back; undone, it is redone the same way. The
-    /// window's own list of undos, the one the Edit menu reads.
     private static func undoable(_ name: String, in window: NSWindow?, _ action: @escaping @MainActor () -> Void) {
         let window = window ?? NSApp.keyWindow ?? NSApp.mainWindow ?? NSApp.windows.first { $0.isVisible && $0.canBecomeMain }
         guard let manager = window?.undoManager else { return }
@@ -196,9 +172,6 @@ enum ConversationMenu {
         manager.setActionName(name)
     }
 
-    /// Every conversation started in a project's folder, archived ones too, and their agents'
-    /// sessions; the folder and its files stay.
-    /// A project's row: its team, rename it, delete it.
     static func project(app: AppModel, ui: WindowState, host: String, cwd: String, in window: NSWindow?) -> NSMenu {
         let menu = NSMenu()
         if let model = app.host(host), model.hasTeams {

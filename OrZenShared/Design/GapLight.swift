@@ -1,16 +1,11 @@
 import SwiftUI
 
-/// The first start's opening, 一隙光: in the dark only the mark's gap lets light through, running
-/// up it until all of it shines; then the halves take the light and the gap goes dark, as the mark
-/// is. While the app still waits (the Mac's own Host being installed), a little light breathes in
-/// the gap. The same on the Mac and the phone, only its size differs.
 struct GapLight: View {
     /// Waiting after the opening: the gap breathes until this turns false.
     var waiting: Bool
     @State private var start = Date()
     @State private var still = false
 
-    /// The opening's length: from here the mark is still.
     static let length: TimeInterval = 3.0
 
     var body: some View {
@@ -21,8 +16,6 @@ struct GapLight: View {
             }
         }
         .accessibilityLabel("OrZen")
-        // Once the opening has played and nothing is waited on, the timeline stops.
-        // From when it shows, not when it was made: a window is built before it is on screen.
         .onAppear { start = Date() }
         .task(id: waiting) {
             still = false
@@ -32,7 +25,6 @@ struct GapLight: View {
         }
     }
 
-    /// The moment `t` seconds in, in `rect`.
     static func draw(at t: TimeInterval, waiting: Bool, in rect: CGRect, context: inout GraphicsContext) {
         let unit = min(rect.width, rect.height) / 184
         let run = inOut(segment(t, 0.3, 1.7))
@@ -81,7 +73,6 @@ struct GapLight: View {
 /// the viewfinder after the opening, and back when the phone has paired.
 struct MarkFinder: View, Animatable {
     var mark: CGFloat
-    /// The outline's brightness, as the camera shows behind it.
     var outline: Color = .white.opacity(0.7)
 
     nonisolated var animatableData: CGFloat {
@@ -108,7 +99,6 @@ struct MarkFinder: View, Animatable {
     }
 }
 
-/// A light running round the viewfinder while the phone pairs with what it scanned.
 struct FinderRunning: View {
     var body: some View {
         TimelineView(.animation) { timeline in

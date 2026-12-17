@@ -11,14 +11,11 @@ import { forgetMemory, memoryFiles } from './remote-memory.ts';
 import { REMOTE_MCP_PATH } from './http.ts';
 import { serveRpc } from './mcp.ts';
 
-/// How long a machine that went away keeps its sessions: a turn goes on and waits for it.
 const GONE_MS = 30 * 60_000;
 
 interface RunnerOptions {
-  /// This machine's Claude Code.
   driver: AgentDriver;
   dataDirectory: string;
-  /// Where this Host answers on this machine, for Claude Code to reach its MCP bridge.
   localAddress: () => string | null;
   machines: MachineNetwork;
   log: Log;
@@ -29,11 +26,9 @@ interface Running {
   session: AgentSession;
   secret: string;
   respond: Map<string, (answer: RequestAnswer) => void>;
-  /// Pictures of its messages, while it runs.
   pictures: string;
 }
 
-/// Another machine whose Claude Code runs here, with its sessions.
 interface Peer {
   id: string;
   name: string;
@@ -41,16 +36,10 @@ interface Peer {
   expiry: NodeJS.Timeout | null;
 }
 
-/// Runs this machine's Claude Code for other machines' Hosts (docs/connection.md), which call
-/// `claude.*` over the machine connections and take `claude-client.*` back. It is the real driver,
-/// with this machine's login and records; only the folder is one kept for that machine's folder,
-/// and the tools are that machine's, reached through an MCP bridge here.
 export class RemoteRunner {
   #options: RunnerOptions;
   #peers = new Map<string, Peer>();
-  /// A session's MCP bridge, by the secret in its address.
   #bridges = new Map<string, { peer: Peer; ref: string }>();
-  /// Machines whose sessions are being closed, by id.
   #leaving = new Map<string, Promise<void>>();
   #stopping = false;
 
@@ -58,12 +47,10 @@ export class RemoteRunner {
     this.#options = options;
     const { machines } = options;
     machines.handle('claude', {
-      // Once this stops, only to close what is closing already.
       call: (from, method, params) => this.#stopping ? this.#leaving.get(from.id) ?? null : this.#call(this.#peer(from), method, params),
       note: (from, method, params) => this.#note(this.#peer(from), method, params),
       whileLeaving: ['close']
     });
-    // A machine that went away keeps its sessions a while: a turn goes on and waits for it.
     machines.on('offline', machine => {
       const peer = this.#peers.get(machine.id);
       if (!peer?.sessions.size || peer.expiry) return;
@@ -75,19 +62,15 @@ export class RemoteRunner {
       if (peer?.expiry) clearTimeout(peer.expiry);
       if (peer) peer.expiry = null;
     });
-    // The account they use is this machine's: what a reply told of it, whoever it answered, holds
-    // for them too.
     options.driver.onLimits?.(limits => {
       for (const peer of this.#peers.values()) if (machines.find(peer.id)?.online) machines.note(peer.id, 'claude-client.limits', limits);
     });
-    // What its old process opened here, nothing over there knows of now.
     machines.on('restarted', machine => {
       const peer = this.#peers.get(machine.id);
       if (peer) void this.#forget(peer);
     });
   }
 
-  /// One POST of a session's MCP traffic: passed to the machine, whose servers answer.
   async mcp(request: IncomingMessage, response: ServerResponse, secret: string, server: string): Promise<void> {
     const bridge = this.#bridges.get(secret);
     if (!bridge) {
@@ -102,9 +85,6 @@ export class RemoteRunner {
     });
   }
 
-  /// Ends every session as this Host stops. The machines hear nothing of how they end: once this
-  /// Host is back they learn it restarted, and take their turns up again, where an error now would
-  /// end them for good.
   async stop(): Promise<void> {
     this.#stopping = true;
     await Promise.all([...this.#peers.values()].map(peer => this.#forget(peer)));
@@ -228,7 +208,6 @@ export class RemoteRunner {
 
   async #open(peer: Peer, driver: AgentDriver, params: any): Promise<{ nativeId: string; model: string | null }> {
     const secret = randomBytes(24).toString('hex');
-    // Its Host restarted and takes its conversations up again: their last processes end first.
     await this.#leaving.get(peer.id);
     const address = this.#options.localAddress();
     if (!address) throw new Error('这台主机的 Host 还没有准备好');
@@ -262,8 +241,6 @@ export class RemoteRunner {
       this.#bridges.delete(secret);
       throw error;
     }
-    // Its Host restarted while this opened: over there nothing knows of the session, and here
-    // nothing would ever close it.
     if (this.#peers.get(peer.id) !== peer) {
       this.#bridges.delete(secret);
       await session.close().catch(error => this.#options.log('remote.close.failed', { error: String(error) }));
@@ -271,7 +248,6 @@ export class RemoteRunner {
     }
     const pictures = mkdtempSync(join(this.#root(peer.name), 'pictures-'));
     peer.sessions.set(params.ref, { ref: params.ref, session, secret, respond, pictures });
-    // Gone while this opened: kept the while any session of a machine that went away is.
     if (!this.#options.machines.find(peer.id)?.online && !peer.expiry) {
       peer.expiry = setTimeout(() => void this.#forget(peer), GONE_MS);
       peer.expiry.unref();
@@ -279,7 +255,6 @@ export class RemoteRunner {
     return { nativeId: session.nativeId, model: session.model ?? null };
   }
 
-  /// Its pictures as files here, where the driver reads them.
   #input(running: Running, input: any): any {
     return {
       ...input,
@@ -292,7 +267,6 @@ export class RemoteRunner {
     };
   }
 
-  /// That machine's sessions only, with their folders as it knows them.
   async #list(peer: Peer, driver: AgentDriver, options: { limit: number; cwd?: string | null; query?: string; archived?: boolean }): Promise<unknown[]> {
     const root = this.#root(peer.name);
     const folders = options.cwd ? [this.#folder(peer.name, options.cwd)] : foldersIn(root);

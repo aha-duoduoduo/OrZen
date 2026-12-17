@@ -11,18 +11,14 @@ import os
 @MainActor @Observable
 final class FontScale {
     static let shared = FontScale()
-    /// Posted once the app draws at a new size.
     nonisolated static let didChangeNotification = Notification.Name("OrZenFontScaleDidChange")
     nonisolated static let range: ClosedRange<Double> = 0.8...1.6
     nonisolated static let keyStep: Double = 0.1
     nonisolated static let sliderStep: Double = 0.05
     nonisolated private static let key = "orzen.fontScale"
 
-    /// The size drawn, for any thread.
     nonisolated private static let drawn = DrawnScale(CGFloat(savedValue()))
 
-    /// The size the app draws at: in a layout built ahead of a change (`LayoutScale`), the size
-    /// it is built for.
     nonisolated static var current: CGFloat {
         #if os(macOS)
         LayoutScale.building ?? drawn.value
@@ -41,7 +37,6 @@ final class FontScale {
         return (clamped / sliderStep).rounded() * sliderStep
     }
 
-    /// The size chosen, by the slider or the menu.
     var scale: Double {
         didSet {
             let normalized = Self.clamp(scale)
@@ -54,11 +49,8 @@ final class FontScale {
             chosen()
         }
     }
-    /// The size drawn.
     private var shown: Double { Double(Self.drawn.value) }
 
-    /// The open conversation's transcript: given a new size, it starts laying itself out at it
-    /// and calls `show` when the layout is ready, or says there is nothing to wait for.
     var leader: ((CGFloat) -> Bool)?
     /// A layout that never comes does not hold the change back for long.
     private var fallback: Task<Void, Never>?
@@ -86,7 +78,6 @@ final class FontScale {
         }
     }
 
-    /// The app draws at `value` from now: the leader calls it in the turn it shows its layout.
     func show(_ value: CGFloat) {
         fallback?.cancel()
         fallback = nil
@@ -96,8 +87,6 @@ final class FontScale {
     }
 }
 
-/// The size drawn. Reading it counts as observing it, so a SwiftUI body that takes any scaled size of
-/// `Theme` is drawn again when it changes, also one whose own inputs stay the same.
 nonisolated private final class DrawnScale: Observable, Sendable {
     private let registrar = ObservationRegistrar()
     private let stored: OSAllocatedUnfairLock<CGFloat>

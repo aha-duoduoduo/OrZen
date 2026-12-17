@@ -1,6 +1,5 @@
 import { createReadStream } from 'node:fs';
 
-/// A line's JSON object, or null: a line cut short by a session still being written counts as none.
 export function parseObject(text: string): Record<string, any> | null {
   try {
     const value = JSON.parse(text);
@@ -10,8 +9,6 @@ export function parseObject(text: string): Record<string, any> | null {
   }
 }
 
-/// The lines of a JSON Lines file, read as it streams in, ending only at LF as `readLines`
-/// (contracts/line-process.ts) does.
 export async function* fileLines(path: string): AsyncIterable<string> {
   let rest = '';
   for await (const chunk of createReadStream(path, { encoding: 'utf8' }) as AsyncIterable<string>) {

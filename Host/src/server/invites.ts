@@ -12,8 +12,6 @@ type Invitation =
   | { expires: number; blob: string; taken: false }
   | { expires: number; blob: string | null; taken: true; claim: Buffer | null };
 
-/// Each invitation goes to one recipient. The Host that claimed it can resend the same sealed
-/// contents to the same claimant until expiration. All other Hosts mark it used.
 export class Invites {
   #invitations = new Map<string, Invitation>();
   #machines: MachineNetwork;

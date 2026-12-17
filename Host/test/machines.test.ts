@@ -20,7 +20,6 @@ afterEach(async () => {
 async function machine(name: string, config?: Config): Promise<Host> {
   const host = await startHost({ config: config ?? await machineConfig(join(directory.path, name), name), agents: [], log: () => undefined, version: packageVersion() });
   running.add(host);
-  // Each answers what the others ask of it: who it is and what it was given.
   host.machines.handle('echo', { call: (from, method, params) => ({ here: host.info.name, from: from.name, method, params }) });
   return host;
 }
@@ -46,7 +45,6 @@ test('a machine learns of one it was not told about from another, and of a resta
   const [a, b] = [await machine('A'), await machine('B')];
   const owner = enrollMachines([a, b]);
   await online(a, [b]);
-  // Enrolled later, and told only of A: B hears of it from A.
   const c = await machine('C');
   const state = c.machines.state();
   c.machines.enroll(owner.key, signedBy(owner.privateKey, { hostId: state.hostId, name: 'C', key: state.key, issuedAt: new Date().toISOString() }),
@@ -84,7 +82,6 @@ test('a machine the owner renames is called so by its apps and the other machine
   assert.equal(a.machines.state().name, '书房');
   app.socket.close();
 
-  // Restarted with the name it was installed with: the one the owner gave stays.
   const config = await machineConfig(join(directory.path, 'A'), 'A', a.port);
   await a.close();
   running.delete(a);
@@ -99,7 +96,6 @@ test('only the owner\'s certificates are taken, and a revoked machine is turned 
   const owner = enrollMachines([a, b, c]);
   await Promise.all([online(a, [b, c]), online(b, [c])]);
 
-  // Another owner's machine is not one of these.
   const stranger = await machine('S');
   enrollMachines([stranger]);
   const socket = new WebSocket(`ws://127.0.0.1:${a.port}/v2/machines`);
@@ -108,7 +104,6 @@ test('only the owner\'s certificates are taken, and a revoked machine is turned 
   socket.send(JSON.stringify({ hello: { hostId: stranger.info.id, certificate: stranger.machines.identity.certificate }, nonce: 'n', proof: stranger.machines.identity.prove(challenge.challenge.nonce, a.info.id) }));
   assert.equal(await closed, 4003);
 
-  // Owner methods need the owner's token.
   const client = await connect(a.port);
   const revocation = signedBy(owner.privateKey, { revoked: c.info.id, at: new Date().toISOString() });
   await client.call('machines.revoke', { revocation });
@@ -116,7 +111,6 @@ test('only the owner\'s certificates are taken, and a revoked machine is turned 
   await waitFor(() => !b.machines.find(c.info.id) && !a.machines.find(c.info.id), 10_000);
   assert.ok(b.machines.state().revoked.includes(c.info.id), '主机状态说它被移除了，客户端据此去掉它');
   await waitFor(() => !c.machines.find(a.info.id)?.online && !c.machines.find(b.info.id)?.online, 10_000);
-  // It keeps trying, and each is turned away.
   await new Promise(resolve => setTimeout(resolve, 1_500));
   assert.equal(c.machines.find(a.info.id)?.online, false);
   assert.equal(c.machines.find(b.info.id)?.online, false);
@@ -145,7 +139,6 @@ test('two machines that connect at once keep one connection, and an HTTP ticket 
   enrollMachines([a, b]);
   await online(a, [b]);
   await new Promise(resolve => setTimeout(resolve, 500));
-  // Calls each way go over the same connection without either dropping it.
   for (let index = 0; index < 20; index += 1) {
     await a.machines.call(b.info.id, 'echo.who', { index });
     await b.machines.call(a.info.id, 'echo.who', { index });

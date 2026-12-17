@@ -24,7 +24,6 @@ export class AgentProcesses {
     this.#log = log;
   }
 
-  /// Notes a process that just started, until it exits.
   track(agent: string, child: ChildProcess): void {
     const { pid } = child;
     if (pid === undefined) return;
@@ -41,8 +40,6 @@ export class AgentProcesses {
     }).catch(error => this.#log('agent.process.note.failed', { agent, error: String(error) }));
   }
 
-  /// Ends what the last Host's agents left running: the processes it noted that are still the same
-  /// ones, by when they started, as their numbers may be others' by now.
   async endLeftovers(): Promise<void> {
     const own = new Set([...this.#running.keys()].map(child => child.pid));
     await Promise.all(notes(this.#folder).filter(pid => !own.has(pid)).map(async pid => {
@@ -64,7 +61,6 @@ export class AgentProcesses {
     }));
   }
 
-  /// Ends every one still running, as the Host itself ends.
   async stop(): Promise<void> {
     await Promise.all([...this.#running].map(([child, agent]) => {
       this.#log('agent.process.stopped', { agent, pid: child.pid });
@@ -73,7 +69,6 @@ export class AgentProcesses {
   }
 }
 
-/// The process `run` starts before it returns, for a library that starts one and keeps it to itself.
 export function startedBy<T>(run: () => T): { result: T; child: ChildProcess | null } {
   let child: ChildProcess | null = null;
   const note = (message: unknown) => { child = (message as { process: ChildProcess }).process; };
@@ -85,7 +80,6 @@ export function startedBy<T>(run: () => T): { result: T; child: ChildProcess | n
   }
 }
 
-/// Resolves once a process has ended, or could not start.
 export function ended(child: ChildProcess): Promise<unknown> {
   if (child.exitCode !== null || child.signalCode !== null) return Promise.resolve();
   return new Promise(resolve => child.once('exit', resolve).once('error', resolve));
@@ -99,15 +93,11 @@ function notes(folder: string): number[] {
   }
 }
 
-/// When a process started, as this system puts it; null when there is none. A process ID and this
-/// name one process, whatever its program became.
 async function startOf(pid: number): Promise<string | null> {
   if (process.platform === 'linux') {
     const [stat, boot] = await Promise.all([
       readFile(`/proc/${pid}/stat`, 'utf8').catch(() => null), readFile('/proc/sys/kernel/random/boot_id', 'utf8').catch(() => '')
     ]);
-    // Field 22, in clock ticks since the system started; the second, the program's name in
-    // brackets, may hold spaces and brackets itself.
     return stat && `${boot.trim()} ${stat.slice(stat.lastIndexOf(')') + 2).split(' ')[19]}`;
   }
   return new Promise(resolve => execFile('/bin/ps', ['-o', 'lstart=', '-p', String(pid)], { env: { LC_ALL: 'C', TZ: 'UTC' } },

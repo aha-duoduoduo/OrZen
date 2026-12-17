@@ -17,13 +17,11 @@ const options = (): SessionConfigOption[] => process.env.FAKE_AGY_NO_MODELS === 
   { id: 'model', name: 'Model', category: 'model', type: 'select', currentValue: model, options: Object.keys(EFFORTS).map(value => ({ value, name: value })) },
   { id: 'thinking', name: 'Thinking', category: 'thought_level', type: 'select', currentValue: EFFORTS[model]![0]!, options: EFFORTS[model]!.map(value => ({ value, name: value })) }
 ];
-/// What each session was told, with the message that answered it, kept beside the log for the other processes.
 const told = (): Record<string, { text: string; messageId: string }[]> => {
   const file = `${process.env.FAKE_AGY_LOG}.sessions`;
   return existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : {};
 };
 const tell = (sessionId: string, turns: { text: string; messageId: string }[]) => writeFileSync(`${process.env.FAKE_AGY_LOG}.sessions`, JSON.stringify({ ...told(), [sessionId]: turns }));
-/// Forked sessions recorded across processes so `listSessions` reflects them as real agy does.
 const forks = (): { sessionId: string; cwd: string; title: string; updatedAt: string }[] => {
   const file = `${process.env.FAKE_AGY_LOG}.forks`;
   return process.env.FAKE_AGY_LOG && existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : [];
@@ -31,7 +29,6 @@ const forks = (): { sessionId: string; cwd: string; title: string; updatedAt: st
 const recordFork = (entry: { sessionId: string; cwd: string; title: string; updatedAt: string }) => {
   if (process.env.FAKE_AGY_LOG) writeFileSync(`${process.env.FAKE_AGY_LOG}.forks`, JSON.stringify([...forks(), entry]));
 };
-/// The prompt waiting for a message sent mid-turn.
 let waiting: ((text: string) => void) | null = null;
 
 const stream = ndJsonStream(Writable.toWeb(process.stdout) as WritableStream<Uint8Array>, Readable.toWeb(process.stdin) as ReadableStream<Uint8Array>);
@@ -86,7 +83,6 @@ new AgentSideConnection(client => ({
   listSessions: async params => {
     if (process.env.FAKE_AGY_SIGNED_OUT === '1') throw RequestError.authRequired();
     log({ listSessions: { cwd: params.cwd ?? null, cursor: params.cursor ?? null } });
-    // FAKE_AGY_PAGES=n: n pages of three, oldest first; FAKE_AGY_SAME_CURSOR=1: every page says the same next one.
     const pages = Number(process.env.FAKE_AGY_PAGES ?? 0);
     if (pages) {
       const page = params.cursor ? Number(params.cursor.slice('page-'.length)) : 0;
@@ -118,7 +114,6 @@ new AgentSideConnection(client => ({
       await send({ sessionUpdate: 'tool_call', toolCallId: 'ask1', title: 'Run ask_question', kind: 'other', status: 'completed', rawInput: { questions: [{ question: '选哪项？', options: ['甲', '乙'], is_multi_select: false }] } });
       await send({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: '\n选哪项？\n- [1] 甲\n- [2] 乙\n' } });
     } else if (params.sessionId === 'agy-media') {
-      // An image alone, then two messages in a row told apart by their ids.
       await send({ sessionUpdate: 'user_message_chunk', messageId: 'm1', content: { type: 'image', mimeType: 'image/png', data: Buffer.from('png').toString('base64') } });
       await send({ sessionUpdate: 'user_message_chunk', messageId: 'm1', content: { type: 'resource_link', uri: 'file:///tmp/lorem.pdf', name: 'lorem.pdf' } });
       await send({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: '看到了' } });
@@ -165,7 +160,6 @@ new AgentSideConnection(client => ({
     tell(params.sessionId, [...before, { text, messageId }]);
     const say = (words: string) => client.sessionUpdate({ sessionId: params.sessionId, update: { sessionUpdate: 'agent_message_chunk', messageId, content: { type: 'text', text: words } } });
     if (waiting) {
-      // agy takes a prompt sent during a turn into it.
       waiting(text);
       waiting = null;
       return { stopReason: 'end_turn' };
@@ -176,9 +170,7 @@ new AgentSideConnection(client => ({
         sessionUpdate: 'tool_call', toolCallId: 'call_ask', title: 'Run ask_question', kind: 'other', status: 'pending',
         rawInput: { questions: [{ question: 'Which color?', options: ['red', 'blue'], is_multi_select: false }] }
       } });
-      // Its later updates name the call alone.
       await client.sessionUpdate({ sessionId: params.sessionId, update: { sessionUpdate: 'tool_call_update', toolCallId: 'call_ask', status: 'completed' } });
-      // And writes it out, split as a stream may split it.
       await say('\nWhich color?\n- [1] red');
       await say('\n- [2] blue\n');
     } else if (text.includes('提问')) {

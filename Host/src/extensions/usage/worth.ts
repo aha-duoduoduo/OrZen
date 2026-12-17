@@ -1,7 +1,5 @@
 import type { Tally } from './ledger.ts';
 
-// What usage is worth, to compare conversations and read a share of an account's allowance from it.
-
 /// Dollars a million tokens of input and of cached input, by model, as Pi's model list has them
 /// (1.9.1, 2026-12-13). In all of them output costs five times the input.
 const PRICES: [RegExp, number, number][] = [
@@ -15,15 +13,11 @@ const WRITE_HOUR = 2;
 const WRITE = 1.25;
 
 export interface Worth {
-  /// Dollars: what the agent said it cost, else by the prices.
   cost: number;
-  /// Some of it is by the prices.
   reckoned: boolean;
-  /// What of it went to reading the cache, writing it, and output.
   read: number;
   write: number;
   output: number;
-  /// Tokens of models with no known price, in no cost.
   unpriced: number;
 }
 
@@ -35,7 +29,6 @@ export function worth(agent: string, model: string, used: Tally): Worth {
   const write = used.cacheWriteTokens * input * (agent === 'claude-code' ? WRITE_HOUR : WRITE) / 1e6;
   const output = used.outputTokens * input * OUTPUT / 1e6;
   const whole = used.inputTokens * input / 1e6 + read + write + output;
-  // The parts keep their proportions where the agent's own figure differs.
   const scale = used.costUSD && whole ? used.costUSD / whole : 1;
   return { cost: whole * scale, reckoned: !used.costUSD && whole > 0, read: read * scale, write: write * scale, output: output * scale, unpriced: 0 };
 }

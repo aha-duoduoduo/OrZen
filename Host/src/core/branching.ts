@@ -11,16 +11,12 @@ import * as transitions from './transitions/index.ts';
 import type { BranchedThread } from './transitions/index.ts';
 import { errorText, HostError } from '../contracts/errors.ts';
 
-// Rewinding, forking and importing: conversations made from turns that already ran, with each
-// agent's native session branched to match.
-
 export interface BranchingDependencies {
   store: Store;
   agents: Map<string, AgentDriver>;
   log: Log;
   events: HostEventEmitter;
   chatRoot: string;
-  /// The mode the agent's new conversations start in, which an imported one starts in too.
   defaultPermission?: (agent: string) => string | null;
   attachments: { keepBytes(conversationId: string | null, name: string, mimeType: string, bytes: Uint8Array): Promise<Attachment>; remove(id: string): Promise<void> };
 }
@@ -41,7 +37,6 @@ export class ConversationBranches {
     return store.write(tx => transitions.rewind(tx, conversation.id, target, by, threads));
   }
 
-  /// A new conversation with this one's history up to and including a turn; this one stays as it is.
   async fork(conversationId: string, throughTurnId: string, title?: string): Promise<Conversation> {
     const { source, through, kept } = this.#forkable(conversationId, throughTurnId);
     const threads = await branchThreads(this.#deps, kept, source, null);
@@ -102,7 +97,6 @@ export class ConversationBranches {
     const roots = [chatRoot, ...chatRoots].map(root => root.replace(/\/+$/, ''));
     const right = history.cwd ? resolve(history.cwd) : null;
     const kind = roots.some(root => history.cwd.startsWith(`${root}/`)) || chatFolders.some(folder => resolve(folder) === right) ? 'chat' : 'project';
-    // One that ran in a git worktree keeps that folder, and is listed under its repository's project.
     const project = kind === 'project' ? await worktreeRepository(history.cwd) : null;
     if (previous && repair) {
       const count = store.conversationTurns(previous.id).filter(turn => turn.imported).length;
@@ -147,10 +141,6 @@ async function importedInputs(history: NativeHistory, keep: (name: string, mimeT
   return inputs;
 }
 
-/// Native sessions for what `kept` leaves: for each agent, a branch of the session that ran its
-/// last kept turn, cut there. During a rewind (`current` holds each agent's latest session), a
-/// session that already ends there stays, and an agent with no kept turn starts fresh. `next` goes
-/// on in them: the conversation rewound, or a fork there already.
 async function branchThreads(
   { store, agents, log }: BranchingDependencies, kept: Turn[], next: Pick<Conversation, 'id' | 'cwd'>, current: Thread[] | null
 ): Promise<BranchedThread[]> {

@@ -21,16 +21,13 @@ import sys
 
 from PIL import Image
 
-# What counts as drawn: this far (of 255) from the line's background.
 INK = 40
-# Within a mark, parts apart by less than this many points are one mark (a sun's rays, dotted lines).
 JOIN = 2.5
 # A mark is followed by at least this much space (points) before the text; letters are closer.
 GAP = 5
 # A mark is at most this wide and between these heights (points): wider is text, taller a button,
 # shorter a rule or a button's bars.
 WIDEST, SHORTEST, TALLEST = 30, 8, 28
-# Marks whose centres are within this many points are one column.
 COLUMN = 4
 
 
@@ -39,7 +36,6 @@ def lines(pixels, width, height):
     ink_rows = []
     for y in range(height):
         row = [pixels[x, y] for x in range(width)]
-        # The most common shade: a line of close-set text can cover more than half its row.
         buckets = {}
         for value in row:
             buckets.setdefault(value // 8, []).append(value)

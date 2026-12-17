@@ -4,14 +4,12 @@ import type { NativeConfig, NativeServer } from '../../contracts/agents.ts';
 import { filled, ownFields, sharedSkillFolder } from '../native-config.ts';
 import type { CodexAppServer } from './client.ts';
 
-/// The timeout is not among them: a server copied from an agent with no such setting keeps the one it has.
 const COMMON = ['command', 'args', 'env', 'cwd', 'url', 'http_headers'];
 
 /// Codex's `config.toml` through its App Server, which writes one key and leaves the file's comments
 /// and order alone, and its skill folders.
 export function codexNativeConfig(server: () => Promise<CodexAppServer>, environment: () => Promise<NodeJS.ProcessEnv>): NativeConfig {
   const home = async () => (await environment()).CODEX_HOME || join(homedir(), '.codex');
-  /// Only the user's own file: a project's or the system's are not for here.
   const entries = async (): Promise<Record<string, Record<string, any>>> => {
     const { layers } = await (await server()).request('config/read', { includeLayers: true });
     const layer = (layers as { name: { type: string; profile?: string | null }; config: Record<string, any> }[]).find(entry => entry.name.type === 'user' && !entry.name.profile);
@@ -33,7 +31,6 @@ export function codexNativeConfig(server: () => Promise<CodexAppServer>, environ
       const response = await (await server()).request('skills/list', { cwds: [homedir()], forceReload: true });
       return ((response.data?.[0]?.skills ?? []) as { path: string }[]).filter(skill => skill.path.startsWith(plugins)).map(skill => ({
         folder: dirname(skill.path),
-        // plugins/cache/<marketplace>/<plugin>/…
         plugin: skill.path.slice(plugins.length).split(sep)[2] ?? basename(dirname(skill.path))
       }));
     }

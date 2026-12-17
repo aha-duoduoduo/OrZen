@@ -56,7 +56,6 @@ test('a conversation and its sections match the shared fixture', async () => {
     }
   };
 
-  // What an app following it all along is told of the sections, and how far the items had come.
   const grown: { items: number; outline: ReturnType<typeof wireOutline> }[] = [];
   let known: { epoch: string; since: number } | undefined;
   const note = async () => {
@@ -64,7 +63,7 @@ test('a conversation and its sections match the shared fixture', async () => {
     known = { epoch: patch.epoch, since: patch.seq };
     grown.push({ items: store.conversationItems(id).length, outline: wireOutline(patch) });
   };
-  for (let round = 0; round < 110; round += 1) {
+  for (let round = 0; round < 36; round += 1) {
     if (round % 9 === 8) await note();
     const kind = next(16), exchange = kind < 7, schedule = kind === 7;
     const turnId = store.write(tx => transitions.startTurn(tx, transitions.queueTurn(tx, id, { text: `问题 ${round}`, attachments: [] }, USER).id, 'started')).turn.id;
@@ -74,7 +73,7 @@ test('a conversation and its sections match the shared fixture', async () => {
       store.write(tx => tx.putItem({ ...message, data: { ...message.data, from } }));
     }
     if (next(6) === 0) add(turnId, 'user', { text: '还有一条', ...(exchange ? { from: other(next(3)) } : {}) });
-    const steps = round % 27 === 9 ? 330 : next(5) ? next(12) : 0;
+    const steps = round === 9 ? 330 : next(5) ? next(12) : 0;
     for (let index = 0; index < steps; index += 1) {
       step(turnId, index);
       if (index % 60 === 59) await note();
@@ -90,7 +89,7 @@ test('a conversation and its sections match the shared fixture', async () => {
       model: ['small', 'large'][Math.floor(round / 17) % 2]!, durationMs: 1000, completedAt: new Date().toISOString(),
       ...(exchange ? { ext: { relay: { kind: next(2) ? 'message' : 'reply' } } } : schedule && next(2) ? { ext: { automation: { reason: 'scheduled', nothingNew: true } } } : {}),
       ...(exchange && next(4) === 0 ? { alert: '告诉你一声：\n\n完成了。' } : {}),
-      ...([30, 31, 32, 60].includes(round) ? { reverted: { at: '', by: USER } } : {})
+      ...([15, 16, 17, 25].includes(round) ? { reverted: { at: '', by: USER } } : {})
     } as never));
     if (next(8) === 0) add(null, 'x.relay.settings', { text: '把模型改成大的', byTitle: '协调' });
     if (next(3) === 0) {

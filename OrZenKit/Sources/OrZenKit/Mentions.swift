@@ -1,7 +1,5 @@
 import Foundation
 
-/// Files mentioned in a message as Claude Code writes them, `@path` or `@"path with spaces"`,
-/// from the start of a word: set apart as code runs, the way an answer writes a path.
 public enum Mentions {
     public static func runs(_ text: String) -> [InlineRun] {
         var runs: [InlineRun] = []
@@ -25,7 +23,6 @@ public enum Mentions {
         return runs
     }
 
-    /// Where the mentions are, in UTF-16 offsets as text views count.
     public static func ranges(_ text: String) -> [NSRange] {
         var offset = 0
         var found: [NSRange] = []
@@ -37,7 +34,6 @@ public enum Mentions {
         return found
     }
 
-    /// Where a mention starting at `at` ends: after its closing quote, or at the next space.
     private static func mentionEnd(_ text: String, after at: String.Index) -> String.Index? {
         let start = text.index(after: at)
         guard start < text.endIndex, !text[start].isWhitespace else { return nil }

@@ -27,7 +27,6 @@ extern char **environ;
 
 static void ignore(int signal) { (void)signal; }
 
-/// The Contents folder of the app this one is inside: the path up to the last ".app/Contents/Library/".
 static char *app_contents(void) {
     char path[PATH_MAX], resolved[PATH_MAX];
     uint32_t size = sizeof path;
@@ -39,7 +38,6 @@ static char *app_contents(void) {
     return strdup(resolved);
 }
 
-/// `~/…` and `@app/…` written out; anything else as it is.
 static char *expand(const char *value, const char *contents) {
     const char *home = getenv("HOME");
     const char *base = NULL;

@@ -9,9 +9,7 @@ import SwiftUI
 struct NewConversationView: View {
     @Bindable var app: AppModel
     let ui: WindowState
-    /// What is going on now, or the recent days' usage as the settings' calendar has it.
     @AppStorage("orzen.newPage.tab") private var tab = "now"
-    /// The connected machines' usage each day, added up as each answers.
     @State private var usage: UsageSummary?
     /// Until the first answers, the calendar chosen last time keeps its tab and its room, rather
     /// than the other tab showing for a moment.
@@ -26,8 +24,6 @@ struct NewConversationView: View {
                 .layoutValue(key: PageStack.Part.self, value: 0)
             overview
                 .layoutValue(key: PageStack.Part.self, value: 1)
-            // The machines as tabs over their places, the way the overview's are over its list, each
-            // with the sidebar's mark for it; more than a line holds go on in the next.
             VStack(alignment: .leading, spacing: 8) {
                 if app.hosts.count > 1 {
                     CapsuleChoice(options: app.hosts.map { host in
@@ -46,8 +42,6 @@ struct NewConversationView: View {
             }
         }
         .frame(width: (400 * (1 + (Theme.fontScale - 1) * 0.5)).rounded())
-        // Under the palette or the folder picker the page steps away: its pieces would show
-        // around the panel's edges as if they were part of it.
         .opacity(ui.choosingFolder != nil || ui.paletteOpen ? 0 : 1)
         .animation(.easeOut(duration: Theme.quickDuration), value: ui.choosingFolder != nil || ui.paletteOpen)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -55,7 +49,6 @@ struct NewConversationView: View {
         .task(id: app.hosts.filter(\.isConnected).map(\.id)) { await loadUsage() }
     }
 
-    /// Two small tabs over their list; without a machine that keeps the week, the list alone.
     @ViewBuilder private var overview: some View {
         let now = NewPagePicks.active(app)
         let week = usage.map { Self.recent($0.days ?? []) }.flatMap { $0.isEmpty ? nil : $0 }
@@ -71,8 +64,6 @@ struct NewConversationView: View {
                         }
                         .padding(.leading, Self.tabInset)
                     } else {
-                        // As tall as the tabs that take its place once a week has come: the page
-                        // does not shift when they do.
                         Text("现在").font(.system(size: Theme.metaSize, weight: .semibold)).foregroundStyle(Color(Theme.t3)).padding(.leading, Self.tabInset + 10)
                             .frame(height: CapsuleHeight.compact)
                     }
@@ -131,10 +122,8 @@ struct NewConversationView: View {
     /// The calendar here is as many weeks as fit the card at the settings' largest square, about
     /// five months; older days are left to the settings, so the squares do not shrink to reach them.
     private static let calendarWeeks = 20
-    /// The calendar's seven rows, its months under them and its padding, held while it loads.
     private static let calendarHeight: CGFloat = 7 * 14 + 6 * 3 + 20 + 16
 
-    /// The days of the last `calendarWeeks` weeks, this one included.
     private static func recent(_ days: [UsageSummary.Day]) -> [UsageSummary.Day] {
         let calendar = UsageCalendar.calendar
         guard let week = calendar.dateInterval(of: .weekOfYear, for: .now)?.start,
@@ -143,12 +132,7 @@ struct NewConversationView: View {
         return days.filter { $0.date >= first && $0.tokens > 0 }
     }
 
-    // MARK: Now
-
-    /// Tabs sit in from a card's edge so their words start where the card's marks do.
     private static let tabInset: CGFloat = 6
-
-    // MARK: Where it starts
 
     private func chooseFolder() {
         FolderChoice.ask(ui, host: app.draft.host, start: app.draft.cwd) { [app] path in app.choosePlace(path) }
@@ -160,8 +144,6 @@ struct NewConversationView: View {
 private struct NowList: View {
     var entries: [NewPagePicks.Active]
     var open: (NewPagePicks.Active) -> Void
-    /// Where a conversation is gives way to what it is about past this, about a third of the row:
-    /// in full, a machine's name and a project's left a title a few words.
     private static var placeWidth: CGFloat { (110 * Theme.fontScale).rounded() }
 
     private static func width(_ text: String, font: NSFont = Theme.meta()) -> CGFloat {
@@ -178,21 +160,15 @@ private struct NowList: View {
     }
 
     var body: some View {
-        // As the sidebar has it, kept current while the page stays open; the times in one column
-        // as wide as the widest, so the places end on one edge.
         TimelineView(.everyMinute) { context in
             let now = TimeText.minute(context.date)
             let times = Dictionary(entries.map { ($0.id, TimeText.ago($0.activityAt, now: now)) }) { first, _ in first }
             let timeWidth = times.values.map { Self.width($0, font: Self.timeFont) }.max() ?? 0
-            // On the place card's columns: its marks and its words in the same lines, its rows as tall.
             VStack(alignment: .leading, spacing: 0) {
                 ForEach(entries) { entry in
                     Button { open(entry) } label: {
                         HStack(spacing: 10) {
                             StateDotIcon(glyph: entry.glyph, size: Theme.iconSize).frame(width: PlaceCard.markWidth)
-                            // As the sidebar has a conversation's title, not bold: the place chosen
-                            // below is what the page is for, and the mark says what each needs. All
-                            // the room the place and the time leave.
                             Text(entry.title)
                                 .font(.orzenUI)
                                 .foregroundStyle(Color(Theme.t1))
@@ -201,8 +177,6 @@ private struct NowList: View {
                                 .frame(maxWidth: .infinity, alignment: .leading)
                             let place = Self.place(entry)
                             if !place.isEmpty {
-                                // Another machine chosen below names others: the new words at once,
-                                // not crossing the old ones while the row moves.
                                 Text(place).font(.orzenMeta).foregroundStyle(Color(Theme.t3)).lineLimit(1)
                                     .contentTransition(.identity)
                                     .frame(width: min(Self.placeWidth, Self.width(place)), alignment: .trailing)
@@ -220,20 +194,16 @@ private struct NowList: View {
                     .transition(.handOff)
                 }
             }
-            // A conversation coming in or leaving fades where it is; the others slide to their places.
             .animation(.easeOut(duration: 0.2), value: entries.map(\.id))
         }
     }
 }
 
-/// The recent projects and the chats, the chosen one checked; a folder can be picked too.
 private struct PlaceCard: View {
-    /// The marks' column, the list's above it too.
     static var markWidth: CGFloat { (16 * Theme.fontScale).rounded() }
     var places: [String?]
     var chosen: String?
     var name: (String?) -> String
-    /// A project's own mark, drawn in place of the folder, as the sidebar does.
     var mark: (String?) -> LogoMark?
     var pick: (String?) -> Void
     var choose: () -> Void
@@ -259,7 +229,6 @@ private struct PlaceCard: View {
         }
         .padding(4)
         .background(Color(Theme.raise), in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
-        // Rows leaving as it shrinks stay inside it.
         .clipShape(RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
     }
 
@@ -285,7 +254,6 @@ private struct PlaceCard: View {
     }
 }
 
-/// A row that tints under the pointer and dims a little while pressed.
 private struct RowButtonStyle: ButtonStyle {
     @State private var hovering = false
 
@@ -298,7 +266,6 @@ private struct RowButtonStyle: ButtonStyle {
     }
 }
 
-/// The mark, 一隙 (`OrZenMark`).
 struct BrandMark: Shape {
     func path(in rect: CGRect) -> Path {
         var path = Path()
@@ -312,10 +279,8 @@ struct BrandMark: Shape {
 /// the sidebar repeats); each part is measured once, where trying each way to fit would lay the
 /// page out again for each.
 private struct PageStack: Layout {
-    /// How much a part is needed: the lowest goes first.
     struct Part: LayoutValueKey { static let defaultValue = 2 }
     var spacing: CGFloat
-    /// The title's row, over the top of the area.
     var clear: CGFloat
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
@@ -327,7 +292,6 @@ private struct PageStack: Layout {
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
         let heights = subviews.map { $0.sizeThatFits(ProposedViewSize(width: bounds.width, height: nil)).height }
         var shown = heights.map { $0 > 0 }
-        // Room for the mark means clear of the title on both sides, so the page stays centered.
         for need in subviews.map({ $0[Part.self] }).sorted() where need < 2 {
             let margin = need == 0 ? 2 * clear : clear
             guard height(heights, shown: shown) + margin > bounds.height else { break }

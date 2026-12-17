@@ -3,10 +3,8 @@ import { fileURLToPath } from 'node:url';
 import type { NativeConfig } from '../../contracts/agents.ts';
 import { install, skillsIn, stage, summarize } from './skills.ts';
 
-/// The skills the Host comes with, ours alone: what they use of others' they fetch themselves.
 export const BUNDLED_SKILLS = fileURLToPath(new URL('../../../skills', import.meta.url));
 
-/// For each agent and skill, the copy last put in, or `removed` with it once the user took it away.
 export type BundledRecord = Record<string, string>;
 const REMOVED = 'removed';
 
@@ -56,7 +54,6 @@ export async function putBundledSkills(
         const expected = removed ?? previous ?? null;
         if (!expected || foundHash !== expected) continue;
       }
-      // Where the agent reads it from: a shared copy is replaced for all that read it.
       const folder = found ? dirname(found.path) : folders.own;
       await install(await stage(skill.path, dirname(folder)), folder, skill.name);
       next[key] = hash;
@@ -66,13 +63,9 @@ export async function putBundledSkills(
   return { record: next, put, failed };
 }
 
-/// Where an agent's MCP calls time out after a minute (Pi's, OpenCode's, DeepSeek's defaults), a
-/// step UCU hands to the user would be cut: UCU's own 连接 gives Pi this.
 const UCU_TIMEOUT_SECONDS = 660;
 const SHORT_TIMEOUTS = ['pi', 'opencode', 'deepseek'];
 
-/// UCU's MCP server, put into every agent here that has none, as UCU's own 连接 adds it: named
-/// `ucu`, its program run with `mcp`. One the user removed is not put in again, as for skills.
 export async function putUcu(
   agents: { agent: string; config: NativeConfig }[], record: BundledRecord, program: string
 ): Promise<{ record: BundledRecord; put: string[]; failed: { agent: string; message: string }[] }> {

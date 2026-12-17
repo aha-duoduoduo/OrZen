@@ -1,7 +1,5 @@
 import AppKit
 
-/// The apps a conversation's folder opens in: the editors and terminals installed on this Mac,
-/// and Finder. The one chosen in settings opens it with ⌘O, and the files answers link to.
 @MainActor
 enum OpenWith {
     struct Target: Equatable {
@@ -11,7 +9,6 @@ enum OpenWith {
         var icon: NSImage { NSWorkspace.shared.icon(forFile: url.path) }
     }
 
-    /// Editors, then terminals, then Finder.
     private static let known = [
         "com.todesktop.230313mzl4w4u92", "com.microsoft.VSCode", "dev.zed.Zed", "com.exafunction.windsurf", "com.apple.dt.Xcode",
         "com.sublimetext.4", "com.panic.Nova", "com.jetbrains.intellij", "com.jetbrains.WebStorm", "com.jetbrains.pycharm",
@@ -27,7 +24,6 @@ enum OpenWith {
         }
     }
 
-    /// The one chosen, else the first editor found.
     static var preferred: Target? {
         let all = installed
         return all.first { $0.id == UserDefaults.standard.string(forKey: key) } ?? all.first
@@ -37,7 +33,6 @@ enum OpenWith {
         UserDefaults.standard.set(target.id, forKey: key)
     }
 
-    /// The open conversation's folder, when it is on this Mac.
     static func folder(_ app: AppModel) -> String? {
         guard let current = app.current, current.host.id == LocalHost.key, let cwd = current.conversation?.cwd, !cwd.isEmpty,
               FileManager.default.fileExists(atPath: cwd) else { return nil }
@@ -60,9 +55,6 @@ enum OpenWith {
         return ["http", "https", "mailto"].contains(scheme) || link.lowercased().hasPrefix(scheme + "://")
     }
 
-    /// A link in an answer: a web address in the browser; a file on this Mac (from the
-    /// conversation's folder, `path:12` or `path#L12` for a line) in the editor the folder opens
-    /// in, at the line when the editor takes one.
     static func openLink(_ link: String, app: AppModel) {
         if isAddress(link), let url = URL(string: link) {
             NSWorkspace.shared.open(url)
@@ -80,7 +72,6 @@ enum OpenWith {
     }
 
     private static let terminals: Set = ["com.mitchellh.ghostty", "com.googlecode.iterm2", "dev.warp.Warp-Stable", "com.apple.Terminal", "com.apple.finder"]
-    /// Editors that open a file at a line through an address of their own.
     private static let lineSchemes = ["com.microsoft.VSCode": "vscode", "com.todesktop.230313mzl4w4u92": "cursor", "com.exafunction.windsurf": "windsurf"]
 
     static func openFile(_ path: String, line: Int?) {

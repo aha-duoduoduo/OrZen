@@ -11,28 +11,18 @@ import QuartzCore
 /// until then where they were, as they were. Each app draws it; this says where and how much of each.
 final class SendFlight {
     private let duration: CFTimeInterval
-    /// Quick to leave, settling into place: CSS's `cubic-bezier(.2, .9, .25, 1)`.
     private static let curve = CubicBezier(0.2, 0.9, 0.25, 1)
-    /// The same for an animation the system runs.
     static var timing: CAMediaTimingFunction { CAMediaTimingFunction(controlPoints: 0.2, 0.9, 0.25, 1) }
-    /// The parts of the way in which the fill comes in, the words as the field had them go and the
-    /// bubble's come.
     static let fillPart = 0...0.4, oldPart = 0...0.3, newPart = 0.2...0.5
 
-    /// How quickly the words catch up with where they should be, a share of the way each second.
     private static let catchUp: Double = 18
     private let catchesUp: Bool
-    /// How long the words wait for their bubble before they give up and go.
     static let patience: CFTimeInterval = 8
 
-    /// Where the words are in the composer, the bubble's padding around them.
     let source: CGRect
     private let created: CFTimeInterval
-    /// When they left for the bubble, which they do once it shows.
     private(set) var start: CFTimeInterval?
-    /// Where the bubble was last: one gone from sight on the way is landed on where it was.
     private var target: CGRect?
-    /// Where they were drawn last, and when.
     private var shown: CGRect?
     private var last: CFTimeInterval = 0
     private var settled = false
@@ -46,20 +36,16 @@ final class SendFlight {
 
     struct Look {
         var frame: CGRect
-        /// How much of the bubble's fill, the words as the field wrapped them, and the bubble as it
-        /// will be (its fill and its words) show.
         var fill: CGFloat
         var old: CGFloat
         var new: CGFloat
     }
 
-    /// Its time is up and the words are where the bubble is.
     func isOver(at now: CFTimeInterval) -> Bool { start.map { now - $0 >= duration } == true && settled }
 
     /// The bubble never showed.
     func gaveUp(at now: CFTimeInterval) -> Bool { start == nil && now - created > Self.patience }
 
-    /// At `now`, flying to the bubble at `bubble`; with none yet, waiting where they were.
     func look(at now: CFTimeInterval, bubble: CGRect?) -> Look {
         if let bubble { target = bubble }
         guard let target else { return Look(frame: source, fill: 0, old: 1, new: 0) }
@@ -90,7 +76,6 @@ final class SendFlight {
     }
 }
 
-/// A CSS timing curve: how far along, for how much of the time has passed.
 struct CubicBezier {
     private let x1, y1, x2, y2: Double
 
@@ -101,7 +86,6 @@ struct CubicBezier {
     func value(at time: Double) -> CGFloat {
         guard time > 0 else { return 0 }
         guard time < 1 else { return 1 }
-        // The curve's parameter for this time, by Newton's method, then the value there.
         var t = time
         for _ in 0..<8 {
             let x = Self.point(t, x1, x2) - time

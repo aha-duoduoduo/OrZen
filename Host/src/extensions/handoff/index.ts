@@ -5,11 +5,9 @@ import { ATTACHMENT_LIMIT, attachedTo, describe, missedBy, newestLines, onlyMess
 import { withContinued } from '../shared/conversations.ts';
 import { DEFAULT_SUMMARY_TIMING, headAndTail, historyFor, lastSummary, redacted, summaryHeading, type Replayed, type Summary, type SummaryTiming } from './replay.ts';
 
-/// How much of a tool's output `conversation_history` gives when asked for it in full.
 const FULL_OUTPUT_LIMIT = 100_000;
 
 export interface HandoffOptions {
-  /// Caps one summary attempt; defaults to leaving room within the turn's hand-over deadline.
   summaryTimeoutMs?: number;
   openReserveMs?: number;
 }
@@ -82,7 +80,6 @@ async function hand(host: HostApi, { conversation, turn, thread, deadline }: Tur
   const userItem = turn.userItemId ? host.read.item(turn.userItemId) : null;
   const before = userItem?.position ?? Number.MAX_SAFE_INTEGER;
   const missed = missedBy(host, conversation.id, thread, before);
-  // A compaction command goes alone; the message after it takes them along.
   if (!missed.length || isCompactCommand(turn.input.text)) return null;
   if (onlyMessages(thread, missed)) return late(host, { conversation, turn, thread }, missed.filter(item => item.kind === 'user'), budget);
   const agentOf = turnAgents(host);
@@ -154,7 +151,6 @@ function late(host: HostApi, { conversation, turn, thread }: Pick<TurnStartConte
     const files = attachedTo(item).map(file => file.name);
     return `From ${sender}:\n${redacted(headAndTail(String(item.data.text ?? '').trim(), budget))}${files.length ? `\n(attached: ${files.join(', ')})` : ''}`;
   });
-  // A turn that goes on from the one they joined answers them as it ends.
   const cut = new Set(withContinued(host, turn).map(entry => entry.id));
   const answered = messages.some(item => item.turnId !== null && cut.has(item.turnId));
   const text = [
@@ -169,7 +165,6 @@ function late(host: HostApi, { conversation, turn, thread }: Pick<TurnStartConte
   return { text, attachments };
 }
 
-/// The history went in: what is left for the turn is the note, and the files those messages had.
 function noteReplayed(host: HostApi, { conversation, turn, thread }: TurnStartContext, history: Replayed): TurnAddition | null {
   const attachments = history.attachments;
   host.putItem({

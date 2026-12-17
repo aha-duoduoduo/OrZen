@@ -1,9 +1,6 @@
 import Foundation
 import OrZenKit
 
-/// An agent's own subagent, a step of a conversation, read as a conversation of its own
-/// (`SubagentTranscript`): a model that follows the conversation's as the subagent works. Its id
-/// is the conversation's, so links and files in it open from that conversation's folder.
 @MainActor
 final class SubagentStep {
     let model: ConversationModel
@@ -21,7 +18,6 @@ final class SubagentStep {
         listener = parent.listen { [weak self] in self?.follow() }
     }
 
-    /// Stops following; the screen showing it is gone.
     func close() {
         guard listener != nil else { return }
         if let listener { parent.stopListening(listener) }

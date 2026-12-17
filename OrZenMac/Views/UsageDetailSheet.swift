@@ -2,7 +2,6 @@ import AppKit
 import OrZenKit
 import SwiftUI
 
-/// What a line of the usage page opens: the conversations behind a model's tokens or a day's.
 enum UsageDetail: Identifiable {
     case model(id: String, name: String)
     case day(String)
@@ -15,8 +14,6 @@ enum UsageDetail: Identifiable {
     }
 }
 
-/// The conversations behind a line of the usage page, on the machines the page shows, the ones that
-/// used the most first. Choosing one opens it in the main window.
 struct UsageDetailSheet: View {
     var model: SettingsModel
     var detail: UsageDetail
@@ -32,7 +29,6 @@ struct UsageDetailSheet: View {
         var turns: Int?
     }
 
-    /// One Host's first page of a model's conversations; the most used are what this is for.
     private static let limit = 50
 
     var body: some View {
@@ -49,7 +45,6 @@ struct UsageDetailSheet: View {
                         }
                     }
                     .frame(maxHeight: 420)
-                    // The rows' text on the title's edge.
                     .padding(.horizontal, -16)
                 }
             } else {
@@ -94,12 +89,10 @@ struct UsageDetailSheet: View {
     private func open(_ row: Row) {
         model.app.selection = .conversation(host: row.host.id, id: row.id)
         dismiss()
-        // Settings stay over the main window: closed, the conversation shows.
         NSApp.windows.first { $0.windowController is SettingsWindowController }?.close()
         NSApp.windows.first { $0.windowController is MainWindowController }?.makeKeyAndOrderFront(nil)
     }
 
-    /// Each machine's part, added as it answers.
     private func load() async {
         let zone = JSONValue.string(TimeZone.current.identifier)
         let detail = self.detail

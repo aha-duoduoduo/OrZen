@@ -8,28 +8,20 @@ import { errorText } from './errors.ts';
 // its new epoch: what the old process promised is gone, and calls waiting on it fail.
 
 interface Frame {
-  /// This frame's number, 0 for one that only acknowledges.
   s: number;
-  /// The last frame received from the other side.
   a: number;
   /// The sender's numbering: it starts over at 1 when that side resets (a restart it saw of this
   /// one), and the receiver counts again from 0. Without it, a side that reset while the other did
   /// not had every frame it sent dropped as already received (HK, 2026-11-17).
   g?: string;
-  /// Which of the receiver's numberings `a` counts: an acknowledgement of an earlier one says
-  /// nothing of what is waiting now.
   ag?: string | null;
-  /// A call, its answer, or a message that wants none.
   call?: { id: number; method: string; params: unknown };
   result?: { id: number; value?: unknown; error?: { message: string; code?: string } };
   note?: { method: string; params: unknown };
 }
 
-/// The folder under the data directory where a Host runs other machines' sessions, a folder for
-/// each of theirs.
 export const REMOTE_WORKSPACES = 'remote-workspaces';
 
-/// A file of Claude Code's memory of a project, as one machine hands it to another.
 export interface MemoryFile {
   name: string;
   text: string;
@@ -56,7 +48,6 @@ export class Channel {
   #unacked: { s: number; text: string }[] = [];
   #nextFrame = 1;
   #received = 0;
-  /// This side's numbering, and the other side's that `#received` counts.
   #generation = newGeneration();
   #theirs: string | null = null;
   #nextCall = 1;
@@ -71,13 +62,10 @@ export class Channel {
     return this.#socket !== null;
   }
 
-  /// What the other side has not said it has: messages, and their size in bytes.
   backlog(): { unacked: number; unackedBytes: number } {
     return { unacked: this.#unacked.length, unackedBytes: this.#unacked.reduce((sum, frame) => sum + frame.text.length, 0) };
   }
 
-  /// How much of the other side's messages this side has, for the handshake, and of which of its
-  /// numberings.
   get received(): number {
     return this.#received;
   }
@@ -95,7 +83,6 @@ export class Channel {
   attach(socket: WebSocket, peerReceived: number, early: string[] = [], peerCounts?: string | null): void {
     this.detach();
     this.#socket = socket;
-    // What the other side has of an earlier numbering of this side's is not what it has now.
     if (peerCounts === undefined || peerCounts === this.#generation) this.#acknowledged(peerReceived);
     for (const frame of this.#unacked) socket.send(frame.text);
     socket.on('message', raw => {
@@ -113,7 +100,6 @@ export class Channel {
     this.#ackTimer = null;
   }
 
-  /// The other side restarted, or gave up on this one: nothing sent or promised stands.
   reset(reason: string): void {
     this.#unacked = [];
     this.#nextFrame = 1;
@@ -125,8 +111,6 @@ export class Channel {
     for (const call of waiting) call.reject(new ChannelError(reason, 'gone'));
   }
 
-  /// One whose `signal` aborts while the other side does not have it goes no more; what becomes of
-  /// its answer is then the caller's affair.
   call<T = any>(method: string, params: unknown = {}, signal?: AbortSignal): Promise<T> {
     if (signal?.aborted) return Promise.reject(new ChannelError('已取消'));
     const id = this.#nextCall++;
@@ -134,7 +118,6 @@ export class Channel {
       this.#waiting.set(id, { resolve, reject });
       const frame = this.#send({ call: { id, method, params } });
       signal?.addEventListener('abort', () => {
-        // Its number goes all the same: the other side counts them.
         const { s, a, g, ag } = JSON.parse(frame.text) as Frame;
         frame.text = JSON.stringify({ s, a, g, ag } satisfies Frame);
       }, { once: true });

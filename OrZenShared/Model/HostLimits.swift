@@ -1,10 +1,7 @@
 import Foundation
 import OrZenKit
 
-/// The agents' account limits the usage rings show: read when connected and every 5 minutes, and
-/// as the Host pushes each read it makes (an agent's tool asking, another device refreshing).
 extension HostModel {
-    /// Uses one of an agent's account resets: what it did, the limits shown read again after it.
     func resetLimits(agent: String, reset: String) async throws -> String {
         let result: LimitsResetResult = try await connection.request("limits.reset", ["agent": .string(agent), "reset": .string(reset)])
         if let limits = result.limits, let index = self.limits.firstIndex(where: { $0.agent == agent }) { self.limits[index].limits = limits }
@@ -29,7 +26,6 @@ extension HostModel {
         }
     }
 
-    /// A read the Host pushed (`limits.changed`): shown at once.
     func keepPushedLimits(_ data: JSONValue?) {
         guard let data, let encoded = try? JSONEncoder().encode(data), let entry = try? JSONDecoder().decode(LimitsEntry.self, from: encoded) else { return }
         if let index = limits.firstIndex(where: { $0.agent == entry.agent }) { limits[index] = entry } else { limits.append(entry) }
@@ -37,16 +33,13 @@ extension HostModel {
 }
 
 extension AppModel {
-    /// Which agents' usage rings show and in what order: the newest any machine keeps.
     var limitsDisplay: LimitsDisplay { hosts.limitsDisplay }
 
-    /// Sets which usage rings show and their order, on every machine reached.
     func changeLimitsDisplay(order: [String], hidden: [String]) {
         let display = LimitsDisplay(order: order, hidden: hidden, at: ISO8601DateFormatter().string(from: Date()))
         for host in hosts { host.shareLimitsDisplay(display) }
     }
 
-    /// The agents with usage rings, each once, in the order chosen: what settings lists to arrange.
     var limitsAgents: [(id: String, name: String)] {
         var names: [String: String] = [:]
         var agents: [String] = []
@@ -61,7 +54,6 @@ extension AppModel {
 }
 
 extension [HostModel] {
-    /// Which agents' usage rings show and in what order: the newest these machines keep.
     @MainActor var limitsDisplay: LimitsDisplay {
         compactMap(\.limitsDisplay).max { $0.at < $1.at } ?? LimitsDisplay()
     }

@@ -8,7 +8,6 @@ import { errorText } from '../contracts/errors.ts';
 
 const BATCH = 20;
 const MAX_TIMER_MS = 2 ** 31 - 1;
-/// A handler that throws is retried this many times, a minute apart per attempt.
 const MAX_THROWN_ATTEMPTS = 5;
 
 /// Runs tasks when they are due. One timer waits for the earliest due task; nothing polls. A task
@@ -17,7 +16,6 @@ const MAX_THROWN_ATTEMPTS = 5;
 export class TaskRunner {
   #store: Store;
   #log: Log;
-  /// A task that was to go on from a cut turn is over, whether it did or not.
   #over: (() => void) | undefined;
   #handlers = new Map<string, TaskHandler>();
   #running = new Map<string, Promise<void>>();
@@ -36,7 +34,6 @@ export class TaskRunner {
     this.#arm();
   }
 
-  /// Tasks of this kind wait in the table until a handler comes back.
   unhandle(kind: string): void {
     this.#handlers.delete(kind);
   }
@@ -67,7 +64,6 @@ export class TaskRunner {
     if (this.#store.task(id)?.continuesTurn) this.#over?.();
   }
 
-  /// Puts back tasks a stopped Host left running, and starts waiting for due ones.
   start(): void {
     this.#store.write(tx => {
       for (const task of tx.read.tasksWithStatus('running')) tx.putTask({ ...task, status: 'scheduled' });
@@ -108,7 +104,6 @@ export class TaskRunner {
   }
 
   async #run(scheduled: Task): Promise<void> {
-    // As it is now: a task of the same batch that ran first may have cancelled or changed it.
     const task = this.#store.write(tx => {
       const current = tx.read.task(scheduled.id);
       return current?.status === 'scheduled' ? tx.putTask({ ...current, status: 'running', attempts: current.attempts + 1 }) : null;
@@ -140,7 +135,6 @@ export class TaskRunner {
   }
 }
 
-/// A follow-up that ended without a turn, cancelled or skipped, leaves nothing to go on with.
 function followUpOver(tx: Writer, task: Task): void {
   if (task.followUp && task.conversationId) refreshContinuation(tx, task.conversationId);
 }

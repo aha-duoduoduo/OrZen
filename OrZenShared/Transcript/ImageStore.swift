@@ -25,11 +25,17 @@ final class ImageStore: @unchecked Sendable {
     private var notes: [String: Double] = [:]
     private var inks: [String: Double] = [:]
     private var waiting: [String: [@MainActor () -> Void]] = [:]
-    /// Each row's copy, the bytes it holds and when it was last shown.
     private var small: [String: (image: PlatformImage, cost: Int, used: UInt64)] = [:]
     private var smallCost = 0
+    private var tileCost = 0
     private var uses: UInt64 = 0
     private static let smallLimit = 256 << 20
+    /// Diagram tiles (`DiagramTiles`) hold their pictures while near the screen; past this the least
+    /// recently shown of the rest go, read back from their files if scrolled to again. Under the
+    /// 256 MB of everything, tiles of 4 MB each filled it on one pass down a conversation with a
+    /// diagram every ten turns, 165 MB above whole diagrams (scale-check, 2026-12-17).
+    private static let tileLimit = 64 << 20
+    private static func isTile(_ key: String) -> Bool { key.hasPrefix("diagram|") && key.contains("|tile ") }
     private let pressure = DispatchSource.makeMemoryPressureSource(eventMask: [.warning, .critical], queue: .global(qos: .utility))
 
     private init() {
@@ -37,12 +43,11 @@ final class ImageStore: @unchecked Sendable {
         pressure.activate()
     }
 
-    /// The longest side of what a row keeps in memory: twice the widest column.
-    private static let rowPixels: CGFloat = 1600
+    /// A diagram is read finer: a wide one is shown large and scrolled sideways, and its words must stay sharp.
+    private static func rowPixels(_ key: String) -> CGFloat { key.hasPrefix("diagram|") ? 4096 : 1600 }
     private static let retryAfter: TimeInterval = 30
 
     static func attachmentKey(host: String, id: String) -> String { "attachment|\(host)|\(id)" }
-    /// `item`: the one that named it, when there is one, as a path holds something else later on.
     static func imageKey(scope: String, source: String, shownBy item: String? = nil) -> String {
         item.map { "image|\(scope)|\($0)|\(source)" } ?? "image|\(scope)|\(source)"
     }
@@ -82,9 +87,10 @@ final class ImageStore: @unchecked Sendable {
 
     func image(_ key: String) -> PlatformImage? { lock.withLock { shown(key) } }
 
-    /// What to lay under a picture with see-through parts so that what it draws shows on a dark or
-    /// light background: black lines on a transparent PNG vanish on a dark one.
+    /// A diagram is drawn for one look: the dark one, which the media viewer uses, needs a dark
+    /// ground in the light look's lists and none in the dark.
     func underlay(_ key: String, onDark dark: Bool) -> PlatformColor? {
+        if key.hasPrefix("diagram|") { return dark ? nil : PlatformColor(white: 0.12, alpha: 1) }
         guard let ink = lock.withLock({ inks[key] }) else { return nil }
         if dark, ink < 0.4 { return PlatformColor(white: 0.96, alpha: 1) }
         if !dark, ink > 0.6 { return PlatformColor(white: 0.12, alpha: 1) }
@@ -103,8 +109,6 @@ final class ImageStore: @unchecked Sendable {
         }
     }
 
-    // MARK: Memory, with the lock held
-
     private func shown(_ key: String) -> PlatformImage? {
         guard let entry = small[key] else { return nil }
         uses += 1
@@ -114,21 +118,27 @@ final class ImageStore: @unchecked Sendable {
 
     private func keep(_ image: PlatformImage, _ key: String, cost: Int) {
         uses += 1
-        smallCost += cost - (small[key]?.cost ?? 0)
+        let change = cost - (small[key]?.cost ?? 0)
+        smallCost += change
         small[key] = (image, cost, uses)
+        if Self.isTile(key) {
+            tileCost += change
+            trim(tiles: true, to: Self.tileLimit)
+        }
         trim(to: Self.smallLimit)
     }
 
-    /// The least recently shown go until what stays fits `limit`.
-    private func trim(to limit: Int) {
-        guard smallCost > limit else { return }
-        for (key, entry) in small.sorted(by: { $0.value.used < $1.value.used }) where smallCost > limit {
+    private func trim(tiles: Bool = false, to limit: Int) {
+        guard (tiles ? tileCost : smallCost) > limit else { return }
+        for (key, entry) in small.sorted(by: { $0.value.used < $1.value.used }) where (tiles ? tileCost : smallCost) > limit {
+            let tile = Self.isTile(key)
+            guard !tiles || tile else { continue }
             small[key] = nil
             smallCost -= entry.cost
+            if tile { tileCost -= entry.cost }
         }
     }
 
-    /// A number kept with a poster: a video's seconds, a PDF's pages.
     func note(_ key: String) -> Double? {
         if let known = lock.withLock({ notes[key] }) { return known }
         guard let text = try? String(contentsOf: Self.noteFile(key), encoding: .utf8), let value = Double(text) else { return nil }
@@ -145,7 +155,6 @@ final class ImageStore: @unchecked Sendable {
     /// once if it already has.
     @MainActor
     func request(_ key: String, fetch: @escaping @MainActor () async throws -> Data, done: @escaping @MainActor () -> Void) {
-        // Told once: now when it is here, or with the others when it comes in.
         enum Next { case here, waits, fetch }
         let next: Next = lock.withLock {
             switch states[key] {
@@ -171,10 +180,11 @@ final class ImageStore: @unchecked Sendable {
         }
         Task { @MainActor in
             let file = Self.file(key)
-            var decoded = await Self.decode(file)
+            let most = Self.rowPixels(key)
+            var decoded = await Self.decode(file, most: most)
             if decoded == nil, let data = try? await fetch() {
                 try? await Task.detached(priority: .userInitiated) { try data.write(to: file, options: .atomic) }.value
-                decoded = await Self.decode(file)
+                decoded = await Self.decode(file, most: most)
             }
             let callbacks: [@MainActor () -> Void] = lock.withLock {
                 if let decoded {
@@ -191,7 +201,6 @@ final class ImageStore: @unchecked Sendable {
         }
     }
 
-    /// The whole file, fetched when it is not in the folder yet, whatever it holds.
     @MainActor
     func file(_ key: String, fetch: @MainActor () async throws -> Data) async throws -> URL {
         let file = Self.file(key)
@@ -200,8 +209,6 @@ final class ImageStore: @unchecked Sendable {
         try await Task.detached(priority: .userInitiated) { try data.write(to: file, options: .atomic) }.value
         return file
     }
-
-    // MARK: Files
 
     /// Attachments and what is made from them never change, so they stay between launches, in a
     /// folder cut back when it grows. What a path or address holds now lasts until the app quits.
@@ -216,7 +223,6 @@ final class ImageStore: @unchecked Sendable {
     private static let earlier: URL = folder("OrZen Media Earlier")
     private static let lastingLimit = 2 << 30
 
-    /// Under the app's id: a test copy beside it on a Mac clears its own at launch, not this one's.
     private static func place(_ name: String) -> URL {
         FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
             .appendingPathComponent(Bundle.main.bundleIdentifier ?? "OrZen", isDirectory: true)
@@ -231,13 +237,12 @@ final class ImageStore: @unchecked Sendable {
 
     private static func file(_ key: String) -> URL {
         let name = SHA256.hash(data: Data(key.utf8)).map { String(format: "%02x", $0) }.joined()
-        let lasts = key.hasPrefix("attachment|") || key.hasPrefix("poster|attachment|")
+        let lasts = key.hasPrefix("attachment|") || key.hasPrefix("poster|attachment|") || key.hasPrefix("diagram|")
         return (lasts ? lasting : thisRun).appendingPathComponent(name)
     }
 
     private static func noteFile(_ key: String) -> URL { file(key).appendingPathExtension("note") }
 
-    /// At launch: last run's files go, and the oldest of the lasting ones past the limit.
     static func tidy() {
         _ = thisRun
         Task.detached(priority: .background) {
@@ -256,11 +261,8 @@ final class ImageStore: @unchecked Sendable {
         }
     }
 
-    // MARK: Decoding
-
     private struct Unchecked<Value>: @unchecked Sendable { let value: Value }
 
-    /// The file a picture is drawn from: on the phone an SVG's PNG, as ImageIO does not read SVG.
     @MainActor
     static func drawable(_ file: URL) async -> URL {
         #if os(iOS)
@@ -271,31 +273,26 @@ final class ImageStore: @unchecked Sendable {
     }
 
     @MainActor
-    private static func decode(_ file: URL) async -> (image: Unchecked<PlatformImage>, size: CGSize, ink: Double?, cost: Int)? {
+    private static func decode(_ file: URL, most: CGFloat) async -> (image: Unchecked<PlatformImage>, size: CGSize, ink: Double?, cost: Int)? {
         guard FileManager.default.fileExists(atPath: file.path) else { return nil }
         let picture = await drawable(file)
-        return await Task.detached(priority: .userInitiated) { read(picture) }.value
+        return await Task.detached(priority: .userInitiated) { read(picture, most: most) }.value
     }
 
-    /// A copy for the row, the size the whole picture shows at, and the bytes the copy holds: not
-    /// by the size it shows at, as a large picture's copy shows at the whole picture's. Counted by
-    /// that on the Mac, three screenshots filled the cache and pushed each other out for good. A
-    /// picture ImageIO does not read (an SVG, on the Mac) decodes as the platform does.
-    private nonisolated static func read(_ file: URL) -> (image: Unchecked<PlatformImage>, size: CGSize, ink: Double?, cost: Int)? {
+    private nonisolated static func read(_ file: URL, most: CGFloat) -> (image: Unchecked<PlatformImage>, size: CGSize, ink: Double?, cost: Int)? {
         guard let source = CGImageSourceCreateWithURL(file as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary),
               CGImageSourceGetCount(source) > 0,
               let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
               var width = properties[kCGImagePropertyPixelWidth] as? CGFloat, var height = properties[kCGImagePropertyPixelHeight] as? CGFloat,
               let thumbnail = CGImageSourceCreateThumbnailAtIndex(source, 0, [
                 kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true,
-                kCGImageSourceShouldCacheImmediately: true, kCGImageSourceThumbnailMaxPixelSize: rowPixels
+                kCGImageSourceShouldCacheImmediately: true, kCGImageSourceThumbnailMaxPixelSize: most
               ] as CFDictionary) else {
             guard let data = try? Data(contentsOf: file), let image = PlatformImage(data: data), image.size.width > 0 else { return nil }
             return (Unchecked(value: image), image.size, nil, Int(image.size.width * image.size.height * 16))
         }
         if let orientation = properties[kCGImagePropertyOrientation] as? Int, orientation >= 5 { swap(&width, &height) }
         #if os(macOS)
-        // A screenshot of a Retina screen says so, and shows at the size it had on it.
         let density = (properties[kCGImagePropertyDPIWidth] as? CGFloat).map { max(1, $0 / 72) } ?? 1
         let size = CGSize(width: width / density, height: height / density)
         return (Unchecked(value: NSImage(cgImage: thumbnail, size: size)), size, ink(thumbnail), thumbnail.bytesPerRow * thumbnail.height)
@@ -304,8 +301,6 @@ final class ImageStore: @unchecked Sendable {
         #endif
     }
 
-    /// How light what a picture with see-through parts draws is, from 0 (black) to 1 (white), by
-    /// how much each pixel covers; `nil` for a picture that covers its whole box.
     private nonisolated static func ink(_ image: CGImage) -> Double? {
         switch image.alphaInfo {
         case .none, .noneSkipFirst, .noneSkipLast: return nil
@@ -329,7 +324,6 @@ final class ImageStore: @unchecked Sendable {
 }
 
 extension PlatformImage {
-    /// The picture as a PNG, for what has no file yet.
     var encodedPNG: Data? {
         #if os(macOS)
         guard let tiff = tiffRepresentation, let bitmap = NSBitmapImageRep(data: tiff) else { return nil }

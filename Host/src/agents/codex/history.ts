@@ -4,7 +4,6 @@ import type { CodexAppServer } from './client.ts';
 import { textParts } from '../tools.ts';
 import { itemEvent } from './mapping.ts';
 
-/// The longest a whole thread may take to read: one of hundreds of megabytes takes minutes.
 const READ_TIMEOUT_MS = 10 * 60_000;
 
 /// Threads the user started, newest first; subagent and ephemeral threads are left out. Codex
@@ -16,7 +15,6 @@ export async function codexSessions(server: CodexAppServer, limit: number, cwd: 
   do {
     const response: Record<string, any> = await server.request('thread/list', {
       limit: Math.min(100, limit), sortKey: 'updated_at', ...(cursor ? { cursor } : {}), ...(cwd ? { cwd } : {}), ...(query ? { searchTerm: query } : {}),
-      // The server defaults to interactive sessions when no kinds are given.
       sourceKinds: ['cli', 'vscode', 'exec', 'appServer', 'unknown'],
       ...(archived ? { archived: true } : {})
     });
@@ -30,7 +28,6 @@ export async function codexSessions(server: CodexAppServer, limit: number, cwd: 
   return [...found.values()];
 }
 
-/// A thread read back with its turns; items go through the same mapping as live ones.
 export async function codexHistory(server: CodexAppServer, threadId: string): Promise<NativeHistory> {
   const { thread } = await server.request('thread/read', { threadId, includeTurns: true }, READ_TIMEOUT_MS);
   const turns: HistoryTurn[] = ((thread.turns ?? []) as Record<string, any>[]).map(turn => {

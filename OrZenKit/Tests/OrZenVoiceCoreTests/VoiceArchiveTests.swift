@@ -10,8 +10,6 @@ import OrZenVoiceCore
     func deflatedEntryAcrossBufferSizeIsWhole(size: Int) throws {
         let dir = try Self.tempDir()
         defer { try? FileManager.default.removeItem(at: dir) }
-        // A uniform run compresses into a single tiny chunk, so zlib consumes all input bytes
-        // (`avail_in == 0`) on the call that fills the 64 KB output buffer while more bytes remain.
         let payload = Data(repeating: 0x41, count: size)
         let zip = dir.appendingPathComponent("model.zip")
         try DeflatedZip.make(name: "tokens.txt", payload: payload).write(to: zip)
@@ -47,7 +45,6 @@ import OrZenVoiceCore
     }
 }
 
-/// One-entry ZIP whose entry is raw-deflated (method 8).
 private enum DeflatedZip {
     static func make(name: String, payload: Data, declaredSize: UInt32? = nil, finish: Bool = true) -> Data {
         let compressed = deflateRaw(payload, finish: finish)
@@ -83,7 +80,6 @@ private enum DeflatedZip {
         return out
     }
 
-    /// `finish: false` flushes without the final block, as a stream cut short would end.
     private static func deflateRaw(_ input: Data, finish: Bool) -> Data {
         var stream = z_stream()
         deflateInit2_(&stream, Z_DEFAULT_COMPRESSION, Z_DEFLATED, -MAX_WBITS, 8, Z_DEFAULT_STRATEGY,

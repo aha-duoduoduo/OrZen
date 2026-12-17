@@ -89,7 +89,6 @@ test('a message does not wait without end for a long command, a question or anot
     claude.say(result('bash1'));
     claude.say({ type: 'command_lifecycle', state: 'started', command_uuid: 'm2' });
 
-    // Another conversation's message leaves the user time to answer; the user's own does not wait.
     const asked = (id: string) => options.canUseTool!('AskUserQuestion', { questions: [] }, { signal: new AbortController().signal, toolUseID: id, requestId: `r-${id}` } as never);
     claude.say(call('ask1', 'AskUserQuestion'));
     const first = asked('ask1');
@@ -119,7 +118,6 @@ test('a message does not wait without end for a long command, a question or anot
   }
 });
 
-// The record of it takes what was not read to the agent later (handoff.test.ts).
 test('a message Claude never began on before the stop is taken out of its queue and said to be unread, whoever sent it', async () => {
   const claude = fakeClaude();
   const { session, events, close } = await open(claude);
@@ -170,7 +168,6 @@ test('a resumed session\'s word that a command was stopped does not end the turn
     claude.say({ ...result, user_message_uuids: ['m1'], terminal_reason: 'completed', num_turns: 1, result: 'quartz' });
     await settle();
     assert.deepEqual(ended(), ['completed']);
-    // One it begins by itself, as for a command that ended, still is one.
     claude.say({ type: 'assistant', parent_tool_use_id: null, message: { id: 'a2', model: 'x', content: [{ type: 'text', text: 'kiwi' }] } });
     claude.say({ ...result, origin: { kind: 'task-notification' }, terminal_reason: 'completed', num_turns: 1, result: 'kiwi' });
     await settle();

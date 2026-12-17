@@ -1,11 +1,6 @@
 import OrZenKit
 import SwiftUI
 
-/// How evenly an answer arrives on screen (`scripts/scale-check.sh`, `--answers` for this alone): the
-/// same made-up answer sent slowly, at a middling pace, fast and in bursts (节奏 in Host/test/fake-pi.ts),
-/// with each frame written down: the time, where the answer's first row is on screen, how much of the
-/// answer shows (a word half faded in counts half) and how much had come. `answers-<rhythm>.txt` next
-/// to the results; `scripts/lib/arrive-table.py` says how steady the movement was.
 extension ScaleProbe {
     static let rhythms = ["慢", "中", "快", "阵"]
 
@@ -46,7 +41,6 @@ extension ScaleProbe {
 }
 
 extension ScaleProbe.Scrolls {
-    /// How much of an answer shows, in characters.
     func probeInk(_ id: String, at now: CFTimeInterval) -> Double {
         guard pacer.progress?.id == id, let out = pacer.progress?.out else { return Double(model?.items[id]?.text.utf16.count ?? 0) }
         return Double(out) - probeHidden(at: now)

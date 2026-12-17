@@ -9,12 +9,8 @@ import { MAX_KEPT_BYTES, mimeType } from '../contracts/media-types.ts';
 import { newId } from '../store/ids.ts';
 import type { Store } from '../store/store.ts';
 
-/// A phone's video as it was recorded, a few minutes of it.
 export const MAX_ATTACHMENT_BYTES = 1024 * 1024 * 1024;
 
-/// Files clients upload for a message, and copies of what agents show. They live outside every
-/// workspace; agents read them by path, and the attachment directory is added to the directories
-/// an agent may read.
 export class AttachmentStore {
   readonly directory: string;
   #store: Store;
@@ -24,7 +20,6 @@ export class AttachmentStore {
     this.#store = store;
   }
 
-  /// `id`: one another machine gave it, for a conversation that moved here with its ids.
   async save(input: { name: string; mimeType: string; conversationId: string | null; body: Readable; limit?: number; id?: string }): Promise<Attachment> {
     const limit = input.limit ?? MAX_ATTACHMENT_BYTES;
     const id = input.id ?? newId();
@@ -55,8 +50,6 @@ export class AttachmentStore {
     return attachment;
   }
 
-  /// A copy of a file in the conversation, so what was shown stays as it was. The same bytes in
-  /// the same conversation are the same attachment.
   async keepFile(conversationId: string, path: string): Promise<Attachment> {
     return this.#once(await this.save({ name: basename(path), mimeType: mimeType(path), conversationId, body: createReadStream(path), limit: MAX_KEPT_BYTES }));
   }
@@ -81,8 +74,6 @@ export class AttachmentStore {
     return this.#store.attachment(id);
   }
 
-  /// Removes attachments no message refers to any more, uploaded before `olderThan` and not held
-  /// in a draft since `heldBefore`.
   async sweep(olderThan: Date, heldBefore: Date): Promise<number> {
     const unused = await this.#store.removeUnusedAttachments(olderThan, heldBefore);
     for (const attachment of unused) await rm(join(this.directory, attachment.id), { recursive: true, force: true });

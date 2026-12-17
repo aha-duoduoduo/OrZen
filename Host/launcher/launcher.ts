@@ -16,15 +16,11 @@ import { platform } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-/// The version of the messages between the launcher and the Host. A Host whose `package.json`
-/// asks for a newer one (`orzen.launcherProtocol`) is refused until the launcher is reinstalled.
-/// 2 adds `adopt`: a version whose kernel is the running one's becomes current without a restart.
 export const LAUNCHER_PROTOCOL = 2;
 const DATABASE_FILES = ['host.sqlite', 'host.sqlite-wal', 'host.sqlite-shm'];
 /// Earlier versions kept to go back to by hand; an update that fails goes back on its own.
 const KEEP_PREVIOUS = 1;
 const MAX_RESTART_DELAY_MS = 30_000;
-/// A Host that ran this long after its commit counts as healthy: its next restart waits 1 s again.
 const HEALTHY_AFTER_MS = 60_000;
 /// Exit code when the state cannot be trusted or the current version is missing (EX_CONFIG).
 const CONFIG_ERROR = 78;
@@ -44,14 +40,12 @@ export interface UpdateOutcome {
   to: string;
   result: 'committed' | 'rolled-back' | 'refused';
   reason?: string;
-  /// Taken on by the running Host without a restart (`adopt`).
   hot?: boolean;
   at: string;
 }
 
 export interface LauncherState {
   current: string;
-  /// Earlier versions, latest first, kept to go back to.
   previous: string[];
   update: PendingUpdate | null;
   last: UpdateOutcome | null;
@@ -61,11 +55,9 @@ export type Log = (event: string, details?: Record<string, unknown>) => void;
 
 export interface LauncherOptions {
   root: string;
-  /// Where the Host keeps `host.sqlite`; by default where the Host's config puts it.
   dataDirectory?: string;
   /// How long a starting Host has to say it is prepared.
   preparedTimeoutMs?: number;
-  /// How long a Host asked to stop has before it is killed.
   stopTimeoutMs?: number;
   log?: Log;
 }
@@ -92,7 +84,6 @@ const validVersion = (value: unknown): value is string =>
 const text = (value: unknown): value is string => typeof value === 'string' && value.length > 0;
 const optionalText = (value: unknown) => value === undefined || typeof value === 'string';
 
-/// The state as written, or null when it is not one the launcher can trust.
 export function parseState(raw: string): LauncherState | null {
   let value: Record<string, any>;
   try {
@@ -135,7 +126,6 @@ async function syncPath(path: string): Promise<void> {
   }
 }
 
-/// Copies a file, as a clone where the file system can (APFS, btrfs, XFS), and flushes it.
 async function copyDurably(from: string, to: string): Promise<void> {
   const args = platform() === 'darwin' ? ['-c', from, to] : platform() === 'linux' ? ['--reflink=auto', from, to] : null;
   const cloned = args && await new Promise<boolean>(done => execFile('cp', args, error => done(!error)));
@@ -148,8 +138,6 @@ async function copyDurably(from: string, to: string): Promise<void> {
   }
 }
 
-/// Where the Host keeps its data: the install scripts put the runtime in the data folder, the one
-/// `Host/src/config.ts` defaults to.
 export function defaultDataDirectory(root: string, environment: NodeJS.ProcessEnv = process.env): string {
   return resolve(environment.ORZEN_DATA_DIR ?? dirname(root));
 }
@@ -180,7 +168,6 @@ export class Launcher {
     return join(this.root, 'state.json');
   }
 
-  /// Runs the Host until the launcher is stopped; returns the exit code.
   async run(): Promise<number> {
     const raw = await readFile(this.statePath, 'utf8').catch(() => null);
     const state = raw === null ? null : parseState(raw);
@@ -320,9 +307,6 @@ export class Launcher {
     this.#options.log('launcher.child.committed', { version: child.version, pid: child.process.pid });
   }
 
-  /// A running Host asks to switch to a staged version: by restarting on it (`update`), or by
-  /// making it current while the Host, having taken on its extensions, keeps running (`adopt`).
-  /// A refusal is recorded and answered.
   async #switchRequested(child: Child, kind: 'update' | 'adopt', id: string, version: unknown): Promise<void> {
     const from = this.#state.current;
     const refuse = async (reason: string) => {
@@ -375,9 +359,6 @@ export class Launcher {
     await this.#start(version, 'trial');
   }
 
-  /// The Host has taken on the version's extensions, and the rest of the version is the code it
-  /// runs. A restart then starts that version; the folder the Host's code came from is kept while
-  /// it runs.
   async #adopt(child: Child, id: string, from: string, version: string, refuse: (reason: string) => Promise<void>): Promise<void> {
     if (this.#schema(from) === null || this.#schema(from) !== this.#schema(version)) return refuse('两个版本的表结构不同，要重启才能换');
     await this.#commit(id, from, version, true);
@@ -388,7 +369,6 @@ export class Launcher {
     this.#options.log('launcher.adopt.committed', { id, from, to: version, running: child.version });
   }
 
-  /// `to` becomes the current version, and the one it replaces the first of those kept to go back to.
   async #commit(id: string, from: string, to: string, hot?: true): Promise<void> {
     const previous = [from, ...this.#state.previous.filter(version => version !== from && version !== to)];
     await this.#save({
@@ -399,7 +379,6 @@ export class Launcher {
     });
   }
 
-  /// The migrations a version brings, as its `schema.json` says; null when it does not say.
   #schema(version: string): string | null {
     try {
       return JSON.stringify(JSON.parse(readFileSync(join(this.#version(version), 'schema.json'), 'utf8')));
@@ -436,8 +415,6 @@ export class Launcher {
     this.#scheduleRestart(child);
   }
 
-  /// Starts the current version again after 1, 2, 4… up to 30 seconds; a Host that had been
-  /// running for a while starts again after 1.
   #scheduleRestart(child: Child): void {
     if (child.committedAt !== null && Date.now() - child.committedAt >= HEALTHY_AFTER_MS) this.#delay = 1_000;
     const delay = this.#delay;
@@ -487,7 +464,6 @@ export class Launcher {
     return `磁盘空间不够在更新前备份数据库：需要 ${mb(needed)} MB，可用 ${mb(free)} MB。Host 没有停止`;
   }
 
-  /// Copies the database while no Host has it open. The copy becomes the backup only when complete.
   async #backUp(id: string): Promise<void> {
     const directory = join(this.root, 'backups');
     const partial = join(directory, `${id}.partial`);
@@ -501,7 +477,6 @@ export class Launcher {
   }
 }
 
-/// Removes the versions the state no longer names, and the one the running Host's code is from.
 async function pruneVersions(root: string, state: LauncherState, running?: string): Promise<void> {
   const keep = new Set([state.current, ...state.previous, ...(state.update ? [state.update.to] : []), ...(running ? [running] : [])]);
   const entries = await readdir(join(root, 'versions')).catch(() => [] as string[]);
@@ -521,9 +496,6 @@ export async function markLauncherModule(root: string): Promise<void> {
   await writeFile(path, '{ "type": "module" }\n');
 }
 
-/// Makes a staged version the current one, for the install scripts while the service is stopped.
-/// An update the stopped launcher left half done stays in the state, so the next start rolls it
-/// back (restoring its database backup) before starting this version.
 export async function install(root: string, version: string): Promise<void> {
   if (!validVersion(version) || !existsSync(join(root, 'versions', version, '.install-complete'))) {
     throw new Error(`版本 ${version} 不存在或没有安装完成`);

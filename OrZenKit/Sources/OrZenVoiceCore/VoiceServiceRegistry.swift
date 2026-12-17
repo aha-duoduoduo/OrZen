@@ -1,7 +1,5 @@
 import Foundation
 
-/// One user-imported custom voice recognition service with isolated fields, secrets, persistent
-/// storage, and on-device model files.
 public struct VoiceCustomServiceRecord: Codable, Sendable, Equatable, Identifiable {
     public var id: String
     public var manifest: VoiceCustomManifest
@@ -42,8 +40,6 @@ public struct VoiceCustomUpdateResult: Sendable {
     public let modelsChanged: Bool
 }
 
-/// The imported custom services of this device: their list (`services.json` in `folder`), one
-/// folder each under `services/` (script, state, models), and their secrets and source links.
 public final class VoiceServiceRegistry: @unchecked Sendable {
     public struct Contents: Codable, Sendable {
         public var selectedID: String?
@@ -55,20 +51,12 @@ public final class VoiceServiceRegistry: @unchecked Sendable {
         }
     }
 
-    private struct PendingLegacy {
-        let record: VoiceCustomServiceRecord
-        let legacyScript: URL
-        let legacyState: URL?
-        let onComplete: (@Sendable () -> Void)?
-    }
-
     private static let secretPrefix = "custom."
     private static let sourcePrefix = "custom-source."
 
     public let folder: URL
     private let secrets: any VoiceSecretStore
     private let lock = NSLock()
-    private var pendingLegacy: PendingLegacy?
 
     public init(folder: URL, secrets: any VoiceSecretStore) {
         self.folder = folder
@@ -77,7 +65,6 @@ public final class VoiceServiceRegistry: @unchecked Sendable {
 
     public var listURL: URL { folder.appendingPathComponent("services.json") }
     private var servicesFolder: URL { folder.appendingPathComponent("services", isDirectory: true) }
-    private var legacyScriptURL: URL { folder.appendingPathComponent("custom-service.js") }
 
     public func serviceDirectory(for id: String) -> URL {
         servicesFolder.appendingPathComponent(Self.sanitizedID(id), isDirectory: true)
@@ -99,7 +86,6 @@ public final class VoiceServiceRegistry: @unchecked Sendable {
         try? String(contentsOf: scriptURL(for: id), encoding: .utf8)
     }
 
-    /// The private remote source link of a service imported from one.
     public func sourceURL(for id: String) -> String? {
         guard let raw = secrets.read(Self.sourceAccount(id))?.trimmingCharacters(in: .whitespacesAndNewlines),
               !raw.isEmpty else { return nil }
@@ -111,8 +97,6 @@ public final class VoiceServiceRegistry: @unchecked Sendable {
         case unreadable
     }
 
-    /// Reads the list once, separating "no list yet" (`.loaded` empty) from a list on disk that
-    /// could not be read or decoded (`.unreadable`).
     public func loadState() -> LoadState {
         lock.withLock {
             do { return .loaded(try loadLocked()) }
@@ -145,7 +129,6 @@ public final class VoiceServiceRegistry: @unchecked Sendable {
         }
     }
 
-    /// Whether the service in use changed.
     public func select(id: String) throws -> Bool {
         try lock.withLock { () -> Bool in
             var reg = try loadLocked()
@@ -188,11 +171,9 @@ public final class VoiceServiceRegistry: @unchecked Sendable {
                 try? FileManager.default.removeItem(at: dir)
                 throw error
             }
-            // Secrets left by an earlier install whose services are gone; the listed ones stay.
             pruneOrphanedSecretsLocked(validIDs: Set(next.services.map { Self.sanitizedID($0.id) }))
             return record
         }
-        // The next hold opens the selected script anyway; a hold in progress finishes first.
         VoiceCustomRuntime.shared.teardownWhenIdle()
         return stored
     }
@@ -213,7 +194,6 @@ public final class VoiceServiceRegistry: @unchecked Sendable {
             let script = scriptURL(for: id)
             let previousScript = try? Data(contentsOf: script)
             if previousScript == Data(source.utf8) { return (oldRecord, false, false) }
-            // The old script read again: a manifest stored before `prepareDigest` existed has none.
             let oldManifest = previousScript.flatMap { String(data: $0, encoding: .utf8) }
                 .flatMap { try? VoiceCustomRuntime.inspect(source: $0) } ?? oldRecord.manifest
             let modelsChanged = VoiceModelDownloader.modelsNeedRefresh(from: oldManifest, to: manifest)
@@ -232,12 +212,10 @@ public final class VoiceServiceRegistry: @unchecked Sendable {
             }
             return (updated, modelsChanged, true)
         }
-        // The next hold opens the new script; a hold in progress finishes with the old one.
         if outcome.replaced { VoiceCustomRuntime.shared.teardownWhenIdle() }
         return VoiceCustomUpdateResult(record: outcome.record, modelsChanged: outcome.modelsChanged)
     }
 
-    /// Whether it was the service in use.
     public func remove(id: String) throws -> Bool {
         try lock.withLock { () -> Bool in
             var reg = try loadLocked()
@@ -251,8 +229,6 @@ public final class VoiceServiceRegistry: @unchecked Sendable {
         }
     }
 
-    /// Deletes a removed service's directory again once a cancelled extraction or prepare worker
-    /// has stopped.
     public func deleteServiceDirectoryIfRemoved(id: String) {
         lock.withLock {
             guard let reg = try? loadLocked(), !reg.services.contains(where: { $0.id == id }) else { return }
@@ -260,7 +236,6 @@ public final class VoiceServiceRegistry: @unchecked Sendable {
         }
     }
 
-    /// Keeps an existing service's `models/` out of iCloud and Time Machine backups.
     public func excludeModelsFromBackup(serviceID: String) {
         let dir = modelsDir(for: serviceID)
         if FileManager.default.fileExists(atPath: dir.path) {
@@ -268,7 +243,6 @@ public final class VoiceServiceRegistry: @unchecked Sendable {
         }
     }
 
-    /// Removes service directories left behind when the app ended during a removal.
     public func pruneOrphanedServiceDirectories(excludingActive activeIDs: Set<String>) {
         lock.withLock {
             guard let reg = try? loadLocked() else { return }
@@ -286,8 +260,6 @@ public final class VoiceServiceRegistry: @unchecked Sendable {
         }
     }
 
-    /// The effective value of a non-secret field used by settings and recognition alike: a choice
-    /// with no explicit default falls back to its first option.
     public static func effectiveFieldValue(stored: String?, field: VoiceFieldSpec) -> String {
         let raw = stored ?? field.defaultValue
         if field.type == .choice {
@@ -319,7 +291,6 @@ public final class VoiceServiceRegistry: @unchecked Sendable {
         }
     }
 
-    /// Whether the stored value changed.
     public func setFieldValue(_ value: String, serviceID: String, field: VoiceFieldSpec) throws -> Bool {
         if field.type == .secret {
             let account = Self.secretAccount(serviceID, field.key)
@@ -352,100 +323,6 @@ public final class VoiceServiceRegistry: @unchecked Sendable {
         return out
     }
 
-    /// Migrates a service kept by the earlier single-service layout into `services/<id>/` and
-    /// `services.json`. Copies first, verifies any pre-existing target file has identical content,
-    /// and deletes the originals only after both the new copies and `services.json` are written.
-    /// If migration fails, it stays pending and retries before the next read or import so an empty
-    /// list is never created over the unmigrated service.
-    @discardableResult
-    public func migrateLegacySingleService(
-        record: VoiceCustomServiceRecord,
-        legacyScript: URL,
-        legacyState: URL? = nil,
-        onComplete: (@Sendable () -> Void)? = nil
-    ) throws -> Bool {
-        let pending = PendingLegacy(record: record, legacyScript: legacyScript, legacyState: legacyState, onComplete: onComplete)
-        let migrated: Bool = try lock.withLock {
-            do {
-                let didMigrate = try migrateLegacyLocked(pending)
-                pendingLegacy = nil
-                return didMigrate
-            } catch {
-                pendingLegacy = pending
-                throw error
-            }
-        }
-        if migrated { onComplete?() }
-        return migrated
-    }
-
-    private func migrateLegacyLocked(_ pending: PendingLegacy) throws -> Bool {
-        let fm = FileManager.default
-        guard !fm.fileExists(atPath: listURL.path),
-              fm.fileExists(atPath: pending.legacyScript.path) else { return false }
-        let targetName = Self.sanitizedID(pending.record.id)
-        if fm.fileExists(atPath: servicesFolder.path) {
-            guard let entries = try? fm.contentsOfDirectory(atPath: servicesFolder.path) else {
-                throw VoiceSettingsError.listUnreadable
-            }
-            if entries.contains(where: { !$0.hasPrefix(".") && $0 != targetName }) {
-                throw VoiceSettingsError.listUnreadable
-            }
-        }
-        let dir = serviceDirectory(for: pending.record.id)
-        let newScript = scriptURL(for: pending.record.id)
-        let newState = dir.appendingPathComponent("state.json")
-        let dirExisted = fm.fileExists(atPath: dir.path)
-        let scriptExisted = fm.fileExists(atPath: newScript.path)
-        let stateExisted = fm.fileExists(atPath: newState.path)
-
-        let legacyScriptData = try Data(contentsOf: pending.legacyScript)
-        if scriptExisted {
-            guard let existing = try? Data(contentsOf: newScript), existing == legacyScriptData else {
-                throw VoiceSettingsError.listUnreadable
-            }
-        }
-        var legacyStateData: Data?
-        if let legacyState = pending.legacyState, fm.fileExists(atPath: legacyState.path) {
-            let data = try Data(contentsOf: legacyState)
-            legacyStateData = data
-            if stateExisted {
-                guard let existing = try? Data(contentsOf: newState), existing == data else {
-                    throw VoiceSettingsError.listUnreadable
-                }
-            }
-        }
-
-        do {
-            try fm.createDirectory(at: dir, withIntermediateDirectories: true)
-            if !scriptExisted {
-                try legacyScriptData.write(to: newScript, options: .atomic)
-            }
-            if let legacyStateData, !stateExisted {
-                try legacyStateData.write(to: newState, options: .atomic)
-            }
-            try saveLocked(Contents(selectedID: pending.record.id, services: [pending.record]))
-        } catch {
-            if !dirExisted {
-                try? fm.removeItem(at: dir)
-            } else {
-                if !scriptExisted { try? fm.removeItem(at: newScript) }
-                if !stateExisted { try? fm.removeItem(at: newState) }
-            }
-            throw error
-        }
-        try? fm.removeItem(at: pending.legacyScript)
-        if let legacyState = pending.legacyState, fm.fileExists(atPath: legacyState.path) {
-            try? fm.removeItem(at: legacyState)
-        }
-        return true
-    }
-
-    // MARK: The list on disk
-
-    /// First use (no list, no legacy script and no existing service folders) is an empty list;
-    /// a pending migration retries first, and a missing list with existing data or an unreadable
-    /// list throws.
     private func loadLocked() throws -> Contents {
         let data: Data
         do {
@@ -454,19 +331,6 @@ public final class VoiceServiceRegistry: @unchecked Sendable {
             (error.domain == NSCocoaErrorDomain && error.code == NSFileReadNoSuchFileError) ||
             (error.domain == NSPOSIXErrorDomain && error.code == Int(ENOENT))
         {
-            if let pending = pendingLegacy {
-                let migrated: Bool
-                do {
-                    migrated = try migrateLegacyLocked(pending)
-                    pendingLegacy = nil
-                } catch {
-                    throw VoiceSettingsError.listUnreadable
-                }
-                if migrated {
-                    pending.onComplete?()
-                    return try decodeListDataLocked(try Data(contentsOf: listURL))
-                }
-            }
             if hasExistingServiceEntriesLocked() {
                 throw VoiceSettingsError.listUnreadable
             }
@@ -499,7 +363,6 @@ public final class VoiceServiceRegistry: @unchecked Sendable {
 
     private func hasExistingServiceEntriesLocked() -> Bool {
         let fm = FileManager.default
-        if fm.fileExists(atPath: legacyScriptURL.path) { return true }
         guard fm.fileExists(atPath: servicesFolder.path) else { return false }
         guard let entries = try? fm.contentsOfDirectory(atPath: servicesFolder.path) else { return true }
         return entries.contains { !$0.hasPrefix(".") }
@@ -509,8 +372,6 @@ public final class VoiceServiceRegistry: @unchecked Sendable {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         try JSONEncoder().encode(reg).write(to: listURL, options: .atomic)
     }
-
-    // MARK: Secrets
 
     private func removeSecrets(forServiceID serviceID: String) {
         let prefix = "\(Self.secretPrefix)\(Self.sanitizedID(serviceID))."

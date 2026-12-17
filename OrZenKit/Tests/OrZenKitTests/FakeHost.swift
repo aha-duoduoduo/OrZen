@@ -2,9 +2,6 @@ import CryptoKit
 import Darwin
 import Foundation
 
-/// A machine as the app sees it, on a port of its own, speaking just enough HTTP and WebSocket: its
-/// health check answers at once, `hello` after `helloDelay` (the recorded sample), pings get their
-/// pong, and any other call `null`.
 final class FakeHost: @unchecked Sendable {
     static let id = "id-1"
     let port: UInt16
@@ -36,8 +33,6 @@ final class FakeHost: @unchecked Sendable {
         close(listener)
     }
 
-    /// Stops as the Host does, every connection told it is going away (1001), answers no one for
-    /// `seconds`, then is back.
     func restart(for seconds: TimeInterval) {
         lock.withLock {
             down = true
@@ -110,7 +105,6 @@ final class FakeHost: @unchecked Sendable {
         return String(decoding: head, as: UTF8.self)
     }
 
-    /// A client's frame, unmasked: its opcode and payload.
     private static func readFrame(_ socket: Int32) -> (UInt8, Data)? {
         guard let start = read(socket, 2) else { return nil }
         var length = UInt64(start[1] & 0x7F)

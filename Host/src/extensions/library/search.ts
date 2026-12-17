@@ -19,9 +19,6 @@ const SPAN = 2_000;
 /// word that is rare or absent would otherwise read the whole table first.
 const BUDGET = 1_500;
 
-/// Messages and answers containing `query`, newest first, a stretch of the table at a time with
-/// other work let run between: up to `count`, or what `budget` milliseconds find. `cursor` is
-/// where the next page starts, null once the oldest row was read.
 export async function scan(host: HostApi, query: string, options: { count: number; cursor: number | null; cwd?: string }):
   Promise<{ found: Item[]; cursor: number | null }> {
   const found: Item[] = [];
@@ -31,7 +28,6 @@ export async function scan(host: HostApi, query: string, options: { count: numbe
     const stretch = host.read.searchStretch(query, below, SPAN, options.cwd);
     for (const { item, row } of stretch.found) {
       found.push(item);
-      // Full: the next page starts below this row, without reading on for nothing.
       if (found.length === options.count) return { found, cursor: row };
     }
     below = stretch.next;
@@ -40,10 +36,6 @@ export async function scan(host: HostApi, query: string, options: { count: numbe
   }
 }
 
-/// Messages only, a page at a time, for a search the user asks to make of message text: titles
-/// stay a local, immediate search in the app. Item identity lets a result open the actual
-/// message, including one in an archived conversation. A page ends with `cursor`, passed back
-/// for the next, null when no rows are left.
 export async function searchPage(host: HostApi, params: Record<string, unknown>) {
   const query = String(params.query ?? '').trim();
   const count = integer(params.limit, 20, 100);

@@ -1,11 +1,6 @@
 import Foundation
 import Security
 
-/// What this app keeps in the keychain, each kind under a service of its own: the tokens machines
-/// gave this device, by machine; this device's secret for the push service; this device's own key
-/// and certificate; and, synced to every device of the owner's Apple ID, the owner's key and the
-/// machines (`Owner.swift`, docs/connection.md). The app made these items, so reading them asks
-/// nothing; the test copy (another bundle id) keeps its own.
 struct Keychain: Sendable {
     static let machines = Keychain(service: "machine")
     static let push = Keychain(service: "push")
@@ -42,8 +37,6 @@ struct Keychain: Sendable {
                 guard let data = result as? Data, let text = String(data: data, encoding: .utf8) else {
                     return .failed
                 }
-                // Kept on this Mac before it could sync (the owner's key the machines were enrolled
-                // with): moved where the owner's other devices get it.
                 if index > 0 { move(account, data) }
                 return .value(text)
             }
@@ -90,7 +83,6 @@ struct Keychain: Sendable {
         return false
     }
 
-    /// The accounts of this kind's items, wherever they are kept.
     func accounts() -> [String] {
         var found: Set<String> = []
         for place in places {
@@ -119,7 +111,6 @@ struct Keychain: Sendable {
         return deletedAnyPlace
     }
 
-    /// Where an item may be: synced first, for a kind that syncs, then this device's own.
     private var places: [[String: Any]] {
         let own: [String: Any] = [:]
         guard synced else { return [own] }

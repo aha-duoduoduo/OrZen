@@ -5,23 +5,16 @@ import OrZenVoiceCore
 import UIKit
 #endif
 
-/// One hold of the composer: the microphone into the recognition (`VoiceRecognizers`), the words
-/// so far and then the final words told as they come, and how loud it is for the wave.
 @MainActor
 final class VoiceDictation {
     enum Phase { case idle, listening, finishing }
 
     private(set) var phase = Phase.idle
-    /// This hold reached the recording's length limit: its words are short of what was said.
     private(set) var cut = false
-    /// The words so far, or the final words with `true`.
     var onWords: ((String, Bool) -> Void)?
-    /// 0 to 1, many times a second while listening.
     var onLevel: ((Float) -> Void)?
     var onPhase: ((Phase) -> Void)?
-    /// Non-error status while waiting (e.g. downloading the on-device speech model), nil to clear.
     var onStatus: ((String?) -> Void)?
-    /// Why it could not listen or recognize, in words for the person holding.
     var onFailure: ((String) -> Void)?
 
     /// The microphone and the recognition, started and stopped off the main thread: the composer
@@ -62,7 +55,6 @@ final class VoiceDictation {
         #endif
     }
 
-    /// Gets ready as a press begins, ahead of the words.
     func prewarm() { VoiceRecognizers.prewarm() }
 
     /// Starts listening; false when it cannot: the microphone is not allowed (asked the first
@@ -109,7 +101,6 @@ final class VoiceDictation {
         return true
     }
 
-    /// Done speaking: the final words follow.
     func end() {
         guard phase == .listening else { return }
         #if os(iOS)

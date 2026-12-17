@@ -1,10 +1,4 @@
 #!/bin/bash
-# Builds the tunnel (Tunnel/): the program that runs beside a Host, for each kind of machine, into
-# Host/tunnel/, from where a version is staged with it; and the library the apps link, into
-# Tunnel/dist/OrZenTunnel.xcframework. Neither is in git. Needs Go; the toolchain Tunnel/go.mod asks
-# for is fetched by itself. With "host" only the programs, with "app" only the library; "relay" builds
-# the packages Tunnel/install-relay.sh installs on a Linux server into Tunnel/dist/relay/, with that
-# script beside them: the version of Tailscale's derper the tunnel is built with.
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 SOURCE="$ROOT/Tunnel"
@@ -20,7 +14,6 @@ host_programs() {
   done
 }
 
-# One static library: the OS, its compiler target, and the SDK.
 library() {
   local goos="$1" target="$2" sdk="$3" out="$4"
   local path; path="$(xcrun --sdk "$sdk" --show-sdk-path)"
@@ -55,8 +48,6 @@ app_library() {
     -output "$dist/OrZenTunnel.xcframework" >/dev/null
 }
 
-# Tailscale's own relay; its module is fetched into a copy, not to change Tunnel/go.mod. Beside the
-# program go the licenses of all that is in it, as those ask.
 relay_packages() {
   local work dist="$SOURCE/dist/relay" target goarch arch module folder file
   work="$(mktemp -d)"

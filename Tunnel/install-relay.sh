@@ -1,23 +1,8 @@
 #!/bin/bash
-# Installs a relay of one's own for the tunnel as the system service orzen-relay, on a Linux server
-# (x64 or arm64, with systemd) that devices can reach: Tailscale's derper, which every OrZen release
-# carries. What it prints at the end goes into the Host's "自己的中继" (Custom Relay) setting.
-#   curl -fsSL https://github.com/aha-duoduoduo/OrZen/releases/latest/download/install-relay.sh | sudo bash
-#   … | sudo bash -s -- [IP or host name] [port] [STUN port]
-# Run again it updates the program and prints the same line: the certificate is kept. With an IP
-# address the relay signs its own certificate, and the line holds its fingerprint; a host name needs
-# <name>.crt and <name>.key in /var/lib/orzen-relay/certs first. Anyone who knows the address can
-# pass traffic through it; what passes is encrypted end to end, so it costs only bandwidth.
-# ORZEN_RELAY_FROM takes the program from elsewhere: file:///<folder> for one built here by
-# scripts/build-tunnel.sh relay.
 set -euo pipefail
 
 fail() { echo "$1" >&2; exit 1; }
 
-# The address the server has on the internet: a public one on an interface of its own, else (Oracle
-# and AWS give it a private one) the one it is seen by. Its own goes first, as a server that sends
-# its traffic out through WARP or a proxy is seen by theirs. IPv4 alone: such a proxy can answer a
-# request made over IPv4 with an IPv6 address.
 public_address() {
   local private='^(10|127|169\.254|192\.168|172\.(1[6-9]|2[0-9]|3[01])|198\.1[89]|100\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7]))\.'
   {
@@ -27,9 +12,6 @@ public_address() {
   } | grep -E '^[0-9]+(\.[0-9]+){3}$' | grep -Ev "$private" | head -1 || true
 }
 
-# Lets the two ports through the server's own firewall. Oracle's Ubuntu has neither ufw nor
-# firewalld but iptables rules that end in a REJECT; there the service opens them as it starts, so
-# the rules the server keeps are not rewritten. Prints the unit's lines for that.
 open_ports() {
   local port="$1" stun="$2"
   if command -v ufw > /dev/null && ufw status 2>/dev/null | grep -q '^Status: active'; then
@@ -57,7 +39,6 @@ main() {
   [ -n "$host" ] || fail "查不到这台服务器的公网 IP，请写在命令后面：bash -s -- <IP> / This server's public IP was not found; give it: bash -s -- <IP>"
 
   local work; work="$(mktemp -d)"
-  # shellcheck disable=SC2064
   trap "rm -rf '$work'" EXIT
   curl -fL --retry 3 -sS -o "$work/relay.tar.gz" "$from/OrZen-Relay-linux-$arch.tar.gz" || fail "中继程序没有下载下来 / The relay did not download"
   tar -xzf "$work/relay.tar.gz" -C "$work"
@@ -86,7 +67,6 @@ UNIT
   systemctl enable -q orzen-relay
   systemctl restart orzen-relay
 
-  # It answers once it runs; the fingerprint is in what this start wrote, not an earlier one.
   local cert="" ready="" run
   for _ in $(seq 1 20); do
     sleep 0.5

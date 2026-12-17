@@ -1,7 +1,6 @@
 import type { HostApi } from '../../contracts/extensions.ts';
 import type { ModelUsage, Turn } from '../../contracts/records.ts';
 
-/// Tokens and calls added up; `turns` counts a turn once, on its first model.
 export interface Tally {
   tokens: number;
   inputTokens: number;
@@ -9,13 +8,10 @@ export interface Tally {
   cacheReadTokens: number;
   cacheWriteTokens: number;
   costUSD: number;
-  /// Model requests where the agent reports them.
   requests: number;
   turns: number;
 }
 
-/// Where usage was counted: turns run here, or history brought from Codex Manager, kept in the
-/// ledgers of the machines that had it.
 export type LedgerSource = 'orzen' | 'codex-manager';
 
 export interface LedgerEntry extends Tally {
@@ -24,20 +20,14 @@ export interface LedgerEntry extends Tally {
   source: LedgerSource;
   agent: string;
   model: string;
-  /// The device a person sent from, or the kind of sender (agent, extension); `import` for history.
   client: string;
-  /// The model's name in the agent's list when it was used, for when the list no longer has it.
   name?: string;
 }
 
-/// A model's name in its agent's list now, or null when the list has no such model.
 export type ModelNames = (agent: string, model: string) => string | null;
 
-/// A tally as stored, with the model's name when it was counted.
 type Stored = Tally & { name?: string };
 
-/// Turns read from an imported session ran elsewhere, and a fork's copies of earlier turns are
-/// counted where they ran.
 export function ranHere(turn: Turn): boolean {
   return !turn.copiedFrom && !turn.imported;
 }
@@ -64,13 +54,10 @@ export class Ledger {
     }
   }
 
-  /// A turn that ended here.
   add(turn: Turn, names: ModelNames = () => null): void {
     this.#save(this.#count(turn, names));
   }
 
-  /// The agent's models known by other ids now: what they used is counted under the new ones.
-  /// Returns how many tallies moved.
   rename(agent: string, names: Record<string, string>): number {
     const hours: string[] = [];
     let moved = 0;
@@ -80,7 +67,6 @@ export class Ledger {
         const to = key.agent === agent && Object.hasOwn(names, key.model) ? names[key.model]! : null;
         if (!to || to === key.model) continue;
         entries.delete(name);
-        // The name it had belongs to the old id; the new one's comes from the list.
         const { name: _old, ...value } = tally;
         merge(this.#tally(hour, { ...key, model: to }), value);
         hours.push(hour);
@@ -149,7 +135,6 @@ export function merge(target: Tally, value: Tally): void {
   for (const field of FIELDS) target[field] += value[field];
 }
 
-/// A model's part of a turn as the ledger counts it.
 export function used(entry: ModelUsage): Tally {
   return {
     tokens: entry.inputTokens + entry.outputTokens + entry.cacheReadTokens + entry.cacheWriteTokens,

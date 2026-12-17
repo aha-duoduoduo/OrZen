@@ -11,7 +11,6 @@ import { connect, deviceCertificate, enrollMachines, machineConfig, openSession,
 
 const inviteId = () => randomBytes(32).toString('base64url');
 
-/// `count` Hosts, each a machine of its own; the callback takes as many as it asked for.
 async function machines(count: number, run: (hosts: [Host, Host, Host]) => Promise<void>): Promise<void> {
   const directory = temporaryDirectory();
   const hosts: Host[] = [];
@@ -26,7 +25,6 @@ async function machines(count: number, run: (hosts: [Host, Host, Host]) => Promi
   }
 }
 
-/// Once `to` has every one-way note `from` sent before: a round trip over the same peer connection.
 async function notesArrived(from: Host, to: Host): Promise<void> {
   const stop = to.machines.handle('invite-test', { call: () => true });
   try { await from.machines.call(to.info.id, 'invite-test.ready', {}); } finally { stop(); }
@@ -41,7 +39,6 @@ test('an invitation left on the machines is taken once, from any of them, after 
     enrollMachines([a, b]);
     await waitFor(() => a.machines.find(b.info.id)?.online, 10_000);
     const id = inviteId();
-    // The device inviting leaves it on every machine it reaches, then goes.
     for (const host of [a, b]) {
       const device = await connect(host.port);
       const { expiresAt } = await device.call('devices.invite', { id, blob: 'sealed' });
@@ -53,7 +50,6 @@ test('an invitation left on the machines is taken once, from any of them, after 
     const body = await taken.json() as { blob: string; host: { id: string } };
     assert.deepEqual([body.blob, body.host.id], ['sealed', b.info.id]);
     assert.equal((await redeem(b, id)).status, 404, '只能取一次');
-    // The other machine was told it was taken.
     await notesArrived(b, a);
     assert.equal((await redeem(a, id)).status, 404);
   });
@@ -119,7 +115,6 @@ test('two owners made one: the machines of both reach each other, and the device
     const state = await owner.call('machines.handover', { handover: { payload, signature, countersignature }, machines: directory });
     owner.socket.close();
     assert.equal(state.owner, Buffer.from(kept.key, 'base64').toString('base64url'));
-    // C now reaches A and B by the certificate the old key signed; they learn of the handover from it.
     await waitFor(() => a.machines.find(c.info.id)?.online && b.machines.find(c.info.id)?.online, 15_000);
     assert.equal((await openSession(a.port, phone)).status, 201, '旧组的设备不用重新加入');
     assert.equal((await openSession(c.port, deviceCertificate(kept))).status, 201);

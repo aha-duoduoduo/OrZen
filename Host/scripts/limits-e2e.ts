@@ -23,10 +23,8 @@ const SETTINGS = {
   'claude-code': { agent: 'claude-code', model: 'haiku', permissionMode: 'bypassPermissions' },
   codex: { agent: 'codex', model: process.env.E2E_CODEX_MODEL ?? 'gpt-6-luna', effort: 'low', permissionMode: 'read-only' }
 };
-/// Reads of each account, counted at the driver; what they gave is set back ten percent.
 const reads: Record<string, number> = { 'claude-code': 0, codex: 0 };
 let borrowing: Host | null = null;
-/// How the Claude Code session was opened, for calling a tool as its agent would.
 let opened: OpenSessionOptions | null = null;
 
 function setBack<T extends AgentDriver>(driver: T): T {

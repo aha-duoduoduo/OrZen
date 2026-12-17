@@ -1,18 +1,14 @@
 import AppKit
 import OrZenKit
 
-/// A palette row: HStack(spacing: 10) of the title and its place, then the time and the state, as
-/// a sidebar row ends, or the shortcut; padded 12, 40 high. The highlighted one has a rounded fill.
 final class PaletteRow: PressView {
     var onHover: (() -> Void)?
     var onPress: (() -> Void)?
-    /// Where the title starts; the icon, if any, is centered at `iconCenter`.
     var leading: CGFloat = 12
     var iconCenter: CGFloat = 16
     private var icon: NSImage?
     private var logo: LogoMark?
     private let fill = FillView(radius: 10)
-    /// A conversation's state.
     private let dot = StateDotView(frame: .zero)
     private var title = NSAttributedString()
     private var detail: NSAttributedString?
@@ -37,10 +33,7 @@ final class PaletteRow: PressView {
         detailSymbol = entry.detailSymbol
         logo = entry.logo
         icon = entry.logo != nil ? nil : entry.icon.flatMap { Symbol.image($0, size: 12, color: Theme.t3) }
-        // The fill marks the row; the same weight keeps the text from shifting as it moves. What
-        // was searched for is a step heavier where it was found, as Spotlight marks it.
         title = Self.marked(entry.title, entry.match, font: Theme.ui(), color: Theme.t1)
-        // On the chosen row's fill the third gray falls under 4.5:1; the second reads.
         let quiet = selected ? Theme.t2 : Theme.t3
         detail = entry.detail.isEmpty ? nil : Self.marked(entry.detail, entry.match, font: Theme.meta(), color: quiet)
         shortcut = entry.shortcut.map { LineText.string($0, font: Theme.meta(), color: quiet) }
@@ -48,14 +41,11 @@ final class PaletteRow: PressView {
         dot.show(entry.glyph)
         dot.isHidden = entry.glyph == nil
         fill.fill = selected ? Theme.sel : .clear
-        // Read out in parts, with the language's own pause between them.
         setAccessibilityLabel([entry.title, entry.detail, entry.time ?? ""].filter { !$0.isEmpty }.joined(separator: String(localized: "，")))
         needsLayout = true
         needsDisplay = true
     }
 
-    /// `text` with `match` a step heavier where it is found: in the title, or in the place when
-    /// that is what was found.
     private static func marked(_ text: String, _ match: String?, font: NSFont, color: NSColor) -> NSAttributedString {
         let marked = NSMutableAttributedString(attributedString: LineText.string(text, font: font, color: color))
         if let match, !match.isEmpty, let found = text.range(of: match, options: .caseInsensitive) {
@@ -117,7 +107,6 @@ final class PaletteRow: PressView {
     override func press() { onPress?() }
 }
 
-/// “对话” or “操作” over a section: padded 12 and 6 from the top, in a 28 high line.
 final class SectionLabel: NSView {
     let text: String
     private let string: NSAttributedString
@@ -139,7 +128,6 @@ final class SectionLabel: NSView {
     }
 }
 
-/// A divider one pixel thick: SwiftUI's `Divider().opacity(0.5)`.
 final class Hairline: NSView {
     override init(frame: NSRect) {
         super.init(frame: frame)

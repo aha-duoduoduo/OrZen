@@ -1,13 +1,7 @@
 import AppKit
 import OrZenKit
 
-/// How the sidebar's rows change: only the span between the rows that stay is replaced, the rows
-/// under it gliding to their places while those coming in fade in as the opening space reaches
-/// them; rows that changed places, another layout or machine slide to their places.
 extension SidebarController {
-    /// Rows that stay keep their views and change only what they show. Rows keep their order, so
-    /// what changed lies between the rows that match at the start and at the end; only that span
-    /// is replaced.
     func reload() {
         let started = ContinuousClock.now
         let old = rows, next = SidebarRow.rows(app)
@@ -20,7 +14,6 @@ extension SidebarController {
             shownList = (app.listOrder, app.listScope)
             return
         }
-        // Another order or machine: the same conversations laid out again, in place.
         if shownList.order != app.listOrder || shownList.scope != app.listScope {
             shownList = (app.listOrder, app.listScope)
             rearrange(from: old)
@@ -32,9 +25,6 @@ extension SidebarController {
         while prefix < shared, old[prefix].isSame(as: next[prefix]) { prefix += 1 }
         var suffix = 0
         while suffix < shared - prefix, old[old.count - 1 - suffix].isSame(as: next[next.count - 1 - suffix]) { suffix += 1 }
-        // A conversation that changed places (pinned or not, or with something new): the rows
-        // slide to theirs as in another order, as the phone's list does (the user asked: replaced
-        // where they were, they showed at once in their new places).
         let leaving = Set(old[prefix..<(old.count - suffix)].map(Self.key))
         if next[prefix..<(next.count - suffix)].contains(where: { leaving.contains(Self.key($0)) }) {
             rearrange(from: old)
@@ -42,8 +32,6 @@ extension SidebarController {
             Perf.log.info("sidebar move rows=\(old.count)→\(next.count) ms=\(Perf.milliseconds(since: started), format: .fixed(precision: 1))")
             return
         }
-        // Rows that stay may change height too (the space after an open group, the spacer over
-        // the foot): in the same update, so everything under the change moves as one.
         let oldHeight = { (index: Int) in old[index] == .spacer ? oldFill : old[index].height }
         let nextHeight = { (index: Int) in next[index] == .spacer ? nextFill : next[index].height }
         var resized = IndexSet()
@@ -52,14 +40,7 @@ extension SidebarController {
             resized.insert(next.count - 1 - offset)
         }
         if prefix + suffix < max(old.count, next.count) || !resized.isEmpty {
-            // The rows under the change glide to their places; rows going leave at once. Rows
-            // coming in show as the space opening under the group reaches them, so the opening
-            // and the rows are one motion: on the see-through panel rows passing over each other
-            // would lay text over text.
             let inserted = IndexSet(integersIn: prefix..<(next.count - suffix))
-            // A long group opening or closing would send the rows under it gliding a screen or
-            // more, in from off screen: they take their places at once, and the rows coming in
-            // show down the screen as the space would have opened.
             let removed = (prefix..<(old.count - suffix)).reduce(CGFloat(0)) { $0 + oldHeight($1) }
             let added = inserted.reduce(CGFloat(0)) { $0 + nextHeight($1) }
             let far = abs(added - removed) > scroll.contentView.bounds.height / 2
@@ -84,7 +65,6 @@ extension SidebarController {
             change()
             NSAnimationContext.endGrouping()
             if far, inserted.isEmpty {
-                // The rows that closed up under the change: in where they are now.
                 let visible = table.rows(in: table.visibleRect)
                 let now = CACurrentMediaTime()
                 for index in max(prefix, visible.location)..<NSMaxRange(visible) {
@@ -100,21 +80,14 @@ extension SidebarController {
     }
 
 
-    /// The list in another order or for another machine, or with rows that changed places, changed
-    /// as the phone's list changes (its diffable data source): the rows in both slide from where they were to where they go,
-    /// those leaving fade out where they were and those coming fade in where they go, all at once;
-    /// the list keeps where it is scrolled. Only rows on the screen move, so it costs the same
-    /// however long the list is.
     private func rearrange(from old: [SidebarRow]) {
         let oldKeys = old.map(Self.key), newKeys = rows.map(Self.key)
         let kept = Set(oldKeys).intersection(newKeys)
-        // A pull that changed the order left the list's top lowered.
         let lowered = scroll.contentInsets.top - scrollInset
         NSAnimationContext.beginGrouping()
         NSAnimationContext.current.duration = Self.reordering
         NSAnimationContext.current.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
         table.beginUpdates()
-        // Each call works on the rows as the calls before it left them, as an array does.
         let leaving = IndexSet(oldKeys.indices.filter { !kept.contains(oldKeys[$0]) })
         table.removeRows(at: leaving, withAnimation: .effectFade)
         var current = oldKeys.filter { kept.contains($0) }
@@ -126,7 +99,6 @@ extension SidebarController {
         }
         table.insertRows(at: IndexSet(newKeys.indices.filter { !kept.contains(newKeys[$0]) }), withAnimation: .effectFade)
         table.endUpdates()
-        // A row keeps its height as it moves; some are spaced differently in the other order.
         table.noteHeightOfRows(withIndexesChanged: IndexSet(rows.indices))
         NSAnimationContext.endGrouping()
         // The top goes back up as the rows move, from where the fingers left it: only now, as
@@ -137,10 +109,8 @@ extension SidebarController {
             scroll.reflectScrolledClipView(scroll.contentView)
         }
         if lowered > 0, let layer = table.layer {
-            // On the spring the list goes back up on when a pull does not change it.
             let back = CASpringAnimation(perceptualDuration: 2 * .pi / SidebarPull.springBack, bounce: 0)
             back.keyPath = "transform.translation.y"
-            // Down as its superlayer counts it: the table's own flip does not turn its transform.
             back.fromValue = layer.superlayer?.contentsAreFlipped() == true ? lowered : -lowered
             back.toValue = 0
             back.duration = back.settlingDuration
@@ -150,10 +120,8 @@ extension SidebarController {
         refreshVisible()
     }
 
-    /// How long the rows take to their new places, as the phone's list takes.
     static let reordering: CFTimeInterval = 0.3
 
-    /// What a row shows, the same in either order: a conversation, a project, the chats, the archive.
     private static func key(_ row: SidebarRow) -> String {
         switch row {
         case .conversation(let host, let id, _, _): "c|\(host)|\(id)"
@@ -168,11 +136,6 @@ extension SidebarController {
         }
     }
 
-    /// When each row coming in shows: as soon as the space opening under the group (`span`
-    /// points, on the opening's curve and time) has gone more than half past it, quickly. Rows
-    /// the space does not reach are off screen and show as they are. Of the space, `rising` opens
-    /// upward, the rows over it going up (a group at the list's foot), uncovering the rows from the
-    /// bottom; the rest opens downward.
     func schedule(_ inserted: IndexSet, height: (Int) -> CGFloat, over span: CGFloat, rising: CGFloat = 0) {
         let now = CACurrentMediaTime()
         appearing = [:]
@@ -194,10 +157,8 @@ extension SidebarController {
         }
     }
 
-    /// How the rows over a group at the list's foot rise as it opens.
     static let risingCurve = CAMediaTimingFunction(name: .easeInEaseOut)
 
-    /// The share of the opening's time at which it has gone `progress` of its way.
     static func time(reaching progress: CGFloat, on curve: CAMediaTimingFunction = openingCurve) -> CFTimeInterval {
         var first: [Float] = [0, 0], second: [Float] = [0, 0]
         curve.getControlPoint(at: 1, values: &first)
@@ -211,8 +172,6 @@ extension SidebarController {
         return bezier((low + high) / 2, first[0], second[0])
     }
 
-    /// A row coming in: it fades in as the space reaches it, carried down a little as the rows
-    /// under it are.
     func fadeIn(_ cell: NSView, from start: CFTimeInterval, over length: CFTimeInterval) {
         cell.wantsLayer = true
         guard let layer = cell.layer else { return }

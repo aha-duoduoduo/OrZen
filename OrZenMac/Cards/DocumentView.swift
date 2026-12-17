@@ -1,9 +1,6 @@
 import AppKit
 import OrZenKit
 
-/// The document on the card: reads like text, its pictures loaded through the machine the file is
-/// on, relative to the file's folder. A picture opens in the viewer, among the others in the file;
-/// a link goes where one in an answer does, one within the file scrolls there.
 final class DocumentView: NSScrollView, NSTextViewDelegate {
     private let textView = TranscriptTextView()
     private let anchors: [String: Int]
@@ -28,7 +25,6 @@ final class DocumentView: NSScrollView, NSTextViewDelegate {
         view.maxSize = CGSize(width: CGFloat.greatestFiniteMagnitude, height: .greatestFiniteMagnitude)
         view.textStorage?.setAttributedString(document.text)
         view.delegate = self
-        // Written from the file's folder, not the conversation's.
         view.followLink = { [weak self] link in self?.follow(link) }
         view.drawBehind = { [weak view] rect in
             guard let view, let storage = view.textStorage, let layout = view.layoutManager, let container = view.textContainer else { return }
@@ -48,7 +44,6 @@ final class DocumentView: NSScrollView, NSTextViewDelegate {
         }
     }
 
-    /// A picture that is a link goes there; any other opens in the viewer.
     func textView(_ view: NSTextView, clickedOn cell: NSTextAttachmentCellProtocol, in frame: NSRect, at index: Int) {
         if let link = view.textStorage?.attribute(.link, at: index, effectiveRange: nil) as? String { return follow(link) }
         guard let picture = (cell as? PictureCell)?.picture, let opened = picture.item, picture.shown != nil, let storage = view.textStorage,

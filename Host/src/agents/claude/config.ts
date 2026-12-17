@@ -11,8 +11,6 @@ const run = promisify(execFile);
 const COMMON = ['type', 'command', 'args', 'env', 'url', 'headers'];
 const COMMAND_TIMEOUT_MS = 30_000;
 
-/// Claude Code's user-wide servers in `.claude.json`, and its skill folder. Claude Code rewrites that
-/// file all the time while running, so changes go through its own `claude mcp` commands.
 export function claudeNativeConfig(executable: () => Promise<string>, environment: () => Promise<NodeJS.ProcessEnv>): NativeConfig {
   const entries = async (): Promise<Record<string, Record<string, any>>> => {
     const values = await environment();
@@ -34,7 +32,6 @@ export function claudeNativeConfig(executable: () => Promise<string>, environmen
       try {
         await claude('add-json', '--scope', 'user', name, JSON.stringify({ ...ownFields(existing, COMMON), ...toEntry(server) }));
       } catch (error) {
-        // Refused, the server stays as it was.
         if (existing) await claude('add-json', '--scope', 'user', name, JSON.stringify(existing)).catch(() => undefined);
         throw error;
       }

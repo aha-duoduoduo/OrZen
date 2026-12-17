@@ -1,18 +1,11 @@
 import QuartzCore
 
-/// The status icons from the spec, drawn in a 16-unit box: one drawing used by SwiftUI, AppKit
-/// and UIKit. Only needing you (warm) and failure (red) carry color.
 enum Glyph: Hashable {
     /// A conversation's states (`SidebarModel.glyph`), shown as its dot (`StateDot`). The turn's
     /// line in the transcript draws running, needs, failed and paused as marks of their own.
     case running, needs, unread, done, failed, failedUnread, inactive, paused
-    /// Its turn is over but not its work: it waits for what it left running, or for the time it
-    /// set to go on.
     case awaiting
-    /// Step markers in the transcript; `working` turns as `running` does, in the steps' quieter
-    /// gray, so a step still running does not draw the eye from a card waiting under it.
     case dot, check, file, working
-    /// This Mac, as a line drawing like the folders beside it: the system's laptop fills its screen.
     case laptop
     /// A step's kind, the system's symbol by name (`StepSymbols`): quiet, lit while it runs, red
     /// when it failed.
@@ -22,7 +15,6 @@ enum Glyph: Hashable {
 enum SymbolTone: Hashable { case quiet, live, failed }
 
 enum GlyphDrawing {
-    /// `color` draws the laptop in another color than its quiet gray.
     static func draw(_ glyph: Glyph, in context: CGContext, size: CGFloat, color: PlatformColor? = nil) {
         context.saveGState()
         context.scaleBy(x: size / 16, y: size / 16)
@@ -46,7 +38,6 @@ enum GlyphDrawing {
             context.addLines(between: [CGPoint(x: 4.2, y: 8.4), CGPoint(x: 6.7, y: 10.9), CGPoint(x: 11.8, y: 5.4)])
             context.strokePath()
         case .failed:
-            // In the full color: dimmed, it fell under 3:1 on the sidebar.
             context.setStrokeColor(Theme.fail.cgColor)
             context.setLineWidth(1.6)
             context.strokeEllipse(in: CGRect(x: 2, y: 2, width: 12, height: 12))
@@ -54,14 +45,12 @@ enum GlyphDrawing {
             context.addLines(between: [CGPoint(x: 9.8, y: 6.2), CGPoint(x: 6.2, y: 9.8)])
             context.strokePath()
         case .paused:
-            // Two bars: the queue waits for you to let it go.
             context.setStrokeColor(Theme.t2.cgColor)
             context.setLineWidth(1.6)
             context.addLines(between: [CGPoint(x: 6, y: 4.8), CGPoint(x: 6, y: 11.2)])
             context.addLines(between: [CGPoint(x: 10, y: 4.8), CGPoint(x: 10, y: 11.2)])
             context.strokePath()
         case .unread, .failedUnread, .done, .inactive, .awaiting:
-            // A conversation's states only: drawn as its dot (`StateDot`).
             break
         case .laptop:
             context.setStrokeColor((color ?? Theme.t3).cgColor)
@@ -71,7 +60,6 @@ enum GlyphDrawing {
             context.addLines(between: [CGPoint(x: 0.9, y: 13.1), CGPoint(x: 15.1, y: 13.1)])
             context.strokePath()
         case .symbol:
-            // Drawn by the views, which have the system's pictures.
             break
         case .dot:
             context.setFillColor(Theme.t3.cgColor)
@@ -100,9 +88,6 @@ enum GlyphDrawing {
 }
 
 extension CALayer {
-    /// Turns clockwise once a `period`, for good, at an even speed, on the render server. In its
-    /// own transaction: added inside an animation group, as a list row is when its project opens,
-    /// it takes the group's curve even over a timing function of its own, and every turn eases.
     func addTurn(period: CFTimeInterval, forKey key: String, beginTime: CFTimeInterval = 0) {
         let turn = CABasicAnimation(keyPath: "transform.rotation.z")
         turn.fromValue = 0

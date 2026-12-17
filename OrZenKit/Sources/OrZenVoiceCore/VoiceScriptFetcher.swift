@@ -4,16 +4,9 @@ import Foundation
 /// manual updates. Never caches responses, never stores cookies, validates every redirect hop,
 /// enforces a strict size cap, and sanitizes all errors so secret URL query parameters never leak.
 public enum VoiceScriptFetcher {
-    /// Maximum accepted script size (2 MiB); prevents accidentally downloading multi-hundred-MB
-    /// model archives into memory when pasting a wrong link.
     public static let maxScriptBytes = 2 * 1024 * 1024
     private static let maxRedirects = 5
 
-    /// Inspects raw clipboard text.
-    /// - Returns `nil` when the clipboard contains ordinary script source (empty, multi-line,
-    ///   whitespace-containing, or not starting with a URL scheme).
-    /// - Returns `.success(url)` when the clipboard is an accepted URL.
-    /// - Returns `.failure(error)` when the clipboard looks like a URL but is invalid or not HTTPS.
     public static func parseClipboardURL(
         _ raw: String,
         allowLoopbackHTTP: Bool = false
@@ -52,8 +45,6 @@ public enum VoiceScriptFetcher {
         return .failure(VoiceServiceError("仅支持 HTTPS 链接"))
     }
 
-    /// Downloads a script from `url` using an ephemeral, cache-free, cookie-free session.
-    /// Only invoked by explicit user actions (clipboard import or manual update).
     public static func fetch(
         url: URL,
         allowLoopbackHTTP: Bool = false
@@ -63,9 +54,6 @@ public enum VoiceScriptFetcher {
         return try await transfer.fetch(url: validated)
     }
 
-    /// What users copy from GitHub is the file page (`github.com/<owner>/<repo>/blob/<ref>/<path>`),
-    /// which is HTML; the file itself is served at `raw.githubusercontent.com/<owner>/<repo>/<ref>/<path>`.
-    /// Other links, folder pages included, are fetched as given.
     public static func downloadURL(for url: URL) -> URL {
         guard url.scheme?.lowercased() == "https",
               let host = url.host?.lowercased(), host == "github.com" || host == "www.github.com",

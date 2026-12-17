@@ -5,15 +5,11 @@ import { join } from 'node:path';
 import type { AgentLogin, LoginFlow } from '../../contracts/agents.ts';
 
 const STATUS_TIMEOUT_MS = 15_000;
-/// How long the sign-in page's addresses take to come, and how long a sign-in may wait for the user.
 const ADDRESS_WAIT_MS = 15_000;
 const FLOW_TIMEOUT_MS = 10 * 60_000;
 
-/// The claude.ai sign-in Claude Code keeps on this machine, as `claude auth status` reports it. It
-/// ends some 30 days after it was made, however often its access is renewed.
 export async function claudeLogin(claudePath: string, environment: NodeJS.ProcessEnv): Promise<AgentLogin> {
   const output = await new Promise<string>(resolve => {
-    // Signed out, it says so and exits with 1.
     execFile(claudePath, ['auth', 'status'], { env: environment, timeout: STATUS_TIMEOUT_MS }, (_error, stdout) => resolve(String(stdout)));
   });
   let status: { loggedIn?: boolean; email?: string; loginExpiresAt?: string };
@@ -35,7 +31,6 @@ export async function startClaudeLogin(claudePath: string, environment: NodeJS.P
   const child = spawn(claudePath, ['auth', 'login', '--claudeai', ...(account ? ['--email', account] : [])], {
     env: { ...environment, BROWSER: opener }, stdio: ['pipe', 'pipe', 'pipe']
   });
-  // A process that ended before taking the code says why on close.
   child.stdin.on('error', () => undefined);
   let output = '';
   let said = '';
@@ -50,7 +45,6 @@ export async function startClaudeLogin(claudePath: string, environment: NodeJS.P
       else reject(new Error(lastLine(said) || '登录没有完成'));
     });
   });
-  // A wrong code leaves it waiting for another; it says so on its error output.
   child.stderr.on('data', chunk => {
     said += plain(String(chunk));
     if (/Invalid code/.test(said)) {
@@ -85,7 +79,6 @@ export async function startClaudeLogin(claudePath: string, environment: NodeJS.P
   };
 }
 
-/// Terminal output as text: without colours, and links as their address.
 function plain(text: string): string {
   return text.replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g, '').replace(/\x1b\[[0-9;?]*[A-Za-z]/g, '').replace(/\r/g, '');
 }

@@ -3,7 +3,6 @@ import OrZenKit
 
 /// The list's scroll view: a pull at its top (`SidebarPull`) may take a scroll before the list does.
 final class SidebarScroll: NSScrollView {
-    /// True when the scroll was the pull's.
     var onScroll: ((NSEvent) -> Bool)?
 
     override func scrollWheel(with event: NSEvent) {
@@ -27,26 +26,19 @@ final class SidebarPull {
     var mark: SidebarMark?
     var order: () -> ListOrder = { .projects }
     var onChange: (() -> Void)?
-    /// The list's own space above its first row: smaller in a window where the top row sits lower.
     var baseInset: CGFloat = SidebarPull.inset
     private let scroll: NSScrollView
-    /// How far the fingers have come down since the list was at its top.
     private var pull: CGFloat = 0
     private var pulling = false
     private var armed = false
     private var settling: Timer?
-    /// The list's own space above its first row in full screen.
     static let inset: CGFloat = 8
-    /// The fingers' travel to the stop, in the scroll's points.
     static let stop: CGFloat = 80
     /// Back this far over the stop before it is left, so fingers resting on it do not flicker.
     private static let slack: CGFloat = 10
     /// How far the line leans before the stop.
     private static let give: CGFloat = 0.35
-    /// The list's travel at which the mark is fully parted, as on the phone.
     private static let markDistance: CGFloat = 40
-    /// The spring the list goes back up on: settled in about half a second, without overshoot, as
-    /// a scroll view's bounce.
     static let springBack: CGFloat = 2 * .pi / 0.5
 
     init(scroll: SidebarScroll) {
@@ -55,8 +47,6 @@ final class SidebarPull {
         scroll.onScroll = { [weak self] event in self?.follow(event) ?? false }
     }
 
-    /// Whether the scroll was the pull's: those that bring the list down from its top, and the
-    /// rest of that gesture while it is down.
     private func follow(_ event: NSEvent) -> Bool {
         guard event.hasPreciseScrollingDeltas, event.momentumPhase.isEmpty else { return false }
         switch event.phase {
@@ -85,7 +75,6 @@ final class SidebarPull {
             let travel = rubber(pull)
             place(travel)
             mark?.pull = min(1, travel / Self.markDistance)
-            // Back at the top: the rest of the gesture scrolls the list.
             if pull == 0 { pulling = false }
             return true
         case .ended, .cancelled:
@@ -101,27 +90,22 @@ final class SidebarPull {
                 stage.animator().alphaValue = 0
             }
             if change {
-                // The rows go to their new places and the list springs back up (`rearrange`).
                 onChange?()
                 mark?.turn()
             } else {
                 settle(from: from)
             }
-            // The scroll view hears the gesture end.
             return false
         default:
             return false
         }
     }
 
-    /// How far the list comes down for the fingers' `pull`, as a scroll view pulled past its end:
-    /// at first a little over half as far, then less and less.
     private func rubber(_ pull: CGFloat) -> CGFloat {
         let height = max(1, scroll.bounds.height)
         return (1 - 1 / (pull * 0.55 / height + 1)) * height
     }
 
-    /// The list `offset` down from its top.
     private func place(_ offset: CGFloat) {
         var insets = scroll.contentInsets
         insets.top = baseInset + offset
@@ -130,7 +114,6 @@ final class SidebarPull {
         scroll.reflectScrolledClipView(scroll.contentView)
     }
 
-    /// Back up to its top on the spring.
     private func settle(from offset: CGFloat) {
         settling?.invalidate()
         let start = CACurrentMediaTime()
@@ -139,7 +122,6 @@ final class SidebarPull {
         }
     }
 
-    /// Critically damped: no overshoot, the speed it starts with dying away.
     private func settleStep(from offset: CGFloat, start: CFTimeInterval) {
         let t = CGFloat(CACurrentMediaTime() - start), w = Self.springBack
         let left = offset * (1 + w * t) * exp(-w * t)
@@ -162,12 +144,10 @@ final class PullStage: NSView {
     private let labels = [CALayer(), CALayer()]
     private var widths: [CGFloat] = [0, 0]
     private let line = CALayer()
-    /// The order the list is in when the pull starts: 0 by project, 1 by time.
     private var listed = 0
     private var amount: CGFloat = 0
     /// The chosen order is brighter, not bolder, so nothing changes width as the choice moves.
     private static var font: NSFont { Theme.ui(.medium) }
-    /// Between the two orders' middles, widened when the words are longer (English).
     private static let spacing: CGFloat = 72
     private static let gap: CGFloat = 24
 
@@ -231,21 +211,16 @@ final class PullStage: NSView {
         }
     }
 
-    /// Words longer than the spacing leaves room for (“Projects / Conversations”) move apart,
-    /// keeping a gap between them, as on the phone (`ListPull`).
     private func x(_ index: Int) -> CGFloat {
         let span = max(Self.spacing, (widths[0] + widths[1]) / 2 + Self.gap)
         return bounds.midX + (index == 0 ? -1 : 1) * span / 2
     }
 
-    /// A pull starts from the order the list is in.
     func begin(order: ListOrder) {
         listed = order == .projects ? 0 : 1
         lean(0, spring: false)
     }
 
-    /// The line `amount` of the way from the list's order to the other, which brightens as much:
-    /// following the fingers, or springing over at the stop with a little bounce.
     func lean(_ amount: CGFloat, spring: Bool) {
         self.amount = amount
         let lineX = x(listed) + (x(1 - listed) - x(listed)) * amount

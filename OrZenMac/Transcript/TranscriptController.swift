@@ -2,8 +2,6 @@ import AppKit
 import OrZenKit
 import SwiftUI
 
-/// Where the transcript's text fades, in its own coordinates from the top: in over `top`, out
-/// over `bottom`.
 struct TranscriptFades: Equatable {
     var top: ClosedRange<CGFloat> = 0...0
     var bottom: ClosedRange<CGFloat> = 0...0
@@ -18,36 +16,24 @@ struct TranscriptFades: Equatable {
 final class TranscriptController: TranscriptRows, NSTableViewDataSource, NSTableViewDelegate {
     let scrollView = TranscriptScrollView()
     let table = NSTableView()
-    /// Called once when the first rows arrive.
     var onFirstRows: (() -> Void)?
-    /// The line of an agent's subagents was clicked: the window opens its subagent panel.
     var onShowAgents: (() -> Void)?
-    /// Words to find once this conversation shows: it was opened from a message ⌘K found.
     var pendingFind: String?
     var isEmpty: Bool { rows.isEmpty }
     private(set) var insets = NSEdgeInsets()
     private(set) var fades = TranscriptFades()
     let fadeMask = CALayer()
     let fade = CAGradientLayer()
-    /// Keeps the scroller's column out of the fade.
     let scrollerColumn = CALayer()
     var spacer: CGFloat = 1
-    /// The space above as it shows: on its way to `spacer` over a moment (`updateSpacer`).
     lazy var shownSpacer = Glide(1) { [weak self] in self?.spacerMoved() }
-    /// The place on its way to the foot as the answer arrives (`glideToBottom`): the same spring,
-    /// so a long conversation and a short one move alike.
     lazy var place = Glide(0) { [weak self] in self?.placeMoved() }
     /// The rows' height, without the space above, as last measured.
     var contentHeight: CGFloat = 0
-    /// How much of their foot the space above was worked out without (`StreamPacer.lift`).
     var shownLift: CGFloat = 0
-    /// The reader's hand is scrolling, or the scrolling it began goes on.
     var scrolling = false
-    /// Changes that came while nobody sees the window, until they are laid out.
     private var unseenChange: Timer?
-    /// Text chosen across rows.
     private(set) lazy var selection = TranscriptSelection(controller: self)
-    /// Under chosen words, what can be done with them; made the first time words are chosen.
     private(set) var existingPassageBar: PassageBar?
     var passageBar: PassageBar {
         if let existingPassageBar { return existingPassageBar }
@@ -64,24 +50,18 @@ final class TranscriptController: TranscriptRows, NSTableViewDataSource, NSTable
     #else
     private static let expandSteps = false
     #endif
-    /// Built ahead: the rows are made, hidden, when the first build lands.
     private var rowsAhead = false
     /// The first build, begun before the view had a width (`openNow`).
     var early: EarlyBuild?
     /// Rows put in between others that fade in once their room is there: shown at once when the
     /// table changes again first, so a row view it reuses meanwhile is never left unseen.
     var appearing: [NSView] = []
-    /// Which making of the rows ahead is under way (`prepareRows`); a new one or showing ends it.
     private var preparing = 0
-    /// Your messages down the left margin of a long conversation.
     let rail = PromptRail()
     var far = FarPrompts()
-    /// The scroll bar down the right edge: the app's own, thinner than the system's.
     let thumb = ScrollThumb()
     private var agentsKey = ""
-    /// The turn under the pointer: its answer's actions show.
     var hoveredTurn: String?
-    /// Your message's row while it flies in from the composer: its bubble waits out of sight.
     var flying: String? { didSet { if flying != oldValue { holdFlying() } } }
 
     override init() {
@@ -131,8 +111,6 @@ final class TranscriptController: TranscriptRows, NSTableViewDataSource, NSTable
         wordFade.view = table
         wordFade.draw = { [weak self] ids, now in self?.drawWords(of: ids, at: now) }
         #if ORZEN_TEST_HOOKS
-        // A test in the background picks from the menu of the last of your messages by the item's
-        // title, posted as `orzen.test.messageMenu`: the menu itself takes the keyboard while open.
         DistributedNotificationCenter.default().addObserver(forName: .init("orzen.test.messageMenu"), object: nil, queue: .main) { [weak self] note in
             let title = note.object as? String
             MainActor.assumeIsolated { self?.pickInLastMessage(title) }
@@ -142,15 +120,12 @@ final class TranscriptController: TranscriptRows, NSTableViewDataSource, NSTable
 
     #if ORZEN_TEST_HOOKS
     private func pickInLastMessage(_ title: String?) {
-        // Conversations opened before stay in the window, hidden.
         guard scrollView.window != nil, !scrollView.isHidden, let index = rows.lastIndex(where: { if case .user = $0.content { true } else { false } }),
               let cell = table.view(atColumn: 0, row: index + 1, makeIfNecessary: true) as? BubbleCell,
               let item = cell.onMenu?()?.items.first(where: { $0.title == title && $0.isEnabled }), let action = item.action else { return }
         NSApp.sendAction(action, to: item.target, from: item)
     }
     #endif
-
-    // MARK: The pointer over an answer
 
     @objc func mouseMoved(with event: NSEvent) {
         let point = table.convert(event.locationInWindow, from: nil)
@@ -161,7 +136,6 @@ final class TranscriptController: TranscriptRows, NSTableViewDataSource, NSTable
     @objc func mouseExited(with event: NSEvent) { hover(nil) }
     @objc func mouseEntered(with event: NSEvent) {}
 
-    /// The answer's actions of the turn under the pointer show; the last answer's always do.
     private func hover(_ turn: String?) {
         guard turn != hoveredTurn else { return }
         hoveredTurn = turn
@@ -173,8 +147,6 @@ final class TranscriptController: TranscriptRows, NSTableViewDataSource, NSTable
         }
     }
 
-    // MARK: Binding
-
     func setInsets(_ new: NSEdgeInsets, fades: TranscriptFades) {
         if fades != self.fades {
             self.fades = fades
@@ -183,8 +155,6 @@ final class TranscriptController: TranscriptRows, NSTableViewDataSource, NSTable
         placeThumb()
         placeRail()
         guard new.top != insets.top || new.bottom != insets.bottom else { return }
-        // Not following the foot, what is on screen stays where it is as the room around it
-        // changes (the composer growing as a turn starts, the find bar opening).
         let spot = pinned ? nil : onScreen()
         insets = new
         scrollView.contentInsets = new
@@ -241,7 +211,6 @@ final class TranscriptController: TranscriptRows, NSTableViewDataSource, NSTable
         prepareRows(part: 0, frame: scrollView.frame, run: preparing)
     }
 
-    /// How much of the screen's rows each part has made by its end.
     private static let parts: [CGFloat] = [0.2, 0.6, 1]
 
     private func prepareRows(part: Int, frame: CGRect, run: Int) {
@@ -251,8 +220,6 @@ final class TranscriptController: TranscriptRows, NSTableViewDataSource, NSTable
         if !last { partial.size.height = insets.top + insets.bottom + (room * Self.parts[part]).rounded() }
         scrollView.frame = partial
         scrollView.layoutSubtreeIfNeeded()
-        // The first part is made between frames and committed with the next; each later one is
-        // made as the display calls for a frame and committed with it.
         AfterFrame.run(frames: part == 0 ? 2 : 1) { [weak self] in
             // Shown meanwhile, at its full height, it is clear no more.
             guard let self, self.preparing == run, self.scrollView.alphaValue == 0, !self.scrollView.isHidden else { return }
@@ -262,16 +229,11 @@ final class TranscriptController: TranscriptRows, NSTableViewDataSource, NSTable
         }
     }
 
-    /// Shown: rows still being made ahead stop being made a part at a time.
     func stopPreparing() { preparing += 1 }
 
-    // MARK: Applying a build
-
     override func apply(_ prepared: PreparedLayout, initial: Bool) {
-        // The first rows, here or from the background, open at the place kept with the model.
         let initial = initial || rows.isEmpty
         let rewrapped = prepared.width != columnWidth || prepared.fontScale != fontScale
-        // What a catch-up brought, or what came out of sight, is there at once: nothing moves in.
         let quiet = initial || prepared.quiet
         // A row the person just opened or closed stays where it is; otherwise what is on screen does.
         let holding = heldRow(prepared, initial: initial)
@@ -282,8 +244,6 @@ final class TranscriptController: TranscriptRows, NSTableViewDataSource, NSTable
         let oldSpacer = spacer
         let previous = rows
         let previousHeights = rowHeights, previousBlanks = rowPlaces.blanks
-        // Words changing language are rewritten in place: what shows now is kept as a picture
-        // to go ahead of the new words.
         let rewritten = rewriting
         rewriting = []
         let before = initial || rewritten.isEmpty ? [:] : snapshot(rewritten)
@@ -294,10 +254,7 @@ final class TranscriptController: TranscriptRows, NSTableViewDataSource, NSTable
         // Before the table takes the rows, so every one made for the build is marked as it should be.
         let matchShown = found.current
         noteFound()
-        // The Host's record took the place of the message shown while it went: the flight goes on to it.
         if let flying, index(of: flying) == nil { self.flying = model?.recordOf[flying] }
-        // Rewrapping or inserting above the reader moves the visible range before its anchor is
-        // restored. Keep the table hidden across both changes so it makes only the final views.
         let above = !initial && (previousBlanks.map(\.start) != rowPlaces.blanks.map(\.start) || rows.count > previous.count && previous.first?.id != rows.first?.id)
         let temporarilyHidden = (above || rewrapped) && !table.isHidden
         if temporarilyHidden { table.isHidden = true }
@@ -316,7 +273,6 @@ final class TranscriptController: TranscriptRows, NSTableViewDataSource, NSTable
             pendingAnchor = anchor
         }
         if following {
-            // A conversation opening is at its foot at once, and so is one caught up.
             if quiet || rewrapped {
                 scrollToBottom()
             } else if !before.isEmpty, spacer <= 1, oldSpacer <= 1 {
@@ -343,7 +299,6 @@ final class TranscriptController: TranscriptRows, NSTableViewDataSource, NSTable
             rowsAhead = false
             if scrollView.isHidden { prepareRows() }
         }
-        // The rows' height may have changed where the place did not.
         syncScroller()
         if rewrapped { placeRail() }
         updateRail()
@@ -355,7 +310,6 @@ final class TranscriptController: TranscriptRows, NSTableViewDataSource, NSTable
         fetchFarPrompts()
     }
 
-    /// What is on screen; a change that takes the top row away keeps the next one where it was.
     override func onScreen() -> OnScreen? {
         guard !rows.isEmpty else { return nil }
         let top = clip.bounds.origin.y + insets.top
@@ -378,7 +332,6 @@ final class TranscriptController: TranscriptRows, NSTableViewDataSource, NSTable
         guard !rows.isEmpty, height > 0, !scrollView.isHidden else { return nil }
         let visible = table.rows(in: NSRect(x: 0, y: clip.bounds.origin.y + insets.top, width: 1, height: height))
         guard visible.length > 0 else { return nil }
-        // The table's first row is the space above.
         let first = max(0, visible.location - 1)
         return VisibleRows(rows: first..<max(first, min(rows.count, NSMaxRange(visible) - 1)), height: height)
     }
@@ -403,9 +356,6 @@ final class TranscriptController: TranscriptRows, NSTableViewDataSource, NSTable
 
     override var pixelScale: CGFloat { table.window?.backingScaleFactor ?? 2 }
 
-    /// Shown, in a window on screen in the space in front, the app not hidden. Not whether other
-    /// windows cover it: a window of the app's own laid over the whole main window made the system
-    /// count the main window covered while the person looked at it, and no answer moved in.
     override var isSeen: Bool {
         guard let window = scrollView.window, !scrollView.isHiddenOrHasHiddenAncestor, scrollView.alphaValue > 0 else { return false }
         #if ORZEN_TEST_HOOKS
@@ -414,13 +364,11 @@ final class TranscriptController: TranscriptRows, NSTableViewDataSource, NSTable
         return window.isVisible && !window.isMiniaturized && window.isOnActiveSpace && !NSApp.isHidden
     }
 
-    /// The window put away, the app hidden, another space in front: what is on its way shows in full.
     @objc private func sightChanged(_ note: Notification) {
         if let window = note.object as? NSWindow, window !== scrollView.window { return }
         if !isSeen { leftSight() } else if unseenChange != nil { buildUnseen() }
     }
 
-    /// Nobody sees the window: what comes is laid out once a second, and as it is seen again.
     override func recordsChanged() {
         #if ORZEN_TEST_HOOKS
         if ScaleProbe.isOn { return scheduleBuild() }
@@ -447,7 +395,6 @@ final class TranscriptController: TranscriptRows, NSTableViewDataSource, NSTable
         return super.lead(scale)
     }
 
-    /// The running turn's clock.
     override func tick() {
         guard !scrollView.isHiddenOrHasHiddenAncestor else { return }
         let visible = table.rows(in: table.visibleRect)
@@ -466,14 +413,16 @@ final class TranscriptController: TranscriptRows, NSTableViewDataSource, NSTable
         let visible = table.rows(in: table.visibleRect)
         var showing = IndexSet()
         for index in visible.lowerBound..<visible.upperBound where index > 0 && index <= rows.count {
-            guard case .block(.media(let refs)) = rows[index - 1].content else { continue }
-            if refs.contains(where: { MediaItem.key($0, scope: imageScope) == MediaPlayback.shared.key }) { continue }
-            showing.insert(index)
+            switch rows[index - 1].content {
+            case .block(.media(let refs)):
+                if refs.contains(where: { MediaItem.key($0, scope: imageScope) == MediaPlayback.shared.key }) { continue }
+                showing.insert(index)
+            default:
+                continue
+            }
         }
         if !showing.isEmpty { table.reloadData(forRowIndexes: showing, columnIndexes: [0]) }
     }
-
-    // MARK: NSTableView
 
     func numberOfRows(in tableView: NSTableView) -> Int { rows.count + 1 }
 
@@ -481,7 +430,6 @@ final class TranscriptController: TranscriptRows, NSTableViewDataSource, NSTable
 
     func tableView(_ tableView: NSTableView, shouldSelectRow row: Int) -> Bool { false }
 
-    /// A table row's height: the space above, or a row's.
     func height(ofRow index: Int) -> CGFloat {
         index > 0 ? rowHeights[index - 1] : max(1, (shownSpacer.value * pixelScale).rounded() / pixelScale)
     }

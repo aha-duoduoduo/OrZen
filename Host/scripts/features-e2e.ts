@@ -68,7 +68,6 @@ await runE2E('features', {
       const kinds = itemKinds(client, compacted.turnId);
       const notice = host.store.recentItems(id, 50).find(item => item.kind === 'notice' && item.turnId === compacted.turnId);
       console.log(`  /compact 这一轮的条目：${kinds.join('、')}${notice ? `（${String(notice.data.text)}）` : ''}`);
-      // Pi declines to compact a session this short and says so; the others compact.
       assert.ok(kinds.includes('compaction') || (agent === 'pi' && notice), '没有压缩，也没有说明');
       const recalled = await run(id, 'What codeword did I ask you to remember? Reply with only the codeword.');
       assert.match(recalled.answer, /PINE/i);

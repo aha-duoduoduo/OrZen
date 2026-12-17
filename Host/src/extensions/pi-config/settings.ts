@@ -3,7 +3,6 @@ import { join } from 'node:path';
 import { HostError } from '../../contracts/errors.ts';
 import { replaceFile } from '../shared/files.ts';
 
-/// A JSON file of Pi's as an object; none yet is empty.
 export function readJson(path: string): Record<string, any> {
   if (!existsSync(path)) return {};
   try {
@@ -13,13 +12,10 @@ export function readJson(path: string): Record<string, any> {
   }
 }
 
-/// The model Pi starts with, in its `settings.json`, as choosing one in its terminal writes it.
 export async function setDefaultModel(folder: string, provider: string, model: string): Promise<void> {
   await write(folder, { ...read(folder), defaultProvider: provider, defaultModel: model });
 }
 
-/// Where Pi's settings name the provider's models (`provider/model`), the provider's new name: the
-/// default, the models it cycles through, and what is set by model.
 export async function renameInSettings(folder: string, from: string, to: string): Promise<void> {
   const settings = read(folder);
   const renamed = (model: string) => model.startsWith(`${from}/`) ? `${to}/${model.slice(from.length + 1)}` : model;

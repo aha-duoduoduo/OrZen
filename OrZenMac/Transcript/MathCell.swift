@@ -2,8 +2,6 @@ import AppKit
 import SwaTex
 import SwaTexRender
 
-/// A standalone display LaTeX formula (`$$...$$` or `\[...\]`): centered in the reading column
-/// when it fits, scrolled sideways with soft edge fades when wider than the column.
 final class MathCell: TranscriptCell {
     private let scroll = SidewaysScrollView()
     private let container = FlippedMathCanvas()

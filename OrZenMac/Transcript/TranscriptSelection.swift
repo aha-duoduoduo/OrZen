@@ -1,24 +1,17 @@
 import AppKit
 import OrZenKit
 
-/// A row's words, chosen by place: a text (`TranscriptTextView`) or a table (`TableGrid`), its cells
-/// counted as one text.
 @MainActor
 protocol ChosenWords: NSView {
     var length: Int { get }
     var hasChosen: Bool { get }
-    /// The place between two characters nearest a point, in the view's coordinates.
     func place(at point: NSPoint) -> Int
-    /// Chooses a range, nothing with nil; `runsOn` when the passage goes on in other rows.
     func choose(_ range: NSRange?, runsOn: Bool)
-    /// What is chosen, to quote: a passage over several rows, or the words in this one.
     func quotable() -> String?
-    /// Where the first and the last of what is chosen are.
     func chosenEnds() -> (first: NSRect, last: NSRect)?
 }
 
 extension NSView {
-    /// The transcript this view is part of; nil outside one.
     var transcriptController: TranscriptController? {
         var view = superview
         while let current = view {
@@ -46,30 +39,24 @@ final class TranscriptSelection {
     private weak var controller: TranscriptController?
     private var anchor: End?
     private var focus: End?
-    /// A row holding a selection of its own (double-click, select-all), also when scrolled off screen.
     private weak var single: (any ChosenWords)?
 
     init(controller: TranscriptController) {
         self.controller = controller
     }
 
-    /// Whether the passage runs over more than one row.
     var spansRows: Bool {
         guard let anchor, let focus else { return false }
         return anchor.id != focus.id
     }
 
-    /// The rows the passage runs over.
     var chosenRows: ClosedRange<Int>? {
         guard let controller, let a = anchor.flatMap({ controller.index(of: $0.id) }), let f = focus.flatMap({ controller.index(of: $0.id) }) else { return nil }
         return min(a, f)...max(a, f)
     }
 
-    // MARK: Rows
-
     private var table: NSTableView? { controller?.table }
 
-    /// The table's first row is a spacer; the transcript's rows follow it.
     private func tableRow(_ id: String) -> Int? { controller?.index(of: id).map { $0 + 1 } }
 
     private func row(atTableRow index: Int) -> TranscriptRow? {
@@ -86,7 +73,6 @@ final class TranscriptSelection {
         }
     }
 
-    /// The words of a row on screen.
     private func words(atTableRow index: Int) -> (any ChosenWords)? {
         guard let row = row(atTableRow: index), Self.takesPart(row),
               let cell = table?.view(atColumn: 0, row: index, makeIfNecessary: false) else { return nil }
@@ -101,9 +87,6 @@ final class TranscriptSelection {
         return nil
     }
 
-    // MARK: Pressing and dragging
-
-    /// Takes over a press in `view` and follows the drag; false leaves the press to the view.
     func track(from view: any ChosenWords, event: NSEvent) -> Bool {
         guard let table, let window = view.window else { return false }
         let index = table.row(for: view)
@@ -135,8 +118,6 @@ final class TranscriptSelection {
         return true
     }
 
-    /// Where the drag is: the text under the pointer, or past rows without text, the nearest
-    /// text toward the press, to its end on the pointer's side.
     private func end(at point: NSPoint) -> End? {
         guard let table, let controller, let anchor, let anchorRow = tableRow(anchor.id), !controller.rows.isEmpty else { return nil }
         let local = table.convert(point, from: nil)
@@ -155,9 +136,6 @@ final class TranscriptSelection {
         return nil
     }
 
-    // MARK: Showing
-
-    /// The part of a row chosen, its text `length` long.
     private func range(forTableRow index: Int, length: Int) -> NSRange? {
         guard let anchor, let focus, let a = tableRow(anchor.id), let f = tableRow(focus.id) else { return nil }
         let forward = (a, anchor.index) <= (f, focus.index)
@@ -188,13 +166,11 @@ final class TranscriptSelection {
         for (index, words) in availableWords() { show(words, tableRow: index) }
     }
 
-    /// A row's cell made again as it scrolls in: its part of the passage, if it has one.
     func apply(to cell: NSView, tableRow index: Int) {
         guard anchor != nil, let row = row(atTableRow: index), Self.takesPart(row), let words = Self.firstWords(in: cell) else { return }
         show(words, tableRow: index)
     }
 
-    /// Records a view holding a local selection, after any other selection was cleared.
     func noteLocal(_ view: any ChosenWords) { single = view }
 
     func clear(except keep: (any ChosenWords)? = nil) {
@@ -211,10 +187,6 @@ final class TranscriptSelection {
         }
     }
 
-    // MARK: Copying
-
-    /// Copies the passage, once the rows it runs over are all here; false when nothing is chosen
-    /// over several.
     func copyPassage() -> Bool {
         guard let passage = passage() else { return false }
         whole(passage) { passage in
@@ -224,16 +196,12 @@ final class TranscriptSelection {
         return true
     }
 
-    /// Does something with the chosen passage, `passage` as it is now: once the rows it runs over
-    /// are all here, or not at all when other words are chosen by then.
     func whole(_ passage: String, then: @escaping (String) -> Void) {
         guard let controller, spansRows, let chosen = chosenRows, chosen.contains(where: { controller.blank(controller.rows[$0]) != nil }) else { return then(passage) }
         controller.chosenCame = { [weak self] in then(self?.passage() ?? passage) }
         controller.sectionsMoved()
     }
 
-    /// The passage as text: each row's part, a blank line between, a list's entries and a
-    /// table's rows as Markdown writes them (`Passage`).
     func passage() -> String? {
         guard spansRows, let controller, let anchor, let focus, let a = tableRow(anchor.id), let f = tableRow(focus.id) else { return nil }
         var parts: [String] = []

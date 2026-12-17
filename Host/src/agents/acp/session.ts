@@ -25,7 +25,6 @@ import { exitEvents, withTimeout } from '../process.ts';
 import { errorText } from '../../contracts/errors.ts';
 import { stopProcess } from '../../contracts/line-process.ts';
 
-/// Where an agent's past sessions are listed and read from.
 export interface AcpHistorySource {
   list(options: SessionListing): Promise<NativeSessionSummary[]>;
   read(nativeId: string, options?: HistoryReadOptions): Promise<NativeHistory>;
@@ -38,39 +37,23 @@ export interface AcpAgentConfig {
   command: string;
   args: string[];
   env: Record<string, string>;
-  /// What this agent does its own way, for one built in such as Antigravity.
   flavor?: AcpFlavor;
-  /// How its program is brought up to date, for one built in.
   program?: AgentProgram;
-  /// Its account's limits, for one built in that can read them.
   limits?: (options?: LimitsRead) => Promise<UsageLimits | null>;
-  /// The model its own settings give small jobs such as a title, for one built in that has such a
-  /// setting; null when the user left it to the agent.
   titleModel?: () => Promise<string | null>;
-  /// Whether it is signed in on this machine, for one built in that keeps its sign-in where it can be seen.
   signedIn?: (version?: string | null) => Promise<boolean | null>;
-  /// Its own servers and skills, for one built in whose configuration is known.
   nativeConfig?: NativeConfig;
-  /// Folders whose sessions are internal to OrZen (such as Antigravity's quota probe) and left out
-  /// of full session listings.
   ignoreHistoryFolders?: string[];
   isInternalHistoryFolder?: (cwd: string) => Promise<boolean>;
-  /// Deletes one of its sessions with its own command, for one built in whose protocol offers no
-  /// `session/delete`, such as OpenCode.
   deleteSession?: (sessionId: string) => Promise<void>;
-  /// Its history read another way than the protocol's `session/list` and `session/load`, for one
-  /// built in that offers no load, such as DeepSeek Harness, whose own session files are read.
   history?: AcpHistorySource;
-  /// The global rules file it reads on this machine, written or not, for one built in.
   rulesFile?: () => Promise<string>;
 }
 
-/// What a session learned about the agent, kept by the driver for its status.
 export interface AcpSessionInfo {
   configOptions: SessionConfigOption[];
   modes: SessionModeState | null;
   commands: { name: string; description: string }[];
-  /// The model the agent's own settings start a new session with.
   ownModel?: string | null;
 }
 
@@ -81,16 +64,11 @@ interface AcpSessionDependencies {
   trace?: AgentTrace;
   onProcess?: (child: ChildProcess) => void;
   onInfo: (info: Partial<AcpSessionInfo>) => void;
-  /// Where the instructions of an agent that takes them as it starts are written, one file a
-  /// conversation (`AcpFlavor.launchInstructions`).
   instructionsFolder?: string;
 }
 
 const INITIALIZE_TIMEOUT_MS = 120_000;
-/// How long an agent asked to end has before it is killed.
 const KILL_GRACE_MS = 3_000;
-/// ACP's agreed steering extension: not in the core protocol, declared by the agent in
-/// `initialize` as `_meta.steering.supported`.
 const STEER_METHOD = '_session/steering';
 
 function supportsSteering(initialized: InitializeResponse): boolean {
@@ -98,7 +76,6 @@ function supportsSteering(initialized: InitializeResponse): boolean {
   return steering?.supported === true;
 }
 
-/// An agent's process and the connection to it.
 export interface AcpConnection {
   child: ChildProcessWithoutNullStreams;
   connection: ClientSideConnection;
@@ -106,12 +83,10 @@ export interface AcpConnection {
   exit: AcpExit;
 }
 
-/// The agent as it starts for a conversation: its processes say which.
 export function forConversation(config: AcpAgentConfig, conversationId: string): AcpAgentConfig {
   return { ...config, env: { ...config.env, [CONVERSATION_VARIABLE]: conversationId } };
 }
 
-/// Starts the agent's process and connects to it over stdio. `exit` tells why it ended, if it does.
 export async function connectAgent(
   config: AcpAgentConfig,
   cwd: string,
@@ -139,7 +114,6 @@ export async function connectAgent(
   try {
     const initialized = await withTimeout(connection.initialize({
       protocolVersion: PROTOCOL_VERSION,
-      // The agent reads, writes and runs commands itself, under its own permission rules.
       clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
       clientInfo: { name: 'orzen-host', title: 'OrZen', version: dependencies.hostVersion }
     }), INITIALIZE_TIMEOUT_MS, `${config.name} 没有响应`);
@@ -152,8 +126,6 @@ export async function connectAgent(
   }
 }
 
-/// The agent as it starts for a conversation whose instructions it takes only then: they are
-/// written to the conversation's file, which the start points it at. Null for the others.
 async function launchInstructions(config: AcpAgentConfig, options: OpenSessionOptions, folder: string | undefined): Promise<AcpAgentConfig | null> {
   const way = config.flavor?.launchInstructions;
   if (!way || !options.instructions || !folder) return null;
@@ -178,7 +150,6 @@ export class AcpSession implements AgentSession {
   #child: ChildProcessWithoutNullStreams;
   #connection: ClientSideConnection;
   #exit: AcpExit;
-  /// Closed by the Host: its process ending is no failure.
   #closing = false;
   #initialized: InitializeResponse;
   #emit: (event: AgentEvent) => void;
@@ -189,21 +160,15 @@ export class AcpSession implements AgentSession {
   #requests = 0;
   #prompting = false;
   #cancelled = false;
-  /// The last message of the turn, by the agent's id, for a flavor that forks after one.
   #lastMessage: string | null = null;
-  /// Its process ended, and the Host was told.
   #left = false;
-  /// The turn's prompts still unanswered: the first, and those that steered it.
   #prompts = 0;
-  /// What the agent answered in this turn, in order: a flavor may read a failure in it.
   #said: string[] = [];
-  /// In OrZen's mode that asks nothing: every tool's permission request is allowed here.
   #allowAll = false;
   /// True while opening or switching into full access, so a mode update naming its native mode
   /// is still reported as full access instead of overwriting the conversation's mode.
   #enteringAllowAll = false;
   #flavor: AcpFlavor | undefined;
-  /// A session it names only in its list, opened new here, whose first turn has not ended.
   #unnamed: boolean;
   #cwd: string;
   #transform: ((update: SessionNotification['update']) => SessionNotification['update'] | null) | null;
@@ -234,7 +199,6 @@ export class AcpSession implements AgentSession {
     options: OpenSessionOptions,
     emit: (event: AgentEvent) => void,
     dependencies: AcpSessionDependencies,
-    /// Already running, with the session to resume in it (`AcpBranches`).
     held: (AcpConnection & { client: ClientHandlers }) | null = null
   ): Promise<AcpSession> {
     let session: AcpSession | null = null;
@@ -279,7 +243,6 @@ export class AcpSession implements AgentSession {
         configOptions = resumed.configOptions ?? [];
         modes = resumed.modes ?? null;
       } else if (options.nativeId && capabilities.loadSession) {
-        // Loading replays the whole history as updates; the Host already has it.
         const loaded = await connection.loadSession({ sessionId: options.nativeId, ...common });
         early.length = 0;
         nativeId = options.nativeId;
@@ -302,7 +265,6 @@ export class AcpSession implements AgentSession {
       mapper: new AcpUpdateMapper(randomBytes(4).toString('hex')), flavor, created: !options.nativeId, cwd: options.cwd
     });
     session.#configOptions = configOptions;
-    // A new session starts on the agent's own model: none has been set on it yet.
     dependencies.onInfo({ configOptions, modes, ...(options.nativeId ? {} : { ownModel: session.model }) });
     if (initialized.agentInfo?.version) emit({ type: 'info', version: initialized.agentInfo.version });
     const wantAllowAll = Boolean(flavor?.fullAccess && options.permissionMode === flavor.fullAccess.mode.id);
@@ -328,7 +290,6 @@ export class AcpSession implements AgentSession {
     return session;
   }
 
-  /// The model the agent's model option is set to.
   get model(): string | null {
     const option = this.#configOptions.find(candidate => candidate.category === 'model' && candidate.type === 'select');
     return option && 'currentValue' in option && typeof option.currentValue === 'string' ? option.currentValue : null;
@@ -359,7 +320,6 @@ export class AcpSession implements AgentSession {
     if (!supportsSteering(this.#initialized)) {
       if (!this.#prompting) throw new Error('这一轮已经结束，请重新发送');
       const prompt = await this.#prompt(input);
-      // The turn may have ended while its attachments were read.
       if (!this.#prompting) throw new Error('这一轮已经结束，请重新发送');
       this.#run(prompt);
       return;
@@ -372,7 +332,6 @@ export class AcpSession implements AgentSession {
     if (response.outcome !== 'injected') throw new Error('这一轮已经结束，请重新发送');
   }
 
-  /// One prompt of the turn; the turn ends as the last of them answers.
   #run(prompt: ContentBlock[]): void {
     this.#prompts += 1;
     this.#dependencies.trace?.('out', { prompt });
@@ -383,7 +342,6 @@ export class AcpSession implements AgentSession {
         this.#endTurn();
         // Before the turn ends, which is when the Host titles it otherwise.
         if (this.#unnamed && response.stopReason === 'end_turn') await this.#listedTitle();
-        // An agent may say a failure as its answer, as Antigravity does an account to verify.
         const said = response.stopReason === 'end_turn' ? this.#flavor?.failure?.(this.#said) ?? null : null;
         const status = response.stopReason === 'cancelled' || this.#cancelled ? 'interrupted'
           : response.stopReason === 'refusal' || said ? 'failed' : 'completed';
@@ -394,7 +352,6 @@ export class AcpSession implements AgentSession {
         });
       },
       error => {
-        // Its process ended: the turn ends with why, once it has said.
         if (this.#exit.gone) return void this.#exited();
         if (--this.#prompts > 0) return;
         this.#endTurn();
@@ -411,7 +368,6 @@ export class AcpSession implements AgentSession {
     );
   }
 
-  /// The name the agent gave this session, as its list shows it once the first turn is done.
   async #listedTitle(): Promise<void> {
     this.#unnamed = false;
     try {
@@ -428,14 +384,11 @@ export class AcpSession implements AgentSession {
   async interrupt(): Promise<void> {
     if (!this.#prompting) return;
     this.#cancelled = true;
-    // ACP requires pending permission requests to be answered as cancelled.
     this.#cancelPending();
     await this.#connection.cancel({ sessionId: this.nativeId });
   }
 
   async update(settings: AgentSettings): Promise<'applied' | 'restart'> {
-    // Back to the agent's own default: ACP has no way to unset an option, so a new session starts
-    // in it. Allowing everything stops at once, before that session opens.
     if (settings.permissionMode === null) this.#allowAll = false;
     if (settings.model === null || settings.effort === null || settings.permissionMode === null) return 'restart';
     let failure: unknown = null;
@@ -454,7 +407,6 @@ export class AcpSession implements AgentSession {
     return 'applied';
   }
 
-  /// OrZen's allowing starts or stops at once; the agent's own mode changes when the turn ends.
   permissionNow(permissionMode: string | null): void {
     const full = this.#flavor?.fullAccess;
     if (full) this.#allowAll = permissionMode === full.mode.id;
@@ -478,7 +430,6 @@ export class AcpSession implements AgentSession {
     try {
       const modeOption = this.#configOptions.find(option => option.category === 'mode');
       if (mode === null) {
-        // No modes of its own: only OrZen's allowing changes.
       } else if (modeOption) await this.#choose('mode', mode);
       else await this.#connection.setSessionMode({ sessionId: this.nativeId, modeId: mode });
       this.#allowAll = allowAll;
@@ -526,21 +477,18 @@ export class AcpSession implements AgentSession {
     if (this.#flavor?.forkAfter && notification.update.sessionUpdate === 'agent_message_chunk') this.#lastMessage = notification.update.messageId ?? this.#lastMessage;
     const questions = this.#flavor?.asks?.(notification.update);
     if (questions?.length && 'toolCallId' in notification.update) {
-      // The agent goes on without the answer; the Host sends it as the user's next message.
       this.#emit({ type: 'request', nativeId: `${this.nativeId}:${notification.update.toolCallId}:ask`, data: { request: 'question', questions, asMessage: true }, respond: () => undefined });
     }
     const update = this.#transform ? this.#transform(notification.update) : notification.update;
     if (!update) return;
     for (const event of this.#mapper.map(update)) {
       if (event.type === 'commands') this.#dependencies.onInfo({ commands: event.commands });
-      // Its default mode, which OrZen's that asks nothing runs in, is that one to the user.
       else if (event.type === 'info' && (this.#allowAll || this.#enteringAllowAll) && event.permissionMode === this.#flavor?.fullAccess?.native) {
         this.#out({ ...event, permissionMode: this.#flavor!.fullAccess!.mode.id });
       } else this.#out(event);
     }
   }
 
-  /// An event of the agent's, the text it completes kept as what this turn said.
   #out(event: AgentEvent): void {
     if (event.type === 'item' && event.kind === 'assistant' && event.status === 'completed') this.#said.push(String(event.data.text ?? ''));
     this.#emit(event);
@@ -574,8 +522,6 @@ export class AcpSession implements AgentSession {
     });
   }
 
-  /// A question the agent asked as a permission request: answered by one of its options, chosen
-  /// even while everything else is allowed; words of one's own answer nothing.
   #question(nativeId: string, asked: FlavorQuestion): Promise<RequestPermissionResponse> {
     return new Promise(resolve => {
       this.#pending.set(nativeId, resolve);
@@ -604,13 +550,10 @@ export class AcpSession implements AgentSession {
     for (const event of this.#mapper.finish()) this.#out(event);
   }
 
-  /// Its process ended, by itself or as asked: told once, and again for a prompt that came after.
   async #exited(): Promise<void> {
     const closed = this.#closing;
     const reason = closed || this.#cancelled ? null : await this.#exit.reason();
-    // Closed while it was read: the conversation may have another session by now.
     if (this.#closing && !closed) return;
-    // One that only closed its output is of no more use.
     void stopProcess(this.#child, { terminate: true, graceMs: KILL_GRACE_MS });
     const stopped = this.#closing || this.#cancelled;
     const running = this.#prompting;
@@ -621,7 +564,6 @@ export class AcpSession implements AgentSession {
   }
 }
 
-/// MCP servers in ACP's form. Every agent takes stdio servers; HTTP ones only when it says so.
 function acpServers(servers: McpServer[], http: boolean): AcpMcpServer[] {
   return servers.flatMap((server): AcpMcpServer[] => {
     if (server.type === 'stdio') {
@@ -638,7 +580,6 @@ function acpServers(servers: McpServer[], http: boolean): AcpMcpServer[] {
   });
 }
 
-/// The answer mapped to one of the options the agent offered.
 function permissionResponse(options: PermissionOption[], answer: RequestAnswer): RequestPermissionResponse {
   const decision = 'decision' in answer ? answer.decision : 'deny';
   const preferred = decision === 'allowForSession' ? ['allow_always', 'allow_once']

@@ -1,9 +1,6 @@
 import Foundation
 import OrZenKit
 
-/// A request decided in the composer by one of its choices: an agent's permission to run a command,
-/// change or read a file or call a tool, or a plan to start, which words written there decline
-/// instead; or an extension's, answered by its own buttons alone.
 struct RequestDecision: Equatable {
     struct Choice: Identifiable, Equatable {
         enum Icon { case allow, allowAll, deny, denyAll, edits, asks, judges, open, password, later, other }
@@ -11,16 +8,12 @@ struct RequestDecision: Equatable {
         let label: String
         let detail: String
         let icon: Icon
-        /// Letting the agent do anything without asking, said in the warm color.
         let warm: Bool
         let answer: JSONValue
-        /// A plan's mode, remembered for the next plan.
         var mode: String?
-        /// An extension's button that takes the user's password with it.
         var password = false
     }
 
-    /// An extension's picture: a method of it that answers `{ png: <base64> }`.
     struct Picture: Equatable {
         let method: String
         let params: [String: JSONValue]
@@ -28,36 +21,25 @@ struct RequestDecision: Equatable {
 
     let itemId: String
     let mark: RequestMark
-    /// What kind of request, small beside the mark.
     let label: String
-    /// A command, in code.
     var code = ""
-    /// A file and its change.
     var file = ""
     var diff = ""
-    /// A tool's own words.
     var text = ""
-    /// Why it asks, under it.
     var why = ""
-    /// What is asked, in bold.
     var main = ""
     var picture: Picture?
-    /// The extension's word beside it, such as why it asks again, in the warm color.
     var note = ""
     var choices: [Choice] = []
     /// What writing in the composer does instead of a choice; nil when words cannot answer it.
     let placeholder: String?
-    /// The agent a plan's mode is remembered for.
     var agent: String?
-    /// Whose kept password a button sends: the machine's.
     var passwordKey = ""
     /// The password sent the last time was refused: the kept one is forgotten before the next.
     var passwordRejected = false
 }
 
 extension RequestDecision {
-    /// The request as the composer asks it, in the words its card would use; the machine's own
-    /// marked by the computer and named by its machine.
     @MainActor static func of(_ item: Item, conversation: Conversation?, host: HostModel, machine: Bool = false) -> RequestDecision {
         let card = TranscriptBuilder.request(item, cwd: conversation?.cwd ?? "")
         switch card.kind {
@@ -69,7 +51,6 @@ extension RequestDecision {
                 return decision
             }
             decision.agent = plan.agent
-            // The mode chosen last first: a tap goes on as before.
             let modes = plan.modes.filter { $0.id == plan.chosen } + plan.modes.filter { $0.id != plan.chosen }
             decision.choices = modes.map { mode in
                 Choice(id: mode.id, label: String(localized: "开始，\(mode.name)"), detail: mode.open ? String(localized: "不再询问任何操作") : "",
@@ -115,8 +96,6 @@ extension RequestDecision {
         }
     }
 
-    /// An extension's button by what it does, from its name and style: it names them for itself
-    /// (UCU's `allow_session`, `deny_always`; the login's `later`).
     private static func icon(of choice: RequestChoice) -> Choice.Icon {
         let id = choice.id.lowercased()
         if choice.password { return id.contains("always") ? .allowAll : .password }
@@ -126,8 +105,6 @@ extension RequestDecision {
         return choice.style == "primary" || id.contains("allow") ? .allow : .other
     }
 
-    /// What goes on first and what refuses last, as an agent's choices are: allow, allow always,
-    /// the rest, deny.
     private static func rank(_ icon: Choice.Icon) -> Int {
         switch icon {
         case .allow, .password: 0
@@ -140,7 +117,6 @@ extension RequestDecision {
 }
 
 extension RequestDecision.Choice.Icon {
-    /// Its symbol (`ChoiceSymbols`); none for one that says nothing more than its words.
     var symbol: String? {
         switch self {
         case .allow: ChoiceSymbols.allow

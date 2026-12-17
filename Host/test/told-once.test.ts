@@ -44,9 +44,7 @@ test('a task done wakes its coordinator once, with all there is to say, also aft
   await call(lead.session, 'team_set_role', { role: '协调', coordinator: true });
   await call(lead.session, 'team_set_role', { conversation: member.id, role: '网页' });
   let seen = 0;
-  /// What the coordinator got since it was last asked.
   const got = () => host.store.conversationItems(lead.id).filter(item => item.kind === 'user').map(item => String(item.data.text)).slice(1 + seen);
-  /// Waits for word, and a little longer for more than one.
   const told = async () => {
     await waitFor(() => got().length > 0);
     await new Promise(resolve => setTimeout(resolve, 100));
@@ -62,7 +60,6 @@ test('a task done wakes its coordinator once, with all there is to say, also aft
   };
   const done = (id: string, note: string) => call(member.session, 'team_task_update', { id, status: 'done', note });
 
-  // Done, its release with nothing left, words for the user, and the answer: one message.
   const first = await give('一');
   await done(first, '备注甲');
   await call(member.session, 'notify_user', { message: '请用户定配色' });
@@ -73,7 +70,6 @@ test('a task done wakes its coordinator once, with all there is to say, also aft
   assert.deepEqual(more, []);
   for (const part of ['回答甲', '备注甲', '版本 一 的 1 个任务都已完成', '请用户定配色']) assert.ok(whole!.includes(part), part);
 
-  // It goes on in the background: that answer comes now, and the one with the task done once it is.
   const second = await give('二');
   member.session.backgroundWork = true;
   say(member.session, '还在排队');
@@ -87,7 +83,6 @@ test('a task done wakes its coordinator once, with all there is to say, also aft
   assert.equal(later.length, 1);
   assert.match(later[0]!, /回答乙[^]*备注乙[^]*版本 二/);
 
-  // The release has something to do again by the time the turn ends: nothing is said of it.
   const reopened = await give('乱');
   await done(reopened, '备注');
   await call(lead.session, 'team_task_add', { title: '又一件', release: '乱' });
@@ -96,8 +91,6 @@ test('a task done wakes its coordinator once, with all there is to say, also aft
   assert.equal(stale.length, 1);
   assert.doesNotMatch(stale[0]!, /都已完成/);
 
-  // It has nothing to say to the message: its sender is not woken, waits no more, and learns so as
-  // its next turn starts. What is kept to be told goes all the same.
   const line = () => host.store.conversationItems(lead.id).filter(item => item.kind === 'x.relay.sent').at(-1)!;
   say(lead.session, '等着');
   await waitFor(() => status(lead.id) === 'idle');
@@ -125,7 +118,6 @@ test('a task done wakes its coordinator once, with all there is to say, also aft
   assert.equal(kept.length, 1);
   assert.match(kept[0]!, /^任务 [^]*备注静[^]*版本 静/);
 
-  // A message that only tells something: the reader's turn goes back to no one.
   await call(lead.session, 'conversation_send', { to: member.id, text: '只是告知', notice: true });
   await waitFor(() => status(member.id) === 'running');
   say(member.session, '明白');
@@ -133,7 +125,6 @@ test('a task done wakes its coordinator once, with all there is to say, also aft
   await new Promise(resolve => setTimeout(resolve, 100));
   assert.deepEqual(got(), []);
 
-  // Stopped by the user: no answer goes, what it had marked done does.
   const third = await give('三');
   await done(third, '备注丙');
   const stopped = host.service.interrupt(member.id, user);
@@ -143,7 +134,6 @@ test('a task done wakes its coordinator once, with all there is to say, also aft
   assert.equal(notice.length, 1);
   assert.match(notice[0]!, /备注丙[^]*版本 三/);
 
-  // Cut by a restart: it goes with the answer of the turn that goes on.
   const fourth = await give('四');
   await done(fourth, '备注丁');
   say(lead.session, '等着');
@@ -219,10 +209,8 @@ test('nothing to say to one message drops no answer to another in the same turn,
     await waitFor(() => status() === 'idle');
     await new Promise(resolve => setTimeout(resolve, 100));
   };
-  /// What the apps say of its last turn: whom it answered (`Turn.answeredTo`).
   const answeredTo = () => host.store.conversationTurns(member.id).at(-1)!.answeredTo?.map(to => to.conversationId);
 
-  // On a task, told something; what the task came to is written before it says it has nothing for that.
   await tell(lead, '算一下');
   await run(member.session);
   await tell(other, '日志改为保留 30 天');
@@ -236,7 +224,6 @@ test('nothing to say to one message drops no answer to another in the same turn,
   assert.deepEqual(heard(other.id), []);
   assert.deepEqual(answeredTo(), [lead.id]);
 
-  // Told something alone, it answers no one.
   await tell(other, '以后都用浅色');
   write(member.session, '知道了');
   await callTool(member.session, 'nothing_new');
@@ -244,14 +231,12 @@ test('nothing to say to one message drops no answer to another in the same turn,
   await ended();
   assert.deepEqual([heard(other.id), answeredTo()], [[], []]);
 
-  // Answered at once, and nothing more to say: that it was answered is kept.
   await tell(lead, '好了吗');
   await callTool(member.session, 'conversation_reply', { text: '好了' });
   member.session.end();
   await ended();
   assert.deepEqual([heard(lead.id).slice(1), answeredTo()], [['好了'], [lead.id]]);
 
-  // Asked something while it thinks about a word that needs no answer: it has not read that yet.
   await tell(other, '以后用新图标');
   await tell(lead, '17 乘 23 是多少');
   await callTool(member.session, 'nothing_new');
@@ -262,7 +247,6 @@ test('nothing to say to one message drops no answer to another in the same turn,
   assert.deepEqual(heard(other.id), []);
   assert.deepEqual(answeredTo(), [lead.id], '送给后来加入的那个');
 
-  // Cut before it read one: the turn that goes on is told that its answer goes back, and it does.
   await tell(lead, '再算一次');
   await tell(other, '结果也给我');
   member.session.emit({ type: 'messageRead', messageId: member.session.steered.at(-1)!.messageId, read: false });
@@ -279,8 +263,6 @@ test('nothing to say to one message drops no answer to another in the same turn,
   await waitFor(() => answeredTo()?.length === 2);
 });
 
-/// A member sent a second message while it was still on the first in the background, having had nothing
-/// to say to that yet: only the second was kept as waiting, and the first showed as waiting for ever.
 test('every message work in the background is about stops waiting once that is done, and a compaction takes no note away', { timeout: 60_000 }, async t => {
   const directory = temporaryDirectory();
   const agent = new FakeDriver();
@@ -328,7 +310,6 @@ test('every message work in the background is about stops waiting once that is d
       write('构建好了');
       member.session.end();
     } else {
-      // It hears of it within a turn of the user's, and begins none of its own.
       await host.service.send({ requestId: 'aside', from: user, conversationId: member.id, text: '顺便问一句' });
       await waitFor(() => member.session.sent.at(-1)?.text === '顺便问一句');
       member.session.backgroundWork = false;
@@ -342,7 +323,6 @@ test('every message work in the background is about stops waiting once that is d
     assert.equal(heard().length, told + 2, '只送一次');
   }
 
-  // It had nothing to say; the sender is compacted before it works again, and is still told.
   await tell('以后用新图标');
   member.session = await waitFor(() => agent.sessions.find(session => session.sent.at(-1)?.text === '以后用新图标'));
   await callTool(member.session, 'nothing_new');

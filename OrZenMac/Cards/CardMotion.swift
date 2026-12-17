@@ -5,7 +5,6 @@ import AppKit
 /// the view's final place, so AppKit's own layout never fights them.
 @MainActor
 enum CardMotion {
-    /// Settled in about four tenths of a second, without overshooting.
     static func spring(_ keyPath: String, settle: CFTimeInterval = 0.42) -> CASpringAnimation {
         let spring = CASpringAnimation(perceptualDuration: settle, bounce: 0)
         spring.keyPath = keyPath
@@ -13,8 +12,6 @@ enum CardMotion {
         return spring
     }
 
-    /// Puts `view` at `frame`, moving there from where it shows now, or from `start`. A change of
-    /// size grows or shrinks it there too, about the corner its position holds.
     static func move(_ view: NSView, to frame: CGRect, from start: CGRect? = nil, delay: CFTimeInterval = 0, settle: CFTimeInterval = 0.42) {
         guard let layer = view.layer else { return view.frame = frame }
         CATransaction.begin()
@@ -37,7 +34,6 @@ enum CardMotion {
         layer.add(zoom, forKey: "zoom")
     }
 
-    /// Slides a layer from `offset` away back to where it is.
     static func slide(_ layer: CALayer, by offset: CGPoint, delay: CFTimeInterval = 0, settle: CFTimeInterval = 0.42) {
         guard offset != .zero else { return }
         let spring = spring("position", settle: settle)
@@ -74,24 +70,19 @@ enum CardMotion {
             view.animator().alphaValue = alpha
         } completionHandler: {
             MainActor.assumeIsolated {
-                // Faded somewhere else since: the later fade decides.
                 guard fades[key] == turn else { return }
                 done?()
             }
         }
     }
 
-    /// Shows the view at `alpha` at once; a fade on its way stops.
     static func set(_ view: NSView, alpha: CGFloat) {
         fades[ObjectIdentifier(view), default: 0] += 1
         view.alphaValue = alpha
     }
 
-    /// The latest fade asked of each view, so an earlier one's end does nothing.
     private static var fades: [ObjectIdentifier: Int] = [:]
 
-    /// Moves a view through `waypoint` to `frame`: out of the stack, slowing to a stop there, then
-    /// into its place.
     static func swing(_ view: NSView, to frame: CGRect, through waypoint: CGRect, duration: CFTimeInterval = 0.5, turn: Double = 0.42) {
         guard let layer = view.layer else { return view.frame = frame }
         CATransaction.begin()
@@ -111,7 +102,6 @@ enum CardMotion {
         layer.add(path, forKey: nil)
     }
 
-    /// Grows the view into place from `scale` of its size, about its middle.
     static func grow(_ view: NSView, from scale: CGFloat, delay: CFTimeInterval = 0) {
         guard let layer = view.layer else { return }
         let spring = spring("transform")
@@ -121,8 +111,6 @@ enum CardMotion {
         layer.add(spring, forKey: "grow")
     }
 
-    /// Shrinks the view to `scale` of its size about its middle, and keeps it there until it grows
-    /// again or is restored.
     static func shrink(_ view: NSView, to scale: CGFloat, duration: CFTimeInterval = 0.22) {
         guard let layer = view.layer else { return }
         let shrink = CABasicAnimation(keyPath: "transform")
@@ -135,10 +123,8 @@ enum CardMotion {
         layer.add(shrink, forKey: "grow")
     }
 
-    /// Its own size again at once: a card shrunk as the deck was put away is shown later anywhere in it.
     static func restore(_ view: NSView) { view.layer?.removeAnimation(forKey: "grow") }
 
-    /// A scale about the layer's middle, wherever its anchor is.
     private static func scaled(_ layer: CALayer, _ scale: CGFloat) -> CATransform3D {
         let middle = CGPoint(x: layer.bounds.width * (0.5 - layer.anchorPoint.x), y: layer.bounds.height * (0.5 - layer.anchorPoint.y))
         var transform = CATransform3DMakeTranslation(-middle.x, -middle.y, 0)

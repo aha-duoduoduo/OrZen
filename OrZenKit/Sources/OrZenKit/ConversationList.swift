@@ -6,7 +6,6 @@ import Foundation
 /// one has the largest length. A file that is cut short or from another version reads as nothing,
 /// and the app then syncs the whole list again.
 public enum ConversationList {
-    /// "OZL" and the version; a change to the fields needs a new version.
     static let magic: UInt32 = 0x4F5A_4C10
 
     public static func encode(seq: Int, _ conversations: [Conversation]) -> Data {
@@ -27,7 +26,6 @@ public enum ConversationList {
             guard let magic: UInt32 = reader.integer(), magic == Self.magic,
                   let seq: Int64 = reader.integer(), let count: UInt32 = reader.integer() else { return nil }
             var conversations: [Conversation] = []
-            // A count read from a damaged file is not believed past what the file could hold.
             conversations.reserveCapacity(min(Int(count), raw.count / 16))
             for _ in 0..<count {
                 var conversation = Conversation.blank
@@ -74,7 +72,6 @@ public enum ConversationList {
     private struct Reader: ListFields {
         let raw: UnsafeRawBufferPointer
         var offset = 0
-        /// The data ended early or held what no field can be: the whole list reads as nothing.
         var failed = false
 
         var atEnd: Bool { offset == raw.count }
@@ -106,7 +103,6 @@ public enum ConversationList {
             return T(littleEndian: raw.loadUnaligned(fromByteOffset: offset, as: T.self))
         }
 
-        /// `nil` when the data ends early; `.some(nil)` for a string that was missing.
         mutating func optionalString() -> String?? {
             guard let length: UInt32 = integer() else { return nil }
             if length == .max { return .some(nil) }
@@ -120,27 +116,20 @@ public enum ConversationList {
     }
 }
 
-/// Writes a summary's fields to the cache or reads them back, one at a time, in the order
-/// `Conversation.fields` takes them.
 protocol ListFields {
     mutating func field(_ value: inout String)
     mutating func field(_ value: inout String?)
     mutating func field(_ value: inout Bool)
     mutating func field(_ value: inout Int)
-    /// A number that may be missing, written as -1: none of them is below 0.
     mutating func field(_ value: inout Int?)
     mutating func field<T: RawRepresentable>(_ value: inout T) where T.RawValue == String
     mutating func field(_ value: inout [String: String])
 }
 
 extension Conversation {
-    /// What a summary is read into.
     static let blank = Conversation(id: "", parentId: nil, title: "", kind: "", cwd: "", agent: "", model: nil, effort: nil, permissionMode: nil, status: .idle,
                                     queueHeld: false, pinnedAt: nil, archivedAt: nil, readAt: nil, deletedAt: nil, context: nil, createdAt: "", activityAt: "", seq: 0)
 
-    /// Every field in the cache, in the file's order: the one list both writing and reading go
-    /// through, so a field the list should keep is added here once. A nested record is taken
-    /// apart into its fields and put back together.
     mutating func fields<F: ListFields>(_ f: inout F) {
         f.field(&id)
         f.field(&parentId)
@@ -194,7 +183,6 @@ extension Conversation {
         f.field(&seq)
     }
 
-    /// A summary with what it holds named, as the tests make them.
     init(id: String, parentId: String?, title: String, titleSource: String? = nil, kind: String, cwd: String, project: String? = nil, agent: String, model: String?,
          effort: String?, fast: Bool = false, permissionMode: String?, compactAt: Int? = nil, status: ConversationStatus, lastTurnStatus: String? = nil, continues: String? = nil,
          lastTurnQuiet: Bool = false, lastTurnAlert: String? = nil, notifications: String? = nil, preview: String = "", queueHeld: Bool, pinnedAt: String?, archivedAt: String?,

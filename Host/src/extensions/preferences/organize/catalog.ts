@@ -73,7 +73,6 @@ function launch(row: ConversationOutline, metadata: NativeSessionMetadata | null
 function promptKey(message: string, program: boolean): string | null {
   const text = flatten(message);
   if (!text) return null;
-  // Normalize only common run identifiers in known program launches, preserving other inputs.
   const same = program ? text.replace(/\b[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\b/gi, '<id>')
     .replace(/\b\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z\b/g, '<time>') : text;
   return createHash('sha256').update(same).digest('base64url');
@@ -83,7 +82,6 @@ export function shortId(id: string): string {
   return 'c' + id.slice(-8);
 }
 
-/// Compact IDs are derived from immutable IDs. In the rare case of a collision require the full ID.
 export function references(ids: string[]): Map<string, string | null> {
   const refs = new Map<string, string | null>();
   for (const id of ids) {

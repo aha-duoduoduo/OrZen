@@ -7,26 +7,18 @@ import type { MachineNetwork } from '../../contracts/machines.ts';
 import type { RemoteDriver } from './driver.ts';
 import { mergeMemory } from './memory.ts';
 
-/// The option's value for this machine's own Claude Code; any other is a machine's Host id.
 export const THIS_MACHINE = 'local';
 const MACHINE_OPTION = 'machine';
 
-/// Claude Code as this machine uses it: its own, or another machine's (`RemoteDriver`), as the
-/// option `machine` says. A change takes effect at once: sessions
-/// open from then on go to the one chosen, those open go on where they are. This machine's own
-/// program, sign-in check and native settings stay its own whichever is used, for the first
-/// start, updates and the settings that are kept on each machine.
 export class ClaudeChoice implements AgentDriver {
   readonly id = 'claude-code';
   readonly name = 'Claude Code';
   readonly askingMode = 'default';
   readonly local: AgentDriver;
   readonly #remote: RemoteDriver;
-  /// What is used when nothing was chosen.
   readonly #automatic: string;
   #machines: MachineNetwork | null = null;
   #chosen: string;
-  /// By folder, the memory the machine running Claude Code for it kept there, taken over.
   #gathered = new Map<string, Promise<void>>();
 
   constructor(local: AgentDriver, remote: RemoteDriver, automatic: string) {
@@ -40,13 +32,10 @@ export class ClaudeChoice implements AgentDriver {
   get program() { return this.local.program; }
   get nativeConfig() { return this.local.nativeConfig; }
 
-  /// Whether this machine runs its own Claude Code now.
   get usesLocal(): boolean {
     return this.#chosen === THIS_MACHINE;
   }
 
-  /// Which machine, when there is another to choose, then how it runs there: another machine's
-  /// options are that machine's.
   get options(): SettingSpec[] {
     const machine = this.#machineOption();
     return [...(machine.choices!.length > 1 ? [machine] : []), ...(this.usesLocal ? this.local.options ?? [] : this.#remote.options)];
@@ -68,7 +57,6 @@ export class ClaudeChoice implements AgentDriver {
     const machines = (this.#machines?.list() ?? []).filter(machine => machine.id !== this.#machines?.id);
     const automatic = this.#automatic === THIS_MACHINE ? THIS_MACHINE : this.#machines?.find(this.#automatic)?.id ?? this.#automatic;
     const choices = [{ value: THIS_MACHINE, label: '这台主机' }, ...machines.map(machine => ({ value: machine.id, label: machine.name }))];
-    // A machine named before it was enrolled, by the name it was given.
     if (!choices.some(choice => choice.value === automatic)) choices.push({ value: automatic, label: automatic });
     return {
       key: MACHINE_OPTION, label: '使用的主机', type: 'choice', default: automatic, choices,
@@ -119,7 +107,6 @@ export class ClaudeChoice implements AgentDriver {
     return folder;
   }
 
-  /// Another machine's sessions are told of it: their own memory would be one on that machine.
   readsMemory(): boolean {
     return this.usesLocal;
   }
@@ -134,14 +121,12 @@ export class ClaudeChoice implements AgentDriver {
         await mergeMemory(folder, files);
         await this.#remote.memoryTaken(cwd, files.map(file => file.name));
       })());
-      // Asked again next time: that machine was away, or its Host has no such call yet.
       gathering.catch(() => this.#gathered.delete(cwd));
     }
     await gathering.catch(() => undefined);
   }
 
   limits(options?: LimitsRead): Promise<UsageLimits | null> { return this.#used().limits!(options); }
-  /// The used one's alone: sessions of the other may still run, on the other account.
   onLimits(listener: (limits: UsageLimits) => void): void {
     for (const driver of [this.local, this.#remote]) driver.onLimits?.(limits => { if (driver === this.#used()) listener(limits); });
   }

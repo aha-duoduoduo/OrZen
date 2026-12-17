@@ -14,14 +14,10 @@ export { upload };
 
 export type Message = Record<string, any>;
 
-/// A Host configuration on a free port with its data in `root`, as the unit tests use, working in
-/// `project` by default.
 export function e2eConfig(root: string, project: string, token: string, overrides: Partial<Config> = {}): Config {
   return { ...testConfig(root), token, hostName: 'e2e', defaultDirectory: project, ...overrides };
 }
 
-/// An extension with one MCP tool that returns a secret only the Host knows, so an answer that
-/// contains it proves the agent called the tool through the Host's MCP server.
 export function secretTool(): { extension: Extension; secret: string; calls: string[] } {
   const secret = `orb-${randomBytes(4).toString('hex')}`;
   const calls: string[] = [];
@@ -45,7 +41,6 @@ export function secretTool(): { extension: Extension; secret: string; calls: str
   };
 }
 
-/// The unit tests' protocol client, said hello as `e2e`, with a wait as long as real agents take.
 export async function connect(port: number, token: string) {
   const client = await connectHost(port, token);
   const until = async <T>(check: () => T | undefined | null | false, label: string, timeoutMs = 180_000): Promise<T> => {
@@ -64,24 +59,16 @@ export async function connect(port: number, token: string) {
 export type Client = Awaited<ReturnType<typeof connect>>;
 
 export interface E2E {
-  /// The Host's data folder, with a space in its name as the default one on macOS has.
   root: string;
-  /// A project folder of the run's own, its real path.
   project: string;
   token: string;
-  /// The Host's log, one JSON line each.
   logs: string[];
   log: Log;
   host: Host;
   client: Client;
-  /// The Host stopped and started again on the same data, and a client connected to it.
   restart(): Promise<{ host: Host; client: Client }>;
 }
 
-/// Runs an end-to-end script against a Host of its own, on a free port with its data and a project
-/// in temporary folders, so the Host in use is not touched; they go at the end, after `cleanup`
-/// has taken away what the run left elsewhere. `start` starts the Host, again for each restart. A
-/// failure prints the Host's last log lines and sets the exit code; returns whether all passed.
 export async function runE2E(name: string, { start, steps, cleanup }: {
   start: (run: Pick<E2E, 'root' | 'project' | 'token' | 'log'>) => Promise<Host>;
   steps: (e2e: E2E) => Promise<void>;
@@ -121,8 +108,6 @@ export async function runE2E(name: string, { start, steps, cleanup }: {
   }
 }
 
-/// Waits until the turn ends. With `allowed`, each permission request is allowed as it comes and
-/// added to it.
 export async function ended(client: Client, turnId: string, label: string, { allowed, timeoutMs }: { allowed?: Set<string>; timeoutMs?: number } = {}): Promise<void> {
   await client.until(() => {
     const request = allowed && pendingRequest(client, 'permission');
@@ -141,8 +126,6 @@ export async function completes(client: Client, turnId: string, label: string, o
   assert.equal(turnStatus(client, turnId), 'completed', `${label}：${turnOutcome(client, turnId)}`);
 }
 
-/// Sends a message, in its conversation or creating one, and waits until its turn has completed:
-/// the turn and what was answered.
 export async function turn(client: Client, params: { conversationId?: string; create?: Message; text: string; [key: string]: unknown }, { label = params.text.slice(0, 40), ...options }: {
   label?: string; allowed?: Set<string>; timeoutMs?: number;
 } = {}): Promise<{ conversationId: string; turnId: string; answer: string }> {
@@ -152,9 +135,6 @@ export async function turn(client: Client, params: { conversationId?: string; cr
   return { conversationId: sent.conversationId, turnId: sent.turnId, answer: assistantTexts(client, sent.turnId).join('\n') };
 }
 
-// Steps that every agent's own script takes.
-
-/// The agent calls the secret tool through the Host's MCP server and answers with what it returned.
 export async function callsHostTool(client: Client, conversationId: string, tool: ReturnType<typeof secretTool>, allowed?: Set<string>): Promise<void> {
   step('通过 Host 的 MCP 服务调用扩展的工具');
   const called = await turn(client, { conversationId, text: 'Call the orb_secret tool from the orzen MCP server, then reply with only the word it returned.' }, { label: '调用工具这一轮结束', allowed });
@@ -163,7 +143,6 @@ export async function callsHostTool(client: Client, conversationId: string, tool
   console.log(`  工具被调用，回答：${assistantTexts(client, called.turnId).at(-1)}`);
 }
 
-/// A message sent while a turn writes joins it, and the turn ends with what it asked for.
 export async function steersTurn(client: Client, conversationId: string, { text, steer, allowed }: { text: string; steer: string; allowed?: Set<string> }): Promise<void> {
   step('运行中插话');
   const long = await client.call('message.send', { requestId: randomUUID(), conversationId, text });
@@ -175,7 +154,6 @@ export async function steersTurn(client: Client, conversationId: string, { text,
   console.log(`  这一轮正常完成，最后的回答：${assistantTexts(client, long.turnId).at(-1)?.slice(0, 80)}`);
 }
 
-/// A turn stopped while it writes ends as interrupted; its ID.
 export async function stopsTurn(client: Client, conversationId: string, text: string): Promise<string> {
   step('停止正在运行的一轮');
   const stopped = await client.call('message.send', { requestId: randomUUID(), conversationId, text });
@@ -186,7 +164,6 @@ export async function stopsTurn(client: Client, conversationId: string, text: st
   return stopped.turnId;
 }
 
-/// The agent still knows its session: the first file it wrote, hello.txt.
 export async function recallsFile(client: Client, conversationId: string, allowed?: Set<string>): Promise<string> {
   const recalled = await turn(client, {
     conversationId, text: 'What is the name of the first file you created in this conversation? Reply with only the file name.'
@@ -205,10 +182,8 @@ const latest = (client: Client, key: 'turns' | 'items') => {
   return [...rows.values()];
 };
 
-/// An item as last reported.
 export const itemNow = (client: Client, itemId: string) => latest(client, 'items').find(item => item.id === itemId);
 
-/// The turn's items of one kind, as last reported.
 export const itemsOf = (client: Client, turnId: string, kind: string) =>
   latest(client, 'items').filter(item => item.turnId === turnId && item.kind === kind);
 
@@ -217,13 +192,11 @@ export const turnStatus = (client: Client, turnId: string) =>
 
 export const finished = (status: string | undefined) => ['completed', 'failed', 'interrupted'].includes(status ?? '');
 
-/// The turn's status with its failure, for assertion messages.
 export function turnOutcome(client: Client, turnId: string): string {
   const turn = latest(client, 'turns').find(row => row.id === turnId);
   return `${turn?.status ?? '未知'}${turn?.failure ? `：${turn.failure.class} ${turn.failure.message}` : ''}`;
 }
 
-/// A request item whose latest known state is still pending.
 export function pendingRequest(client: Client, request: string): Message | undefined {
   return latest(client, 'items').find(item => item.kind === 'request' && item.data.request === request && item.status === 'pending');
 }
@@ -239,7 +212,6 @@ export const itemKinds = (client: Client, turnId: string) =>
 export const streamingStarted = (client: Client, turnId: string) => client.pushed.some(message => message.type === 'delta'
   && changed(client, 'items').some(item => item.id === message.itemId && item.turnId === turnId));
 
-/// What the Host recorded about a finished turn, on one line.
 export function describeTurn(turn: Turn | null): string {
   if (!turn) return '没有记录';
   const usage = (turn.usage ?? []).map(entry =>
@@ -248,7 +220,6 @@ export function describeTurn(turn: Turn | null): string {
     turn.firstOutputAt && turn.startedAt ? `${Date.parse(turn.firstOutputAt) - Date.parse(turn.startedAt)} 毫秒` : '无'}；用量 ${usage.join('；') || '无'}`;
 }
 
-/// A 64-pixel red square, as a PNG.
 export function redSquare(): Buffer {
   const crc = (bytes: Buffer) => {
     let value = ~0;

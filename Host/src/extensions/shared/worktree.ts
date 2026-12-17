@@ -7,16 +7,12 @@ import { HostError } from '../../contracts/errors.ts';
 
 const git = promisify(execFile);
 
-/// A branch and folder of its own, for a delegated task or a conversation, in the repository of the
-/// conversation it works for.
 export interface Worktree {
   path: string;
   branch: string;
   repository: string;
 }
 
-/// A new worktree of the repository holding `cwd`, on a new branch from its current commit,
-/// under `.orzen/worktrees`, which git is told to ignore.
 export async function addWorktree(cwd: string): Promise<Worktree> {
   const root = (await git('git', ['-C', cwd, 'rev-parse', '--show-toplevel']).catch(() => {
     throw new HostError('unsupported', 'worktree 只能用于 git 仓库中的对话');
@@ -51,12 +47,10 @@ export async function mergeWorktree(worktree: Worktree): Promise<{ merged: boole
   return { merged: true, conflicts: [] };
 }
 
-/// Removes the folder; the branch stays. Without `force`, git refuses one with changes, or locked.
 export async function removeWorktree(worktree: Worktree, options: { force: boolean }): Promise<void> {
   await git('git', ['-C', worktree.repository, 'worktree', 'remove', ...(options.force ? ['--force'] : []), worktree.path]);
 }
 
-/// Whether the branch is merged into the one its repository has checked out.
 export async function isMerged(worktree: Pick<Worktree, 'repository' | 'branch'>): Promise<boolean> {
   return git('git', ['-C', worktree.repository, 'merge-base', '--is-ancestor', worktree.branch, 'HEAD']).then(() => true, () => false);
 }
@@ -66,7 +60,6 @@ export async function deleteBranch(worktree: Pick<Worktree, 'repository' | 'bran
   await git('git', ['-C', worktree.repository, 'branch', options.force ? '-D' : '-d', worktree.branch]);
 }
 
-/// Whether the branch is still there.
 export async function hasBranch(worktree: Pick<Worktree, 'repository' | 'branch'>): Promise<boolean> {
   return git('git', ['-C', worktree.repository, 'rev-parse', '--verify', '--quiet', `refs/heads/${worktree.branch}`]).then(() => true, () => false);
 }

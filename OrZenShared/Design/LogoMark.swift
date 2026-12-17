@@ -16,7 +16,6 @@ struct LogoMark: @unchecked Sendable, Equatable {
 
     private static let canvas = 128
 
-    /// The same mark as kept, not another made from the same picture.
     static func == (a: LogoMark, b: LogoMark) -> Bool { a.mask === b.mask }
 
     init(mask: CGImage, size: CGSize) {
@@ -24,7 +23,6 @@ struct LogoMark: @unchecked Sendable, Equatable {
         self.size = size
     }
 
-    /// A mark kept as a PNG of its mask.
     init?(png: Data, size: CGSize) {
         guard let source = CGImageSourceCreateWithData(png as CFData, nil), let mask = CGImageSourceCreateImageAtIndex(source, 0, nil) else { return nil }
         self.init(mask: mask, size: size)
@@ -37,7 +35,6 @@ struct LogoMark: @unchecked Sendable, Equatable {
         return CGImageDestinationFinalize(destination) ? data as Data : nil
     }
 
-    /// The mark as a template image, for SwiftUI to tint as it tints symbols.
     var template: PlatformImage {
         #if os(macOS)
         let image = NSImage(size: size, flipped: true) { rect in
@@ -51,14 +48,11 @@ struct LogoMark: @unchecked Sendable, Equatable {
         #endif
     }
 
-    /// Draws the mark in one color, centered in a box of a view whose origin is its top left;
-    /// `scale` draws it larger, beside larger text.
     func draw(centeredIn box: CGRect, color: PlatformColor, scale: CGFloat = 1) {
         guard let context = Drawing.context else { return }
         let width = size.width * scale, height = size.height * scale
         let rect = CGRect(x: (box.midX - width / 2).rounded(), y: (box.midY - height / 2).rounded(), width: width, height: height)
         context.saveGState()
-        // A mask is drawn the right way up in a space that is not flipped.
         context.translateBy(x: 0, y: rect.maxY + rect.minY)
         context.scaleBy(x: 1, y: -1)
         context.clip(to: rect, mask: mask)
@@ -67,24 +61,18 @@ struct LogoMark: @unchecked Sendable, Equatable {
         context.restoreGState()
     }
 
-    /// Nil when the picture makes no clear mark: unreadable, a wide wordmark, a speck, or a solid
-    /// block with nothing through it.
     static func make(_ data: Data) -> LogoMark? { try? judge(data).get() }
 
-    /// Why a picture makes no mark, in words for the agent that drew it (`set_project_icon`).
     struct Refusal: Error, Sendable {
         let reason: String
     }
 
-    /// The mark, or why the picture makes none.
     static func judge(_ data: Data) -> Result<LogoMark, Refusal> {
         func refuse(_ reason: String) -> Result<LogoMark, Refusal> { .failure(Refusal(reason: reason)) }
-        // AppKit reads more kinds of pictures than ImageIO alone, a project's SVG among them.
         #if os(macOS)
         guard let source = NSImage(data: data), source.size.width > 0, source.size.height > 0 else { return refuse("it could not be read as a picture") }
         let width = source.size.width, height = source.size.height
         #else
-        // ImageIO reads no SVG; a logo is often one, drawn here.
         let read = CGImageSourceCreateWithData(data as CFData, nil).flatMap { CGImageSourceCreateImageAtIndex($0, 0, nil) }
         guard let image = read ?? SVGMark.render(data), image.width > 0, image.height > 0 else { return refuse("it could not be read as a picture") }
         let width = Double(image.width), height = Double(image.height)
@@ -123,7 +111,6 @@ struct LogoMark: @unchecked Sendable, Equatable {
         }
         let plate = Bounds(alpha, n)
         guard !plate.isEmpty else { return refuse("nothing in it is drawn") }
-        // A plate whose glyph is not taken says why, should it be left a solid block.
         var plateFailure: String?
         if plate.coverage > 0.68, plate.aspect < 1.35 {
             switch glyph(picture, alpha: alpha, plate: plate) {
@@ -137,7 +124,6 @@ struct LogoMark: @unchecked Sendable, Equatable {
         guard shape.aspect <= 2.2 else { return refuse("its shape is more than 2.2 times as long one way as the other") }
         guard max(shape.width, shape.height) >= n / 4 else { return refuse("its shape takes up less than a quarter of the picture") }
         for i in 0..<(n * n) { mask[i] = smooth(0.3, 0.7, mask[i]) }
-        // A solid block says nothing; one a gap or holes run through still does.
         let insetX = shape.width * 18 / 100, insetY = shape.height * 18 / 100
         var clear = 0, inside = 0
         for y in (shape.minY + insetY)...max(shape.minY + insetY, shape.maxY - insetY) {
@@ -169,10 +155,6 @@ struct LogoMark: @unchecked Sendable, Equatable {
         return .success(LogoMark(mask: cg, size: size))
     }
 
-    /// The glyph on a plate, or nil when it has none: the pixels on the other side of the split
-    /// that best parts the plate's lightnesses (Otsu's) from most of its edge, without the parts
-    /// that reach the edge (a rim, shading) or specks beside them, different enough in color, and
-    /// neither a speck nor most of the plate.
     private static func glyph(_ picture: Pixels, alpha: [Double], plate: Bounds) -> Result<[Double], Refusal> {
         let n = picture.n
         var values: [Double] = []
@@ -192,7 +174,6 @@ struct LogoMark: @unchecked Sendable, Equatable {
             let side = smooth(split - 0.05, split + 0.05, picture.lightness(i))
             glyph[i] = alpha[i] * (light ? side : 1 - side)
         }
-        // The parts that stay, and the soft edge around them.
         let parts = Self.parts(glyph, n).filter { part in !part.contains { plate.near($0 % n, $0 / n, within: band) } }
         let largest = parts.map(\.count).max() ?? 0
         var kept = [Bool](repeating: false, count: n * n)
@@ -237,7 +218,6 @@ struct LogoMark: @unchecked Sendable, Equatable {
         return .success(glyph)
     }
 
-    /// The groups of touching pixels more than half there.
     private static func parts(_ mask: [Double], _ n: Int) -> [[Int]] {
         var seen = [Bool](repeating: false, count: n * n)
         var parts: [[Int]] = []
@@ -262,7 +242,6 @@ struct LogoMark: @unchecked Sendable, Equatable {
         return parts
     }
 
-    /// The lightness that best parts the values in two (Otsu's method).
     private static func otsu(_ values: [Double]) -> Double {
         var histogram = [Double](repeating: 0, count: 64)
         for value in values { histogram[min(63, max(0, Int(value * 63.999)))] += 1 }
@@ -289,7 +268,6 @@ struct LogoMark: @unchecked Sendable, Equatable {
     }
 }
 
-/// A rendered picture's pixels, premultiplied, read as plain color.
 private struct Pixels {
     let data: UnsafeMutablePointer<UInt8>
     let n: Int
@@ -306,11 +284,9 @@ private struct Pixels {
         return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]
     }
 
-    /// How near white: the darkest channel.
     func whiteness(_ i: Int) -> Double { color(i).min() ?? 0 }
 }
 
-/// The box of what is more than faintly there, and how much of the box it fills.
 private struct Bounds {
     var minX = Int.max, minY = Int.max, maxX = -1, maxY = -1
     var coverage = 0.0

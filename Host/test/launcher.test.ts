@@ -8,9 +8,6 @@ import { afterEach, beforeEach, test } from 'node:test';
 import { Launcher, LAUNCHER_PROTOCOL, parseState, writeState, type LauncherState } from '../launcher/launcher.ts';
 import { PROGRAMS_MS, temporaryDirectory, waitFor } from './helpers.ts';
 
-// The launcher with stand-in Hosts: each version's `bin/orzen-host` is a small Node script that
-// follows the protocol as its `fake.json` says, and writes what happens to `events.log`.
-
 type Mode = 'ok' | 'crash' | 'silent' | 'write-and-crash';
 
 const FAKE_HOST = `#!/usr/bin/env node
@@ -83,7 +80,6 @@ async function begin(state: Partial<LauncherState> & { current: string }, option
 }
 
 const state = () => parseState(readFileSync(join(root, 'state.json'), 'utf8'))!;
-/// The lines the stand-ins have finished writing: one may be writing the next as this reads.
 const events = (): Record<string, any>[] => existsSync(join(root, 'events.log'))
   ? readFileSync(join(root, 'events.log'), 'utf8').split('\n').slice(0, -1).map(line => JSON.parse(line))
   : [];
@@ -243,7 +239,6 @@ test('installed under a folder whose package.json says CommonJS, as a home folde
   writeFileSync(join(directory.path, 'package.json'), JSON.stringify({ type: 'commonjs' }));
   const name = version('v1');
   const source = fileURLToPath(new URL('../launcher/launcher.ts', import.meta.url));
-  // As the installers do: the version's copy installs, the one in launcher/ is what launchd runs.
   for (const folder of [join(root, 'versions', name, 'launcher'), join(root, 'launcher')]) {
     mkdirSync(folder, { recursive: true });
     copyFileSync(source, join(folder, 'launcher.ts'));

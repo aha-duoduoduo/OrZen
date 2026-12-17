@@ -9,14 +9,11 @@ import { agentStatuses } from './agent-options.ts';
 /// given to it stay its own.
 export interface ModelChoice {
   order: string[];
-  /// The ones offered; null offers all of them, those the agent adds later too.
   shown: string[] | null;
   names: Record<string, string>;
-  /// What a conversation given no model runs; null leaves it to the agent's own.
   default: string | null;
 }
 
-/// A model as the page that manages them lists it: under the agent's own name, with the user's.
 export interface ManagedModel {
   id: string;
   name: string;
@@ -33,7 +30,6 @@ export class ModelChoices {
     this.#agents = agents;
   }
 
-  /// Every agent's status with its models as offered, the others in `hiddenModels`.
   async statuses(): Promise<AgentStatus[]> {
     return (await agentStatuses(this.#agents)).map(status => this.#apply(status));
   }
@@ -74,8 +70,6 @@ export class ModelChoices {
     this.#store.write(tx => tx.setState('host', 'model-choice', agent, choice));
   }
 
-  /// The model a new conversation on the agent is given when none was asked for: none where
-  /// nothing was chosen, which leaves it to the agent's own settings.
   async defaultModel(agent: string): Promise<string | null> {
     const driver = this.#agents.get(agent);
     if (!driver?.capabilities.modelChoice || !this.#saved(agent)) return null;
@@ -94,13 +88,11 @@ export class ModelChoices {
     return { ...status, models: offered.map(named), hiddenModels: models.filter(model => !shown.has(model)).map(named) };
   }
 
-  /// Ones the kept order does not have follow it, as the agent lists them.
   #ordered(agent: string, models: AgentModel[]): AgentModel[] {
     const order = new Map(this.#saved(agent)?.order.map((id, index) => [id, index]));
     return models.toSorted((one, other) => (order.get(one.id) ?? order.size) - (order.get(other.id) ?? order.size));
   }
 
-  /// All of them on a machine that has none of the ones chosen, so it still has models to run.
   #offered(agent: string, models: AgentModel[]): AgentModel[] {
     const shown = this.#saved(agent)?.shown;
     if (!shown) return models;
@@ -109,8 +101,6 @@ export class ModelChoices {
     return offered.length ? offered : models;
   }
 
-  /// The default chosen in OrZen, else the agent's own, while offered; else the first offered.
-  /// Null where the agent's own is not known and nothing hides it.
   #default(agent: string, offered: AgentModel[]): string | null {
     const choice = this.#saved(agent);
     const has = (id: string | null | undefined) => Boolean(id) && offered.some(model => model.id === id);

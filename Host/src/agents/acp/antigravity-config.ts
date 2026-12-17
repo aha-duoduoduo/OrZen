@@ -37,7 +37,6 @@ export function antigravityNativeConfig(command: string, environment: () => Prom
       if (server.sse) throw new Error('Antigravity 不支持 SSE 方式的 MCP');
       const disabled = (await entries())[name]?.disabled === true;
       await agy('add', ...addArguments(name, server));
-      // Adding replaces the entry and turns it on; one turned off here stays off.
       if (disabled) await agy('disable', name);
     },
     removeServer: async name => {

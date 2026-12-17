@@ -1,11 +1,6 @@
 import OrZenKit
 import SwiftUI
 
-/// The agents' prompts in layers (docs/prompts.md), chosen by agent and model: on the left the
-/// layers that can change (the global rules file, with each machine's and a comparison with
-/// another agent's; what OrZen and the user add for the agent; the templates by model), on the
-/// right everything the model gets, in order, what is said twice marked. The same on every
-/// machine; the machine chosen above is the one whose agents and files are shown.
 struct PromptsSection: View {
     var model: SettingsModel
     @State private var prompts: PromptsModel?
@@ -47,7 +42,6 @@ struct PromptsSection: View {
         }
     }
 
-    /// The agent, and the model whose prompt the right shows.
     private func choices(_ prompts: PromptsModel) -> some View {
         HStack(spacing: 10) {
             CapsuleChoice(options: prompts.agents.map { id in
@@ -157,7 +151,6 @@ struct PromptsSection: View {
         }
     }
 
-    /// The mode and the models in one line, the chosen model said first when it is one of them.
     private func summary(_ template: PromptLayers.Template, _ prompts: PromptsModel) -> String {
         let agent = prompts.host.agent(prompts.agent)
         let names = template.models.map { agent?.modelName($0) ?? $0 }
@@ -175,7 +168,6 @@ func firstLine(_ text: String) -> String {
     text.split(whereSeparator: \.isNewline).first.map(String.init) ?? text
 }
 
-/// What a sheet on the prompts page edits.
 enum PromptSheet: Identifiable {
     case rules, harness, compare
     case template(PromptLayers.Template?)
@@ -190,13 +182,10 @@ enum PromptSheet: Identifiable {
     }
 }
 
-/// Everything the chosen model gets, in order: each part under its name (OrZen's locked), what
-/// another part says too marked in the warm color with where.
 struct PromptFinalView: View {
     var prompts: PromptsModel
     @State private var opened: Set<String> = []
 
-    /// A part longer than this shows its first lines until opened.
     private static let shown = 8
 
     var body: some View {
@@ -251,7 +240,6 @@ struct PromptFinalView: View {
                             Text("和“\(all.first { $0.id == other }?.name ?? other)”重复").font(.system(size: Theme.capSize)).foregroundStyle(Color(Theme.warm))
                         }
                     }
-                    // The fill reaches past the words, which stay on the other lines' edge.
                     .background {
                         if twice != nil {
                             RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color(Theme.warm).opacity(0.10))

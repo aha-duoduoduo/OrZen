@@ -1,8 +1,6 @@
 import AppKit
 import OrZenKit
 
-/// The viewer's buttons: take one out of what waits to be sent, copy, save, share, put it on a
-/// card, open it elsewhere, close.
 extension MediaViewer {
     func makeButtons() {
         @discardableResult
@@ -13,7 +11,6 @@ extension MediaViewer {
             actions.addSubview(button)
             return button
         }
-        // Taking one out comes first, far from closing, and the rest keep their places.
         if gallery.remove != nil {
             add("trash", String(localized: "移除")) { viewer, _ in viewer.removeItem() }
         }
@@ -40,7 +37,6 @@ extension MediaViewer {
         }
     }
 
-    /// Copied, the button shows a check for a moment, as copying in the transcript does.
     func copyItem() {
         context.copyToPasteboard(gallery.items[index])
         guard let copyButton else { return }

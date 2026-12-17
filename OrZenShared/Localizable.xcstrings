@@ -1234,23 +1234,6 @@
         }
       }
     },
-    "week.agents": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Agents"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Agent"
-          }
-        }
-      }
-    },
     "⌘+ 放大，⌘- 缩小，⌘0 恢复默认": {
       "localizations": {
         "en": {
@@ -6130,38 +6113,6 @@
         }
       }
     },
-    "更换": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Replace"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "更换"
-          }
-        }
-      }
-    },
-    "更换文件": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Replace File"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "更换文件"
-          }
-        }
-      }
-    },
     "更新": {
       "localizations": {
         "en": {
@@ -7706,17 +7657,6 @@
         }
       }
     },
-    "生成邀请，供新设备加入": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Create an invitation for a new device to join"
-          }
-        }
-      }
-    },
     "用 %@ 打开": {
       "localizations": {
         "en": {
@@ -8247,22 +8187,6 @@
         }
       }
     },
-    "粘贴更换": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Paste to Replace"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "粘贴更换"
-          }
-        }
-      }
-    },
     "粘贴邀请链接": {
       "localizations": {
         "en": {
@@ -8659,22 +8583,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "自定义识别服务"
-          }
-        }
-      }
-    },
-    "自定义识别服务已更换": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Custom speech service replaced"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "自定义识别服务已更换"
           }
         }
       }
@@ -9751,16 +9659,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "This host has no agent yet"
-          }
-        }
-      }
-    },
-    "这台设备使用旧配对": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "This device uses older pairing"
           }
         }
       }

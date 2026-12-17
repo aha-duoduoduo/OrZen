@@ -3,9 +3,6 @@ import type { Store } from '../store/store.ts';
 import type { Writer } from '../store/writer.ts';
 import * as transitions from './transitions/index.ts';
 
-/// Models of an agent known by other names now: the conversations that use them, and the turns
-/// that ran them, are written with the new ones. A session already open keeps the name it opened
-/// with until it opens again.
 export function renameModels(store: Store, write: <T>(body: (tx: Writer) => T) => T, agent: string, names: Record<string, string>): { conversations: number; turns: number } {
   const renamed = store.conversations({ includeArchived: true }).filter(conversation =>
     conversation.agent === agent && conversation.model && Object.hasOwn(names, conversation.model));

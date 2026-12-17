@@ -7,13 +7,11 @@ import type { RequestAnswer, RequestChoice } from '../../contracts/records.ts';
 import { inMachineHost, ucuProgram } from '../../contracts/ucu.ts';
 
 export interface UcuOptions {
-  /// The program and its first arguments; the user's own `ucu` when not given.
   command?: string[];
   restartMs?: number;
   replyTimeoutMs?: number;
 }
 
-/// What waits for the user in UCU, as `ucu requests` tells it (UCU's documentation).
 interface WaitingRequest {
   id: string;
   createdAt?: string;
@@ -43,11 +41,8 @@ interface Reply {
   png?: string;
 }
 
-/// One request on show, with the way to take its card back.
 interface Shown {
   request: WaitingRequest;
-  /// The conversation that asked; null for the machine's own, a system dialog no conversation is
-  /// known for.
   conversationId: string | null;
   taken: AbortController;
 }
@@ -71,8 +66,6 @@ export function ucu(options: UcuOptions = {}): Extension {
       stopping = () => bridge.stop();
       host.method('screenshot', params => bridge.screenshot(params));
       host.on('conversationDeleted', conversation => bridge.moveFrom(conversation.id));
-      // Started as a task, which runs once the Host has settled what its last run left: requests
-      // open by then would be taken for ones that restart cut.
       host.tasks.handle('start', async () => {
         bridge.start();
         return { status: 'done' };
@@ -87,7 +80,6 @@ export function ucu(options: UcuOptions = {}): Extension {
 
 class Bridge {
   #host: HostApi;
-  /// Given for a test; else found each time it is started (contracts/ucu.ts).
   #command: string[] | null;
   #restartMs: number;
   #replyTimeoutMs: number;
@@ -118,7 +110,6 @@ class Bridge {
     this.#takeAll();
   }
 
-  /// A dialog's picture, for a card that has one.
   async screenshot(params: Record<string, unknown>): Promise<{ png: string }> {
     if (typeof params.id !== 'string') throw new HostError('invalid', '缺少请求');
     const reply = await this.#send({ screenshot: params.id });
@@ -126,7 +117,6 @@ class Bridge {
     return { png: reply.png };
   }
 
-  /// A conversation deleted while it waited: what it asked goes on the same way as one with none.
   moveFrom(conversationId: string): void {
     for (const shown of this.#shown.values()) {
       if (shown.conversationId !== conversationId) continue;
@@ -151,7 +141,6 @@ class Bridge {
       onMessage: event => this.#event(event as UcuEvent),
       onExit: () => {
         this.#process = null;
-        // Without UCU nothing it asked is open; what still is comes again with the next snapshot.
         this.#takeAll();
         this.#again(this.#restartMs);
       }
@@ -179,13 +168,11 @@ class Bridge {
   #event(event: UcuEvent): void {
     switch (event.type) {
       case 'snapshot': return this.#snapshot(event.requests ?? []);
-      // Updated: another card, which takes the old one's place.
       case 'request.opened':
       case 'request.updated': return void this.#show(event.request);
       case 'request.closed': return this.#closed(event);
       case 'request.auto': return void this.#auto(event);
       case 'reply': return void this.#process?.settle(event.id, { value: event });
-      // UCU adds kinds of events as it grows.
       default: return;
     }
   }
@@ -201,14 +188,11 @@ class Bridge {
     for (const request of inOrder) if (!this.#shown.has(request.id)) void this.#show(request);
   }
 
-  /// Puts a request's card where it belongs, in place of any card it had, and passes the answer on.
   async #show(request: WaitingRequest, note?: string): Promise<void> {
     const taken = new AbortController();
     const previous = this.#shown.get(request.id);
     try {
       const asking = this.#askedBy(request.origin);
-      // UCU's own card, with nobody here to tell: it is on the Mac's screen already.
-      if (!asking && request.source !== 'system') return;
       const shown: Shown = { request, conversationId: asking, taken };
       this.#shown.set(request.id, shown);
       previous?.taken.abort();
@@ -223,7 +207,6 @@ class Bridge {
     }
   }
 
-  /// The conversation a process says it works for, when this Host has it.
   #askedBy(origin: Origin | undefined): string | null {
     const id = origin?.env?.[CONVERSATION_VARIABLE];
     const conversation = id ? this.#host.read.conversation(id) : null;
@@ -234,7 +217,6 @@ class Bridge {
     if (!('choice' in answer)) return;
     const { id } = shown.request;
     const reply = await this.#send({ answer: { id, action: answer.choice, ...(answer.password ? { password: answer.password } : {}) } });
-    // Taken, or gone by now: the event that closes it follows.
     if (reply.ok || reply.error === 'expired' || reply.error === 'dialog_gone' || this.#shown.get(id) !== shown) return;
     void this.#show(shown.request, 'UCU 没有接受这个回答，请再试一次');
   }
@@ -244,11 +226,9 @@ class Bridge {
     if (!shown) return;
     this.#shown.delete(event.id);
     shown.taken.abort();
-    // A call still waiting hears the answer itself; one that returned first is told here.
     if (event.callWaiting !== false || !event.action || !shown.conversationId) return;
     if (event.reason !== 'answered' && event.reason !== 'answered_on_mac') return;
     const conversation = this.#host.read.conversation(shown.conversationId);
-    // Stopped by the user, who decides what comes next.
     if (!conversation || conversation.deletedAt || this.#host.read.latestTurn(conversation.id)?.status === 'interrupted') return;
     void this.#host.send({
       requestId: `ucu:${event.id}`, conversationId: conversation.id, delivery: 'queue',
@@ -256,8 +236,6 @@ class Bridge {
     }).catch(error => this.#host.log('wake.failed', { id: event.id, error: errorText(error) }));
   }
 
-  /// UCU filled a password by a rule the user made: nothing to answer, but they are told; in the
-  /// conversation that caused it, or, for none, by a notice alone.
   async #auto(event: Extract<UcuEvent, { type: 'request.auto' }>): Promise<void> {
     try {
       const conversationId = this.#askedBy(event.origin);
@@ -282,7 +260,6 @@ class Bridge {
   }
 }
 
-/// What the agent hears: the outcome and nothing of how it came.
 function outcome(request: WaitingRequest, action: string): string {
   const label = request.actions.find(entry => entry.id === action)?.label;
   const what = label ? `用户对“${request.title}”选择了“${label}”。` : `用户处理完了“${request.title}”。`;

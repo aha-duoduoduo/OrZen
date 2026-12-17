@@ -2,18 +2,12 @@ import AppKit
 import OrZenKit
 import SwiftUI
 
-/// A Harness whose desktop app is on this Mac without the CLI OrZen runs: its icon, its name over
-/// what is left (安装 or 登录), then the command to run in a terminal, whole, to copy, and a check
-/// once nothing is left. In the first start and on the Harness page alike.
 struct HarnessSetupRow: View {
     let agent: String
     let name: String
-    /// What is left; nil once it is done.
     let setup: AgentSetup?
-    /// The name's column, so the commands line up.
     var nameWidth: CGFloat = 84
 
-    /// The command's box; the first start gives it more room when there are fewer rows.
     var height: CGFloat = 30
 
     @State private var copied = false
@@ -24,7 +18,6 @@ struct HarnessSetupRow: View {
                 .frame(width: 20)
             VStack(alignment: .leading, spacing: 1) {
                 Text(verbatim: name).font(.system(size: 13)).foregroundStyle(Color(Theme.t1)).lineLimit(1)
-                // Kept in place once done, so the name does not move.
                 Text(setup?.missing == .signIn ? String(localized: "harness.setup.signIn", defaultValue: "登录") : String(localized: "安装"))
                     .font(.system(size: 11)).foregroundStyle(Color(Theme.t3))
                     .opacity(setup == nil ? 0 : 1)
@@ -72,13 +65,10 @@ struct HarnessSetupRow: View {
         .padding(.leading, 10).padding(.trailing, 4)
         .frame(height: height)
         .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color(Theme.code)))
-        // A different command (signing in after installing) comes in as a new one.
         .id(text)
     }
 }
 
-/// On the Harness page: the same rows, for a machine with a Harness's desktop app and not its CLI.
-/// One done stays, checked, while the page is open.
 struct HarnessSetupCard: View {
     var host: HostModel
     @State private var shown: [String] = []
@@ -90,7 +80,6 @@ struct HarnessSetupCard: View {
         let agents = ids.compactMap { id in host.agents.first { $0.id == id } }
         Group {
             if !agents.isEmpty {
-                // One block, so the page's spacing does not come in twice under the closed words.
                 VStack(alignment: .leading, spacing: 0) {
                     SettingsGroupLabel(text: HarnessSetupHelp.title) {
                         HarnessSetupHelp.Button(open: $helpOpen)
@@ -113,7 +102,6 @@ struct HarnessSetupCard: View {
     }
 }
 
-/// The title over these rows, and why they are there, under a question mark that opens and closes it.
 enum HarnessSetupHelp {
     static let title = String(localized: "这些 Harness 需要安装和登录 CLI")
     static let motion = Animation.easeOut(duration: 0.2)

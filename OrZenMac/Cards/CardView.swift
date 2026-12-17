@@ -1,12 +1,8 @@
 import AppKit
 
-/// One card: a ground of its own, glass or frost as tuned in settings (`MaterialTuning`), with its
-/// title row over what it shows. Behind the front card only its edges show, a little darker the
-/// further back it lies; under the pointer it rises to show its title, and a click brings it to the front.
 @MainActor
 final class CardView: NSView {
     static let headerHeight: CGFloat = 40
-    /// A face in the title row's symbol's place, and a harness's mark before its detail.
     static let markSize: CGFloat = 18
     static let detailMarkSize: CGFloat = 12
     var onPick: (() -> Void)?
@@ -15,17 +11,11 @@ final class CardView: NSView {
     let stage = FlippedView()
     private let body = FlippedView()
     private let material = MaterialView(.cards)
-    /// In full screen there is no desktop behind the window for a frost of it: the picture the
-    /// window's ground draws then, under a frost of its own.
     private var standIn: GroundStandIn?
     private let shade = Shade()
     private let header = CardHeader()
-    /// 0 at the front, then how far back it lies.
     private(set) var depth = 0
-    /// Lifted off what it floats over by a shadow: the front card, and the cards on the move. One
-    /// behind at rest shows only its edge, which a shadow would darken from under the card in front.
     var lifted = true { didSet { if lifted != oldValue { updateShadow(animated: true) } } }
-    /// Under the last card that shows, out of sight: no body to lay out or draw.
     var buried = false {
         didSet {
             guard buried != oldValue else { return }
@@ -40,12 +30,8 @@ final class CardView: NSView {
         }
     }
     private static let shadowFade: CFTimeInterval = 0.25
-    /// Shown at this share of its size, laid out at the full size: a tile.
     var scale: CGFloat = 1 { didSet { if scale != oldValue { needsLayout = true } } }
-    /// A tile: a click anywhere on it picks it, and nothing in it takes the pointer.
     var picksOnClick = false { didSet { setAccessibilityRole(picksOnClick || depth > 0 ? .button : .group) } }
-    /// Where the cards over it lie, in its own coordinates: it draws only what shows past them, so
-    /// a card seen through another does not darken it, and every card shows as the front one does.
     var cutouts: [CGRect] = [] { didSet { if cutouts != oldValue { updateMask() } } }
     private struct MaskGeometry: Equatable {
         let bounds: CGRect
@@ -76,7 +62,6 @@ final class CardView: NSView {
 
     override var isFlipped: Bool { true }
 
-    /// Its corners follow a frost's tuned ones.
     private func reshape() {
         showMaterial()
         body.layer?.cornerRadius = material.radius
@@ -92,8 +77,6 @@ final class CardView: NSView {
         if needsPicture, let groundPicture { installGround(groundPicture) }
     }
 
-    /// The picture the window's ground draws, or nil once it has gone: the card's fades with it
-    /// and leaves, since kept in the card, even unseen, it keeps the desktop from showing through.
     func showGround(_ picture: GroundPicture?) {
         groundPicture = picture
         guard let picture else {
@@ -123,7 +106,6 @@ final class CardView: NSView {
         placeGround()
     }
 
-    /// The picture stays where it lies on the screen as the card moves over it.
     func placeGround() {
         guard let standIn, !standIn.isHidden, let window else { return }
         let corner = window.convertPoint(toScreen: convert(CGPoint(x: 0, y: bounds.height), to: nil))
@@ -154,12 +136,9 @@ final class CardView: NSView {
         let dark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
         let shadeAlpha = peek != nil ? 0 : CGFloat(min(next, CardStackController.behind)) * (dark ? 0.05 : 0.045)
         setAccessibilityRole(next == 0 && !picksOnClick ? .group : .button)
-        // Behind, the row shows its mark and title alone, centred in what shows of the card; it
-        // moves there at once while hidden, and along with the card once it shows.
         header.quiet = next > 0
         if let peek { headerShift = (peek - Self.headerHeight) / 2 } else if next == 0 { headerShift = 0 }
         placeHeader(animated: animated && wasShown)
-        // Behind, its title row is gone for the pointer and VoiceOver too.
         if shown { header.isHidden = false }
         if animated {
             CardMotion.fade(shade, to: shadeAlpha, duration: 0.25)
@@ -175,9 +154,7 @@ final class CardView: NSView {
         }
     }
 
-    /// How much of it shows over the card in front while the pointer lifts it.
     private var peek: CGFloat?
-    /// How far its title row sits up from its place, centred in what shows of a lifted card.
     private var headerShift: CGFloat = 0
 
     private func placeHeader(animated: Bool) {
@@ -189,7 +166,6 @@ final class CardView: NSView {
     override func layout() {
         super.layout()
         guard !buried else { return }
-        // A tile draws its content smaller, laid out at the size of a card.
         body.frame = bounds
         body.setBoundsSize(CGSize(width: bounds.width / scale, height: bounds.height / scale))
         let inside = body.bounds
@@ -216,13 +192,11 @@ final class CardView: NSView {
             return
         }
         let mask = (layer.mask as? CAShapeLayer) ?? CAShapeLayer()
-        // What any card over it covers is cut out, however they overlap.
         func path(_ cutout: CGRect) -> CGPath {
             let corner = min(material.radius, cutout.width / 2, cutout.height / 2)
             return CGPath(roundedRect: cutout, cornerWidth: corner, cornerHeight: corner, transform: nil)
         }
         let covered = cutouts.dropFirst().reduce(path(cutouts[0])) { $0.union(path($1)) }
-        // The cutouts are in the body's bounds, which a tile shows smaller.
         var toView = CGAffineTransform(scaleX: scale, y: scale)
         CATransaction.begin()
         CATransaction.setDisableActions(true)
@@ -238,8 +212,6 @@ final class CardView: NSView {
         showMaterial()
         updateShadow(animated: false)
     }
-
-    /// Lifted off what it floats over by a soft shadow, as the window's other floating things are.
 
     private func updateShadow(animated: Bool) {
         guard let layer else { return }
@@ -259,8 +231,6 @@ final class CardView: NSView {
         layer.shadowOpacity = opacity
     }
 
-    // A card behind the front one is picked by a click on what shows of it; the front one keeps
-    // clicks on its empty parts from reaching the conversation under it.
     override func mouseDown(with event: NSEvent) {}
     override func mouseUp(with event: NSEvent) {
         guard depth > 0 || picksOnClick, bounds.contains(convert(event.locationInWindow, from: nil)) else { return }
@@ -279,7 +249,6 @@ final class CardView: NSView {
     }
 }
 
-/// Darkens a card further back; clicks pass through it.
 private final class Shade: NSView {
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -292,8 +261,6 @@ private final class Shade: NSView {
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }
 
-/// A card's title row: its mark, its name and a quieter detail, then what acts on it, a new side
-/// question and closing it.
 @MainActor
 private final class CardHeader: NSView, NSViewToolTipOwner {
     var onClose: (() -> Void)?
@@ -307,12 +274,10 @@ private final class CardHeader: NSView, NSViewToolTipOwner {
     private let add = BarButton(symbol: StepSymbols.aside, label: String(localized: "新的旁问"), help: String(localized: "新的旁问"), symbolSize: 12)
     private let close = BarButton(symbol: "xmark", label: String(localized: "关闭卡片"), help: String(localized: "关闭卡片"), symbolSize: 11)
     private static let button = CGSize(width: 28, height: 26)
-    /// Behind the front card: its mark and title alone, the title running the row's width.
     var quiet = false {
         didSet {
             guard quiet != oldValue else { return }
             needsLayout = true
-            // Back at the front, what acts on the card comes in as its content does.
             guard !quiet else { return }
             for button in [close, add] + actions { CardMotion.set(button, alpha: 0); CardMotion.fade(button, to: 1, duration: 0.22, delay: 0.08) }
         }
@@ -366,8 +331,6 @@ private final class CardHeader: NSView, NSViewToolTipOwner {
             titleRight = right - 6
             needsDisplay = true
         }
-        // The title's tooltip covers the title alone: over the whole row it would show over the
-        // buttons in place of theirs. A card behind, risen to show its title, has none.
         let tipRect = quiet ? .zero : CGRect(x: 0, y: 0, width: max(0, right), height: bounds.height)
         if tipRect != titleTipRect {
             if let titleTip { removeToolTip(titleTip) }
@@ -385,7 +348,6 @@ private final class CardHeader: NSView, NSViewToolTipOwner {
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        // A subagent's face is a view of its own, moving while it works; other cards draw a symbol.
         if face.isHidden, let mark = Symbol.image(symbol, size: 12, weight: .medium, color: Theme.t2) {
             Symbol.draw(mark, centeredIn: CGRect(x: 14, y: 0, width: 16, height: bounds.height))
         }

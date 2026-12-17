@@ -1,15 +1,10 @@
 import CoreGraphics
 import OrZenKit
 
-/// How high the rows are of the sections of a conversation not on this device, so that its
-/// scroller shows all of it from the moment it opens: as they were when last laid out here, else
-/// told from the Host's counts (`RowShape`), set right by how far those are off for the sections
-/// that are here.
 struct SectionHeights: Codable, Sendable {
     struct Known: Codable, Sendable {
         var seq: Int
         var height: CGFloat
-        /// The turns with a part in it whose work was in sight.
         var open: [String]
     }
 
@@ -27,7 +22,6 @@ struct SectionHeights: Codable, Sendable {
         self = SectionHeights(width: width, scale: scale)
     }
 
-    /// Takes the heights of sections laid out in full, by the rows of a build.
     mutating func note(_ heights: [Int: CGFloat], records: HeldRecords, open: (String) -> Bool) {
         var measured: CGFloat = 0, told: CGFloat = 0
         for (start, height) in heights {
@@ -40,7 +34,6 @@ struct SectionHeights: Codable, Sendable {
         if ratio == nil, told > 400, measured > 400 { ratio = min(1.6, max(0.6, measured / told)) }
     }
 
-    /// `folds`: a coordinator, whose exchanges fold into lines.
     func height(of section: Section, open: [String], folds: Bool) -> CGFloat {
         if let known = known[section.start], known.open == open, known.seq == section.seq { return known.height }
         return Self.told(section, open: open, width: width, exchanges: !folds) * (ratio ?? 1)

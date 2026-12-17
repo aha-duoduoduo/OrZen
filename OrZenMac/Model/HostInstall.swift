@@ -1,17 +1,8 @@
 import Foundation
 import ServiceManagement
 
-/// Makes sure this Mac has its Host running: the first launch calls it as its animation starts and
-/// goes on once it returns; "重试" calls it again. A Host already running answers at once.
-///
-/// When this Mac has no Host, the one the app carries (`Contents/Resources/Host`, docs/host-in-app.md)
-/// is installed: its owner token in the login keychain, a runtime staged into the Host's folder in
-/// Application Support, and the app's LaunchAgent registered with SMAppService, which starts it now
-/// and at every login. A Host installed from a checkout (`Host/scripts/install-launch-agent.sh`) is
-/// left as it is.
 @MainActor
 enum HostInstall {
-    /// Why the Host could not be started, in one line for the user.
     struct Failure: LocalizedError {
         var reason: String
         var errorDescription: String? { reason }
@@ -30,7 +21,6 @@ enum HostInstall {
         try await task.value
     }
 
-    /// Whether the Host answers its health check, at the address the app connects to.
     nonisolated static func answers() async -> Bool {
         guard var parts = URLComponents(url: LocalHost.url, resolvingAgainstBaseURL: false) else { return false }
         parts.scheme = parts.scheme == "wss" ? "https" : "http"
@@ -44,13 +34,10 @@ enum HostInstall {
     }
 
     private static func install(timeout: Duration) async throws {
-        // The test copy not given this Mac's Host does not ask it whether it runs either.
         guard LocalHost.usesOwnHost || pointedElsewhere else { throw Failure(reason: String(localized: "这台 Mac 的 Host 没有应答")) }
         if await answers() { return }
         if let carried = carried, !installedFromCheckout, !pointedElsewhere, managesHost {
             #if ORZEN_TEST_HOOKS
-            // `-OrZenStageScript <path>`: the carried Node runs this in place of staging, before
-            // anything is installed, so a test sees how a failing install is reported.
             if let script = UserDefaults.standard.string(forKey: "OrZenStageScript") {
                 try await run(carried.appendingPathComponent("node").path, [script], failure: String(localized: "无法安装 Host"))
             }
@@ -80,14 +67,12 @@ enum HostInstall {
         host.updateHost()
     }
 
-    /// The commit the carried Host was built from (its build.json), as the Host's version names it.
     private static var carriedCommit: String? {
         guard let file = carried?.appendingPathComponent("host/build.json"), let data = try? Data(contentsOf: file),
               let built = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
         return built["commit"] as? String
     }
 
-    /// The Host the app carries; nil for a build without one.
     private static var carried: URL? {
         guard let folder = Bundle.main.resourceURL?.appendingPathComponent("Host", isDirectory: true),
               FileManager.default.isExecutableFile(atPath: folder.appendingPathComponent("node").path) else { return nil }
@@ -108,13 +93,11 @@ enum HostInstall {
 
     private static var runtime: URL { support.appendingPathComponent("runtime", isDirectory: true) }
 
-    /// A LaunchAgent of the same name in ~/Library/LaunchAgents: a Host installed from a checkout.
     private static var installedFromCheckout: Bool {
         let agents = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/LaunchAgents")
         return FileManager.default.fileExists(atPath: agents.appendingPathComponent(Identity.hostID + ".plist").path)
     }
 
-    /// `-OrZenLocalHost` points the app at another Host, which it does not install.
     private static var pointedElsewhere: Bool {
         #if ORZEN_TEST_HOOKS
         UserDefaults.standard.string(forKey: "OrZenLocalHost") != nil
@@ -136,7 +119,6 @@ enum HostInstall {
                       failure: String(localized: "无法把 Host 的令牌存进钥匙串"))
     }
 
-    /// Stages the carried runtime as the launcher's first version, as the install script does.
     private static func stage(_ carried: URL) async throws {
         let node = carried.appendingPathComponent("node").path
         let source = carried.appendingPathComponent("host", isDirectory: true)
@@ -174,7 +156,6 @@ enum HostInstall {
     }
 
     #if ORZEN_TEST_HOOKS
-    /// Takes the installed Host off: its agent, folder, logs and token. For tests of the first launch.
     static func uninstall() async {
         try? await agent.unregister()
         let home = FileManager.default.homeDirectoryForCurrentUser
@@ -184,8 +165,6 @@ enum HostInstall {
     }
     #endif
 
-    /// Runs a program to its end; its output, or `failure` with the line of its error output that
-    /// says why. The whole error output then goes to the Host's install log.
     @discardableResult
     private nonisolated static func run(_ path: String, _ arguments: [String], failure: String) async throws -> String {
         let process = Process()
@@ -198,7 +177,6 @@ enum HostInstall {
             record(failure, program: path, status: nil, errors: error.localizedDescription)
             throw Failure(reason: String(localized: "\(failure)：\(error.localizedDescription)"))
         }
-        // Both are read while it runs: a program that fills a pipe waits until it is read.
         async let said = drain(output)
         async let complained = drain(errors)
         let (text, complaint) = await (said, complained)

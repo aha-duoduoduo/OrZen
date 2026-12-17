@@ -2,17 +2,12 @@ import type { HostApi } from '../../contracts/extensions.ts';
 import { errorText } from '../../contracts/errors.ts';
 import type { Reply } from './messaging.ts';
 
-// Answers for senders on other machines: sent at once, or kept until that machine is back.
-
-/// Answers for senders on machines that could not be reached, sent when they come back.
 const OUTBOX = 'outbox';
 
 /// Whether an answer that failed is to be sent again: that machine restarted while it went, or,
 /// one older than 2026-12-12, refused it as it closed.
 const toKeep = (error: unknown) => ['gone', 'busy'].includes(String((error as { code?: unknown }).code));
 
-/// Sends an answer to its sender's machine, or keeps it until that machine is back: away now, or
-/// restarted while it went, when the answer did not reach the Host that is there now.
 export function reply(host: HostApi, machine: string, answer: Reply): void {
   const keep = () => host.state.set(OUTBOX, [...(host.state.get<{ machine: string; reply: Reply }[]>(OUTBOX) ?? []), { machine, reply: answer }]);
   if (!host.machines.find(machine)?.online) return keep();
@@ -49,7 +44,6 @@ export function flush(host: HostApi, machine: string): void {
         await host.machines.call(machine, 'reply', next.reply);
       } catch (error) {
         host.log('reply.failed', { machine, error: errorText(error) });
-        // Gone again: what is left waits for it to be back.
         if (toKeep(error)) return;
       }
       const kept = host.state.get<{ machine: string; reply: Reply }[]>(OUTBOX) ?? [];

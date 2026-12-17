@@ -12,20 +12,14 @@ export interface FoundExtension {
   source: ExtensionSource;
 }
 
-/// An extension module found in a folder, not yet imported.
 export interface ExtensionModule {
   kind: 'built-in' | 'local';
-  /// Its file or folder's name, which says it is the same extension in another version.
   key: string;
   entry: string;
-  /// What loads anew with it: its folder, or the one file.
   scope: string;
   digest: string;
 }
 
-/// Extension modules in a folder: `<name>.ts` or `.js`, or `<name>/index.ts` or `index.js`. A
-/// built-in folder with no entry holds code the extensions share: when it changes, every built-in
-/// one counts as changed, since any of them may use it.
 export function scan(directory: string, kind: 'built-in' | 'local'): ExtensionModule[] {
   if (!existsSync(directory)) return [];
   const found: ExtensionModule[] = [];
@@ -41,7 +35,6 @@ export function scan(directory: string, kind: 'built-in' | 'local'): ExtensionMo
         found.push({ kind, key: name.replace(/\.(ts|js)$/, ''), entry: path, scope: path, digest: digest(path) });
       }
     } catch {
-      // Removed while it was read: the next scan does not see it.
     }
   }
   return shared.length ? found.map(module => ({ ...module, digest: [module.digest, ...shared].join('.') })) : found;
@@ -65,7 +58,6 @@ export async function load(module: ExtensionModule, generation = 0): Promise<Fou
   }
 }
 
-/// Every extension in a folder, imported as at start.
 export async function discover(directory: string, kind: 'built-in' | 'local'): Promise<FoundExtension[]> {
   const found: FoundExtension[] = [];
   for (const module of scan(directory, kind)) found.push(await load(module));

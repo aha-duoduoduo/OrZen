@@ -2,22 +2,11 @@ import AppKit
 import OrZenKit
 import SwiftUI
 
-/// The request at the top of the composer (`RequestPanel`): questions answered by a choice, its
-/// number typed into an empty composer, or in what is written, Return or send going on to the next
-/// or answering; a permission or plan decided by a choice, or declined in what is written, send
-/// then replying; an extension's request decided by one of its buttons, what is written going to
-/// the conversation as ever.
 extension ComposerView {
-    /// The request asked now, until its answer is on its way.
     var asking: ComposerAsk? { ask.flatMap { $0.isSent ? nil : $0 } }
 
-    /// What is written answers the request: it takes words, and no edit or files claim them.
     var answersRequest: Bool { asking?.takesWords == true && editBanner.target == nil && attachments.isEmpty }
 
-    /// The requests waiting in the conversation, then the machine's own (`WaitingAsk`), the first
-    /// asked here: another takes the
-    /// panel's place, none takes it away; another question of the same set, other choices, or
-    /// another count of those waiting, moves the box or redraws the panel.
     func followRequest() {
         let waiting = WaitingAsk.all(app: app, host: host, model: model)
         var changed = false
@@ -65,7 +54,6 @@ extension ComposerView {
         return RequestPanel(ask: ask, counter: counter, host: ask.host) { choice, answer in ask.decide(choice, answer, app: app) }
     }
 
-    /// A choice's number typed into the empty composer while a question waits chooses it.
     func requestKey(_ event: NSEvent) -> Bool {
         guard answersRequest, field.text.isEmpty, let questions = asking?.questions,
               event.modifierFlags.intersection([.command, .option, .control]).isEmpty,
@@ -74,8 +62,6 @@ extension ComposerView {
         return true
     }
 
-    /// The panel's height at the composer's width, with room under its last choice; nothing
-    /// while no request is asked.
     func requestHeight(width: CGFloat) -> CGFloat {
         guard asking != nil, let askHost, width > 0 else { return 0 }
         return ceil(askHost.sizeThatFits(in: CGSize(width: width, height: .greatestFiniteMagnitude)).height) + 4

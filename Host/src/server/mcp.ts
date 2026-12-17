@@ -5,8 +5,6 @@ import { errorText } from '../contracts/errors.ts';
 
 const MAX_BODY_BYTES = 4 * 1024 * 1024;
 const PROTOCOL_VERSIONS = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'];
-/// Clients give up on a reply that sends nothing for a while: Claude Code after a minute, Pi and
-/// Node's own fetch after five, while a delegated task is waited on for twenty.
 const STILL_RUNNING_MS = 20_000;
 
 export interface RpcMessage {
@@ -16,9 +14,6 @@ export interface RpcMessage {
   params?: Record<string, unknown>;
 }
 
-/// The tools part of MCP over Streamable HTTP: agents POST JSON-RPC and get JSON back, or for a
-/// tool call an event stream that keeps saying the tool still runs. The path token tells which
-/// conversation's agent is calling. There is no server-to-client stream of its own.
 export class McpEndpoint {
   #extensions: ExtensionHost;
   #info: HostInfo;
@@ -77,8 +72,6 @@ export class McpEndpoint {
   }
 }
 
-/// One POST of MCP over Streamable HTTP: each JSON-RPC request goes to `call`, and comes back as JSON
-/// or, for a tool call, as an event stream that keeps saying the tool still runs.
 export async function serveRpc(request: IncomingMessage, response: ServerResponse, call: (message: RpcMessage, signal: AbortSignal) => Promise<unknown>): Promise<void> {
   if (request.method !== 'POST') {
     response.writeHead(405, { allow: 'POST' }).end();
@@ -108,7 +101,6 @@ export async function serveRpc(request: IncomingMessage, response: ServerRespons
   sendJson(response, 200, Array.isArray(body) ? await replies : (await replies)[0]);
 }
 
-/// A request's body as text; throws once it is longer than `limit` bytes.
 export async function readBody(request: IncomingMessage, limit: number): Promise<string> {
   const chunks: Buffer[] = [];
   let size = 0;

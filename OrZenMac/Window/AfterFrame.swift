@@ -15,7 +15,6 @@ enum AfterFrame {
     static func run(frames: Int = 2, _ work: @escaping @MainActor () -> Void) {
         waiting.append((frames, work))
         guard link == nil else { return }
-        // The window's own screen: one at 120 Hz beside one at 60 counts its frames apart.
         let window = NSApp.mainWindow ?? NSApp.windows.first { $0.isVisible }
         guard let screen = window?.screen ?? NSScreen.main ?? NSScreen.screens.first else {
             DispatchQueue.main.async { flush() }
@@ -42,7 +41,6 @@ enum AfterFrame {
         for work in due { work() }
     }
 
-    /// With no screen there is no frame to wait for.
     private static func flush() {
         let due = waiting.map(\.work)
         waiting = []

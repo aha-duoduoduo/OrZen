@@ -41,7 +41,6 @@ test('a question of the user\'s in between does not cost those who wait for work
   };
   const heard = (host: typeof a.host, id: string) => host.store.conversationItems(id).filter(item => item.kind === 'user').map(item => String(item.data.text)).slice(1);
 
-  // The member two conversations wait for, and a task its parent waits for.
   const member = await b.start('member', '成员');
   member.session.end();
   const here = await b.start('here', '本机的协调');
@@ -58,7 +57,6 @@ test('a question of the user\'s in between does not cost those who wait for work
   const all = () => waiting.map(([host, id]) => heard(host, id));
   const idle = (id: string) => waitFor(() => b.host.store.conversation(id)?.status === 'idle');
 
-  // `during`: the work ends while the question is answered, not after.
   for (const during of [false, true]) {
     for (const { id, session } of [member, child]) {
       if (during && id === member.id) {
@@ -74,7 +72,6 @@ test('a question of the user\'s in between does not cost those who wait for work
       say(session, `${during}-aside`, '四');
       await idle(id);
       if (during) {
-        // It heard of it within that answer, and begins no turn of its own.
         session.emit({ type: 'ended', error: null });
         continue;
       }
@@ -91,7 +88,6 @@ test('a question of the user\'s in between does not cost those who wait for work
       assert.ok(!texts.includes('四'));
     }
     if (during) break;
-    // Their own turns, begun by those answers, are over.
     for (const { session } of [here, away, parent]) session.end();
     for (const { session } of [here, away, parent]) session.end();
     await b.host.service.send({ requestId: 'again-here', from: user, conversationId: here.id, text: '继续' });

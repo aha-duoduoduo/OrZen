@@ -5,7 +5,6 @@ import { constants as osConstants, tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 export interface BackgroundLimits {
-  /// How long a command may hold up the agent before it goes on in the background.
   moveAfterMs: number;
   /// How long in the background without new output before the agent is first asked to look; each
   /// later check waits twice as long as the one before.
@@ -20,12 +19,8 @@ const DEFAULT_LIMITS: BackgroundLimits = {
   moveAfterMs: 120_000, firstCheckMs: 10 * 60_000, stopSilentMs: 2 * 60 * 60_000, pollMs: 60_000, maxOutputBytes: 5 * 1024 ** 3
 };
 
-/// `timeout` is in seconds, but models write milliseconds out of habit. A value this large is
-/// nearly always that mistake, and read as seconds it would mean hours; it is ignored.
 export const MISTAKEN_TIMEOUT = 10_000;
 const EXIT_STDIO_GRACE_MS = 100;
-/// A command that has run this long when a message comes goes to the background for it; a shorter
-/// one is about to end, and the message waits for it.
 const MESSAGE_MOVE_AFTER_MS = 10_000;
 const TAIL_CHARACTERS = 2_000;
 
@@ -38,23 +33,18 @@ interface Shell {
 interface RunOptions {
   onData(data: Buffer): void;
   signal?: AbortSignal;
-  /// Seconds, as the agent asked.
   timeout?: number;
   env?: NodeJS.ProcessEnv;
 }
 
 export interface Note {
-  /// What the agent is told.
   content: string;
-  /// A line for the conversation.
   summary: string;
-  /// It ended by a signal nobody here sent, as when the agent killed it.
   killed?: boolean;
 }
 
 interface RunResult {
   exitCode: number;
-  /// The command goes on in the background; the agent is told when it ends.
   moved?: BackgroundCommand;
 }
 
@@ -65,7 +55,6 @@ export interface BackgroundCommand {
   pid: number;
   logPath: string;
   startedAt: number;
-  /// It went to the background early, for a message that came while it ran.
   forMessage?: boolean;
 }
 
@@ -74,17 +63,12 @@ interface Job extends BackgroundCommand {
   log: WriteStream;
   bytes: number;
   lastOutputAt: number;
-  /// How many checks on its silence have gone by since its last output.
   checks: number;
   moved: boolean;
-  /// Why the Host side stopped it; null when it ended by itself.
   stopped: string | null;
   tail: string;
-  /// The timeout the agent asked for, which stays on processes left behind by its shell.
   limit: NodeJS.Timeout | null;
-  /// The shell's exit code, once it ended while processes it started were still running.
   shellExit: number | null;
-  /// Moves it to the background now, while it runs in the foreground.
   toBackground: (() => void) | null;
 }
 
@@ -108,7 +92,6 @@ export class BackgroundCommands {
     this.#limits = { ...DEFAULT_LIMITS, ...options.limits };
     this.#notify = options.notify;
     this.#count = options.count;
-    // Pi's own shutdown normally comes first; this covers a signal that ends it.
     process.once('exit', this.#killAll);
   }
 
@@ -116,7 +99,6 @@ export class BackgroundCommands {
     return Math.round(this.#limits.moveAfterMs / 1000);
   }
 
-  /// The same command in the same folder, already going on in the background.
   running(command: string, cwd: string): BackgroundCommand | null {
     return [...this.#jobs].find(job => job.moved && job.command === command && job.cwd === cwd) ?? null;
   }
@@ -155,7 +137,6 @@ export class BackgroundCommands {
         options.signal?.removeEventListener('abort', abort);
       };
       const moveOut = (forMessage: boolean) => {
-        // A sleep has nothing to go on with: it is how an agent waits, and it is told not to.
         if (/^\s*sleep\b/.test(command)) {
           if (forMessage) interrupted = true;
           else timedOut = true;
@@ -216,7 +197,6 @@ export class BackgroundCommands {
     return moving.length;
   }
 
-  /// Ends everything without telling the agent: its session is going away.
   close(): void {
     this.#closing = true;
     this.#killAll();
@@ -240,7 +220,6 @@ export class BackgroundCommands {
     job.log.end();
   }
 
-  /// The shell of a command in the background ended; what it started may not have.
   #shellEnded(job: Job, exitCode: number): void {
     const left = groupMembers(job.pid);
     if (!left.length) return this.#ended(job, exitCode);
@@ -275,7 +254,6 @@ export class BackgroundCommands {
     });
   }
 
-  /// The count for the Host, and the check on silence, which runs while anything is in the background.
   #changed(): void {
     const moved = [...this.#jobs].filter(job => job.moved);
     if (!this.#closing) this.#count(moved.length);
@@ -327,7 +305,6 @@ export class BackgroundCommands {
 
 const INSPECT = process.platform === 'darwin' ? '`sample PID 1`' : '`ps -o wchan= -p PID`';
 
-/// What the tool result says of a command that went on in the background.
 export function movedNote(job: BackgroundCommand, moveAfterSeconds: number, ignoredTimeout: number | null): string {
   return [
     job.forMessage
@@ -343,14 +320,12 @@ export function alreadyRunningNote(job: BackgroundCommand): string {
   return `Not started: this same command, in this folder, is already running in the background as ${job.id} (for ${duration(Date.now() - job.startedAt)}), with its output in ${job.logPath}. Let it finish: you are told when it ends. To run it again now, stop it first: kill -9 -- -${job.pid}`;
 }
 
-/// The seconds a timeout means, or undefined when there is none or it is taken for a mistake.
 function timeoutSeconds(timeout: number | undefined): number | undefined {
   if (timeout === undefined) return undefined;
   if (!Number.isFinite(timeout) || timeout <= 0) throw new Error('Invalid timeout: must be a finite number of seconds');
   return timeout >= MISTAKEN_TIMEOUT ? undefined : timeout;
 }
 
-/// The processes still in a process group, as `PID command`.
 function groupMembers(group: number): string[] {
   if (group <= 0) return [];
   try {
@@ -374,8 +349,6 @@ function killGroup(job: Job): void {
   }
 }
 
-/// Hands on a child's output and calls back when it ended. A descendant may keep its pipes open
-/// after it exits: then it is done once they fall quiet, without waiting for them to close.
 function whenDone(child: ChildProcess, onData: (data: Buffer) => void, done: (error: Error | null, exitCode: number) => void): void {
   let finished = false;
   let exited = false;

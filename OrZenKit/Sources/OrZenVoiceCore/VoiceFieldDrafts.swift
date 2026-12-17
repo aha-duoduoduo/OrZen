@@ -31,10 +31,6 @@ public struct VoiceCustomFieldEditor: Sendable {
         failures[serviceID]?[key]?.error
     }
 
-    public func unsavedValue(forField key: String, serviceID: String) -> String? {
-        failures[serviceID]?[key]?.value
-    }
-
     public func firstError(
         in services: [VoiceCustomServiceRecord],
         selected: VoiceCustomServiceRecord?

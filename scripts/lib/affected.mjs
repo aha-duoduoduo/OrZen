@@ -12,7 +12,6 @@ import { dirname, join, relative, resolve } from 'node:path';
 const root = resolve(process.argv[2]);
 const changed = readFileSync(0, 'utf8').split('\n').filter(Boolean);
 const checks = new Map();
-// The phone app's folders and project, which scripts/lib/phone.sh names where the phone is built.
 const phonePaths = new Set((process.env.ORZEN_PHONE_PATHS ?? '').split(' ').filter(Boolean));
 const add = (check, ...args) => { const list = checks.get(check) ?? new Set(); args.forEach((arg) => list.add(arg)); checks.set(check, list); };
 
@@ -30,7 +29,6 @@ const files = (folder) => {
   return found;
 };
 
-// The Host's modules, each with the modules that import it.
 const host = join(root, 'Host');
 const importers = new Map();
 for (const file of files(host)) {
@@ -49,8 +47,6 @@ const hostTests = (start) => {
   return [...seen].filter((file) => file.endsWith('.test.ts')).map((file) => relative(host, file));
 };
 
-// Stand-in agents and recorded samples are not imported: the tests name them, by file name or, for the
-// protocol's samples, by message name.
 const testTexts = [...files(host), ...files(join(root, 'Plugins'))].filter((file) => file.endsWith('.test.ts'))
   .map((file) => [file, readFileSync(file, 'utf8')]);
 const namedBy = (path) => {
@@ -62,14 +58,12 @@ for (const path of changed) {
   const [top] = path.split('/');
   if (top === 'Host') {
     const sample = /^Host\/(test|protocol)\//.test(path) && !path.endsWith('.test.ts');
-    // The push service's and OrZenKit's tests read the protocol's samples too.
     if (path.startsWith('Host/protocol/')) { add('push'); add('kit'); }
     if (/\.(ts|mts|mjs|js)$/.test(path) || sample) {
       const tests = [...(/\.(ts|mts|mjs|js)$/.test(path) ? hostTests(join(root, path)) : []), ...(sample ? namedBy(path) : [])];
       tests.length ? add('host', ...tests) : add('host-types');
     } else if (path === 'Host/package.json' || path === 'Host/package-lock.json' || path === 'Host/tsconfig.json') add('host-types');
   } else if (top === 'Plugins') {
-    // A plugin's own tests, beside it, run as the Host's are.
     const folder = join(root, path.split('/').slice(0, 2).join('/'));
     const tests = files(folder).filter((file) => file.endsWith('.test.ts'));
     tests.length ? add('host', ...tests) : add('host-types');

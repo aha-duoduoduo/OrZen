@@ -133,7 +133,6 @@ await runE2E('acp', {
     const stopped = await client.call('message.send', {
       requestId: randomUUID(), conversationId, text: 'Write a 2500-word story about a robot, in many short paragraphs. Do not use tools.'
     });
-    // Some agents send their text only at the end; stop after a few seconds either way.
     const startedAt = Date.now();
     await client.until(() => streamingStarted(client, stopped.turnId) || Date.now() - startedAt > 4_000, '故事开始');
     await client.call('turn.interrupt', { conversationId });

@@ -2,9 +2,6 @@ import AppKit
 import OrZenKit
 import SwiftUI
 
-/// The app: one main window, the menu bar, and the settings window. AppKit builds the window
-/// and its frame; SwiftUI draws a few views inside (the new-conversation page, ⌘K, settings,
-/// request cards). Connecting to the Host waits until the first frame is on screen.
 @main
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
@@ -14,14 +11,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private var watch: ConnectionWatch?
     private var firstLaunchModel: FirstLaunch?
     private var settings: SettingsWindowController?
-    /// What the open settings window shows.
     private weak var settingsModel: SettingsModel?
     private var firstLaunch: FirstLaunchWindowController?
 
     static func main() {
         let application = NSApplication.shared
-        // The chosen appearance before launching finishes: set later, the system still draws what
-        // it draws for the app (the full-screen title bar) in the system's own appearance.
         application.appearance = AppearanceMode.saved.appearance
         let delegate = AppDelegate()
         application.delegate = delegate
@@ -50,7 +44,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         #if ORZEN_TEST_HOOKS
-        // `-OrZenUninstallHost YES`: takes the Host the app installed off this Mac, then quits.
         if UserDefaults.standard.bool(forKey: "OrZenUninstallHost") {
             Task { await HostInstall.uninstall(); NSApp.terminate(nil) }
             return
@@ -63,7 +56,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         if !FirstLaunch.isDue { _ = Owner.makeKey(); Owner.certifyHere() }
         watchKeys()
         app.finishLoading()
-        // A Mac not set up yet starts with the first start's window; the main window opens after it.
         if FirstLaunch.isDue {
             let model = FirstLaunch(app: app) { [weak self] in self?.notifier?.startAsking() }
             firstLaunchModel = model
@@ -95,8 +87,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             startMotionProbe()
             ScaleProbe.startIfRequested(app)
             CardsCheck.startIfRequested(app: app, cards: window.cards)
-            // `-OrZenOpen settings`, `cards` or `sidebar` (closes the sidebar): opens it after launch, for pictures taken where
-            // no keyboard or pointer can reach the app (a virtual Mac on another system).
+            DistributedNotificationCenter.default().addObserver(forName: .init("orzen.test.appearance"), object: nil, queue: .main) { note in
+                let look = (note.object as? String).flatMap(AppearanceMode.init(rawValue:))
+                MainActor.assumeIsolated { look?.apply() }
+            }
             switch UserDefaults.standard.string(forKey: "OrZenOpen") {
             case "settings": DispatchQueue.main.asyncAfter(deadline: .now() + 1) { self.showSettings(nil) }
             case "cards": DispatchQueue.main.asyncAfter(deadline: .now() + 1) { self.window.toggleCards(nil) }
@@ -105,15 +99,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             }
             #endif
             app.start()
-            // A Mac without a Host gets the one the app carries (the first launch waits for it), and
-            // one the app installed follows it to its version once the app is updated.
             Task { [app] in
                 guard (try? await HostInstall.ensure()) != nil, let own = app?.host(LocalHost.key) else { return }
                 await HostInstall.follow(own)
             }
             Task.detached(priority: .utility) { await UCUInstall.replaceOld() }
             watch = ConnectionWatch(app: app)
-            // Copies of other machines' files a preview left at the last quit.
             DispatchQueue.global(qos: .utility).async { PreviewLoader.clearCopies() }
             ImageStore.tidy()
         }
@@ -125,8 +116,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     }
 
     func applicationSupportsSecureRestorableState(_ app: NSApplication) -> Bool { true }
-
-    // MARK: Menu and toolbar actions
 
     @objc func newConversation(_ sender: Any?) {
         window.showWindow(nil)
@@ -160,7 +149,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         if let current = app.current { ConversationMenu.confirmDelete(app: app, host: current.host, id: current.id, in: window.window) }
     }
 
-    /// From a subagent to the conversation that handed it the work; from a branch to the one it came from.
     @objc func openForkOrigin(_ sender: Any?) {
         guard let current = app.current, let conversation = current.conversation,
               let origin = conversation.parentId ?? conversation.forkedFrom?.conversationId else { return }
@@ -217,8 +205,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
     private enum ZoomStep { case `in`, out, reset }
 
-    /// What the key typed with ⌘ asks for, by its character: where + or 0 is differs by keyboard.
-    /// ⌘= is ⌘+ without Shift where + needs it; with Shift, = is another key's on some layouts.
     private static func zoomStep(_ key: String?, shift: Bool) -> ZoomStep? {
         switch key {
         case "+": .in
@@ -229,7 +215,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         }
     }
 
-    /// The 对话 menu acts on the open conversation, and names what it would do to it.
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
         let conversation = app.current?.conversation
         switch item.action {
@@ -260,17 +245,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         }
     }
 
-    /// The settings window over the main window, read from the Host afresh each time it opens.
     @objc func showSettings(_ sender: Any?) {
         showSettings(at: nil)
     }
 
-    /// Settings at 设备与连接, where updates are put in place (`Updates`).
     @objc func showUpdates(_ sender: Any?) {
         showSettings(at: .machine)
     }
 
-    /// 检查更新…: the answer shows at 设备与连接.
     @objc func checkForUpdates(_ sender: Any?) {
         showSettings(at: .machine)
         Updates.shared.check()
@@ -290,11 +272,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         }
     }
 
-    // MARK: Measuring
-
     #if ORZEN_TEST_HOOKS
-    /// Switches among the eight latest conversations, then puts the selection and groups back.
-    /// `-OrZenMotionHost <id>` keeps to one machine's: seeing a conversation reads it there.
     private func startMotionProbe() {
         let saved = (app.selection, app.groupChoices)
         let arguments = ProcessInfo.processInfo.arguments

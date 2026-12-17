@@ -9,7 +9,6 @@ export interface PermissionContext {
   description?: string;
   suppressAlwaysAllowRule?: boolean;
   decisionReason?: string;
-  /// Set when an ask rule of the user's own settings asked, not one of Claude Code's checks.
   matchedAskRule?: object;
   toolUseID: string;
 }
@@ -28,8 +27,6 @@ export function refusedWhenBypassed(permissionMode: string, context: PermissionC
   };
 }
 
-/// What the user is asked when Claude Code calls `canUseTool`: a permission, the questions of
-/// AskUserQuestion, or the plan of ExitPlanMode.
 export function describeRequest(toolName: string, input: Record<string, unknown>, context: PermissionContext): RequestData {
   if (toolName === 'AskUserQuestion') return { request: 'question', questions: askedQuestions(input) };
   if (toolName === 'ExitPlanMode') return { request: 'plan', plan: String(input.plan ?? '') };
@@ -46,7 +43,6 @@ export function describeRequest(toolName: string, input: Record<string, unknown>
   };
 }
 
-/// The commands Claude Code's suggested rules allow, by how they start: `Bash(mkdir:*)` is "mkdir".
 function commandRules(suggestions: PermissionUpdate[] | undefined): string[] {
   return (suggestions ?? []).flatMap(update => update.type === 'addRules' && update.behavior === 'allow'
     ? update.rules.filter(rule => rule.toolName === 'Bash' && rule.ruleContent).map(rule => rule.ruleContent!.replace(/:\*$|\s\*$/, '').trim())
@@ -66,7 +62,6 @@ export function permissionResult(
     return { behavior: 'allow', updatedInput: { ...input, answers: answersByQuestion(request.questions, answer.answers) } };
   }
   if (!('decision' in answer)) return { behavior: 'deny', message: '用户没有回答' };
-  // An approved plan goes on in the mode chosen with it, as Claude Code's own prompt offers.
   if (answer.decision === 'allow' && request.request === 'plan' && answer.permissionMode) {
     return {
       behavior: 'allow', updatedInput: input,
@@ -74,8 +69,6 @@ export function permissionResult(
     };
   }
   if (answer.decision === 'allow') return { behavior: 'allow', updatedInput: input };
-  // Claude Code suggests rules for the project's settings; allowed “for the conversation”, they
-  // hold for this session only, as the button says.
   if (answer.decision === 'allowForSession') {
     const forSession = (context.suggestions ?? []).map(update => ('destination' in update ? { ...update, destination: 'session' as const } : update));
     return { behavior: 'allow', updatedInput: input, ...(request.request === 'permission' ? { updatedPermissions: forSession } : {}) };

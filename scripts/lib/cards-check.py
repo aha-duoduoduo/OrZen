@@ -4,7 +4,6 @@ import json, sys
 steps = {step["name"]: step for step in json.load(open(sys.argv[1]))}
 wrong = []
 
-# The card in front: a title, or its place for one with no title of its own.
 front = {
     "没有旁问时打开": ("list", None), "有旁问时打开": ("entry", "第二个旁问"),
     "收起再打开 1": ("entry", "第二个旁问"), "收起再打开 2": ("entry", "第二个旁问"), "收起再打开 3": ("entry", "第二个旁问"),

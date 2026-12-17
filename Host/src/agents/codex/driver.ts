@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import {
   CONVERSATION_VARIABLE,
   type AgentCapabilities, type AgentCommand, type AgentDriver, type AgentProgram, type AgentEvent, type AgentSession, type AgentStatus, type AgentTrace, type BranchInput, type BranchResult,
-  type ContextLimit, type GenerateInput, type McpServer, type NativeConfig, type NativeHistory, type NativeSessionSummary, type OpenSessionOptions, type SessionListing, type UsageLimits, type ResetOutcome
+  type ContextLimit, type GenerateInput, type NativeConfig, type NativeHistory, type NativeSessionSummary, type OpenSessionOptions, type SessionListing, type UsageLimits, type ResetOutcome
 } from '../../contracts/agents.ts';
 import type { Log } from '../../contracts/extensions.ts';
 import { defaultPermissionOption } from '../permissions.ts';
@@ -33,13 +33,9 @@ interface CodexDriverOptions {
   hostVersion: string;
   log: Log;
   trace?: AgentTrace;
-  /// Given each process it starts for conversations, as it starts.
   onProcess?: (child: ChildProcess) => void;
 }
 
-/// Codex through the App Server of the user's own Codex CLI: their login, `~/.codex/config.toml`,
-/// model providers, skills and MCP servers apply, and threads are stored in `~/.codex` as in a
-/// terminal.
 export class CodexDriver implements AgentDriver {
   readonly id = 'codex';
   readonly name = 'Codex';
@@ -48,14 +44,10 @@ export class CodexDriver implements AgentDriver {
   readonly capabilities: AgentCapabilities = { history: true, compactAt: true, idleCompaction: CODEX_IDLE_COMPACTION };
   #options: CodexDriverOptions;
   #server: Promise<CodexAppServer> | null = null;
-  /// A new version is installed and the server still runs the old one.
   #outdated = false;
   #sessions = new Map<string, CodexSession>();
-  /// Each model's faster service tier, from the last model list.
   #fastTiers = new Map<string, string>();
-  /// Codex's own subagent threads, by the thread that started them.
   #parents = new Map<string, string>();
-  /// Threads of single answers, by thread ID, outside any session.
   #oneShots = new Map<string, (method: string, params: Record<string, any>) => void>();
   #status = new ProbeCache(() => this.#check(), status => status.available);
   #limits = new CodexLimits();
@@ -75,7 +67,6 @@ export class CodexDriver implements AgentDriver {
     return status.available ? withSignIn(status, await this.signedIn().catch(() => null)) : status;
   }
 
-  /// Signed in to ChatGPT or with a key, or set up with a provider that needs neither.
   async signedIn(): Promise<boolean> {
     const response = await (await this.#ensureServer()).request('account/read', { refreshToken: false });
     return Boolean(response.account) || response.requiresOpenaiAuth === false;
@@ -95,8 +86,6 @@ export class CodexDriver implements AgentDriver {
       ]);
       const listed = (models.data ?? []).filter((model: Record<string, any>) => !model.hidden);
       const light = lightModel(listed.map((model: Record<string, any>) => ({ id: String(model.id), name: String(model.displayName ?? model.id) })))?.id;
-      // A thread started without them runs the user's config.toml model and effort, whatever the
-      // list says the model's own default is.
       const config = (await server.request('config/read', { includeLayers: false })).config ?? {};
       const chosen = listed.some((model: Record<string, any>) => model.id === config.model) ? config.model : listed.find((model: Record<string, any>) => model.isDefault)?.id;
       // Filled whole before it replaces the last: a turn starting meanwhile reads the old one.
@@ -110,7 +99,6 @@ export class CodexDriver implements AgentDriver {
           ...(account && Object.hasOwn(account, 'account') ? { usageWindows: account.account?.type === 'chatgpt' } : {})
         },
         models: listed.map((model: Record<string, any>) => {
-          // The plan's faster tier, "Fast" ("priority"): twice the speed for more of the plan.
           const tier = (model.serviceTiers ?? []).find((entry: Record<string, unknown>) => String(entry.name).toLowerCase() === 'fast' || entry.id === 'priority');
           if (tier) tiers.set(String(model.id), String(tier.id));
           const efforts: string[] = (model.supportedReasoningEfforts ?? []).map((option: Record<string, unknown>) => String(option.reasoningEffort));
@@ -136,9 +124,7 @@ export class CodexDriver implements AgentDriver {
   async open(options: OpenSessionOptions, listener: (event: AgentEvent) => void): Promise<AgentSession> {
     const server = await this.#ensureServer();
     const mode = PERMISSION_MODES[options.permissionMode ?? 'default'] ?? null;
-    // One App Server serves every thread, so the variable is set for each thread's commands.
-    const config = { ...mcpConfig(options.mcpServers), [`shell_environment_policy.set.${CONVERSATION_VARIABLE}`]: options.conversationId,
-      // Codex holds it below 90% of the model's window itself.
+    const config = { ...await mcpConfig(server, options), [`shell_environment_policy.set.${CONVERSATION_VARIABLE}`]: options.conversationId,
       ...(options.compactAt ? { model_auto_compact_token_limit: options.compactAt } : {}) };
     const settings = {
       cwd: options.cwd,
@@ -174,15 +160,12 @@ export class CodexDriver implements AgentDriver {
     return session;
   }
 
-  /// A new thread with the turns up to the last one kept that has a Codex turn ID.
-  /// In the conversation's folder now, where the thread may have started elsewhere.
   async branch({ nativeId, cwd, turns, keep }: BranchInput): Promise<BranchResult> {
     const server = await this.#ensureServer();
     for (let kept = keep; kept > 0; kept -= 1) {
       const anchor = turns[kept - 1]?.nativeTurnId;
       if (!anchor) continue;
       const fork = () => server.request('thread/fork', { threadId: nativeId, lastTurnId: anchor, cwd, excludeTurns: true });
-      // A thread a move left behind is archived; Codex forks it only out of the archive.
       const response = await fork().catch(async error => {
         if (!/is archived/i.test((error as Error).message ?? '')) throw error;
         await server.request('thread/unarchive', { threadId: nativeId });
@@ -193,15 +176,12 @@ export class CodexDriver implements AgentDriver {
         }
       });
       const threadId = String(response.thread.id);
-      // The conversation resumes the branch when it next runs.
       await server.request('thread/unsubscribe', { threadId }).catch(() => undefined);
       return { nativeId: threadId, kept };
     }
     throw new Error('这个对话没有可以分支的位置');
   }
 
-  /// Deleted where Codex can; archived, out of its lists, while a fork still reads its history
-  /// (deleted once the fork is). One already gone is deleted.
   async deleteSession(nativeId: string): Promise<void> {
     const server = await this.#ensureServer();
     try {
@@ -215,9 +195,6 @@ export class CodexDriver implements AgentDriver {
     }
   }
 
-  /// Codex lists a thread under the folder it started in, whatever folder it resumes in: the move
-  /// is a fork that runs in the new folder. The fork reads the old thread's history, which stays,
-  /// archived out of the old folder's list.
   async moveSession(nativeId: string, _from: string, to: string): Promise<string> {
     const server = await this.#ensureServer();
     const response = await server.request('thread/fork', { threadId: nativeId, cwd: to, excludeTurns: true });
@@ -248,7 +225,6 @@ export class CodexDriver implements AgentDriver {
     return generateOnce(await this.#ensureServer(), input, this.#listen);
   }
 
-  /// Codex reads an override in its folder before AGENTS.md.
   async rulesFile(): Promise<string> {
     return rulesFile((await this.#options.environment()).CODEX_HOME || join(homedir(), '.codex'), ['AGENTS.override.md', 'AGENTS.md']);
   }
@@ -262,8 +238,6 @@ export class CodexDriver implements AgentDriver {
     return codexContextLimit(config ?? {}, (catalog?.models as Record<string, any>[] | undefined)?.find(entry => entry.slug === slug));
   }
 
-  /// The App Server all sessions share is still the old version: it goes when none needs it, and the
-  /// next session starts the new one.
   updated(): void {
     this.#status.forget();
     this.#outdated = true;
@@ -282,8 +256,6 @@ export class CodexDriver implements AgentDriver {
     return summarizeThread(await this.#ensureServer(), nativeId, cwd, this.#listen, options?.timeoutMs);
   }
 
-  /// Routes the notifications of a thread of single answers to `handler`, until the returned
-  /// function is called.
   readonly #listen = (threadId: string, handler: (method: string, params: Record<string, any>) => void) => {
     this.#oneShots.set(threadId, handler);
     return () => this.#oneShots.delete(threadId);
@@ -307,7 +279,6 @@ export class CodexDriver implements AgentDriver {
     if (server) await (await server.catch(() => null))?.stop();
   }
 
-  /// The subagent threads under a thread whose session closed: none of them is asked about again.
   #forgetSubagents(threadId: string): void {
     for (const [child, parent] of this.#parents) {
       if (parent !== threadId) continue;
@@ -316,7 +287,6 @@ export class CodexDriver implements AgentDriver {
     }
   }
 
-  /// The session running this thread, or the thread that started it, going up through subagents.
   #owner(threadId: string): CodexSession | undefined {
     let current: string | undefined = threadId;
     for (let depth = 0; current && depth < 8; depth += 1) {
@@ -357,13 +327,10 @@ export class CodexDriver implements AgentDriver {
       if (oneShot) return oneShot(method, params);
       const session = this.#sessions.get(threadId);
       if (session) return session.handleNotification(method, params);
-      // A subagent's request settled: the conversation that showed it takes it down.
       if (method === 'serverRequest/resolved') this.#owner(threadId)?.handleNotification(method, params);
     });
     server.on('request', request => {
       const threadId = typeof request.params.threadId === 'string' ? request.params.threadId : null;
-      // A subagent's approvals and questions go to the conversation running the thread that
-      // started it, where the user answers them.
       const session = threadId ? this.#owner(threadId) : undefined;
       if (session) session.handleRequest(request);
       else server.respondError(request.id, '没有对应的会话');
@@ -378,31 +345,37 @@ export class CodexDriver implements AgentDriver {
   }
 }
 
-/// MCP servers as `config.toml` overrides for one thread.
-function mcpConfig(servers: McpServer[]): Record<string, unknown> {
+/// The conversation's MCP servers, each told which conversation it serves: UCU says by it which
+/// conversation an approval it asks for is for. The App Server, one for every conversation, starts
+/// them without its own environment, and the shell's variables do not reach them (Codex 0.178,
+/// 2026-12-17), so the servers of Codex's own config get it as well.
+export async function mcpConfig(server: CodexAppServer, options: OpenSessionOptions): Promise<Record<string, unknown>> {
   const config: Record<string, unknown> = {};
-  for (const server of servers) {
-    const prefix = `mcp_servers.${server.name}`;
-    // Codex stops a tool call after a minute by default.
-    if (server.timeoutSeconds) config[`${prefix}.tool_timeout_sec`] = server.timeoutSeconds;
-    if (server.type === 'http') {
-      config[`${prefix}.url`] = server.url;
-      if (server.headers) config[`${prefix}.http_headers`] = server.headers;
+  const conversation = { [CONVERSATION_VARIABLE]: options.conversationId };
+  for (const entry of options.mcpServers) {
+    const prefix = `mcp_servers.${entry.name}`;
+    if (entry.timeoutSeconds) config[`${prefix}.tool_timeout_sec`] = entry.timeoutSeconds;
+    if (entry.type === 'http') {
+      config[`${prefix}.url`] = entry.url;
+      if (entry.headers) config[`${prefix}.http_headers`] = entry.headers;
     } else {
-      config[`${prefix}.command`] = server.command;
-      config[`${prefix}.args`] = server.args;
-      if (server.env) config[`${prefix}.env`] = server.env;
+      config[`${prefix}.command`] = entry.command;
+      config[`${prefix}.args`] = entry.args;
+      config[`${prefix}.env`] = { ...entry.env, ...conversation };
     }
+  }
+  const own = new Set(options.mcpServers.map(entry => entry.name));
+  const read = await server.request('config/read', { includeLayers: false, cwd: options.cwd }).catch(() => null);
+  for (const [name, entry] of Object.entries((read?.config?.mcp_servers ?? {}) as Record<string, { command?: unknown }>)) {
+    if (!own.has(name) && typeof entry?.command === 'string') config[`mcp_servers.${name}.env.${CONVERSATION_VARIABLE}`] = options.conversationId;
   }
   return config;
 }
 
-/// Codex has no such thread: it is gone already.
 function missing(error: unknown): boolean {
   return /not found|no rollout|does not exist|no such/i.test((error as Error).message ?? '');
 }
 
-/// A fork still reads the thread's history.
 function forkedFrom(error: unknown): boolean {
   return /forked history still references/i.test((error as Error).message ?? '');
 }

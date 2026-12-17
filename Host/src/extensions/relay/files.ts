@@ -11,16 +11,12 @@ import { pulled, readPiece } from '../shared/pieces.ts';
 // it reads them as any attachment. One that cannot be read, or does not come over whole, stops
 // the message, and the sender is told why.
 
-/// What the attachment store takes (`MAX_ATTACHMENT_BYTES`).
 const MAX_BYTES = 1024 * 1024 * 1024;
 
 export interface File { path: string; name: string; size: number }
 
-/// A file offered to another machine: what it fetches by its place in the list, and checks.
 export interface OfferedFile { name: string; size: number; sha256: string }
 
-/// The files an agent named, relative ones from its conversation's folder: each a file it can read,
-/// within the store's limit.
 export async function named(cwd: string, value: unknown): Promise<File[]> {
   if (value === undefined || value === null || value === '') return [];
   const paths = Array.isArray(value) ? value : [value];
@@ -44,8 +40,6 @@ export async function keepHere(host: HostApi, files: File[]): Promise<string[]> 
   return keepAll(host, files.map(file => () => host.saveAttachment({ name: file.name, body: createReadStream(file.path), size: file.size })));
 }
 
-/// Fetches the files another machine offers, a piece at a time, each kept only when its size and
-/// content are what that machine said; none stays when one does not come whole.
 export async function fetchFiles(host: HostApi, machine: string, key: string, files: OfferedFile[]): Promise<string[]> {
   return keepAll(host, files.map((file, index) => () => host.saveAttachment({
     name: file.name, size: file.size, sha256: file.sha256,
@@ -70,11 +64,9 @@ export async function discard(host: HostApi, ids: string[]): Promise<void> {
   for (const id of ids) await host.discardAttachment(id).catch(() => undefined);
 }
 
-/// Files this machine offers others while they fetch them, by the key of the message or answer.
 export class Offers {
   #offered = new Map<string, string[]>();
 
-  /// Offers the files under a new key, with what the other machine checks them against.
   async offer(files: File[]): Promise<{ key: string; files: OfferedFile[] }> {
     const key = randomUUID();
     const offered = await Promise.all(files.map(async file => ({ name: file.name, size: file.size, sha256: await sha256(file.path) })));
@@ -99,7 +91,6 @@ async function sha256(path: string): Promise<string> {
   return hash.digest('hex');
 }
 
-/// The other machine's Host is older than files between conversations.
 export function olderHost(error: unknown, method: string): boolean {
   return errorText(error).includes(`relay.${method}`);
 }

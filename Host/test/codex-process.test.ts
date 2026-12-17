@@ -8,7 +8,6 @@ import { temporaryDirectory } from './helpers.ts';
 
 const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } };
 
-/// A program that writes its process ID, answers `initialize` with an error and keeps running.
 function refusingCodex(folder: string): string {
   const script = join(folder, 'codex.mjs');
   writeFileSync(script, `

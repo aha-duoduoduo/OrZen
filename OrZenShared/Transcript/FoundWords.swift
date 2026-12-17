@@ -1,21 +1,15 @@
 import Foundation
 import OrZenKit
 
-/// Where the words looked for occur in a conversation: by section, the rows they are in and how
-/// often. Those of sections that are here are told again with each build; the others are read once
-/// (`TranscriptRows.find`). In a conversation that is not cut, everything is in one section.
 struct FoundWords {
     struct Row: Equatable { var id: String; var count: Int }
-    /// One of them: the row it is in, and which one there.
     struct Place: Equatable { var section: Int; var row: String; var occurrence: Int }
     enum Step: Equatable { case at(Place), read(Int), none }
 
     static let whole = Int.min
 
     var query: String?
-    /// Sections that may hold them and have not been read, in order.
     private(set) var unread: [Int] = []
-    /// The one shown.
     var current: Place?
     private var rows: [Int: [Row]] = [:]
     private var totals: [Int: Int] = [:]
@@ -25,7 +19,6 @@ struct FoundWords {
     private var counts: [String: (content: RowContent, count: Int)] = [:]
 
     var count: Int { totals.values.reduce(0, +) }
-    /// Which one of them all is shown, in order.
     var index: Int {
         guard let current else { return max(0, count - 1) }
         let before = totals.reduce(0) { $1.key < current.section ? $0 + $1.value : $0 }
@@ -48,8 +41,6 @@ struct FoundWords {
         }
     }
 
-    /// The rows as built now, with the section of each; `held`, the sections here, and `outline`
-    /// where they all start.
     mutating func note(_ built: [TranscriptRow], sections: [Int?], held: Set<Int>, outline: [Int]) {
         guard let query else { return }
         var next: [String: (content: RowContent, count: Int)] = [:], found: [Int: [Row]] = [:]
@@ -66,7 +57,6 @@ struct FoundWords {
         rows.merge(found) { $1 }
         totals = rows.mapValues { $0.reduce(0) { $0 + $1.count } }
         unread.removeAll { held.contains($0) || !starts.contains($0) }
-        // The one shown stays, or the first in its row once that one is gone.
         guard let shown = current else { return }
         for (section, inside) in found {
             guard let row = inside.first(where: { $0.id == shown.row }) else { continue }
@@ -76,10 +66,8 @@ struct FoundWords {
         if rows[shown.section]?.contains(where: { $0.id == shown.row }) != true { current = last }
     }
 
-    /// Sections the words may be in, beside those told of already.
     mutating func wait(for sections: [Int]) { unread = sections.filter { rows[$0] == nil }.sorted() }
 
-    /// A section read, with the rows they are in.
     mutating func read(_ section: Int, _ found: [Row]) {
         unread.removeAll { $0 == section }
         rows[section] = found.isEmpty ? nil : found
@@ -91,8 +79,6 @@ struct FoundWords {
         return Place(section: section, row: row.id, occurrence: row.count - 1)
     }
 
-    /// The first from row `index` of the rows here down, in its own section; in the sections after
-    /// it, when there is none.
     func first(from index: Int, in built: [TranscriptRow], section: Int) -> Step {
         guard !unread.contains(section) else { return .read(section) }
         let inside = Dictionary((rows[section] ?? []).map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
@@ -102,7 +88,6 @@ struct FoundWords {
         return next(from: section, step: 1)
     }
 
-    /// The nearest in the sections after this one, or before it; nil, from the end they begin at.
     func next(from section: Int?, step: Int) -> Step {
         let ahead = (Array(rows.keys) + unread).filter { key in section.map { step > 0 ? key > $0 : key < $0 } ?? true }
         guard let nearest = step > 0 ? ahead.min() : ahead.max() else { return .none }
@@ -110,7 +95,6 @@ struct FoundWords {
         return .at(Place(section: nearest, row: row.id, occurrence: step > 0 ? 0 : row.count - 1))
     }
 
-    /// The one after, or before, round from the end to the start.
     func next(from place: Place, step: Int) -> Step {
         let inside = rows[place.section] ?? []
         if let at = inside.firstIndex(where: { $0.id == place.row }) {

@@ -13,10 +13,8 @@ final class MaterialTuning {
     enum Look: String, CaseIterable { case dark, light }
 
     enum Surface: String, CaseIterable {
-        /// The main window's ground, which the reading area is; the settings window's.
         case ground, sidebar, composer, cards, settings
 
-        /// Its own corners, which the glass keeps and a frost starts from.
         @MainActor var radius: CGFloat {
             switch self {
             case .ground, .settings: 0
@@ -28,15 +26,9 @@ final class MaterialTuning {
     }
 
     struct Style: Codable, Equatable {
-        /// The system's glass, or a frost (`NSVisualEffectView`).
         var glass: Bool
-        /// How much of the near black or near white lies over it, 0 to 1.
         var shade: Double
-        /// The glass's clear style, which frosts less.
         var clear: Bool
-        /// The frost's kind (`NSVisualEffectView.Material`), what it frosts (behind the window or
-        /// what lies under it in the window), on in an inactive window too or as the window is,
-        /// and its corners.
         var material: Int
         var behindWindow: Bool
         var alwaysActive: Bool
@@ -69,14 +61,12 @@ final class MaterialTuning {
         for surface in Surface.allCases { set(surface, look, Self.defaultStyle(surface, look)) }
     }
 
-    /// The style for the appearance a view has.
     func style(_ surface: Surface, in appearance: NSAppearance) -> Style { style(surface, Self.look(of: appearance)) }
 
     static func look(of appearance: NSAppearance) -> Look {
         appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? .dark : .light
     }
 
-    /// The near black or near white at the style's strength.
     static func shade(_ style: Style, _ look: Look) -> NSColor {
         let base = look == .dark ? 0x0A0A0B : 0xF7F7F8
         return NSColor(srgbRed: CGFloat(base >> 16 & 0xFF) / 255, green: CGFloat(base >> 8 & 0xFF) / 255, blue: CGFloat(base & 0xFF) / 255,

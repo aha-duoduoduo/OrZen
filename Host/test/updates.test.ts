@@ -12,10 +12,6 @@ import type { Extension } from '../src/contracts/extensions.ts';
 import { LauncherLink, Updates } from '../src/server/updates.ts';
 import { connect, enrollMachines, FakeDriver, machineConfig, ownerDevice, temporaryDirectory, testConfig, testHost, waitFor } from './helpers.ts';
 
-// The Host's side of the launcher: the gate it waits at for the commit, and what it reports.
-
-
-/// The launcher's end of the IPC channel: what the Host sent, and a way to answer.
 class FakeChannel extends EventEmitter {
   readonly sent: Record<string, unknown>[] = [];
   send(message: unknown, callback: (error: Error | null) => void): boolean {
@@ -111,7 +107,6 @@ test('a Host gives its source only to the machines that update from it, with the
   writeFileSync(join(source, 'secret.env'), 'x');
   writeFileSync(join(source, 'tunnel', 'orzen-tunnel-linux-x64'), 'mine');
   writeFileSync(join(source, 'tunnel', 'orzen-tunnel-linux-arm64'), 'other');
-  // As in the repository: the identity in Config/ beside Host/.
   mkdirSync(join(directory.path, 'Config'));
   writeFileSync(join(directory.path, 'Config', 'identity.xcconfig'), 'ORZEN_HOST_PORT = 1\n');
   const host = await startHost({ config: { ...await machineConfig(join(directory.path, 'mac'), 'Mac'), updateSource: source, token: 'owner' }, agents: [new FakeDriver()], extensions: [], log: () => undefined });
@@ -135,7 +130,6 @@ test('a Host gives its source only to the machines that update from it, with the
     assert.equal(existsSync(join(unpacked, 'secret.env')), false, '只带 Host 的文件');
     assert.equal(readFileSync(join(unpacked, 'bin', 'identity.xcconfig'), 'utf8'), 'ORZEN_HOST_PORT = 1\n', '带着身份设置，放在 bin/');
 
-    // The version an update brings is the source's: told on hello, and asked again later.
     writeFileSync(join(source, 'build.json'), JSON.stringify({ commit: 'aaaa1111', date: '2026-12-03' }));
     const client = await connect(host.port, 'owner');
     assert.deepEqual((await client.call('hello')).latest, { commit: 'aaaa1111', date: '2026-12-03' });
@@ -186,7 +180,6 @@ test('a download cut off is tried again, three times in all, and a refusal is no
       await waitFor(() => updates.status().status === 'failed');
       return { calls, retried: events.filter(event => event === 'host.update.retrying').length, error: (updates.status() as { error?: string }).error };
     };
-    // As the tunnel cut it: the connection ends mid-way.
     const cut = () => Promise.reject(new TypeError('terminated'));
     const refused = () => Promise.resolve(new Response('', { status: 404 }));
     assert.deepEqual(await run([cut, cut, refused]), { calls: 3, retried: 2, error: '下载新版本失败（404）' });
@@ -256,7 +249,6 @@ test('a Host that starts under a replaced app has the whole of it start again, b
     await waitFor(() => restarts === 1, 10_000);
     assert.deepEqual(ran, []);
 
-    // Started again, under the app on disk: it goes on as usual.
     const starting = start({ replaced: async () => false, restart: () => { restarts += 1; } });
     await waitFor(() => channel.sent.length === 2);
     channel.emit('message', { type: 'commit' });

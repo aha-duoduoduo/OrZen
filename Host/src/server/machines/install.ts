@@ -4,21 +4,15 @@ import { identity } from '../../identity.ts';
 
 export const INSTALL_SCRIPT_PATH = '/v2/install/script';
 export const INSTALL_JOINED_PATH = '/v2/install/joined';
-/// The official Tailcat release a new machine reaches this one with, before it has a Host: it
-/// speaks to this machine's tunnel as the Host's own tunnel program does.
 const TAILCAT = '0.7.0';
-/// How long a command can wait before it is run, and for one machine only.
 const TICKET_MS = 30 * 60_000;
 const TAILCAT_ROUTE = 'tailcat://tunnel/';
-/// The port this machine's Host answers on inside its tunnel, whatever it listens on (Tunnel/serve.go).
 const TUNNEL_HOST_PORT = 8765;
 
-/// What a new machine reports once its Host runs: how this machine's app adds and enrolls it.
 export interface Joined {
   hostId: string;
   name: string;
   routes: string[];
-  /// The new Host's owner token, over the tunnel: the app keeps it as it keeps any machine's.
   token: string;
 }
 
@@ -32,21 +26,13 @@ interface Ticket {
 }
 
 export interface InstallOptions {
-  /// This Host's routes; the tunnel's is the one a new machine can reach.
   routes: () => string[];
-  /// This Host's name as it is now: the new one runs its Claude Code here when this Host has it.
   name: () => string;
   claudeHere: () => boolean;
-  /// This machine's tunnel relay, which the new one uses too: both meet at the same place.
   relay: () => string;
-  /// The Host's source, which the new machine installs.
   source: string | null;
 }
 
-/// One-line installs of a Host on a new server (docs/connection.md#添加服务器): the owner asks for
-/// a command; on the server it fetches Tailcat, reaches this Host through its tunnel, takes the
-/// install script and the Host from here, installs it as a service and reports back; the app that
-/// asked adds the new machine and enrolls it.
 export class Installs {
   #options: InstallOptions;
   #tickets = new Map<string, Ticket>();
@@ -55,7 +41,6 @@ export class Installs {
     this.#options = options;
   }
 
-  /// A command for one new machine, valid for half an hour.
   prepare(name: unknown): { id: string; command: string; expiresAt: string } {
     if (!this.#options.source) throw new HostError('unsupported', '这台主机没有 Host 的源码，不能给新服务器安装');
     const route = this.#options.routes().find(route => route.startsWith(TAILCAT_ROUTE));
@@ -80,13 +65,11 @@ export class Installs {
     return { id: ticket.id, command, expiresAt: new Date(ticket.expires).toISOString() };
   }
 
-  /// Whether a request carries a ticket still to be used: it may take the Host's bundle.
   allows(secret: string): boolean {
     const ticket = this.#tickets.get(secret);
     return Boolean(ticket && !ticket.joined && ticket.expires > Date.now());
   }
 
-  /// The install script for a ticket's machine, or null for a ticket that is not good.
   script(secret: string): string | null {
     const ticket = this.allows(secret) ? this.#tickets.get(secret)! : null;
     if (!ticket) return null;
@@ -95,7 +78,6 @@ export class Installs {
     return installScript({ secret, port: ticket.port, name: ticket.name ?? '', claude, relay, node: process.versions.node });
   }
 
-  /// The new machine's Host runs: the app that asked is told, once.
   join(secret: string, body: unknown): void {
     if (!this.allows(secret)) throw new HostError('forbidden', '安装命令已失效');
     const ticket = this.#tickets.get(secret)!;
@@ -105,7 +87,6 @@ export class Installs {
     ticket.joined = { hostId: given.hostId, name: String(given.name ?? ticket.name ?? given.hostId).slice(0, 60), routes, token: given.token };
   }
 
-  /// Where a command stands: what the new machine reported, once it has.
   status(id: unknown): { joined: Joined | null; expired: boolean } {
     const ticket = [...this.#tickets.values()].find(ticket => ticket.id === id);
     if (!ticket) return { joined: null, expired: true };
@@ -118,8 +99,6 @@ export class Installs {
   }
 }
 
-/// A value as the shell reads it back unchanged: this Host's name is whatever the machine is
-/// called, and spliced in as it was, a name with a quote or $(…) in it ran as a command there.
 function shellQuoted(value: string): string {
   return `'${value.replace(/'/g, `'\\''`)}'`;
 }

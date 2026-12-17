@@ -3,8 +3,6 @@ import type { Store } from '../store/store.ts';
 import type { Writer } from '../store/writer.ts';
 import * as transitions from './transitions/index.ts';
 
-// The title a conversation has until it is given one.
-
 const TITLE_LENGTH = 60;
 /// Claude Code's errors as it gave them for answers (2.1.x), as the titles extension cut them to a
 /// title: its first line, without the trailing full stop, at most 60 characters.
@@ -13,8 +11,6 @@ const AGENT_ERRORS = [
   /^Claude AI usage limit reached/, /^You've hit your .*limit/, /^Credit balance is too low/, /^Prompt is too long$/
 ];
 
-/// The first line of the first message, cut with an ellipsis when long. A message with no text
-/// leaves the title empty, for each app to name in its own language.
 function firstLine(text: string): string {
   return (text.trim().split('\n').find(part => part.trim()) ?? '').trim();
 }

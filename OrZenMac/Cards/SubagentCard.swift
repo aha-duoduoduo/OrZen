@@ -1,15 +1,6 @@
 import AppKit
 import OrZenKit
 
-/// A subagent on a card, read beside the conversation it works for, laid out as any conversation
-/// is: its own conversation (one the Host runs, as Pi's delegated tasks), or an agent's own
-/// subagent, a step of the conversation, read as one (`SubagentStep`). It stays on its card: the
-/// main column keeps the conversation it works for. Its title row shows its face, the title its
-/// agent gave it, the harness it runs on and its effort, as the subagents' list has them
-/// (`show(_:)`). One the Host runs is a conversation of its own: a composer (`CardComposer`)
-/// writes to it and, while it works and nothing is written, stops it, its requests asked there,
-/// as on the phone. An agent's own subagent answers only the agent that started it, and is only
-/// read.
 @MainActor
 final class SubagentController: NSViewController, CardContent {
     enum Source {
@@ -23,9 +14,7 @@ final class SubagentController: NSViewController, CardContent {
     private let source: Source
     private let transcript = TranscriptController()
     private var observing: Observing?
-    /// An agent's own subagent, followed from its conversation while the card is open.
     private var step: SubagentStep?
-    /// The subagent as its list has it, for the title row.
     private var entry: AgentEntry?
     private var composer: CardComposer?
 
@@ -43,7 +32,6 @@ final class SubagentController: NSViewController, CardContent {
     var cardDetail: String { entry?.effort ?? "" }
     var cardDetailMark: NSImage? { entry.map { HarnessIcon.image(agent: $0.agent, size: CardView.detailMarkSize, color: Theme.t3) } }
 
-    /// The subagent changed as its list follows it: its title row follows.
     func show(_ next: AgentEntry) {
         let before = entry
         entry = next
@@ -67,17 +55,13 @@ final class SubagentController: NSViewController, CardContent {
         view = root
     }
 
-    /// The conversation the Host keeps up to date beside the open one: the subagent's own. An
-    /// agent's own subagent is in the open conversation already.
     private var besideId: String? {
         if case .conversation(let id) = source { id } else { nil }
     }
 
-    // Follows the subagent only while the card is at the front.
     override func viewWillAppear() {
         super.viewWillAppear()
         if let besideId {
-            // Laid out as tiles, only one of them is followed: the rest show what they had.
             host.prefetch(besideId)
             host.showBeside(besideId)
         }
@@ -137,7 +121,6 @@ final class SubagentController: NSViewController, CardContent {
             shown.size.height = max(0, composer.frame.minY - 8)
         }
         transcript.scrollView.frame = shown
-        // The text fades out at the card's title row and its foot.
         transcript.setInsets(NSEdgeInsets(top: 8, left: 0, bottom: composer == nil ? 20 : 16, right: 0),
                              fades: TranscriptFades(top: 0...12, bottom: (shown.height - 16)...shown.height))
     }

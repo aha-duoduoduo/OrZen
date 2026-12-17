@@ -1,11 +1,7 @@
 import AppKit
 
-/// The menu bar. Items without a target go up the responder chain: text views take the edit
-/// commands, the split view the sidebar, the app delegate the rest. AppKit adds its own items
-/// (window tiling, dictation, emoji, help search) to the menus registered with `NSApp`.
 @MainActor
 enum MainMenu {
-    /// 检查更新…, for a build that updates itself (`Updates`): answered at 设置 › 设备与连接.
     private static func updatesItem() -> NSMenuItem {
         item(String(localized: "检查更新…"), #selector(AppDelegate.checkForUpdates(_:)))
     }
@@ -30,7 +26,6 @@ enum MainMenu {
             item(String(localized: "退出 OrZen"), #selector(NSApplication.terminate(_:)), "q"),
         ]))
 
-        // Its own key: elsewhere 文件 is “Files”, the menu is “File”.
         bar.addItem(menu(String(localized: "menu.file", defaultValue: "文件"), [
             item(String(localized: "新对话"), #selector(AppDelegate.newConversation(_:)), "n"),
             item(String(localized: "搜索并切换…"), #selector(AppDelegate.openPalette(_:)), "k"),

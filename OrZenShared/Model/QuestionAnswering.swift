@@ -2,8 +2,6 @@ import Foundation
 import Observation
 import OrZenKit
 
-/// Questions the agent asks, answered in the composer one at a time: by a choice, by what is
-/// written in the composer, or both, and sent together once the last is answered.
 @MainActor @Observable
 final class QuestionAnswering {
     let itemId: String
@@ -12,13 +10,9 @@ final class QuestionAnswering {
     private(set) var chosen: [String: Set<String>] = [:]
     /// A choice of one was just made: it shows for a moment before the next question, or the answer.
     private(set) var moving = false
-    /// The answers went: the composer lets the questions go while the Host takes them; back
-    /// should they not get there.
     var sent = false
-    /// What was written for each question left, put back when it is returned to.
     @ObservationIgnored private var written: [String: String] = [:]
     @ObservationIgnored private let answer: (JSONValue) -> Void
-    /// The composer's words, read when a question is left; and set for the question come to.
     @ObservationIgnored var typed: () -> String = { "" }
     @ObservationIgnored var write: (String) -> Void = { _ in }
 
@@ -30,17 +24,14 @@ final class QuestionAnswering {
 
     var current: QuestionModel { questions[min(step, questions.count - 1)] }
     var isLast: Bool { step >= questions.count - 1 }
-    /// Where it is among several.
     var counter: String? { questions.count > 1 ? "\(min(step, questions.count - 1) + 1) / \(questions.count)" : nil }
 
     func isChosen(_ label: String) -> Bool { chosen[current.id, default: []].contains(label) }
 
-    /// Something chosen or written: the composer's button goes on with it.
     func canGoOn(writing: String) -> Bool {
         !chosen[current.id, default: []].isEmpty || !writing.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
-    /// One of several is marked or unmarked; a choice of one goes on at once.
     func choose(_ label: String) {
         let id = current.id
         if current.multiSelect {
@@ -59,8 +50,6 @@ final class QuestionAnswering {
         }
     }
 
-    /// To the next question, or all answered; `words` are this question's, when not the
-    /// composer's (typed in a dialog where there is none).
     func goOn(writing words: String? = nil) {
         written[current.id] = words ?? typed()
         if isLast {
@@ -78,7 +67,6 @@ final class QuestionAnswering {
         write(written[current.id] ?? "")
     }
 
-    /// Each question's choices in the order offered, then what was written for it.
     private func submit() {
         var answers: [String: JSONValue] = [:]
         for question in questions {
@@ -91,7 +79,6 @@ final class QuestionAnswering {
         answer(["answers": .object(answers)])
     }
 
-    /// The answers did not get there: the last question again, as it was left.
     func returned() {
         sent = false
         write(written[current.id] ?? "")

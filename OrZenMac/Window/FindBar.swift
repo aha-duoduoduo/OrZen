@@ -73,7 +73,6 @@ final class FindBar: NSView, NSTextFieldDelegate {
 
     func show(count matches: Int, current: Int) {
         count.stringValue = field.stringValue.isEmpty ? "" : matches == 0 ? String(localized: "没有找到") : "\(current + 1)/\(matches)"
-        // Always in their place, so the count does not move; faint when there is nowhere to go.
         for button in [previous, next] { button.alphaValue = matches > 1 ? 1 : 0.3 }
         needsLayout = true
     }
@@ -95,7 +94,6 @@ final class FindBar: NSView, NSTextFieldDelegate {
     }
 
     func controlTextDidChange(_ notification: Notification) {
-        // Pinyin being composed is not the query yet.
         if (field.currentEditor() as? NSTextView)?.hasMarkedText() == true { return }
         onQuery?(field.stringValue)
     }

@@ -3,13 +3,9 @@ import OrZenKit
 import SwiftUI
 
 extension DetailController {
-    // MARK: Translating chosen words
 
-    /// Chosen words put into Chinese, in a popover beside the text they came from.
-    /// A passage of the transcript into the composer as a quote.
     func quote(_ passage: String) { composer.quote(passage) }
 
-    /// Puts a passage into Chinese beside where it was chosen; nil while no machine translates.
     var translate: ((String, NSView?) -> Void)? {
         guard shown?.translator != nil else { return nil }
         return { [weak self] passage, anchor in self?.translate(passage, beside: anchor) }

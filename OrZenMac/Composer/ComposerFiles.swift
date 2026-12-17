@@ -1,16 +1,12 @@
 import AppKit
 import OrZenKit
 
-/// What goes with a message besides its text: files and pictures from this Mac, uploaded as soon
-/// as they are added, folders named by their paths, long pastes; and opening one again.
 extension ComposerView {
-    /// `text` where the caret is in the field, as if typed.
     func insertAtCaret(_ text: String) {
         field.insertAtCaret(text)
         field.focus()
     }
 
-    /// Files, and on this Mac's own conversations folders too.
     func chooseFiles() {
         let panel = NSOpenPanel()
         panel.canChooseFiles = true
@@ -24,10 +20,8 @@ extension ComposerView {
         }
     }
 
-    /// A folder is named by its path, which only this Mac's agents can read.
     var takesFolders: Bool { host?.id == LocalHost.key }
 
-    /// The folders as the message names them, quoted when they have spaces, as Claude Code writes them.
     var folderMentions: String {
         attachments.compactMap(\.folder).map { path in
             let named = path + "/"
@@ -35,7 +29,6 @@ extension ComposerView {
         }.joined(separator: " ")
     }
 
-    /// Adds files from this Mac, or a picture that was copied; each starts uploading at once.
     @discardableResult
     func attach(urls: [URL], image: NSImage?) -> Bool {
         var added: [PendingAttachment] = []
@@ -72,8 +65,6 @@ extension ComposerView {
         return true
     }
 
-    /// A long paste as a tile: the field stays short enough to write around it, and the text
-    /// goes with the message as its own paragraph.
     func attach(pasted text: String) -> Bool {
         attachments.append(.pasted(text))
         tray.show(attachments)
@@ -84,8 +75,6 @@ extension ComposerView {
         return true
     }
 
-    /// A pasted tile back into the field, after what is typed, where sending would have put it;
-    /// a folder in Finder; anything else in the viewer.
     func openPasted(at index: Int) {
         guard attachments.indices.contains(index) else { return }
         if let folder = attachments[index].folder {
@@ -100,7 +89,6 @@ extension ComposerView {
         textChanged()
     }
 
-    /// What waits to be sent, in the viewer, where one can also be taken out.
     private func showFile(at index: Int) {
         guard let host, let controller = window?.windowController as? MainWindowController else { return }
         var items: [MediaItem] = []

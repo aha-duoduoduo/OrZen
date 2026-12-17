@@ -15,11 +15,9 @@ struct TableLayout: @unchecked Sendable {
 
     var widths: [CGFloat]
     var rows: [(cells: [NSAttributedString], height: CGFloat)]
-    /// Whether the first row is a header.
     var headed: Bool
     var height: CGFloat { rows.reduce(0) { $0 + $1.height } }
 
-    /// Each cell's text as it is drawn, every row as long as the others.
     static func cells(header: [[InlineRun]], rows: [[[InlineRun]]]) -> [[NSAttributedString]] {
         let columns = max(header.count, rows.map(\.count).max() ?? 0)
         let headStyle = TextStyles.paragraph(line: Theme.metaLine)
@@ -28,7 +26,6 @@ struct TableLayout: @unchecked Sendable {
             head ? TextStyles.inline(runs, font: Theme.meta(.medium), color: Theme.t3, line: Theme.metaLine, paragraph: headStyle)
                  : TextStyles.inline(runs, font: Theme.ui(), color: Theme.t1, strong: Theme.t1, line: Theme.tableLine, paragraph: cellStyle)
         }
-        // A table HTML writes without a header has none, not an empty first row.
         let all = (header.isEmpty ? [] : [header.map { cell($0, head: true) }]) + rows.map { $0.map { cell($0, head: false) } }
         return all.map { row in row + Array(repeating: NSAttributedString(), count: max(0, columns - row.count)) }
     }
@@ -38,7 +35,6 @@ struct TableLayout: @unchecked Sendable {
         let columns = filled.first?.count ?? 0
         let unwrapped = filled.map { $0.map { measurer.size($0, width: 10_000).width } }
         let natural = (0..<columns).map { column in unwrapped.map { $0[column] }.max() ?? 0 }
-        // As wide as what it holds, its lines ending a gutter past the last column.
         var widths = natural.map { $0 + gutter }
         if widths.reduce(0, +) > width {
             #if os(macOS)
@@ -50,8 +46,6 @@ struct TableLayout: @unchecked Sendable {
                 }
             }
             #else
-            // A column wraps past most of the text column's width; if that makes it all fit, the
-            // room left goes back to the columns that wrap.
             let full = widths
             widths = full.map { min($0, width * 0.7) }
             let room = width - widths.reduce(0, +)
@@ -93,7 +87,6 @@ struct TableLayout: @unchecked Sendable {
         func widths(_ most: CGFloat) -> [CGFloat] {
             whole ? zip(kept, least).map { max($1, min($0, most)) } : least.map { min($0, most) }
         }
-        // The most a column may have for all of them to fit, halved down to.
         var low: CGFloat = 0, high = keep
         for _ in 0..<24 {
             let most = (low + high) / 2
@@ -105,8 +98,6 @@ struct TableLayout: @unchecked Sendable {
 }
 
 extension TableLayout {
-    /// Each row's cells from `origin`, a line `line` thick under each row but the last; `scale`,
-    /// the screen's pixels to a point, for the links' lines.
     @MainActor func draw(at origin: CGPoint, width: CGFloat, line: CGFloat, scale: CGFloat) {
         var y = origin.y
         for (index, row) in rows.enumerated() {
@@ -118,7 +109,6 @@ extension TableLayout {
         }
     }
 
-    /// Where its links are, from `origin`: what a click or a tap on one opens.
     @MainActor func links(at origin: CGPoint) -> [TextLink] {
         var y = origin.y
         var found: [TextLink] = []

@@ -5,12 +5,8 @@ import UIKit
 #endif
 import OrZenKit
 
-/// A Markdown file set as one text, its blocks in the app's own type as answers are: pictures in
-/// their lines, code on a box of its own, tables as the platform has them: in the text on the Mac; on
-/// the phone their words out of sight, under a view that shows them and scrolls sideways. Set on any thread.
 struct DocumentText: @unchecked Sendable {
     var text: NSAttributedString
-    /// Where each heading's address goes.
     var anchors: [String: Int]
 
     nonisolated static func set(_ markdown: String) -> DocumentText {
@@ -19,7 +15,7 @@ struct DocumentText: @unchecked Sendable {
         var seen: [String: Int] = [:]
         var earlier: MarkdownBlock?
         for entry in MarkdownDocument.parse(markdown) {
-            let block = entry.block
+            let block = entry.block.asCode
             let string = NSMutableAttributedString(attributedString: Self.block(block))
             guard string.length > 0 || block == .rule else { continue }
             if case .heading = block {
@@ -30,7 +26,6 @@ struct DocumentText: @unchecked Sendable {
             if let earlier { result.append(gap(before: block, after: earlier)) }
             earlier = block
             string.align(entry.alignment)
-            // Each block ends its own last line, so a box around it holds no more than it.
             if string.string.last != "\n" {
                 var attributes = string.length > 0 ? string.attributes(at: string.length - 1, effectiveRange: nil) : [:]
                 attributes[TextStyles.linkKey] = nil
@@ -49,17 +44,13 @@ struct DocumentText: @unchecked Sendable {
         return DocumentText(text: result, anchors: anchors)
     }
 
-    /// What is drawn behind a block's lines (`DocumentView`).
     enum Box {
         case code(indent: CGFloat)
         case rule
     }
     nonisolated static let boxKey = NSAttributedString.Key("OrZenDocumentBox")
-    /// How far a code block's box reaches past its lines.
     nonisolated static let boxPadding = CGSize(width: 12, height: 10)
 
-    /// As answers keep their blocks apart; a heading has more room above, and a code block's box
-    /// reaches into the room on both sides.
     private nonisolated static func gap(before block: MarkdownBlock, after earlier: MarkdownBlock?) -> NSAttributedString {
         var height = Theme.readLine / 2
         if case .heading(let level, _) = block { height = level <= 2 ? Theme.readLine : Theme.readLine * 0.75 }
@@ -141,11 +132,8 @@ struct DocumentText: @unchecked Sendable {
         return result
     }
     #else
-    /// The words of a table, over which a view shows it (`DocumentView`).
     nonisolated static let tableKey = NSAttributedString.Key("OrZenDocumentTable")
 
-    /// The phone's text has no tables: the table's words, out of sight and hardly any height, only
-    /// count for choosing (`TableTextView`); the room they leave is made where the width is known.
     private nonisolated static func table(_ alignments: [TableAlignment], header: [[InlineRun]], rows: [[[InlineRun]]]) -> NSAttributedString {
         func words(_ cells: [[InlineRun]]) -> [[InlineRun]] {
             cells.map { $0.map { run in
@@ -162,12 +150,10 @@ struct DocumentText: @unchecked Sendable {
     }
     #endif
 
-    /// Each picture's mark becomes its attachment, in a line as tall as the picture needs.
     private nonisolated static func pictures(in text: NSMutableAttributedString) {
         let whole = NSRange(location: 0, length: text.length)
         text.enumerateAttribute(TextStyles.imageKey, in: whole) { value, found, _ in
             guard let image = value as? InlineImage else { return }
-            // The same picture twice in a row reads as one run: each mark gets its own attachment.
             for location in found.location..<NSMaxRange(found) {
                 let range = NSRange(location: location, length: 1)
                 #if os(macOS)
@@ -190,7 +176,6 @@ struct DocumentText: @unchecked Sendable {
         }
     }
 
-    /// The boxes under code blocks and the lines of rules, where the text lies now.
     static func drawBoxes(_ storage: NSTextStorage, layout: NSLayoutManager, container: NSTextContainer, origin: CGPoint, in rect: CGRect) {
         storage.enumerateAttribute(boxKey, in: NSRange(location: 0, length: storage.length)) { value, range, _ in
             guard let box = value as? Box else { return }
@@ -205,8 +190,6 @@ struct DocumentText: @unchecked Sendable {
         }
     }
 
-    /// A link or a picture's source as a document writes it, from the file's folder; nil where
-    /// there is no folder to start from.
     nonisolated static func resolved(_ written: String, folder: String?) -> String? {
         if MediaItem.isWeb(written) || written.hasPrefix("data:") || written.hasPrefix("mailto:") { return written }
         let path = written.removingPercentEncoding ?? written
@@ -215,13 +198,11 @@ struct DocumentText: @unchecked Sendable {
         return ((folder as NSString).appendingPathComponent(path) as NSString).standardizingPath
     }
 
-    /// A heading's address from a link within the file.
     nonisolated static func anchor(_ link: String) -> String? {
         guard link.hasPrefix("#") else { return nil }
         return link.dropFirst().removingPercentEncoding?.lowercased() ?? String(link.dropFirst())
     }
 
-    /// Each picture in the text, with where it stands.
     static func pictures(in storage: NSTextStorage) -> [(picture: DocumentPicture, at: Int)] {
         var found: [(DocumentPicture, Int)] = []
         storage.enumerateAttribute(.attachment, in: NSRange(location: 0, length: storage.length)) { value, range, _ in
@@ -235,7 +216,6 @@ struct DocumentText: @unchecked Sendable {
         return found
     }
 
-    /// Asks for each picture from where its file is; `arrived` says which came in, to lay out again.
     @MainActor
     static func loadPictures(in storage: NSTextStorage, folder: String?, context: MediaContext, scope: String, arrived: @escaping @MainActor (Int) -> Void) {
         for (picture, at) in pictures(in: storage) {
@@ -254,7 +234,6 @@ struct DocumentText: @unchecked Sendable {
         }
     }
 
-    /// The pictures to look at from `opened`, in the viewer: not badges, not those that are links.
     static func gallery(in storage: NSTextStorage, opening opened: MediaItem) -> MediaGallery? {
         var seen = Set<String>()
         let items = pictures(in: storage).compactMap { picture, at -> MediaItem? in

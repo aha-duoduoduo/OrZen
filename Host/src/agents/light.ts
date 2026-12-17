@@ -3,9 +3,6 @@
 // Gemini's and DeepSeek's flash, OpenAI's mini and nano. Every adapter marks it by this one rule.
 const LIGHT = /(?:^|[^a-z])(haiku|luna|flash|mini|nano)(?:$|[^a-z])/i;
 
-/// The light model among `models`: of those named for a light tier, the newest by the version in
-/// its name (Haiku 5.5 over Haiku 4.5, gpt-6-luna over gpt-5.6-luna), the first listed on a tie;
-/// undefined when none is.
 export function lightModel<T extends { id: string; name?: string }>(models: readonly T[]): T | undefined {
   let best: { model: T; version: number[] } | undefined;
   for (const model of models) {
@@ -16,7 +13,6 @@ export function lightModel<T extends { id: string; name?: string }>(models: read
   return best?.model;
 }
 
-/// The first dotted number, as in "GPT-5.6 Luna" or "deepseek-v4.1-flash"; undefined for none.
 function versionOf(text: string): number[] | undefined {
   return text.match(/\d+(?:\.\d+)*/)?.[0].split('.').map(Number);
 }

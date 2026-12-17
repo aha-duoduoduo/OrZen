@@ -7,9 +7,6 @@ import { REMOTE_TOOLS_SERVER } from '../../contracts/agents.ts';
 import { errorText } from '../../contracts/errors.ts';
 import { shellQuote } from '../process.ts';
 
-// The tools a Claude Code running on another machine works with here: the names and arguments of
-// its own, served as MCP. Its own file and shell tools are off, as they would touch that machine.
-
 const OUTPUT_LIMIT = 30_000;
 const READ_LINES = 2_000;
 const LINE_LIMIT = 2_000;
@@ -80,7 +77,6 @@ const TOOLS = [
   }
 ];
 
-/// One session's tools: where its shell has got to.
 export class MachineTools {
   #cwd: string;
   #root: string;
@@ -92,7 +88,6 @@ export class MachineTools {
     this.#environment = environment;
   }
 
-  /// One JSON-RPC message of MCP.
   async handle(message: { id?: unknown; method?: string; params?: Record<string, any> }, signal: AbortSignal): Promise<unknown> {
     const respond = (result: unknown) => ({ jsonrpc: '2.0', id: message.id, result });
     switch (message.method) {
@@ -212,7 +207,6 @@ interface Ran {
   missing: boolean;
 }
 
-/// Runs a program in a process group of its own, so what it started goes when it is stopped.
 function run(command: string, args: string[], options: { cwd: string; env: NodeJS.ProcessEnv; timeout: number; signal: AbortSignal }): Promise<Ran> {
   return new Promise(done => {
     const child = spawn(command, args, { cwd: options.cwd, env: options.env, detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
@@ -220,7 +214,6 @@ function run(command: string, args: string[], options: { cwd: string; env: NodeJ
     let timedOut = false;
     let stopped = false;
     const take = (chunk: Buffer) => {
-      // More than can be shown is only kept to its start and end.
       output += chunk.toString('utf8');
       if (output.length > OUTPUT_LIMIT * 4) output = `${output.slice(0, OUTPUT_LIMIT)}${output.slice(-OUTPUT_LIMIT)}`;
     };

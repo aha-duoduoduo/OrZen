@@ -15,21 +15,14 @@ final class PromptRail: NSView {
     struct Mark: Equatable {
         var id: String
         var text: String
-        /// The start of the answer to it, for the preview; empty until one comes.
         var answer: String
     }
 
     var onPick: ((String) -> Void)?
     private(set) var marks: [Mark] = []
-    /// Where each mark's message is among the transcript's rows, in order: the row, and how far down
-    /// it, for one in a stretch that is not here.
     var places: [(row: Int, share: CGFloat)] = []
-    /// While finding: its marks would read as where the matches are.
     var suppressed = false
-    /// Where the marks center, in its own coordinates: the middle of the whole transcript, so they
-    /// stay put while the composer under them grows or shrinks.
     var middle: CGFloat? { didSet { if middle != oldValue { needsLayout = true } } }
-    /// Index into `marks` of the message being read.
     private var current: Int?
     /// The mark last picked, lit until the text is moved by hand: going to one of the last
     /// messages, which cannot rise to the reading line, would light another.
@@ -46,24 +39,15 @@ final class PromptRail: NSView {
     private let preview = PreviewBubble()
     private var tracking: NSTrackingArea?
 
-    /// The marks' column at the left edge, where they take the pointer.
     static let column: CGFloat = 36
-    /// The widest the preview beside the marks gets.
     static let previewWidth: CGFloat = 320
-    /// With the rail's own 14 from the conversation's edge, a dot's middle is 20 points in, as
-    /// the middle of the sidebar's switch is.
     private static let inset: CGFloat = 5
-    /// A mark left alone: a dot as wide as the lines are thick.
     private static let dot: CGFloat = 2
     private static let width: CGFloat = 8
     private static let readWidth: CGFloat = 12
     private static let thickness: CGFloat = 2
-    /// How much longer the mark under the pointer grows; those near it less, by distance.
     private static let swell: CGFloat = 16
-    /// How far either side of the pointer the swell reaches, however close the marks sit: many
-    /// make one smooth wave, few still swell around the pointer.
     private static let reach: CGFloat = 60
-    /// How far either side of the middle the swell's top is round.
     private static let round: CGFloat = 10
     private static let slot: CGFloat = 10
 
@@ -77,9 +61,6 @@ final class PromptRail: NSView {
 
     override var isFlipped: Bool { true }
 
-    /// `current` is taken only when the messages change: rows rebuilt as an answer streams leave
-    /// the same messages, and lighting the current one again each time it was cleared kept it from
-    /// ever settling. An answer that grew only renews the preview.
     func show(_ marks: [Mark], current: Int?) {
         guard marks != self.marks else { return }
         let sameMessages = marks.map(\.id) == self.marks.map(\.id)
@@ -119,15 +100,11 @@ final class PromptRail: NSView {
         updateTracking()
     }
 
-    /// The marks' colors are set on their layers, so they are set again in a new appearance.
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
         place()
     }
 
-    /// Where each mark's top is, centered down the rail. Every two are the same step apart, closer
-    /// together when there are many, and on the screen's pixels: a step of a fraction of a point,
-    /// each mark rounded on its own, sat them by turns closer and farther.
     private var markTops: [CGFloat] {
         guard !marks.isEmpty else { return [] }
         let scale = window?.backingScaleFactor ?? 2
@@ -136,7 +113,6 @@ final class PromptRail: NSView {
         let total = slot * CGFloat(marks.count)
         let top = min(max(0, (middle ?? bounds.height / 2) - total / 2), max(0, bounds.height - total))
             + (slot - Self.thickness) / 2
-        // The rail's own top may fall between two pixels.
         let edge = convert(CGPoint.zero, to: nil).y * scale
         let shift = edge - edge.rounded(.down)
         let first = ((top * scale - shift).rounded() + shift) / scale
@@ -154,8 +130,6 @@ final class PromptRail: NSView {
         return pow(1 - soft(distance) / soft(Self.reach), 3)
     }
 
-    /// The marks as the motion has them now. The one being read is a longer line, which the swell
-    /// carries on, longer still, without a step where it passes.
     private func place() {
         let lift = min(1, max(0, motion.lift))
         let line = Self.dot + (Self.width - Self.dot) * lift
@@ -177,9 +151,6 @@ final class PromptRail: NSView {
                 layers[index].frame = frame
                 placed[index] = frame
             }
-            // Where you are stands above the rest, under the text's brightness, so reading is not
-            // drawn to the margin; the dots are fainter still until the pointer comes. The one
-            // under it lights up, those near it a little.
             let rest = faint.copy(alpha: 0.3 + 0.15 * lift + 0.2 * near) ?? faint
             let tint = index == pointed ? bright : Self.mix(rest, read, reading)
             if tint != tints[index] {
@@ -190,8 +161,6 @@ final class PromptRail: NSView {
         CATransaction.commit()
     }
 
-    /// Draws the marks as they are now, then steps what is still on its way each frame until it
-    /// comes to rest; out of sight, all of it there at once.
     private func move() {
         if window == nil || isHiddenOrHasHiddenAncestor { motion.settle() }
         place()
@@ -221,8 +190,6 @@ final class PromptRail: NSView {
         return CGColor(colorSpace: space, components: zip(a, b).map { $0 + ($1 - $0) * amount }) ?? to
     }
 
-    // MARK: Pointer
-
     private var columnRect: CGRect { CGRect(x: 0, y: 0, width: Self.column, height: bounds.height) }
 
     private func updateTracking() {
@@ -232,7 +199,6 @@ final class PromptRail: NSView {
         tracking = area
     }
 
-    /// Only the marks' column takes the pointer; the text under the rest stays selectable.
     override func hitTest(_ point: NSPoint) -> NSView? {
         let local = convert(point, from: superview)
         return columnRect.contains(local) && !marks.isEmpty ? self : nil
@@ -248,7 +214,6 @@ final class PromptRail: NSView {
         move()
     }
 
-    /// The nearest mark to a height down the rail, within its slot and a little more.
     private func mark(near y: CGFloat) -> Int? {
         let middles = markTops.map { $0 + Self.thickness / 2 }
         let nearest = middles.indices.min { abs(middles[$0] - y) < abs(middles[$1] - y) }
@@ -287,7 +252,6 @@ final class PromptRail: NSView {
 
     override func isAccessibilityElement() -> Bool { false }
 
-    /// What a block of an answer says, as plain words; code, tables and pictures say nothing here.
     nonisolated static func words(of block: MarkdownBlock) -> String? {
         let text: String
         switch block {
@@ -300,7 +264,6 @@ final class PromptRail: NSView {
     }
 }
 
-/// Your message's first line and, under it, the start of the answer, beside the mark pointed at.
 private final class PreviewBubble: NSView {
     private let glass = NSGlassEffectView()
     private let text = PreviewText()
@@ -318,7 +281,6 @@ private final class PreviewBubble: NSView {
 
     override var isFlipped: Bool { true }
 
-    /// Takes what it says and returns its size, no wider than `maxWidth`.
     func set(question: String, answer: String, maxWidth: CGFloat) -> CGSize {
         text.set(question: question, answer: answer, maxWidth: maxWidth)
     }

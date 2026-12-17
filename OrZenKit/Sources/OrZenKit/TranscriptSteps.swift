@@ -1,21 +1,14 @@
 import Foundation
 
-/// A turn's steps, one line each or a line for several, with what each did; and the words of
-/// lines and paths, shortened.
 extension TranscriptBuilder {
-    /// Steps that keep a line of their own between the others: a subagent's work, a plan, the
-    /// context compacted, a question you answered, the agent's notes, and what extensions add.
     func standsAlone(_ item: Item) -> Bool {
         Self.startsSubagent(item) || ["plan", "compaction", "notice"].contains(item.kind) || item.kind.hasPrefix("x.")
             || (item.kind == "request" && (item.data["request"]?.string == "question" || item.data["choices"] != nil))
     }
 
-    /// The steps between what the agent said, on one line: a lone step as itself; several by what
-    /// they did, or, while the turn is busy with them, by what it does now. Opened, each follows.
     func appendSteps(_ batch: [Item], live: Bool, turnId: String, children: [String: [Item]], verdicts: [String: Item],
                              into rows: inout [TranscriptRow]) {
         guard let first = batch.first else { return }
-        // Named by its first step, so the line keeps its place as steps join it.
         let key = "steps:\(first.id)"
         guard batch.count > 1 else {
             return appendStep(first, depth: 0, turnId: turnId, children: children, verdict: verdicts[first.id], rowId: key, into: &rows)
@@ -33,8 +26,6 @@ extension TranscriptBuilder {
 
     func isStep(_ item: Item) -> Bool { Self.processKinds.contains(item.kind) || item.kind.hasPrefix("x.") }
 
-    /// How long the turn stood waiting for answers, overlaps once, as the Host leaves it out of
-    /// the turn's time.
     func waited(_ items: [Item]) -> Double {
         let spans = items.filter { $0.kind == "request" }.compactMap { item -> (Date, Date)? in
             guard let from = TimeText.date(item.createdAt), let to = TimeText.date(item.completedAt), to > from else { return nil }
@@ -56,28 +47,23 @@ extension TranscriptBuilder {
         "resumeAgent": String(localized: "恢复子代理", bundle: .module), "closeAgent": String(localized: "关闭子代理", bundle: .module), "interruptAgent": String(localized: "打断子代理", bundle: .module), "listAgents": String(localized: "查看子代理", bundle: .module)
     ]
 
-    /// An item that starts a subagent: Claude Code's task, Codex's `spawnAgent`, a delegated task.
     public static func startsSubagent(_ item: Item) -> Bool {
         if item.kind == "x.delegate.task" { return true }
         return item.kind == "subagent" && agentCalls[item.data["tool"]?.string ?? ""] == nil
     }
 
-    /// An extension's item that opens another conversation when clicked.
     static func opensConversation(_ item: Item) -> Bool { item.data["display"]?["conversation"]?.string != nil }
 
-    /// A message sent to another conversation whose answer came back here as a message.
     static func answered(_ item: Item) -> Bool {
         item.kind == "x.relay.sent" && item.status == "completed" && item.data["awaiting"]?.bool == true
     }
 
-    /// A permission you gave for a call the turn shows anyway: the call's own step says it ran.
     func isAllowedCall(_ item: Item, among ids: Set<String>) -> Bool {
         guard item.kind == "request", item.status == "answered", let call = item.data["toolItemId"]?.string, ids.contains(call) else { return false }
         let decision = item.data["answer"]?["decision"]?.string
         return decision == "allow" || decision == "allowForSession"
     }
 
-    /// A step's line, with how you answered it when you did: a plan sent back, a call refused.
     func decorated(_ item: Item, verdict: Item?) -> Step {
         var line = step(item)
         guard let verdict else { return line }
@@ -86,7 +72,6 @@ extension TranscriptBuilder {
         if verdict.data["answer"]?["decision"]?.string == "deny" {
             line.after = reply.isEmpty ? (plan ? String(localized: "已退回", bundle: .module) : String(localized: "已拒绝", bundle: .module)) : reply
             line.answered = !reply.isEmpty
-            // A refused edit changed nothing.
             line.added = 0
             line.removed = 0
         } else {
@@ -95,8 +80,6 @@ extension TranscriptBuilder {
         return line
     }
 
-    /// A step, and when it is open what it did; a subagent's own steps follow its task, one level
-    /// in. `rowId`: the line of steps it is alone on.
     func appendStep(_ item: Item, depth: Int, turnId: String?, children: [String: [Item]], verdict: Item? = nil,
                             rowId: String? = nil, into rows: inout [TranscriptRow]) {
         var line = decorated(item, verdict: verdict)
@@ -121,9 +104,6 @@ extension TranscriptBuilder {
         add(after, from: before.count)
     }
 
-    // MARK: - Text
-
-    /// Words mostly in English, outside code: worth putting into Chinese.
     public static func mostlyEnglish(_ text: String) -> Bool {
         var latin = 0, han = 0
         for scalar in withoutCode(text) {
@@ -145,7 +125,6 @@ extension TranscriptBuilder {
         }
         var prose: [Unicode.Scalar] = []
         prose.reserveCapacity(source.count)
-        // Once a fence has no close after it, none after it has.
         var index = 0, closes = true
         while index < source.count {
             if closes, fence(at: index) {
@@ -176,11 +155,8 @@ extension TranscriptBuilder {
         return kept
     }
 
-    /// The first line of markdown, without its marks.
     func plainLine(_ text: String) -> String { Self.unmarked(firstLine(text)) }
 
-    /// A line of markdown without its marks: a heading's #, a quote's >, a list's bullet, bold and
-    /// code.
     public static func unmarked(_ line: String) -> String {
         var text = line.trimmingCharacters(in: .whitespaces)
         while let first = text.first, "#>".contains(first) { text.removeFirst() }
@@ -196,8 +172,6 @@ extension TranscriptBuilder {
         return line.count > 160 ? String(line.prefix(160)) + "…" : line
     }
 
-    /// A command with the paths in it shortened as `path` does: the conversation's folder left
-    /// out, a home folder as `~`.
     func shortPaths(_ command: String) -> String {
         var text = command
         if !cwd.isEmpty { text = text.replacingOccurrences(of: cwd + "/", with: "") }
@@ -207,9 +181,6 @@ extension TranscriptBuilder {
         return text.replacing(/(^|[\s"'=(:])(?:\/Users\/(?!Shared\/)[^\/\s"']+|\/home\/[^\/\s"']+|\/root)\//) { "\($0.output.1)~/" }
     }
 
-    /// A path relative to the conversation's folder, or under `~`. A home folder is told by its
-    /// place, `/Users/<name>` on a Mac and `/home/<name>` or `/root` elsewhere: the conversation's
-    /// machine may be another than this device, and its Host does not say where its home is.
     public func path(_ value: String) -> String {
         if !cwd.isEmpty, value.hasPrefix(cwd + "/") { return String(value.dropFirst(cwd.count + 1)) }
         if let home = value.prefixMatch(of: /(?:\/Users\/(?!Shared\/)[^\/]+|\/home\/[^\/]+|\/root)\//) { return "~/" + value[home.range.upperBound...] }

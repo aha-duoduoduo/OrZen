@@ -12,8 +12,6 @@ import { errorText, HostError } from '../contracts/errors.ts';
 import { mimeType } from '../contracts/media-types.ts';
 
 
-/// The interface extension `name` gets in `setup`: what it reads and does as itself, and what it
-/// registers with `extensions`, each registration handed to `undoable` to take back when it stops.
 export function hostApi(name: string, extensions: ExtensionHost, options: ExtensionHostOptions, undoable: (undo: () => void) => void): HostApi {
   const { store, attachments, service, tasks, events, agents, modelChoices, info, log, paths } = options;
   const prefix = `${name}.`;
@@ -86,7 +84,6 @@ export function hostApi(name: string, extensions: ExtensionHost, options: Extens
       return driver.startLogin();
     },
     nativeConfigs: async () => {
-      // Installed is enough: one without a model yet can already be given what it will use.
       const installed = new Set((await agentStatuses(agents)).filter(status => status.installed).map(status => status.id));
       return [...agents.values()].filter(driver => driver.nativeConfig && installed.has(driver.id))
         .map(driver => ({ agent: driver.id, name: driver.name, config: driver.nativeConfig! }));
@@ -112,7 +109,6 @@ export function hostApi(name: string, extensions: ExtensionHost, options: Extens
     generate: async (agent, input) => {
       const driver = agents.get(agent);
       if (!driver?.generate) throw new HostError('unsupported', `${agent} 不能单独生成文字`);
-      // One that is not signed in is not started for it.
       const status = await driver.status();
       if (!status.available) throw new HostError('unsupported', status.reason ?? `${driver.name} 当前不可用`);
       return driver.generate(input);
@@ -274,7 +270,6 @@ export function hostApi(name: string, extensions: ExtensionHost, options: Extens
     },
     settings: () => extensions.settings(name),
     get localAddress() {
-      // Set once the server listens, before any extension is added.
       return extensions.localAddress!;
     },
     routes: provide => {
@@ -317,7 +312,6 @@ function agentSender(store: Store, sender: string | { machine: string; conversat
   return { kind: 'agent', conversationId: sender };
 }
 
-/// What a conversation the message starts is to the extension.
 function roleOf({ create, fork }: SendInput): { role?: string } {
   const role = create?.role ?? fork?.role;
   return role ? { role } : {};

@@ -6,16 +6,12 @@ import type { Extension } from '../../contracts/extensions.ts';
 const run = promisify(execFile);
 
 export interface MachineInfo {
-  /// What it is, for the apps to draw it: a Mac by its kind, a Synology NAS, or another server.
   kind: 'macbook' | 'mac-mini' | 'mac-studio' | 'imac' | 'mac-pro' | 'mac' | 'synology' | 'server';
-  /// Its model as the machine names it: MacBook Air, SA6400, KVM; null when it does not say.
   model: string | null;
   /// Its system and version: macOS 27.2, DSM 7.2.2, Ubuntu 24.04.4 LTS.
   system: string | null;
 }
 
-/// What machine the Host runs on, its model and its system: `machine.info`. Read once, the first
-/// time it is asked for.
 export function machine(): Extension {
   let info: Promise<MachineInfo> | null = null;
   return {
@@ -49,7 +45,6 @@ async function mac(): Promise<MachineInfo> {
   return { kind, model, system: version ? `macOS ${version}` : 'macOS' };
 }
 
-/// DSM keeps its version where no other Linux does, and its model in the kernel's settings.
 async function synology(): Promise<MachineInfo | null> {
   const version = await readFile('/etc.defaults/VERSION', 'utf8').catch(() => null);
   if (version === null) return null;
@@ -65,7 +60,6 @@ async function linux(): Promise<MachineInfo> {
   return { kind: 'server', model: product, system: release.PRETTY_NAME ?? release.NAME ?? process.platform };
 }
 
-/// `key="value"` lines, as /etc/os-release and DSM's files are written.
 function values(text: string): Record<string, string> {
   const found: Record<string, string> = {};
   for (const line of text.split('\n')) {

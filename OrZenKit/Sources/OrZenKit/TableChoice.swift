@@ -1,20 +1,15 @@
 import Foundation
 
-/// What is chosen in a table: words within one cell, or the cells between two, whole.
 public enum TableChoice: Sendable, Equatable {
     case words(row: Int, column: Int, range: NSRange)
     case cells(rows: ClosedRange<Int>, columns: ClosedRange<Int>)
 }
 
-/// A table's cells counted as one text, row after row, one character between two cells: a place in
-/// it is one number, as in the texts above and below, so a choice runs over all of them alike.
 public struct TablePlaces: Sendable, Equatable {
-    /// Where each cell starts, and one past the last.
     private let starts: [Int]
     public let columns: Int
     public let rows: Int
 
-    /// `lengths`: each cell's, in UTF-16 units, every row as long as the others.
     public init(lengths: [[Int]]) {
         rows = lengths.count
         columns = lengths.first?.count ?? 0
@@ -40,8 +35,6 @@ public struct TablePlaces: Sendable, Equatable {
         return (low / max(1, columns), low % max(1, columns), min(max(0, index - starts[low]), starts[low + 1] - starts[low] - 1))
     }
 
-    /// What a range of it chooses: words, within one cell; the cells between its ends' two, as a
-    /// rectangle; and when the choice runs on into the text above or below (`runsOn`), whole rows.
     public func choice(_ range: NSRange, runsOn: Bool) -> TableChoice? {
         guard rows > 0, columns > 0, range.length > 0 || runsOn else { return nil }
         let first = place(range.location), last = place(NSMaxRange(range))
@@ -57,11 +50,8 @@ public struct TablePlaces: Sendable, Equatable {
     }
 }
 
-/// Cells taken out of a table, as each app they are pasted into reads them: a text with tabs, and
-/// the same as a table in HTML and RTF.
 public struct CopiedCells: Sendable, Equatable {
     public var rows: [[String]]
-    /// Whether the first row is the table's header.
     public var headed: Bool
 
     public init(rows: [[String]], headed: Bool) {
@@ -74,7 +64,6 @@ public struct CopiedCells: Sendable, Equatable {
         rows.map { $0.map { cell in String(cell.map { $0.isNewline || $0 == "\t" ? " " : $0 }) }.joined(separator: "\t") }.joined(separator: "\n")
     }
 
-    /// As Markdown writes it. Its tables have a header; one without gets an empty one.
     public var markdown: String {
         let line = { (cells: [String]) in "| " + cells.map { $0.replacingOccurrences(of: "\n", with: "<br>") }.joined(separator: " | ") + " |" }
         let columns = rows.map(\.count).max() ?? 0
@@ -94,7 +83,6 @@ public struct CopiedCells: Sendable, Equatable {
         return "<meta charset=\"utf-8\"><table style=\"border-collapse:collapse\">" + body.joined() + "</table>"
     }
 
-    /// In the subset every reader of RTF has: rows of bordered cells, anything past ASCII as \u.
     public var rtf: Data {
         func escaped(_ text: String) -> String {
             var written = ""
@@ -110,7 +98,6 @@ public struct CopiedCells: Sendable, Equatable {
             return written
         }
         let columns = rows.map(\.count).max() ?? 0
-        // A page's text width, in twentieths of a point, shared by what the columns hold.
         let widest = (0..<columns).map { column in
             max(4, min(40, rows.map { column < $0.count ? $0[column].reduce(0) { $0 + ($1.isASCII ? 1 : 2) } : 0 }.max() ?? 0))
         }

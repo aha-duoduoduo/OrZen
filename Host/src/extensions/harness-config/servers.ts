@@ -4,8 +4,6 @@ import { HostError } from '../../contracts/errors.ts';
 import { MCP_SERVER_NAME } from '../../contracts/extensions.ts';
 import { stable } from '../shared/json.ts';
 
-/// What makes two servers the same one, whichever agent's configuration they are in. A timeout is
-/// not: agents have different defaults and it does not change what the server is.
 const IDENTITY: (keyof NativeServer)[] = ['command', 'args', 'env', 'cwd', 'url', 'headers'];
 const NAME = /^[A-Za-z0-9_-]+$/;
 
@@ -24,7 +22,6 @@ export function serverHash(server: NativeServer): string {
 
 const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
-/// A server with this machine's home folder written as `~`, as it travels and compares.
 export function withTilde(server: NativeServer, home: string): NativeServer {
   const pattern = new RegExp(`(^|[=:,\\s])${escape(home)}(?=/|$)`, 'g');
   return mapText(server, text => text.replace(pattern, '$1~'));
@@ -46,7 +43,6 @@ function mapText(server: NativeServer, change: (text: string) => string): Native
   };
 }
 
-/// A server as an app sends it.
 export function parseServer(value: unknown): NativeServer {
   const given = (value ?? {}) as Record<string, unknown>;
   const strings = (entry: unknown) => Object.fromEntries(Object.entries((entry ?? {}) as Record<string, unknown>).map(([key, text]) => [key, String(text)]));

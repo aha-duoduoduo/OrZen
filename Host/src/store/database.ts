@@ -71,7 +71,6 @@ const MIGRATIONS = [
   UPDATE conversations SET data = json_remove(data, '$.runMode') WHERE json_extract(data, '$.runMode') IS NOT NULL;
   UPDATE turns SET data = json_remove(data, '$.runMode') WHERE json_extract(data, '$.runMode') IS NOT NULL;
   `,
-  // Earlier Antigravity imports used the time of import for each old answer.
   `
   UPDATE meta SET value = CAST(value AS INTEGER) + 1 WHERE key = 'seq';
   UPDATE turns SET data = json_set(data, '$.startedAt', NULL, '$.completedAt', NULL),
@@ -92,8 +91,6 @@ const MIGRATIONS = [
   `
 ];
 
-/// How many migrations this version has. The launcher backs the database up before it tries a
-/// version whose number differs (`scripts/stage-runtime.ts` writes it to `schema.json`).
 export const SCHEMA_VERSION = MIGRATIONS.length;
 
 export function openDatabase(path: string): DatabaseSync {

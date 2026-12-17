@@ -5,8 +5,6 @@ import UIKit
 #endif
 import OrZenKit
 
-/// Attributed text for the transcript. Colors are dynamic, so a string built once draws right in
-/// both appearances. Safe on any thread: transcript builds run in the background.
 enum TextStyles {
     static func paragraph(line: CGFloat, spacing: CGFloat = 0, indent: CGFloat = 0, firstIndent: CGFloat? = nil,
                           tabs: [CGFloat] = [], wrap: NSLineBreakMode = .byWordWrapping, tail: CGFloat = 0) -> NSParagraphStyle {
@@ -23,7 +21,6 @@ enum TextStyles {
         return style
     }
 
-    /// TextKit puts the extra height of a fixed line above the glyphs; this lifts them to the middle.
     static func lift(_ font: PlatformFont, line: CGFloat) -> CGFloat {
         max(0, (line - (font.ascender - font.descender + font.leading)) / 2)
     }
@@ -33,34 +30,20 @@ enum TextStyles {
          .paragraphStyle: paragraph ?? Self.paragraph(line: line)]
     }
 
-    // MARK: Inline text
-
-    /// Marks a picture's place in a document's line, with the `InlineImage` to show there.
     static let imageKey = NSAttributedString.Key("OrZenInlineImage")
-    /// Keeps the original raw LaTeX text on a rendered formula attachment, so copying restores it.
     static let mathSourceKey = NSAttributedString.Key("OrZenMathSource")
-    /// Marks a word of code inside a sentence; the text view draws its rounded fill.
     static let codeKey = NSAttributedString.Key("OrZenInlineCode")
-    /// The fill reaches this far past a word of code on each side; the space comes from kerning,
-    /// so copied text stays as written.
     static let codePadding: CGFloat = 4
-    /// Full-width punctuation set to the left of its box, as Simplified Chinese sets it.
     static let leftPunctuation: Set<Character> = ["，", "。", "、", "：", "；", "！", "？", "）", "》", "」", "』"]
 
-    /// What marks a link. The Mac's text view clicks on `.link` and is told how it looks; the phone
-    /// draws with a bare layout manager, which would set a `.link` in the system's blue, with a line
-    /// of its own, whatever the text's color.
     #if os(macOS)
     static let linkKey = NSAttributedString.Key.link
     #else
     static let linkKey = NSAttributedString.Key("orzen.link")
     #endif
 
-    /// `strong` is the color of bold runs: brighter than the text around them.
     static func inline(_ runs: [InlineRun], font: PlatformFont, color: PlatformColor, strong: PlatformColor? = nil, line: CGFloat,
                        paragraph: NSParagraphStyle) -> NSMutableAttributedString {
-        // Inline formulas taller than the fixed reading line (fractions, sums) need room to grow
-        // without clipping; paragraphs without math keep the exact fixed line height.
         let effectiveParagraph: NSParagraphStyle
         if runs.contains(where: { $0.math != nil }), let copy = paragraph.mutableCopy() as? NSMutableParagraphStyle {
             copy.maximumLineHeight = 0
@@ -79,8 +62,6 @@ enum TextStyles {
                 runColor = strong ?? color
             }
             if run.italic { runFont = runFont.italic }
-            // A word of code ended just before: punctuation drawn to the left of its box sits right
-            // against the fill, so it gets a little more room.
             if !run.code, let first = run.text.first, Self.leftPunctuation.contains(first), result.length > 0,
                result.attribute(codeKey, at: result.length - 1, effectiveRange: nil) != nil {
                 let range = NSRange(location: result.length - 1, length: 1)
@@ -91,7 +72,6 @@ enum TextStyles {
                 .font: runFont, .foregroundColor: runColor, .paragraphStyle: effectiveParagraph, .baselineOffset: lift(runFont, line: line)
             ]
             if run.strike { attributes[.strikethroughStyle] = NSUnderlineStyle.single.rawValue }
-            // Kept as written: a path with spaces or Chinese in it is no web address, but still a link.
             if let link = run.link, !link.isEmpty { attributes[linkKey] = link }
             if let image = run.image { attributes[imageKey] = image }
             if let latex = run.math, let attachment = MathRenderer.inlineAttachment(latex, font: runFont, color: runColor) {
@@ -108,7 +88,6 @@ enum TextStyles {
             attributes[codeKey] = true
             // Room for the fill: after the character before, and after the code's last character.
             let text = result.string
-            // Punctuation drawn to the left of its box leaves its right half blank: room enough.
             if let before = text.last, !before.isNewline, !Self.leftPunctuation.contains(before) {
                 let range = NSRange(location: result.length - 1, length: 1)
                 let kern = (result.attribute(.kern, at: range.location, effectiveRange: nil) as? CGFloat) ?? 0
@@ -125,10 +104,6 @@ enum TextStyles {
         NSAttributedString(string: text, attributes: attributes(font: font, color: color, line: line, paragraph: paragraph))
     }
 
-    // MARK: Blocks
-
-    /// What markdown is set in: an answer's reading size, or the smaller, quieter text of an
-    /// opened step, inside its box's padding.
     struct Prose: Sendable {
         var size: CGFloat
         var line: CGFloat
@@ -150,20 +125,16 @@ enum TextStyles {
         }
     }
 
-    /// A line that opens with code starts its letters inside the fill, the fill at the text's edge.
     private static func opening(_ runs: [InlineRun]) -> CGFloat { runs.first?.code == true ? codePadding : 0 }
 
     static func block(_ block: MarkdownBlock, in prose: Prose = .read) -> NSAttributedString {
         let line = prose.line
-        switch block {
+        switch block.asCode {
         case .paragraph(let runs):
             return inline(runs, font: prose.font(), color: prose.color, strong: prose.strong, line: line,
                           paragraph: prose.paragraph(firstIndent: opening(runs)))
         case .heading(let level, let runs):
-            // Headings keep the reading line's rhythm: a size up, a line that fits it. In a step's
-            // box they only turn bold.
             let reading = prose.size == Theme.readSize
-            // The first level a clear step over the second, which is itself one over the text.
             let h1 = (20 * Theme.fontScale * 2).rounded() / 2
             let h2 = (16 * Theme.fontScale * 2).rounded() / 2
             let size: CGFloat = !reading ? prose.size : level <= 1 ? h1 : level == 2 ? h2 : Theme.readSize + 0.5
@@ -180,10 +151,8 @@ enum TextStyles {
             let numbers = PlatformFont.monospacedDigitSystemFont(ofSize: prose.size, weight: .regular)
             for (index, entry) in entries.enumerated() {
                 let indent = listIndent(entry.depth)
-                // Bullets and numbers alike, on the steps' text column; ten and up need more room.
                 let textIndent = entry.marker.count > 2 ? indent + 28 : listIndent(entry.depth + 1)
                 let bullet = entry.marker == "•"
-                // A bullet on the middle of the steps' icons; a number starts where they do.
                 let markerIndent = indent + (bullet ? ((Theme.stepIcon - ceil(("•" as NSString).size(withAttributes: [.font: prose.font()]).width)) / 2).rounded() : 0)
                 var style = prose.paragraph()
                 for (number, runs) in entry.paragraphs.enumerated() {
@@ -215,14 +184,12 @@ enum TextStyles {
             return inline([InlineRun(refs.map(\.name).joined(separator: "  "))], font: prose.font(), color: Theme.t2, line: line, paragraph: prose.paragraph())
         case .code(let language, let text, _):
             guard prose.size != Theme.readSize else { return code(text) }
-            // Inside a step's box: the code's lines, wrapped to the box, colored as code blocks are.
             let string = NSMutableAttributedString(attributedString: plain(text, font: Theme.mono, color: Theme.t1, line: line,
                                                                            paragraph: prose.paragraph()))
             CodeHighlighter.color(string, language: language)
             return string
         case .table(_, let header, let rows, _):
             guard prose.size != Theme.readSize else { return NSAttributedString() }
-            // Inside a step's box a table reads as its rows, the header bold.
             let result = NSMutableAttributedString()
             for (index, row) in (header.isEmpty ? rows : [header] + rows).enumerated() {
                 if index > 0 { result.append(plain("\n", font: prose.font(), color: prose.color, line: line, paragraph: prose.paragraph())) }
@@ -244,22 +211,15 @@ enum TextStyles {
                 return piece
             }
             return plain(raw, font: prose.font(), color: prose.color, line: line, paragraph: prose.paragraph(indent: listIndent(depth)))
-        case .rule:
+        case .rule, .diagram:
             return NSAttributedString()
         }
     }
 
-    /// Where the text of a list item at `depth - 1` starts: a code block or table the item holds
-    /// is set in as far.
-    /// A level is a step's icon and the space after it, so a list's text stands on the steps'
-    /// text column (at 20 a level it stood 2 points short of it).
     static func listIndent(_ depth: Int) -> CGFloat { CGFloat(depth) * (Theme.stepIcon + 8) }
 
-    /// Markdown as one text, its blocks a short space apart: a plan or a subagent's report in a
-    /// step's box.
     static func prose(_ text: String, in prose: Prose) -> NSAttributedString {
         let result = NSMutableAttributedString()
-        // An empty line of a few points between blocks.
         let gap = plain("\n", font: .systemFont(ofSize: 2), color: prose.color, line: 6, paragraph: paragraph(line: 6))
         for block in MarkdownBlocks.parse(text) {
             let string = Self.block(block, in: prose)
@@ -280,11 +240,8 @@ enum TextStyles {
         return string
     }
 
-    /// Marks a line of a change with the tint drawn behind it across the whole box.
     static let tintKey = NSAttributedString.Key("OrZenLineTint")
-    /// Marks quoted lines, drawn beside a bar.
     static let quoteKey = NSAttributedString.Key("OrZenQuote")
-    /// Marks a list entry's bullet or number and the tab after it, by how deep the entry is.
     static let listMarkerKey = NSAttributedString.Key("OrZenListMarker")
 
     /// An opened step: its title line, then the text, cut after the first lines while folded. The
@@ -312,7 +269,6 @@ enum TextStyles {
         }
         var lines = detail.text.split(separator: "\n", omittingEmptySubsequences: false)
         if DetailMetrics.hiddenLines(detail) > 0 { lines = Array(lines.prefix(DetailMetrics.foldLines)) }
-        // Text to read is markdown as the agents write it: set as such, smaller and quieter.
         if detail.style == .prose {
             result.append(prose(lines.joined(separator: "\n"), in: .detail(left: DetailMetrics.left(detail))))
             return result
@@ -349,7 +305,6 @@ enum TextStyles {
             return result
         }
         for (index, text) in lines.enumerated() {
-            // Output and thoughts read quieter than the answer; a change's lines are what matters.
             var color = detail.style == .diff ? Theme.t1 : Theme.t2
             var tint: PlatformColor?
             if detail.style == .diff {
@@ -363,8 +318,6 @@ enum TextStyles {
         return result
     }
 
-    /// A file's changes for the right panel: each hunk's place quiet, the lines added and removed
-    /// in their colors, the rest as it was; git's header lines left out.
     static func patch(_ patch: String) -> NSAttributedString {
         let result = NSMutableAttributedString()
         let style = paragraph(line: Theme.metaLine + 2, wrap: .byClipping)
@@ -378,11 +331,8 @@ enum TextStyles {
         return result
     }
 
-    /// A notice: what happened, then the agent's own words after it, quieter, wrapping.
     static func notice(_ notice: Notice) -> NSAttributedString {
         let style = paragraph(line: Theme.metaLine, wrap: .byWordWrapping)
-        // A failure in the answers' own tone: its red mark says what it is, and the line need
-        // not outshine them.
         let result = NSMutableAttributedString(attributedString: plain(notice.text, font: Theme.meta(),
                                                                        color: notice.tone == .failure ? Theme.t1 : Theme.t2,
                                                                        line: Theme.metaLine, paragraph: style))
@@ -392,7 +342,6 @@ enum TextStyles {
         return result
     }
 
-    /// The mark that holds room at a text's end, and the space before it.
     static let roomMark = "\u{00A0}\u{FFFC}"
 
     /// The text with an empty mark after its last word, the size of the translate button's
@@ -421,9 +370,6 @@ enum TextStyles {
         return result
     }
 
-    /// Your message, without the blank lines it may end with; lines quoted with “>” set as an
-    /// answer's quotes are, beside a bar, without the mark; files mentioned with “@” as an answer
-    /// writes a path. One you did not type (`relayed`) quieter, as what is not yours reads.
     static func bubble(_ text: String, relayed: Bool = false) -> NSAttributedString {
         let result = NSMutableAttributedString()
         let lines = text.trimmingCharacters(in: .whitespacesAndNewlines).components(separatedBy: "\n")
@@ -436,7 +382,6 @@ enum TextStyles {
             if index < lines.count - 1 { part.append(NSAttributedString(string: "\n", attributes: attributes(font: Theme.read(), color: color, line: Theme.readLine, paragraph: style))) }
             if quoted {
                 part.addAttribute(quoteKey, value: true, range: NSRange(location: 0, length: part.length))
-                // A click on the quote goes back to the words it quotes.
                 if !words.trimmingCharacters(in: .whitespaces).isEmpty {
                     part.addAttribute(linkKey, value: QuoteLink.make(words), range: NSRange(location: 0, length: (words as NSString).length))
                 }

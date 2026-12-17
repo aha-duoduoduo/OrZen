@@ -3,9 +3,7 @@ import OrZenKit
 import SwiftUI
 
 extension TranscriptController {
-    // MARK: Rewriting in another language
 
-    /// Whether a row shows words of these items: an answer's blocks, a thought opened.
     private func rewrites(_ row: TranscriptRow, _ ids: Set<String>) -> Bool {
         guard let item = row.id.split(separator: "#").first.map(String.init), ids.contains(item), row.id.contains("#") else { return false }
         switch row.content {
@@ -14,7 +12,6 @@ extension TranscriptController {
         }
     }
 
-    /// The rows of these items on screen, each as a picture of what it shows now, by row.
     func snapshot(_ ids: Set<String>) -> [String: NSImage] {
         var pictures: [String: NSImage] = [:]
         let visible = table.rows(in: table.visibleRect)
@@ -26,12 +23,8 @@ extension TranscriptController {
         return pictures
     }
 
-    /// What a cell shows on screen now, from its layers: drawn again off screen, a text that had
-    /// taken over its laid-out words came out blank.
     private static func picture(of view: NSView) -> NSImage? {
         guard let layer = view.layer else { return nil }
-        // The light passing over words being translated is lifted for the picture: with it on,
-        // the words came out blank.
         var lifted: [(CALayer, CALayer)] = []
         func lift(_ layer: CALayer) {
             if let mask = layer.mask, mask.animation(forKey: "sweep") != nil { lifted.append((layer, mask)); layer.mask = nil }
@@ -51,7 +44,6 @@ extension TranscriptController {
                                          bytesPerRow: 0, bitsPerPixel: 0), let context = NSGraphicsContext(bitmapImageRep: rep) else { return nil }
         let cg = context.cgContext
         cg.scaleBy(x: scale, y: scale)
-        // The layer draws top down when its geometry is flipped; the picture's rows run bottom up.
         if layer.isGeometryFlipped || layer.contentsAreFlipped() {
             cg.translateBy(x: 0, y: size.height)
             cg.scaleBy(x: 1, y: -1)
@@ -105,7 +97,6 @@ extension TranscriptController {
         }
     }
 
-    /// A light passes over the words being put into Chinese until they arrive.
     func showWaiting() {
         guard let model else { return }
         let visible = table.rows(in: table.visibleRect)
@@ -116,7 +107,6 @@ extension TranscriptController {
         }
     }
 
-    /// Opened from a notice: the answer not read yet starts under the title, where reading begins.
     func scrollToUnread() {
         guard let index = unreadRow() else { return }
         model?.dropUnread()

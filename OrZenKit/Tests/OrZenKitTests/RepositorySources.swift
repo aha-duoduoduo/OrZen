@@ -1,7 +1,5 @@
 import Foundation
 
-/// The repository's folder, and the folders of the apps' Swift sources in it: every top-level
-/// OrZen… folder but the package's own and test bundles, and the package's sources.
 enum RepositorySources {
     static let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
         .deletingLastPathComponent().deletingLastPathComponent()

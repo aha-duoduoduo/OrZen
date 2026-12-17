@@ -1,12 +1,10 @@
 import OrZenKit
 import SwiftUI
 
-/// What the prompts extension keeps, the same on every machine (docs/prompts.md).
 struct PromptLayers: Decodable, Sendable, Equatable {
     struct Template: Decodable, Sendable, Equatable, Identifiable {
         var agent: String
         var name: String
-        /// `append`, or `replace` (Pi's only).
         var mode: String
         var content: String
         var models: [String]
@@ -22,8 +20,6 @@ struct PromptLayers: Decodable, Sendable, Equatable {
     }
 }
 
-/// A machine's rules file for an agent: whether the agent runs there, how many items it has, and
-/// whether it is as kept.
 struct PromptFile: Decodable, Sendable, Equatable {
     var agent: String
     var available: Bool
@@ -39,11 +35,9 @@ struct PromptMachine: Decodable, Sendable, Identifiable {
     var id: String { machine }
 }
 
-/// What a model gets, part by part in order, and what is said twice.
 struct PromptComposition: Decodable, Sendable, Equatable {
     struct Block: Decodable, Sendable, Equatable, Identifiable {
         var id: String
-        /// `builtin`, `rules`, `orzen`, `harness` or `model`.
         var layer: String
         var title: String
         var text: String?
@@ -65,21 +59,16 @@ struct PromptComposition: Decodable, Sendable, Equatable {
     var repeats: [Repeat]
 }
 
-/// Two agents' rules item by item.
 struct AlignedRule: Decodable, Sendable, Equatable, Identifiable {
     var section: String
-    /// `same`, `changed`, `left` or `right`.
     var status: String
     var left: String?
     var right: String?
     var id: String { "\(section)\n\(left ?? "")\n\(right ?? "")" }
 }
 
-/// The prompts page's data for one machine and the agent and model chosen on it.
 @MainActor @Observable
 final class PromptsModel {
-    /// The agents whose prompts can be layered here, in the order the page offers them, and their
-    /// names for one no machine has.
     static let order = ["claude-code", "codex", "pi", "antigravity", "opencode", "deepseek"]
     private static let names = ["claude-code": "Claude Code", "codex": "Codex", "pi": "Pi", "antigravity": "Antigravity", "opencode": "OpenCode", "deepseek": "DeepSeek"]
 
@@ -100,18 +89,15 @@ final class PromptsModel {
         agent = agents.first { host.agent($0)?.isInstalled == true } ?? agents.first ?? "claude-code"
     }
 
-    /// The agents installed on any of the machines: the prompts are the same on every one.
     var agents: [String] {
         let installed = Set(app.hosts.flatMap { $0.installedAgents.map(\.id) })
         return Self.order.filter(installed.contains)
     }
 
-    /// An agent's name: as this machine's Host says it, else its own, for one not here.
     func agentName(_ id: String) -> String {
         host.agent(id)?.name ?? Self.names[id] ?? id
     }
 
-    /// The agent's models on this machine, the default first chosen.
     var models: [AgentModel] { host.agent(agent)?.models ?? [] }
     var modelId: String? { model ?? (models.first { $0.default == true } ?? models.first)?.id }
 
@@ -135,7 +121,6 @@ final class PromptsModel {
         composed = true
     }
 
-    /// The agent's rules as they stand, and whether OrZen keeps them.
     func rules(_ agent: String) async -> (content: String, kept: Bool)? {
         guard let answer: RulesAnswer = try? await host.request("prompts.rules", ["agent": .string(agent)]) else { return nil }
         return (answer.content, answer.kept)
@@ -146,8 +131,6 @@ final class PromptsModel {
         return answer?.items ?? []
     }
 
-    /// Changes something by the Host's method, named whole so the list of methods the apps call
-    /// finds it, and reads everything again; the Host's refusal, as it words it.
     func change(_ method: String, _ params: [String: JSONValue]) async -> String? {
         do {
             let _: JSONValue = try await host.request(method, params)
@@ -165,7 +148,6 @@ final class PromptsModel {
 }
 
 extension PromptComposition.Block {
-    /// What the part is, in the user's words: OrZen's by what it is for.
     var name: String {
         switch layer {
         case "builtin": title

@@ -5,8 +5,6 @@ import Testing
 
 @MainActor
 struct HostConnectionTests {
-    /// Trying a machine's routes before it is added, called off: it ends at once, not when the route
-    /// gives up.
     @Test func aConnectionTriedOnceEndsWhenCalledOff() async throws {
         let port = try silentListener()
         let connection = HostConnection(routes: [URL(string: "ws://127.0.0.1:\(port)/v2/socket")!], clientName: "测试", token: { "t" })
@@ -28,8 +26,6 @@ struct HostConnectionTests {
         connection.disconnect()
     }
 
-    /// The Host restarting (an update) closes every connection and answers no one for a few
-    /// seconds: the app connects again without showing a failure, which flashed 网络断开了.
     @Test func aRestartShowsNoFailure() async throws {
         let host = try FakeHost()
         let (connection, states) = connect(host)

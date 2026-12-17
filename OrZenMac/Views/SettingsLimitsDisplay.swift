@@ -1,11 +1,8 @@
 import OrZenKit
 import SwiftUI
 
-/// Which agents' usage rings show, and in what order: dragged into place, each switched on or off.
-/// The Mac's sidebar foot and the phone's menu both follow it; every machine's Host keeps it.
 struct LimitsDisplaySection: View {
     var app: AppModel
-    /// The order while a row is carried, sent once it is put down.
     @State private var carried: [String]?
     @State private var dragged: String?
     @State private var dragStart = 0
@@ -46,7 +43,6 @@ struct LimitsDisplaySection: View {
         .padding(.horizontal, Theme.rowPad)
         .frame(height: Theme.settingsRow)
         .background {
-            // Lifted, it covers the rows it passes over.
             if lifted {
                 RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color(Theme.sheet))
                     .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color(Theme.pick)))
@@ -66,7 +62,6 @@ struct LimitsDisplaySection: View {
         }
     }
 
-    /// The row follows the pointer; the others make way as it passes half of one.
     private func drag(_ agent: String, order: [String]) -> some Gesture {
         DragGesture(minimumDistance: 3, coordinateSpace: .named(Self.space))
             .onChanged { value in

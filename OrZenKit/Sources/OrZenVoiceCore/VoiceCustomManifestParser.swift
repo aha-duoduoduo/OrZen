@@ -2,8 +2,6 @@ import CryptoKit
 import Foundation
 import JavaScriptCore
 
-/// Validates a custom recognition service script inside a disposable, network-free `JSContext`
-/// and extracts its declared manifest (`name`, `fields`, `audio`, `keepAlive`).
 enum VoiceCustomManifestParser {
     static func inspect(source: String) throws -> VoiceCustomManifest {
         guard !source.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
@@ -35,8 +33,6 @@ enum VoiceCustomManifestParser {
         let audio = parseAudio(def.forProperty("audio"))
         let models = try parseModels(def.forProperty("models"))
         let hasPrepare = def.forProperty("prepare")?.isObject == true
-        // What `prepare` produces from the downloads: the version the script declares for it, or,
-        // without one, the whole script, since `prepare` may call any helper in it.
         let prepareVersion: String? = {
             guard let v = def.forProperty("prepareVersion"), !v.isUndefined, !v.isNull else { return nil }
             if v.isString {

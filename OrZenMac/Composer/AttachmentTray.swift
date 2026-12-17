@@ -2,17 +2,12 @@ import AppKit
 import OrZenKit
 import UniformTypeIdentifiers
 
-/// A file waiting to go with the next message. It uploads to the Host as soon as it is added, so
-/// sending only names it. Text pasted in, too long for the field, waits here too and goes with
-/// the message as text; a folder goes as its path, for an agent on this Mac to look in.
 @MainActor
 final class PendingAttachment {
     enum State { case uploading, ready(AttachmentRef), failed(String), pasted(String), folder(String) }
     let name: String
     let type: String
-    /// A picture's own, a video's first frames; set later for one fetched from the Host.
     var preview: NSImage?
-    /// A video's length, in seconds.
     var duration: Double?
     var state = State.uploading
 
@@ -31,19 +26,15 @@ final class PendingAttachment {
     var pasted: String? { if case .pasted(let text) = state { return text }; return nil }
     var folder: String? { if case .folder(let path) = state { return path }; return nil }
     var isVideo: Bool { type.hasPrefix("video/") }
-    /// Shown by its picture alone; files, folders and pastes show their names.
     var isPicture: Bool { preview != nil && (type.hasPrefix("image/") || isVideo) }
-    /// A click on it does something: there is text to edit, or something to look at.
     var opens: Bool { pasted != nil || folder != nil || preview != nil || ref != nil }
 
-    /// A long paste as one tile, named by its lines, as Claude Code folds one into a line.
     static func pasted(_ text: String) -> PendingAttachment {
         let attachment = PendingAttachment(name: String(localized: "\(lineCount(text)) 行文字"), type: "text/plain", preview: nil)
         attachment.state = .pasted(text)
         return attachment
     }
 
-    /// A folder on this Mac, named in the message for the agent.
     static func folder(_ url: URL) -> PendingAttachment {
         let attachment = PendingAttachment(name: url.lastPathComponent, type: "inode/directory", preview: nil)
         attachment.state = .folder(url.path)
@@ -58,16 +49,13 @@ final class PendingAttachment {
         text.trimmingCharacters(in: .newlines).split(separator: "\n", omittingEmptySubsequences: false).count
     }
 
-    /// The largest file the Host takes.
     static let maxBytes = 1 << 30
 
-    /// What a file on this Mac is called and what type it is.
     static func describe(_ url: URL) -> (name: String, type: String) {
         let type = UTType(filenameExtension: url.pathExtension)?.preferredMIMEType ?? "application/octet-stream"
         return (url.lastPathComponent, type)
     }
 
-    /// A video's picture and length, read from the file on this Mac.
     func readVideo(_ url: URL) async {
         let (image, seconds) = await MediaPoster.thumbnail(url)
         duration = seconds
@@ -75,29 +63,19 @@ final class PendingAttachment {
     }
 }
 
-/// The files waiting to go with the message, above its text. One shows as itself; several lie in
-/// a pile with their count, and a click on the pile lays them out in a row, where one opens and
-/// can be taken out. Pictures and videos show alone; files, folders and pastes have their names
-/// under them.
 @MainActor
 final class AttachmentTray: NSView {
     static let tile: CGFloat = 56
     private static let nameHeight: CGFloat = 18
     var onRemove: ((Int) -> Void)?
-    /// A tile clicked: a paste's text goes into the field, to be edited there; a file shows in the
-    /// viewer.
     var onOpen: ((Int) -> Void)?
-    /// The pile laid out or gathered: the tray's height may change.
     var onResize: (() -> Void)?
 
     private var tiles: [TrayTile] = []
     private var count = 0
     private let badge = CountBadge()
-    /// The pile is laid out in a row.
     private var spread = false
-    /// How far the row is scrolled, when it runs past the tray.
     private var offset: CGFloat = 0
-    /// How wide the row is, laid out.
     private var rowWidth: CGFloat = 0
 
     override var isFlipped: Bool { true }
@@ -110,12 +88,10 @@ final class AttachmentTray: NSView {
     required init?(coder: NSCoder) { fatalError() }
 
     private var piled: Bool { count > 1 && !spread }
-    /// A name shows under a tile.
     private var named: Bool { !piled && tiles.prefix(count).contains { !$0.isPicture } }
 
     var height: CGFloat { Self.tile + (named ? Self.nameHeight : 0) }
 
-    /// Where a tile is, in the tray.
     func tileFrame(at index: Int) -> CGRect? {
         guard tiles.indices.contains(index), index < count else { return nil }
         let frame = tiles[index].frame
@@ -155,7 +131,6 @@ final class AttachmentTray: NSView {
         onResize?()
     }
 
-    /// A click past the tiles gathers them again.
     override func mouseDown(with event: NSEvent) {}
     override func mouseUp(with event: NSEvent) {
         guard spread, count > 1 else { return }
@@ -164,7 +139,6 @@ final class AttachmentTray: NSView {
         onResize?()
     }
 
-    /// A row longer than the tray scrolls sideways: a swipe across the trackpad, or a mouse's wheel.
     override func scrollWheel(with event: NSEvent) {
         let room = rowWidth - bounds.width
         guard !piled, room > 0 else { return super.scrollWheel(with: event) }
@@ -182,7 +156,6 @@ final class AttachmentTray: NSView {
         place(animated: false)
     }
 
-    /// In a row, or piled: the first on top, the next two showing past it, turned a little.
     private func place(animated: Bool) {
         let shown = Array(tiles.prefix(count))
         rowWidth = piled ? 0 : shown.reduce(0) { $0 + ($1.isPicture ? Self.tile : Self.tile + 12) + 10 } - 10
@@ -223,9 +196,6 @@ final class AttachmentTray: NSView {
         layFade()
     }
 
-    /// A row running past the tray fades out at the side where more goes on, as the field's text
-    /// does at its edges (`EdgeFade`), and is cut there; above and below, the remove buttons
-    /// standing over the tiles' corners stay whole.
     private func layFade() {
         let before = offset > 0.5, after = offset < rowWidth - bounds.width - 0.5
         guard !piled, before || after else {
@@ -245,7 +215,6 @@ final class AttachmentTray: NSView {
     }
 }
 
-/// How many are in the pile, at its corner.
 private final class CountBadge: NSView {
     var count = 0 { didSet { if count != oldValue { needsDisplay = true } } }
     override var isFlipped: Bool { true }
@@ -263,13 +232,10 @@ private final class CountBadge: NSView {
 private final class TrayTile: HoverView {
     var onRemove: (() -> Void)?
     var onOpen: (() -> Void)?
-    /// Lying in the pile: no name, nothing to take out.
     var piled = false { didSet { if piled != oldValue { hoverChanged() } } }
     private let spinner = GlyphView()
     private let remove = IconButton(symbol: "xmark.circle.fill", size: 14, color: Theme.t2)
     private var attachment: PendingAttachment?
-    /// Round the composer's own corner: its 22 less the 8 the thumbnail stands in from it, as the
-    /// harness's round button under it is.
     private static let radius: CGFloat = 14
 
     var isPicture: Bool { attachment?.isPicture == true }
@@ -287,7 +253,6 @@ private final class TrayTile: HoverView {
     }
     required init?(coder: NSCoder) { fatalError() }
 
-    /// The square the picture or icon fills, centered over the name.
     private var square: CGRect {
         CGRect(x: (bounds.width - AttachmentTray.tile) / 2, y: 0, width: AttachmentTray.tile, height: AttachmentTray.tile)
     }
@@ -298,7 +263,6 @@ private final class TrayTile: HoverView {
         spinner.isHidden = !attachment.isUploading
         switch attachment.state {
         case .failed(let message): toolTip = message
-        // Its first lines, to tell one paste from another.
         case .pasted(let text): toolTip = String(text.prefix(400))
         case .folder(let path): toolTip = path
         default: toolTip = attachment.name
@@ -348,7 +312,6 @@ private final class TrayTile: HoverView {
             if attachment.isVideo { drawVideoMarks(attachment, in: square) }
             NSGraphicsContext.restoreGraphicsState()
         } else {
-            // On the glass of the pile and the composer alike: a fill of its own.
             (piled ? Theme.overlayFill : Theme.raise).setFill()
             shape.fill()
             if attachment.pasted != nil {
@@ -375,7 +338,6 @@ private final class TrayTile: HoverView {
         LineText.draw(name, in: CGRect(x: (bounds.width - width) / 2, y: square.maxY + 2, width: width, height: 16))
     }
 
-    /// A play mark and the length, on a shade at the bottom so they read on any frame.
     private func drawVideoMarks(_ attachment: PendingAttachment, in square: CGRect) {
         let disc = CGRect(x: square.midX - 10, y: square.midY - 10, width: 20, height: 20)
         NSColor(white: 0, alpha: 0.45).setFill()

@@ -14,7 +14,6 @@ interface CodexSkill extends AgentCommand {
   path: string;
 }
 
-/// The skills Codex loads in `cwd`, the project's own included; `/name` runs one.
 export async function codexSkills(server: CodexAppServer, cwd: string): Promise<CodexSkill[]> {
   const response = await server.request('skills/list', { cwds: [cwd] });
   const skills = (response.data?.[0]?.skills ?? []) as Record<string, any>[];
@@ -67,7 +66,6 @@ async function answerOnce(server: CodexAppServer, threadId: string, prompt: stri
     await server.request('turn/start', { threadId, input: [{ type: 'text', text: prompt, text_elements: [] }], ...settings });
     return await answered;
   } finally {
-    // A turn that did not start has no answer to time out.
     clearTimeout(timer);
     stop();
     void server.request('thread/unsubscribe', { threadId }).catch(() => undefined);

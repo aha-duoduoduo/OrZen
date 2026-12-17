@@ -76,7 +76,6 @@ function settings(agent: string): Record<string, string> {
   return process.env.ACP_MODEL ? { model: process.env.ACP_MODEL } : {};
 }
 
-/// Only what the mappings read: no start-up information about the user's setup.
 function keep(agent: string, direction: string, record: Record<string, any>): boolean {
   if (agent === 'claude-code') {
     return direction === 'in' && ['stream_event', 'assistant', 'user', 'result', 'rate_limit_event'].includes(record.type);
@@ -84,12 +83,9 @@ function keep(agent: string, direction: string, record: Record<string, any>): bo
   if (agent === 'codex') {
     return direction === 'in' && /^(thread|turn|item|serverRequest)\//.test(String(record.method ?? ''));
   }
-  // Pi's responses describe the user's models and endpoints, and its system message (repeated in
-  // agent_end) lists the user's skills; the session's other events are what maps.
   if (agent === 'pi') {
     return direction === 'in' && !['response', 'agent_end'].includes(record.type) && record.message?.role !== 'system';
   }
-  // The command list names the user's own skills and commands.
   return direction === 'in' && record.sessionUpdate?.update?.sessionUpdate !== 'available_commands_update';
 }
 

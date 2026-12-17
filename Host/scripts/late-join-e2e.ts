@@ -32,7 +32,6 @@ function driver(root: string, log: Log): AgentDriver {
 
 let api: HostApi;
 const probe: Extension = { name: 'probe', setup(given) { api = given; } };
-/// The conversation to send into when its agent hands over an answer, and what the send did.
 let armed: { conversationId: string; text: string; delayMs: number } | null = null;
 let joined: Promise<string> | null = null;
 
@@ -78,7 +77,6 @@ await runE2E('late-join', {
       const delivery = await joined!;
       joined = null;
       await client.until(() => ['completed', 'failed', 'interrupted'].includes(turnStatus(client, sent.turnId) ?? ''), '这一轮结束', 180_000);
-      // A turn the agent began by itself would come right after.
       await new Promise(resolve => setTimeout(resolve, 8_000));
       await client.until(() => !host.store.runningTurn(conversationId!), '没有在运行的一轮', 180_000);
       const position = host.store.turn(sent.turnId as string)!.position;
@@ -88,7 +86,6 @@ await runE2E('late-join', {
       late = continued;
       const answers = assistantTexts(client, sent.turnId);
       console.log(`  加入：${delivery}；这一轮 ${turnStatus(client, sent.turnId)}，回答 ${answers.join(' / ')}；之后另起 ${turns.length} 轮${wasLate ? '；Agent 那一轮结束时消息还没被处理，这一轮接着回答它' : ''}`);
-      // Too late to join: the message started a turn of its own, as it should.
       assert.ok(!delivery.startsWith('失败'), delivery);
       if (delivery !== 'steered') continue;
       assert.equal(turns.length, 0, '没有另起一轮');

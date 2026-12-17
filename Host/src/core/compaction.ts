@@ -9,8 +9,6 @@ export function idleCompactAfter(conversation: Conversation, driver: AgentDriver
   return idle.afterMs;
 }
 
-/// The agent's configured compaction points (regular conversations, and a project's coordinator);
-/// null where the agent's own settings put it.
 export interface AgentCompactionPoints {
   regular(agent: string): number | null;
   coordinator(agent: string): number | null;

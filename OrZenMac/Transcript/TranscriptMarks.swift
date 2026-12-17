@@ -4,9 +4,7 @@ import OrZenKit
 /// How the Mac's transcript shows what the find bar looks for (`TranscriptFind`): each place marked
 /// in its row, the one shown in the middle of the view.
 extension TranscriptController {
-    /// The find bar opened, with its words, or none yet; nil when it closes.
     func searching(_ query: String?) {
-        // While finding, the marks down the margin would read as where the matches are.
         if rail.suppressed != (query != nil) {
             rail.suppressed = query != nil
             placeRail()
@@ -14,7 +12,6 @@ extension TranscriptController {
         find(query)
     }
 
-    /// A long code block the match sits in opens first.
     override func show(found index: Int) {
         guard rows.indices.contains(index) else { return }
         let row = rows[index]

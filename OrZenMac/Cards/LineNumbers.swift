@@ -1,14 +1,8 @@
 import AppKit
 
-/// The numbers of a file's lines, in a column at the left of its text: the column is kept out of
-/// the text's container (`keepRoom(in:)`), so a line's rows and its marks start after it; the text
-/// view draws the numbers there behind the text (`draw(in:rect:)`), one at the first row of each
-/// line, none on what a long line wraps to.
 @MainActor
 final class LineNumbers {
-    /// The code's own font, its numbers on the code's baselines.
     private let font = Theme.mono
-    /// Where each line starts in the text.
     private let starts: [Int]
     /// The column's width: room for the largest number and a gap before the text.
     let width: CGFloat
@@ -28,12 +22,10 @@ final class LineNumbers {
         width = ceil(("8" as NSString).size(withAttributes: [.font: font]).width) * CGFloat(digits) + 14
     }
 
-    /// The column kept out of the text, the whole of its height.
     func keepRoom(in container: NSTextContainer) {
         container.exclusionPaths = [NSBezierPath(rect: CGRect(x: 0, y: 0, width: width, height: 10_000_000))]
     }
 
-    /// The same text, each line wrapping under itself where it was cut.
     static func wrapping(_ text: NSAttributedString) -> NSAttributedString {
         let result = NSMutableAttributedString(attributedString: text)
         result.enumerateAttribute(.paragraphStyle, in: NSRange(location: 0, length: result.length)) { value, range, _ in
@@ -44,13 +36,11 @@ final class LineNumbers {
         return result
     }
 
-    /// The numbers of the lines in `rect`, right-aligned in the column, on their first rows' baselines.
     func draw(in view: NSTextView, rect: NSRect) {
         guard let layout = view.layoutManager, let container = view.textContainer, layout.numberOfGlyphs > 0 else { return }
         let origin = view.textContainerOrigin
         let glyphs = layout.glyphRange(forBoundingRect: rect.offsetBy(dx: -origin.x, dy: -origin.y), in: container)
         let characters = layout.characterRange(forGlyphRange: glyphs, actualGlyphRange: nil)
-        // The first line in view: the last start at or before its first character.
         var low = 0, high = starts.count - 1
         while low < high {
             let middle = (low + high + 1) / 2

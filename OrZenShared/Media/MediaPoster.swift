@@ -3,12 +3,9 @@ import ImageIO
 import PDFKit
 import UniformTypeIdentifiers
 
-/// The picture a video or PDF shows before it opens, and its length or pages: made once, kept with
-/// the file's copy on this device.
 enum MediaPoster {
     private static let maxPixels: CGFloat = 1600
 
-    /// A frame near the start, past a first frame that is often black.
     static func video(_ url: URL, noteKey: String) async throws -> Data {
         let asset = AVURLAsset(url: url)
         let seconds = try await asset.load(.duration).seconds
@@ -22,8 +19,6 @@ enum MediaPoster {
         return try jpeg(image)
     }
 
-    /// A small picture of a video on this device, from near its start, and its length: what a
-    /// video waiting to be sent shows.
     static func thumbnail(_ file: URL) async -> (image: CGImage?, seconds: Double?) {
         let asset = AVURLAsset(url: file)
         let seconds = try? await asset.load(.duration).seconds
@@ -34,7 +29,6 @@ enum MediaPoster {
         return (try? await generator.image(at: time).image, seconds)
     }
 
-    /// The first page on white, as paper is.
     static func pdf(_ url: URL, noteKey: String) throws -> Data {
         guard let document = PDFDocument(url: url), let page = document.page(at: 0) else { throw CocoaError(.fileReadCorruptFile) }
         ImageStore.shared.setNote(Double(document.pageCount), for: noteKey)

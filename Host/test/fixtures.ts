@@ -3,15 +3,10 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
-// Shared protocol fixtures in Host/protocol/fixtures: the Host's tests produce these messages,
-// and the Swift clients' and the push service's tests read the same files.
-
 export const FIXTURES = join(import.meta.dirname, '../protocol/fixtures');
 const UUID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g;
 const TIME = /\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z/g;
 
-/// Replaces what differs between runs and machines: IDs keep their identity as `id-1`, `id-2`…, and
-/// the home folder is `/Users/me`.
 export function stable(value: unknown, dataDirectory: string, ids: Map<string, string>): unknown {
   const text = JSON.stringify(value, null, 2)
     .split(dataDirectory).join('/data')
@@ -26,7 +21,6 @@ export function stable(value: unknown, dataDirectory: string, ids: Map<string, s
   return JSON.parse(text);
 }
 
-/// `compact`: a large sample, a record of its lists to a line.
 export function check(name: string, value: unknown, { compact = false } = {}): void {
   const path = join(FIXTURES, `${name}.json`);
   const text = compact

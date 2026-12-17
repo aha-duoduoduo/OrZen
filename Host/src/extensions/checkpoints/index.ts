@@ -14,8 +14,6 @@ const run = promisify(execFile);
 const GIT_TIMEOUT_MS = 60_000;
 const MAX_FILES = 500;
 const MAX_PATCH_BYTES = 1024 * 1024;
-/// Files the repository does not track that are larger are left out of snapshots: videos, packages
-/// and data a turn makes or downloads would fill the snapshots and make taking them time out.
 const MAX_NEW_FILE_BYTES = 10 * 1024 * 1024;
 /// When old snapshots are cleared (`cleanup.ts`): a while after the Host starts, then daily.
 const SWEEP_FIRST_MS = 10 * 60_000;
@@ -23,14 +21,10 @@ const SWEEP_EVERY_MS = 24 * 60 * 60_000;
 const IDENTITY = { GIT_AUTHOR_NAME: 'OrZen', GIT_AUTHOR_EMAIL: 'orzen@localhost', GIT_COMMITTER_NAME: 'OrZen', GIT_COMMITTER_EMAIL: 'orzen@localhost' };
 
 interface Folders {
-  /// Where git directories for chat folders live; chat folders are not repositories.
   directory: string;
-  /// Folders the Host makes for chats, which get such a git directory.
   chatRoot: string;
 }
 
-/// Where a conversation's files are snapshotted: its git repository, or for a chat folder a git
-/// directory the Host keeps outside it.
 interface Place {
   top: string;
   git: string[];
@@ -48,16 +42,6 @@ export interface ChangedFile {
   removed: number | null;
 }
 
-/// Snapshots the working directory when each turn starts and ends, in hidden refs
-/// (`refs/orzen/<conversation>/<turn>/before|after`) written through a temporary index, so the
-/// user's index and branches stay as they are. Each turn gets an `x.checkpoints.turn` item with
-/// the files it changed; `checkpoints.diff` shows a turn's or the whole conversation's changes,
-/// `checkpoints.restore` puts the files the conversation changed from a turn on back as they were
-/// before it. Directories that are neither
-/// a repository nor a chat folder are not snapshotted. A turn's agent is told which other
-/// conversations are changing files in the same working tree (`overlap.ts`). Snapshots past their
-/// time are cleared daily (`cleanup.ts`), or at once with `checkpoints.sweep`; `now` stands in for
-/// the clock in tests.
 export function checkpoints(options: { now?: () => number } = {}): Extension {
   const now = options.now ?? Date.now;
   const timers: NodeJS.Timeout[] = [];
@@ -66,7 +50,6 @@ export function checkpoints(options: { now?: () => number } = {}): Extension {
     description: '每一轮开始与结束时给工作目录拍快照，可以查看改动、还原文件',
     setup(host) {
       const folders: Folders = { directory: host.paths.data, chatRoot: host.paths.chatRoot };
-      // By folder: a conversation moved to another project is snapshotted, and put back, there.
       const places = new Map<string, Promise<Place | null>>();
       const placeOf = (conversation: Conversation) => {
         const cwd = resolve(conversation.cwd);
@@ -94,7 +77,6 @@ export function checkpoints(options: { now?: () => number } = {}): Extension {
         return null;
       };
 
-      // Snapshots the turn's start, and tells its agent who else is changing files in that folder.
       host.hooks.turnStart(async ({ conversation, turn }) => {
         const place = await placeOf(conversation);
         if (!place) return null;
@@ -142,7 +124,6 @@ export function checkpoints(options: { now?: () => number } = {}): Extension {
 
       host.on('conversationDeleted', conversation => void forget(conversation, folders).catch(fail('delete', conversation.id)));
 
-      // A snapshot directory the sweep removes is made again for the next turn in its folder.
       const clear = async () => {
         const report = await sweep(host, folders.directory, gitDirectory => host.read.conversations()
           .some(other => other.status !== 'idle' && folderRepository(folders, resolve(other.cwd)) === gitDirectory), now());
@@ -154,11 +135,8 @@ export function checkpoints(options: { now?: () => number } = {}): Extension {
         void clear().catch(fail('sweep', ''));
         timers.push(setInterval(() => void clear().catch(fail('sweep', '')), SWEEP_EVERY_MS).unref());
       }, SWEEP_FIRST_MS).unref());
-      /// Clears snapshots past their time now; returns what went.
       host.method('sweep', () => clear());
 
-      /// A turn's changes (`turnId`), or the whole conversation's (first turn's start to last turn's
-      /// end), as files and a patch; `path` narrows the patch to one file.
       host.method('diff', async params => {
         const conversation = host.read.requireConversation(params.conversationId);
         const place = await placeOf(conversation);
@@ -172,7 +150,6 @@ export function checkpoints(options: { now?: () => number } = {}): Extension {
         return { files, patch: patch.length > MAX_PATCH_BYTES ? patch.slice(0, MAX_PATCH_BYTES) : patch, truncated: patch.length > MAX_PATCH_BYTES };
       });
 
-      /// The turn's snapshot to put files back to, and where it is.
       const restorable = async (params: Record<string, unknown>) => {
         const conversation = host.read.requireConversation(params.conversationId);
         const turn = typeof params.turnId === 'string' ? host.read.turn(params.turnId) : null;
@@ -191,10 +168,6 @@ export function checkpoints(options: { now?: () => number } = {}): Extension {
           .map(async other => (await placeOf(other))?.top === place.top));
         if (busy.some(Boolean)) throw new HostError('busy', '同一目录里有对话正在运行或等待批准，请先停止');
       };
-      /// The files the conversation's turns from `from` on changed, as paths in the working tree,
-      /// the last one's end being `now` while it has none. Other conversations' changes are left
-      /// out: a turn none of them ran beside in the folder counts what its snapshots show, one they
-      /// did counts only the files its agent said it changed, as the snapshots hold theirs too.
       const ownFiles = async (conversation: Conversation, place: Place, from: Turn, now: () => Promise<string>): Promise<Set<string>> => {
         const family = familyOf(host, conversation);
         const here = await Promise.all(host.read.conversations({ includeArchived: true }).filter(other => !family.has(other.id))
@@ -233,10 +206,6 @@ export function checkpoints(options: { now?: () => number } = {}): Extension {
         return { files, saved };
       };
 
-      /// Without `confirm`, lists the files the conversation changed from `turnId` on that putting
-      /// them back as they were before it would change; with it, does so, to the files of `paths`
-      /// when given (those the preview listed), once nothing works in the folder. The state just
-      /// before is kept in a ref, returned as `saved`.
       host.method('restore', async params => {
         const { conversation, turn, place, checkpoint } = await restorable(params);
         if (params.confirm === true) {
@@ -282,7 +251,6 @@ async function locate(conversation: Conversation, folders: Folders): Promise<Pla
   const root = resolve(folders.chatRoot);
   const cwd = resolve(conversation.cwd);
   if (!cwd.startsWith(`${root}${sep}`)) return null;
-  // Named by the folder, so a forked conversation shares the snapshots of the folder it works in.
   const gitDirectory = folderRepository(folders, cwd);
   await mkdir(folders.directory, { recursive: true });
   await run('git', ['init', '--bare', '-q', gitDirectory], { timeout: GIT_TIMEOUT_MS });
@@ -294,16 +262,12 @@ async function git(place: Place, args: string[], env: NodeJS.ProcessEnv = proces
   return stdout;
 }
 
-/// Commits the working tree as it is, ignored files left out, and points `name` at it. The
-/// temporary index starts from the user's, so unchanged files are not read again.
 async function snapshot(place: Place, name: string): Promise<string> {
   const index = join(tmpdir(), `orzen-index-${randomUUID()}`);
   const pathspec = `${index}-paths`;
   const env = { ...process.env, ...IDENTITY, GIT_INDEX_FILE: index };
   try {
     const own = await git(place, ['rev-parse', '--git-path', 'index']).then(path => resolve(place.top, path.trim()), () => null);
-    // The copy keeps the index's time: git looks again at files changed in the same second as it
-    // was written, which it could not tell from a copy made later.
     const copied = own ? await copyFile(own, index).then(async () => {
       const { atime, mtime } = await stat(own);
       await utimes(index, atime, mtime);
@@ -329,7 +293,6 @@ async function snapshot(place: Place, name: string): Promise<string> {
   }
 }
 
-/// Files the snapshot's index does not have, ignored ones left out, over `MAX_NEW_FILE_BYTES`.
 async function largeNewFiles(place: Place, env: NodeJS.ProcessEnv): Promise<string[]> {
   const large: string[] = [];
   for (const path of (await git(place, ['ls-files', '--others', '--exclude-standard', '-z'], env)).split('\0').filter(Boolean)) {
@@ -339,7 +302,6 @@ async function largeNewFiles(place: Place, env: NodeJS.ProcessEnv): Promise<stri
   return large;
 }
 
-/// Whether the snapshots are still there: clearing them, or git's own, may have taken them away.
 async function kept(place: Place, ...commits: string[]): Promise<boolean> {
   const found = await Promise.all(commits.map(commit => git(place, ['cat-file', '-e', `${commit}^{commit}`]).then(() => true, () => false)));
   return found.every(Boolean);
@@ -364,8 +326,6 @@ async function changes(place: Place, from: string, to: string): Promise<ChangedF
   return files;
 }
 
-/// Files added since `commit` are removed; the others are written back from it, through a
-/// temporary index.
 async function putBack(place: Place, commit: string, files: ChangedFile[]): Promise<void> {
   for (const file of files.filter(entry => entry.status === 'A')) await rm(join(place.top, file.path), { force: true });
   const paths = files.filter(entry => entry.status !== 'A').map(entry => entry.path);
@@ -382,13 +342,9 @@ async function putBack(place: Place, commit: string, files: ChangedFile[]): Prom
   }
 }
 
-/// Removes the conversation's refs; a chat folder's git directory goes once no conversation has
-/// snapshots in it.
 async function forget(conversation: Conversation, folders: Folders): Promise<void> {
   const place = await locate(conversation, folders).catch(() => null);
   if (!place) return;
-  // The references are in the git directory, which these commands reach from anywhere: a chat's
-  // folder may be gone before its conversation is.
   const refs: Place = { ...place, top: tmpdir() };
   const names = (await git(refs, ['for-each-ref', '--format=%(refname)', `refs/orzen/${conversation.id}/`])).split('\n').filter(Boolean);
   for (const name of names) await git(refs, ['update-ref', '-d', name]);
@@ -409,13 +365,10 @@ function spanOf(turn: Turn, running: boolean): { start: number; end: number } | 
   return { start, end: turn.completedAt ? Date.parse(turn.completedAt) : running ? Infinity : start };
 }
 
-/// The paths of a `file_change` item's changes.
 function said(changes: unknown): string[] {
   return Array.isArray(changes) ? changes.map(change => String((change as { path?: unknown })?.path ?? '')).filter(Boolean) : [];
 }
 
-/// The paths an agent gave, absolute or from its working directory `cwd`, as paths in the working
-/// tree; those outside it are left out. The tree's top is the real path, `cwd` may not be.
 async function inTree(place: Place, cwd: string, paths: string[]): Promise<string[]> {
   if (!paths.length) return [];
   const base = resolve(cwd);
@@ -443,7 +396,6 @@ function turnRange(checkpoint: TurnCheckpoint | null): { before: string; after: 
   return checkpoint?.after ? { before: checkpoint.before, after: checkpoint.after } : null;
 }
 
-/// From the start of the first turn that counts to the end of the last one.
 function conversationRange(turns: Turn[], record: (turn: Turn) => TurnCheckpoint | null): { before: string; after: string } | null {
   const counted = turns.filter(turn => !turn.reverted).map(record).filter((entry): entry is TurnCheckpoint => Boolean(entry));
   const first = counted[0];

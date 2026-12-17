@@ -1,12 +1,6 @@
 import AppKit
 import OrZenKit
 
-/// A message sent flies from the composer to its bubble in the conversation (`SendFlight` says
-/// where and how much of each): the words as the field had them, the bubble's fill, and the words
-/// as the bubble wraps them. It starts as the message is sent, the words waiting in place until it
-/// knows the message's row (`land`) and the bubble shows in the transcript shown then: a new
-/// conversation's first message flies once the Host has made the conversation and it opens. The
-/// bubble waits out of sight until it lands.
 @MainActor
 final class SendFlightView: NSView {
     private let flight: SendFlight
@@ -16,16 +10,13 @@ final class SendFlightView: NSView {
     private var link: CADisplayLink?
     /// The transcript shown now, asked at every frame: the conversation may open meanwhile.
     private let transcript: () -> TranscriptController?
-    /// The message's row, once known, and the transcript keeping its bubble out of sight.
     private var row: String?
     private weak var holding: TranscriptController?
     private var cancelled = false
-    /// Told once, as the bubble shows in the conversation, or as the flight ends without it.
     private var shown: (() -> Void)?
 
     override var isFlipped: Bool { true }
 
-    /// `words`, at `frame` in `parent`'s coordinates.
     init(words: NSImage, at frame: CGRect, in parent: NSView, transcript: @escaping () -> TranscriptController?, shown: @escaping () -> Void) {
         let padding = Theme.bubblePadding
         flight = SendFlight(source: frame.insetBy(dx: -padding.left, dy: -padding.top), at: CACurrentMediaTime())
@@ -50,7 +41,6 @@ final class SendFlightView: NSView {
     }
     required init?(coder: NSCoder) { fatalError() }
 
-    /// The message shows by `row` now; nil: it did not go, and the words go.
     func land(on row: String?) {
         if let row { self.row = row } else { cancelled = true }
     }
@@ -62,7 +52,6 @@ final class SendFlightView: NSView {
     private func step(at now: CFTimeInterval) {
         guard let parent = superview else { return finish() }
         if cancelled || flight.gaveUp(at: now) { return fadeAway() }
-        // The bubble, where it is now; a picture of its words, once.
         let cell = bubble()
         let target = cell.map { parent.convert($0.bubble.bounds, from: $0.bubble) }
         if cell != nil { tellShown() }
@@ -82,8 +71,6 @@ final class SendFlightView: NSView {
         if flight.isOver(at: now) { finish() }
     }
 
-    /// The message's bubble in the transcript shown, kept out of sight there. The Host's record
-    /// taking its row's place, the transcript moves on to it (`flying`), and so does the flight.
     private func bubble() -> BubbleCell? {
         guard let row, let transcript = transcript() else { return nil }
         // Its row, or the record's that took its place before the transcript showed it.
@@ -120,7 +107,6 @@ final class SendFlightView: NSView {
         })
     }
 
-    /// What a view draws, whatever its transparency: the bubble waits out of sight.
     private static func picture(of view: NSView) -> NSImage? {
         guard view.bounds.width > 0, let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return nil }
         view.cacheDisplay(in: view.bounds, to: rep)
@@ -131,13 +117,11 @@ final class SendFlightView: NSView {
 }
 
 extension TranscriptController {
-    /// The cell of the message flying in, when its row is on screen.
     func flyingBubble() -> BubbleCell? {
         guard let flying, let index = index(of: flying) else { return nil }
         return table.view(atColumn: 0, row: index + 1, makeIfNecessary: false) as? BubbleCell
     }
 
-    /// The flying message's bubble waits out of sight; the others show.
     func holdFlying() {
         let visible = table.rows(in: table.visibleRect)
         for index in visible.location..<NSMaxRange(visible) where index > 0 && index <= rows.count {

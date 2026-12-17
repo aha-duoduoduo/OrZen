@@ -1,7 +1,6 @@
 import OrZenKit
 import SwiftUI
 
-/// The prompts page's sheets: what each one edits.
 struct PromptSheetView: View {
     var prompts: PromptsModel
     var sheet: PromptSheet
@@ -16,14 +15,12 @@ struct PromptSheetView: View {
     }
 }
 
-/// A sheet's title, its text box and its buttons, as the settings' forms are laid out.
 private struct PromptTextForm<Extra: View>: View {
     var title: String
     var note: String
     @Binding var text: String
     var error: String?
     var saving: Bool
-    /// What is saved over has been read: before, saving would write the empty box over it.
     var ready = true
     var save: () -> Void
     @ViewBuilder var extra: Extra
@@ -53,7 +50,6 @@ private struct PromptTextForm<Extra: View>: View {
     }
 }
 
-/// The agent's global rules file: written to every machine that runs it once saved here.
 private struct PromptRulesSheet: View {
     var prompts: PromptsModel
     @Environment(\.dismiss) private var dismiss
@@ -103,7 +99,6 @@ private struct PromptRulesSheet: View {
     }
 }
 
-/// What the user adds to the agent's system prompt, after what OrZen adds.
 private struct PromptHarnessSheet: View {
     var prompts: PromptsModel
     @Environment(\.dismiss) private var dismiss
@@ -127,8 +122,6 @@ private struct PromptHarnessSheet: View {
     }
 }
 
-/// A template: its name, how it goes in (Pi's can take the global rules' place), the text, and the
-/// agent's models that use it. A model another template has moves to this one.
 private struct PromptTemplateSheet: View {
     var prompts: PromptsModel
     var template: PromptLayers.Template?
@@ -143,7 +136,6 @@ private struct PromptTemplateSheet: View {
 
     private var agent: String { template?.agent ?? prompts.agent }
 
-    /// The agent's models on the machine, then any this template names that it no longer lists.
     private var choices: [(id: String, name: String)] {
         let listed = prompts.host.agent(agent)?.models.map { (id: $0.id, name: $0.displayName) } ?? []
         let known = Set(listed.map(\.id))

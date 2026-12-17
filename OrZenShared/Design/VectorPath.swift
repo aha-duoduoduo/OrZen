@@ -1,16 +1,11 @@
 import CoreGraphics
 import Foundation
 
-/// A path from SVG path data: the marks drawn in code, and projects' SVG logos (`SVGMark`). It
-/// reads the whole syntax: every command, absolute (upper case) and relative (lower case), a
-/// command's numbers repeating for several segments, and numbers run together as SVG allows
-/// (“-56.5-23.5”, “.5.5”, an arc's flags written “01”).
 enum VectorPath {
     static func parse(_ data: String) -> CGPath {
         let path = CGMutablePath()
         var reader = Reader(bytes: Array(data.utf8))
         var current = CGPoint.zero, start = CGPoint.zero
-        // The last curve's second control, which S reflects; the last quadratic's, which T does.
         var control: CGPoint?, quad: CGPoint?
         var command: UInt8 = 0
         while let next = reader.command(repeating: command) {
@@ -87,7 +82,6 @@ enum VectorPath {
         let phi = rotation * .pi / 180, cosPhi = cos(phi), sinPhi = sin(phi)
         let dx = (from.x - to.x) / 2, dy = (from.y - to.y) / 2
         let x1 = cosPhi * dx + sinPhi * dy, y1 = -sinPhi * dx + cosPhi * dy
-        // Radii too small to reach are scaled up until they just do.
         let reach = x1 * x1 / (rx * rx) + y1 * y1 / (ry * ry)
         if reach > 1 {
             rx *= reach.squareRoot()
@@ -108,7 +102,6 @@ enum VectorPath {
         let pieces = max(1, Int((abs(sweepAngle) / (.pi / 2) - 1e-7).rounded(.up)))
         let step = sweepAngle / CGFloat(pieces)
         let handle = 4 / 3 * tan(step / 4)
-        // A point on the ellipse and its direction there.
         func on(_ t: CGFloat) -> (point: CGPoint, tangent: CGPoint) {
             let x = rx * cos(t), y = ry * sin(t), tx = -rx * sin(t), ty = ry * cos(t)
             return (CGPoint(x: cx + cosPhi * x - sinPhi * y, y: cy + sinPhi * x + cosPhi * y),
@@ -123,7 +116,6 @@ enum VectorPath {
     }
 }
 
-/// Reads path data a command, a number or a flag at a time.
 private struct Reader {
     let bytes: [UInt8]
     var index = 0
@@ -137,8 +129,6 @@ private struct Reader {
 
     private func isDigit(_ byte: UInt8) -> Bool { byte >= UInt8(ascii: "0") && byte <= UInt8(ascii: "9") }
 
-    /// The next command: a letter, or the last one again when numbers follow it. Nil at the end,
-    /// or where nothing that reads follows.
     mutating func command(repeating last: UInt8) -> UInt8? {
         skip()
         guard index < bytes.count else { return nil }
@@ -181,7 +171,6 @@ private struct Reader {
         return CGFloat(value)
     }
 
-    /// An arc's flag: one digit, which may run into what follows.
     mutating func flag() -> Bool? {
         skip()
         guard index < bytes.count, bytes[index] == UInt8(ascii: "0") || bytes[index] == UInt8(ascii: "1") else { return nil }

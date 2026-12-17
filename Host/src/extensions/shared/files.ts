@@ -35,14 +35,11 @@ export async function replaceFolder(incoming: string, target: string, remove = (
   if (had) await remove(aside);
 }
 
-/// A name that stands for one entry of a folder, as an app sends it: not empty, with no separator,
-/// and not hidden.
 export function entryName(value: unknown): string {
   if (typeof value !== 'string' || !value || value.includes('/') || value.includes('\\') || value.startsWith('.')) throw new HostError('invalid', '名称不对');
   return value;
 }
 
-/// Where a chat's folder that still holds files goes when its conversation moves into a project.
 export const MOVED_CHATS = 'OrZen Chats';
 
 /// Whether a file is anywhere in the folder; empty folders in it, such as the `outputs` a chat
@@ -54,22 +51,18 @@ export async function holdsFiles(folder: string): Promise<boolean> {
   return false;
 }
 
-/// `name` in `parent`, or with a number after it when that is taken.
 export async function freePath(parent: string, name: string): Promise<string> {
   let target = join(parent, name);
   for (let copy = 2; await stat(target).then(() => true, () => false); copy += 1) target = join(parent, `${name} ${copy}`);
   return target;
 }
 
-/// Whether `path` is `root` or anywhere in it. A root that ends in a separator, as `/` does,
-/// takes no second one.
 export function within(root: string, path: string): boolean {
   const base = resolve(root);
   const target = resolve(path);
   return target === base || target.startsWith(base.endsWith(sep) ? base : `${base}${sep}`);
 }
 
-/// Whether `path` is in `root`, not `root` itself.
 export function inside(root: string, path: string): boolean {
   return within(root, path) && resolve(path) !== resolve(root);
 }
@@ -91,8 +84,6 @@ async function isFile(path: string): Promise<boolean> {
   return stat(path).then(info => info.isFile(), () => false);
 }
 
-/// A folder's name in ~/Documents, `~/…`, or a full path, as the machine with `home` reads it; null
-/// for anything else.
 export function folderPath(home: string, folder: string): string | null {
   if (folder.startsWith('~/')) return resolve(home, folder.slice(2));
   if (isAbsolute(folder)) return resolve(folder);
@@ -100,7 +91,6 @@ export function folderPath(home: string, folder: string): string | null {
   return join(home, 'Documents', folder);
 }
 
-/// The chats' own folder, or one in it: no place for a project.
 export function inChats(chatRoot: string, path: string): boolean {
   return resolve(path) === resolve(chatRoot) || inside(chatRoot, path);
 }

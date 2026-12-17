@@ -32,9 +32,6 @@ interface ActiveConnection {
   exit: AcpExit;
 }
 
-/// Lists and reads an ACP agent's own sessions through standard `session/list` and `session/load`.
-/// Keeps one short-lived process across back-to-back calls (such as importing every session at
-/// first launch) and closes it once idle.
 export class AcpHistory {
   #config: AcpAgentConfig;
   #options: AcpHistoryOptions;
@@ -49,7 +46,6 @@ export class AcpHistory {
     this.#options = options;
   }
 
-  /// Sessions the agent keeps, newest first. ACP has no archive.
   list(options: SessionListing): Promise<NativeSessionSummary[]> {
     if (options.archived) return Promise.resolve([]);
     return this.#enqueue(async () => {
@@ -65,7 +61,6 @@ export class AcpHistory {
     });
   }
 
-  /// One session's replayed history, turn by turn.
   read(nativeId: string, options: HistoryReadOptions = {}): Promise<NativeHistory> {
     return this.#enqueue(async () => {
       const { connection, initialized } = await this.#connect();
@@ -193,9 +188,6 @@ export class AcpHistory {
   }
 }
 
-/// Turns ACP `session/load` replay updates into turns, through the same mapping live updates take.
-/// Adjacent `user_message_chunk` updates form one user message; once any assistant, reasoning, tool
-/// or plan update arrives, the next `user_message_chunk` starts a new turn.
 export function acpTurns(
   updates: Iterable<SessionUpdate>,
   options: { prefix: string; legacyGrouping?: boolean; transform?: (update: SessionUpdate) => SessionUpdate | null }

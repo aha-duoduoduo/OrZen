@@ -5,7 +5,6 @@ import { test } from 'node:test';
 import { tunnel } from '../src/extensions/tunnel/index.ts';
 import { connect, FakeDriver, temporaryDirectory, testHost, waitFor } from './helpers.ts';
 
-/// A program that says what the real one says, and notes how it was started.
 function fakeProgram(directory: string, body: string): string {
   const path = join(directory, 'fake-tunnel');
   writeFileSync(path, `#!/bin/sh\necho "$@" >> "${directory}/runs"\n${body}\n`);
@@ -15,7 +14,6 @@ function fakeProgram(directory: string, body: string): string {
 
 type Status = { state: string; address: string; route: string; reason: string };
 
-/// Asks until the status is as wanted.
 async function until(app: { call(method: string): Promise<unknown> }, wanted: (status: Status) => boolean): Promise<Status> {
   for (let tries = 0; tries < 300; tries += 1) {
     const status = await app.call('tunnel.status') as Status;

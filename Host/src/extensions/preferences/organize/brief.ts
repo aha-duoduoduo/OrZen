@@ -6,7 +6,6 @@ import { clip, references, resolveId } from './catalog.ts';
 const MAX_BRIEFS = 18;
 const MAX_FOLDERS = 6;
 
-/// Count against the conversation doing the review, including calls spread across turns.
 export function briefs(host: HostApi): { tool: ToolDefinition; refresh(id: string): void } {
   const viewed = new Map<string, Set<string>>();
   return {

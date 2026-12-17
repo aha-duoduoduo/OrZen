@@ -16,8 +16,6 @@ enum AppearanceMode: String, CaseIterable, Identifiable {
         UserDefaults.standard.string(forKey: key).flatMap(Self.init(rawValue:)) ?? .dark
     }
 
-    /// Kept, and taken on by every window at once: the colors are dynamic, and what is drawn
-    /// with them draws again when the appearance changes.
     @MainActor func apply() {
         UserDefaults.standard.set(rawValue, forKey: Self.key)
         #if os(macOS)

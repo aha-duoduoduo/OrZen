@@ -1,11 +1,7 @@
-// swiftc -O -o build/mac-record scripts/mac-record.swift
-// build/mac-record <window-id> <seconds> <out.mov>: records one window, and nothing around it, at 60 frames
-// a second, through ScreenCaptureKit; `ffmpeg -i out.mov -vf fps=60 f%03d.png` splits it into frames.
 import AppKit
 import AVFoundation
 import ScreenCaptureKit
 
-// A connection to the window server, which ScreenCaptureKit needs and a command line tool lacks.
 _ = NSApplication.shared
 
 final class Done: NSObject, SCRecordingOutputDelegate, @unchecked Sendable {

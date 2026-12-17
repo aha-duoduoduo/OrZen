@@ -1,9 +1,6 @@
 import OrZenKit
 import SwiftUI
 
-/// Two agents' global rules side by side, item by item under their sections: the same quiet,
-/// written differently in the warm color, an item only one has copied to the other with the
-/// arrow between them (into the same section there).
 struct PromptCompareSheet: View {
     var prompts: PromptsModel
     @Environment(\.dismiss) private var dismiss
@@ -62,7 +59,6 @@ struct PromptCompareSheet: View {
         return String(localized: "只在一边 \(only) 条 · 写法不同 \(changed) 条 · 相同 \(same) 条")
     }
 
-    /// The items by section, in the order they come.
     private var sections: [(name: String, items: [AlignedRule])] {
         var result: [(name: String, items: [AlignedRule])] = []
         for item in items {

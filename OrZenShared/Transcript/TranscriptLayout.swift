@@ -8,10 +8,8 @@ import OrZenKit
 /// Everything a transcript build needs, copied so it can run off the main thread.
 struct LayoutInput: Sendable {
     var items: [Item]
-    /// How the conversation is held in part: where its blanks go, and which section each row is of.
     var records = HeldRecords()
     var sectionHeights = SectionHeights()
-    /// The screen's pixels to a point.
     var pixelScale: CGFloat = 2
     var turns: [String: Turn]
     var cwd: String
@@ -19,37 +17,25 @@ struct LayoutInput: Sendable {
     var agents: [AgentInfo]
     var toggled: Set<String>
     var openedSteps: Set<String>
-    /// Every line of steps open (`-OrZenExpandSteps`).
     var opensAll = false
     var openedBlocks: Set<String>
     var width: CGFloat
     var fontScale: CGFloat = Theme.fontScale
-    /// The machine and conversation, for the keys of the images the rows show.
     var imageScope: String
-    /// The task waiting to send the last turn on by itself.
     var resume: HostTask?
-    /// Other conversations that sent messages here, with the names to show them by.
     var senders: [String: String] = [:]
-    /// The conversations lines of extensions open, as they are called now.
     var names: [String: String] = [:]
-    /// Translations into Chinese, those shown so and those on their way; `canTranslate` when a
-    /// machine has the translation plugin.
     var translations: [String: String] = [:]
     var showingTranslation: Set<String> = []
     var translating: Set<String> = []
     var canTranslate = false
     var branching: Set<String> = []
     var forkedFrom: ForkOrigin?
-    /// A team's coordinator: its exchanges with other conversations fold into their lines.
     var foldsExchanges = false
-    /// Messages waiting for the running turn, at the foot (`TranscriptBuilder.showsQueued`).
     var showsQueued = false
     var queueHeld = false
-    /// The conversation's revision the input was copied at: a build shows the changes up to it.
     var revision = 0
-    /// What it shows came by a catch-up, or out of sight: shown at once, nothing moving in.
     var quiet = false
-    /// The answer being let out, and how much of it is in `items` (`StreamPacer`).
     var arriving: (answer: String, out: Int)?
 }
 
@@ -60,12 +46,9 @@ final class MeasuredText: @unchecked Sendable {
     let content: RowContent
     let text: NSAttributedString
     let size: CGSize
-    /// What the text was laid out to: a view shows it at this width.
     let width: CGFloat
-    /// It ends with room for a translate button after its last word.
     let roomAtEnd: Bool
     private var laidOut: LaidOutText?
-    /// Its lines, for an answer being let out (`AnswerPath`); found by the build that made it.
     private(set) var lines: [TextLine] = []
 
     init(content: RowContent, text: NSAttributedString, width: CGFloat, measurer: TextMeasurer, layOut: Bool, roomAtEnd: Bool = false) {
@@ -82,13 +65,11 @@ final class MeasuredText: @unchecked Sendable {
     /// Measured for this row as it is now.
     func shows(_ row: TranscriptRow) -> Bool { content == row.content && roomAtEnd == (row.translate != nil) }
 
-    /// Before a view has it: the layout is the view's from then on.
     func findLines(_ measurer: TextMeasurer) {
         guard lines.isEmpty, text.length > 0 else { return }
         lines = laidOut.map { TextMeasurer.lines($0.container) } ?? measurer.lines(text, width: width)
     }
 
-    /// The laid-out text, once: a view that takes it keeps it while it shows the row.
     func take() -> LaidOutText? {
         defer { laidOut = nil }
         return laidOut
@@ -110,7 +91,6 @@ struct PreparedLayout: @unchecked Sendable {
     /// Each row's index, by id, worked out here: on the main thread it took 1 ms of each build of a
     /// 500-turn conversation (2026-12-04).
     var rowIndexes: [String: Int] = [:]
-    /// The section each row is of (`HeldRecords.sections(of:)`), and how high the sections are.
     var sections: [Int?] = []
     var sectionHeights = SectionHeights()
     var heights: [String: CGFloat]
@@ -122,13 +102,11 @@ struct PreparedLayout: @unchecked Sendable {
     var fontScale: CGFloat = Theme.fontScale
     var revision: Int
     var quiet = false
-    /// The lines of the answer being let out.
     var path: AnswerPath?
 }
 
 /// Builds rows and measures them. Pure: the same input gives the same layout, on any thread.
 enum TranscriptLayout {
-    /// At the input's text size, which may be ahead of the one drawn (`FontScale`).
     static func prepare(_ input: LayoutInput, texts: [String: MeasuredText], markdown: [String: (text: String, blocks: [MarkdownBlock])],
                         tables: [String: MeasuredTable] = [:]) -> PreparedLayout {
         LayoutScale.$building.withValue(input.fontScale) { build(input, texts: texts, markdown: markdown, tables: tables) }
@@ -143,13 +121,10 @@ enum TranscriptLayout {
         var heights: [String: CGFloat] = [:]
         var measured: [String: MeasuredText] = [:]
         var measuredTables: [String: MeasuredTable] = [:]
-        // From the foot up: the newest rows, and those just above what is already there when
-        // history arrives, are the next to be shown.
         var toLayOut = ahead.texts.isEmpty ? laidOutRows : 0
         let arriving = input.arriving.map { $0.answer + "#" }
         for row in rows.reversed() {
             if case .space = row.content { continue }
-            // What the row showed by its path, now that the Host has a copy.
             if case .block(.media(let refs)) = row.content {
                 for ref in refs where ref.attachment != nil {
                     var plain = ref
@@ -226,15 +201,15 @@ enum TranscriptLayout {
         let rows = builder.rows(items: input.items, turns: input.turns, defaultAgent: input.defaultAgent, resume: input.resume, layout: input.records.layout).map { row in
             var row = row
             switch row.content {
-            // A step's output opened in full is part of what the row shows, so it is in the content.
             case .detail(var detail):
                 if input.openedBlocks.contains(row.id) { detail.full = true }
-                // Without the plugin on any machine, nothing offers to translate.
                 if !input.canTranslate { detail.translatable = nil }
                 row.content = .detail(detail)
             case .actions(var actions) where !input.canTranslate:
                 actions.translatable = false
                 row.content = .actions(actions)
+            case .block(.diagram(let text, let depth)) where Diagrams.shared.size(text, fontSize: DiagramMetrics.fontSize) == nil:
+                row.content = .block(.code(language: DiagramMetrics.language, text: text, depth: depth))
             default: break
             }
             if !input.canTranslate { row.translate = nil }
@@ -243,7 +218,6 @@ enum TranscriptLayout {
         return (rows, kept)
     }
 
-    /// The heights of the sections laid out, kept for when they are not, and those of the blanks.
     private static func blankHeights(_ rows: [TranscriptRow], sections: [Int?], input: LayoutInput, heights: inout [String: CGFloat]) -> SectionHeights {
         var kept = input.sectionHeights
         guard input.records.isSectioned else { return kept }
@@ -252,7 +226,6 @@ enum TranscriptLayout {
         for (row, section) in zip(rows, sections) {
             if let section { laidOut[section, default: 0] += onPixels(heights[row.id] ?? 0, scale: input.pixelScale) }
         }
-        // One let go whose rows are all folded away into others' lines is as high as nothing.
         for start in input.records.held where laidOut[start] == nil { laidOut[start] = 0 }
         kept.note(laidOut, records: input.records) { turn in (input.turns[turn]?.isRunning == true) != input.toggled.contains(turn) }
         let outline = input.records.outline
@@ -290,14 +263,13 @@ enum TranscriptLayout {
     /// 10 KB a paragraph).
     static let laidOutRows = 96
 
-    /// What the conversation's search looks through: the text of messages, answers and code.
     static func searchText(_ content: RowContent) -> String? {
         func plain(_ runs: [InlineRun]) -> String { runs.map(\.text).joined() }
         switch content {
         case .user(let message): return message.text
         case .block(.paragraph(let runs)), .block(.heading(_, let runs)), .block(.quote(let runs)): return plain(runs)
         case .block(.list(let entries)): return entries.map { $0.paragraphs.map(plain).joined(separator: "\n") }.joined(separator: "\n")
-        case .block(.code(_, let text, _)): return text
+        case .block(.code(_, let text, _)), .block(.diagram(let text, _)): return text
         case .block(.math(_, let raw, _)): return raw
         default: return nil
         }
@@ -317,13 +289,10 @@ enum TranscriptLayout {
 
     static func lineCount(_ text: String) -> Int { text.reduce(1) { $1 == "\n" ? $0 + 1 : $0 } }
 
-    /// The attributed text of a bubble or a text block, reusing the last build's while unchanged;
-    /// `layOut` keeps it laid out for its view (not a notice's, which its own cell draws).
     static func text(for row: TranscriptRow, width: CGFloat, cached: MeasuredText?, measurer: TextMeasurer, layOut: Bool = false) -> MeasuredText? {
         if let cached, cached.shows(row) { return cached }
         switch row.content {
         case .user(let message) where message.relayed:
-            // Room after its last word for the mark that folds it.
             let bubble = TextStyles.bubble(message.text, relayed: true)
             let text = message.text.isEmpty ? NSAttributedString() : message.foldMark ? TextStyles.withRoomAtEnd(bubble) : bubble
             return MeasuredText(content: row.content, text: text, width: RelayMetrics.textWidth(column: width), measurer: measurer, layOut: layOut)
@@ -340,7 +309,7 @@ enum TranscriptLayout {
         case .notice(let notice):
             return MeasuredText(content: row.content, text: TextStyles.notice(notice), width: NoticeMetrics.textWidth(notice, column: width),
                                 measurer: measurer, layOut: false)
-        case .block(.code), .block(.table), .block(.rule), .block(.media):
+        case .block(.code), .block(.diagram), .block(.table), .block(.rule), .block(.media):
             return nil
         case .block(.math(let latex, let raw, let depth)):
             // Valid display formulas render in `MathCell`; broken LaTeX falls back to raw prose text.
@@ -349,7 +318,6 @@ enum TranscriptLayout {
                                             paragraph: TextStyles.paragraph(line: Theme.readLine, indent: TextStyles.listIndent(depth)))
             return MeasuredText(content: row.content, text: fallback, width: width, measurer: measurer, layOut: layOut)
         case .block(let block):
-            // Room for a translate button after its last word, as wide as the button's mark.
             let text = row.translate == nil ? TextStyles.block(block) : TextStyles.withRoomAtEnd(TextStyles.block(block))
             return MeasuredText(content: row.content, text: text, width: width, measurer: measurer, layOut: layOut, roomAtEnd: row.translate != nil)
         default:
@@ -357,7 +325,6 @@ enum TranscriptLayout {
         }
     }
 
-    /// The row's height without its gap.
     static func contentHeight(_ row: TranscriptRow, width: CGFloat, text: MeasuredText?, opened: Set<String>, scope: String,
                               measurer: TextMeasurer) -> CGFloat {
         switch row.content {
@@ -375,7 +342,6 @@ enum TranscriptLayout {
             return MediaMetrics.layout(refs, column: width, scope: scope).height
         case .header, .step, .summary, .reverted, .fork:
             return Theme.metaLine
-        // Told from its section (`blankHeights`).
         case .space:
             return 1
         case .actions:
@@ -397,6 +363,9 @@ enum TranscriptLayout {
         case .block(.table(let alignments, let header, let body, let depth)):
             return TableLayout.make(alignments: alignments, header: header, rows: body, width: width - TextStyles.listIndent(depth),
                                     measurer: measurer).height
+        case .block(.diagram(let source, let depth)):
+            let size = Diagrams.shared.size(source, fontSize: DiagramMetrics.fontSize) ?? .zero
+            return DiagramMetrics.height(size, column: width - TextStyles.listIndent(depth))
         case .block(.math(let latex, _, _)):
             return MathRenderer.displayHeight(latex) ?? text?.size.height ?? Theme.readLine
         case .block(.rule):

@@ -12,13 +12,9 @@ import { CodexSession } from '../src/agents/codex/session.ts';
 import { PiEventMapper } from '../src/agents/pi/mapping.ts';
 import type { AgentEvent, AgentItemEvent } from '../src/contracts/agents.ts';
 
-// Real turns recorded by scripts/record-fixtures.ts: the agent writes note.txt after approval and
-// answers. Replaying them checks the mappings against what the agents actually send.
-
 const fixture = (name: string) => readFileSync(join(import.meta.dirname, 'fixtures', name), 'utf8').trim().split('\n')
   .map(line => (JSON.parse(line) as { record: Record<string, any> }).record);
 
-/// The latest report of each item, in the order items first appeared.
 function items(events: readonly { type: string }[]): AgentItemEvent[] {
   const latest = new Map<string, AgentItemEvent>();
   for (const candidate of events) {

@@ -4,14 +4,11 @@
 /// on long before the input ends.
 export class PartialInput {
   #json = '';
-  /// Where the next field starts, and the fields read before it.
   #at = 0;
   #fields: Record<string, unknown> = {};
-  /// A field longer than this still coming is not waited for: what follows it is read at the end.
   static readonly longest = 4000;
   #done = false;
 
-  /// Adds a piece; the fields whole so far when one more became whole, else null.
   add(piece: string): Record<string, unknown> | null {
     if (this.#done) return null;
     this.#json += piece;
@@ -20,9 +17,6 @@ export class PartialInput {
     return Object.keys(this.#fields).length > before ? { ...this.#fields } : null;
   }
 
-  /// Reads whole top-level fields from where the last one ended: strings closed, numbers and
-  /// literals followed by a comma or the end; objects and arrays are passed over, read whole only
-  /// in the complete input.
   #read(): void {
     const json = this.#json;
     let at = this.#at;
@@ -65,7 +59,6 @@ export class PartialInput {
   }
 }
 
-/// Past a string's closing quote, from its opening one; null while it is still open.
 function stringEnd(json: string, at: number): number | null {
   if (json[at] !== '"') return null;
   for (let i = at + 1; i < json.length; i++) {
@@ -75,7 +68,6 @@ function stringEnd(json: string, at: number): number | null {
   return null;
 }
 
-/// Past an object's or an array's end, strings inside it skipped; null while it is still open.
 function nestedEnd(json: string, at: number): number | null {
   let depth = 0;
   for (let i = at; i < json.length; i++) {
@@ -94,7 +86,6 @@ function nestedEnd(json: string, at: number): number | null {
   return null;
 }
 
-/// A number or a literal's end, once a comma or the object's end follows it; null before.
 function literalEnd(json: string, at: number): number | null {
   for (let i = at; i < json.length; i++) {
     if (json[i] === ',' || json[i] === '}' || ' \n\r\t'.includes(json[i]!)) return i;

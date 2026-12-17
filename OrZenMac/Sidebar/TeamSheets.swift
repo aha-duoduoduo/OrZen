@@ -2,14 +2,8 @@ import AppKit
 import OrZenKit
 import SwiftUI
 
-/// A project's team from the sidebar: a conversation's role, asked for in a small dialog from its
-/// row's menu, and the project's team panel (`TeamPanel`) from its row's menu, as sheets of the
-/// main window.
 @MainActor
 enum TeamSheets {
-    /// What the conversation is responsible for in its project, its name to begin with, and
-    /// whether it coordinates the project's conversations; an empty role takes it away. Ticked to
-    /// coordinate while the name is as it began, it takes the name the settings give a coordinator.
     static func askRole(app: AppModel, host: HostModel, conversation: Conversation, in window: NSWindow?) {
         Task { @MainActor in
             let lead = await host.coordinatorName(conversation.cwd)
@@ -51,7 +45,6 @@ enum TeamSheets {
         }
     }
 
-    /// The project's team; a conversation chosen in it opens in the window.
     static func showTeam(app: AppModel, host: HostModel, cwd: String, in window: NSWindow?) {
         guard let parent = window ?? NSApp.keyWindow else { return }
         let sheet = NSWindow(contentRect: .zero, styleMask: [.titled], backing: .buffered, defer: false)
@@ -70,7 +63,6 @@ enum TeamSheets {
     }
 }
 
-/// A checkbox's action as a closure, kept alive by the dialog it is in.
 @MainActor
 private final class Toggled: NSObject {
     let changed: (Bool) -> Void

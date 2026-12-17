@@ -37,9 +37,6 @@ public enum ComposerHarnesses {
         return agents.filter { pickedIds.contains($0.id) }
     }
 
-    /// Toggles `agentId` on or off relative to the currently shown harnesses in `agents`.
-    /// Returns the updated ID list (in `agents` order) to save, or nil if the change is disallowed
-    /// (turning off the last remaining harness, turning on past `limit`, or an unknown `agentId`).
     public static func toggled(_ agentId: String, on: Bool, in agents: [AgentInfo], chosen: [String]?) -> [String]? {
         guard agents.contains(where: { $0.id == agentId }) else { return nil }
         var ids = shown(in: agents, chosen: chosen).map(\.id)

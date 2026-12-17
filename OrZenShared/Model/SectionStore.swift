@@ -1,18 +1,11 @@
 import Foundation
 import OrZenKit
 
-/// Sections of long conversations fetched from a machine, kept on this device so that reading
-/// them again does not fetch them again: a compressed file each, by conversation, named by where
-/// the section starts and the last change in it, so one that changed since is not found. What was
-/// read longest ago goes once they take more than `most`, all of the app's machines together;
-/// a conversation's go with it, and a machine's with its folder.
 struct SectionStore: Sendable {
-    /// The device's share for them: some two hundred long conversations.
     static let most = 200 << 20
     private static let queue = DispatchQueue(label: "orzen.sections", qos: .utility)
     private let folder: URL
 
-    /// `machine`: the folder of the machine's copies.
     init(machine: URL) { folder = machine.appendingPathComponent("s", isDirectory: true) }
 
     private func file(_ conversation: String, _ start: Int, _ seq: Int) -> URL {
@@ -24,7 +17,6 @@ struct SectionStore: Sendable {
         var url = file(conversation, start, seq)
         guard let data = try? Data(contentsOf: url), let plain = try? (data as NSData).decompressed(using: .lzfse) as Data,
               let section = try? JSONDecoder().decode(SectionContent.self, from: plain), section.start == start, section.seq == seq else { return nil }
-        // Read now: the last to go.
         var values = URLResourceValues()
         values.contentModificationDate = Date()
         try? url.setResourceValues(values)
@@ -49,7 +41,6 @@ struct SectionStore: Sendable {
         Self.queue.async { try? FileManager.default.removeItem(at: own) }
     }
 
-    /// The sections of conversations other than these.
     func prune(keeping ids: Set<String>) {
         Self.queue.async {
             for id in (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? [] where !ids.contains(id) {
@@ -58,7 +49,6 @@ struct SectionStore: Sendable {
         }
     }
 
-    /// Once a launch, as the copies of conversations no longer listed go.
     static func trim(to most: Int = most, in machines: URL = SnapshotStore.appFolder.appendingPathComponent("Cache")) {
         queue.async {
             let keys: Set<URLResourceKey> = [.contentModificationDateKey, .fileSizeKey, .isRegularFileKey]

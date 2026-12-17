@@ -3,21 +3,11 @@ import type { Item, Turn } from '../contracts/records.ts';
 import type { Section, SectionOutline } from '../contracts/sections.ts';
 import { emptyShape, ESSENTIAL_KINDS, foldedShape, foundNothing, isExchange, isFinal, isSaid, startsSubagent, turnPart } from './section-shape.ts';
 
-// Cuts each conversation into sections, at the start of a turn once a section is long enough, and
-// keeps what each holds in the `sections` table. A turn longer than a section is cut where its
-// agent says something. The table is an index: made from the turns and items, brought up to date
-// when a section is asked for, and made again when it is missing, from another version of these
-// rules or not readable.
-
-/// How the rules here changed: sections cut by others are made again.
 const VERSION = 1;
 /// A section ends before the next turn once it has this many items or turns.
 const ITEMS = 100;
 const TURNS = 16;
-/// The most changed items taken one by one: past it, the conversation is cut again, a slice at a
-/// time.
 const CHANGES = 2_000;
-/// How many conversations' sections are kept read.
 const READ = 16;
 
 type Row = Record<string, unknown>;
@@ -30,9 +20,7 @@ export interface Sql {
 interface Cut {
   version: number;
   epoch: string;
-  /// The sequence number the sections are as of.
   seq: number;
-  /// Cut only so far: what comes after this section is not yet looked at.
   partial?: boolean;
 }
 
@@ -40,11 +28,8 @@ export interface SectionContent {
   start: number;
   seq: number;
   items: Item[];
-  /// Items here that have steps of their own (a subagent's), which are asked for apart.
   inner: string[];
   turns: Turn[];
-  /// For each turn cut into parts that has one here, its items elsewhere that every part needs; `of`,
-  /// the turn one of no turn stands in.
   around: (Item & { of?: string })[];
 }
 
@@ -72,7 +57,6 @@ export class SectionIndex {
     return { epoch: cut.epoch, seq, keep, sections: sections.slice(keep) };
   }
 
-  /// Makes a conversation's sections, a slice at a time with other work let in between.
   prepare(conversationId: string, seq: () => number, pause: () => Promise<void>): Promise<void> {
     let running = this.#pending.get(conversationId);
     if (!running) {
@@ -84,7 +68,6 @@ export class SectionIndex {
 
   async #prepare(conversationId: string, seq: () => number, pause: () => Promise<void>): Promise<void> {
     while (!this.#update(conversationId, seq())) {
-      // Deleted while it was being cut.
       if (!this.#stands(conversationId)) return this.remove(conversationId);
       this.#write(conversationId, () => this.#advance(conversationId, seq()));
       await pause();
@@ -113,13 +96,10 @@ export class SectionIndex {
     return { start, seq: section.seq, items, inner, turns: [...turns.values()], around };
   }
 
-  /// The start of the section an item at this position, of this turn, is in.
   startOf(conversationId: string, position: number, turnId: string | null): number | null {
     const sections = this.#sections(conversationId);
     return sections[this.#home(sections, position, turnId)]?.start ?? null;
   }
-
-  // MARK: Cutting
 
   /// What the table has of a conversation, read once; rows that cannot be read are as none.
   #of(conversationId: string): { cut: Cut | null; sections: Section[] } {
@@ -146,7 +126,6 @@ export class SectionIndex {
 
   #sections(conversationId: string): Section[] { return this.#of(conversationId).sections; }
 
-  /// The table and what is known of it change together, or neither does.
   #write(conversationId: string, body: () => { cut: Cut; sections: Section[] }): void {
     this.#known.delete(conversationId);
     let after: { cut: Cut; sections: Section[] };
@@ -162,7 +141,6 @@ export class SectionIndex {
     this.#sql.run('INSERT OR REPLACE INTO sections (conversation_id, start, seq, data) VALUES (?, ?, ?, ?)', [conversationId, start, seq, JSON.stringify(data)]);
   }
 
-  /// Takes in what changed since the sections were made; null when there is too much for at once.
   #update(conversationId: string, seq: number): Cut | null {
     const known = this.#of(conversationId), cut = known.cut;
     if (!cut || cut.partial) return null;
@@ -178,8 +156,6 @@ export class SectionIndex {
     const changed = new Map<number, number>();
     const touch = (index: number, at: number) => changed.set(index, Math.max(changed.get(index) ?? 0, at));
     const gone = new Set<number>();
-    // Sections that show what changed in another part of their turn (`around`): read again by the
-    // apps, though nothing the outline tells of them changed.
     const shown = new Map<number, number>();
     const called = new Map<string, Set<string>>();
     const tellParts = (index: number, turnId: string, at: number) => {
@@ -189,7 +165,6 @@ export class SectionIndex {
     };
     for (const row of items) {
       let position = Number(row.position), turnId = row.turn_id === null ? null : String(row.turn_id);
-      // A step inside another is in that one's section.
       for (let parent = row.parent_id; parent !== null && parent !== undefined;) {
         const above = this.#sql.all('SELECT turn_id, parent_id, position FROM items WHERE id = ?', [String(parent)])[0];
         if (!above) break;
@@ -204,7 +179,6 @@ export class SectionIndex {
         } else if (this.#continues(sections, index, turnId)) {
           if (!called.has(turnId)) called.set(turnId, this.#called(turnId));
           if (ESSENTIAL_KINDS.includes(kind) || kind.startsWith('x.') || called.get(turnId)!.has(String(row.id))) tellParts(index, turnId, Number(row.seq));
-          // A step asked about is counted apart, in the part it is in.
           if (kind === 'request') {
             for (const id of calledBy([item(row)])) {
               const at = this.#sql.all('SELECT position FROM items WHERE id = ?', [id])[0]?.position;
@@ -225,9 +199,7 @@ export class SectionIndex {
     }
     const next: Cut = { ...cut, seq };
     this.#write(conversationId, () => {
-      // A section whose first item was taken back goes on from the one before.
       if (gone.size) {
-        // From the last: of several in a row, each goes into the one before it.
         for (const index of [...gone].sort((a, b) => b - a)) {
           touch(index - 1, changed.get(index)!);
           this.#sql.run('DELETE FROM sections WHERE conversation_id = ? AND start = ?', [conversationId, sections[index]!.start]);
@@ -258,7 +230,6 @@ export class SectionIndex {
     return next;
   }
 
-  /// One slice of a conversation's first cutting, from where the last one ended.
   #advance(conversationId: string, seq: number): { cut: Cut; sections: Section[] } {
     const { cut, sections: made } = this.#of(conversationId);
     if (!cut) this.remove(conversationId);
@@ -271,8 +242,6 @@ export class SectionIndex {
     return { cut: next, sections };
   }
 
-  /// Cuts the last section into as many as it has come to hold, `most` of them at once; true when
-  /// it got to the end.
   #extend(conversationId: string, sections: Section[], index: number, seq: number, most: number): boolean {
     for (let made = 0; made <= most; made += 1, index += 1) {
       const start = sections[index]?.start ?? this.#sql.all(`SELECT MIN(position) AS value FROM items WHERE conversation_id = ? AND ${TOP}`, [conversationId])[0]?.value;
@@ -290,7 +259,6 @@ export class SectionIndex {
     return false;
   }
 
-  /// Where the section at `index`, the last, ends: null while it goes on.
   #boundary(conversationId: string, sections: Section[], index: number): number | null {
     const start = sections[index]!.start;
     let after = start - 1, items = 0;
@@ -313,7 +281,6 @@ export class SectionIndex {
           } else if (entry.position === start) {
             final = sections.slice(0, index).some(section => section.parts.some(part => part.turnId === entry.turnId && part.final !== undefined));
           } else {
-            // Of a turn before this section, come late.
             continue;
           }
           turns.add(entry.turnId);
@@ -323,7 +290,6 @@ export class SectionIndex {
           return entry.position;
         }
         if (isFinal(entry) && entry.turnId === turn) final = true;
-        // A plan and the answer to it are read in order.
         if (entry.kind === 'plan') plan = true;
         if (entry.kind === 'request') plan = false;
         items += 1;
@@ -355,7 +321,6 @@ export class SectionIndex {
         const started = work && (begins || !this.#worked(turnId, held[0]!.position)) ? work.position : undefined;
         section.parts.push(turnPart(turnId, held, this.#called(turnId), started));
       }
-      // Rewound, or a schedule's that found nothing new: folded, with no header.
       if (!turn || turn.reverted || foundNothing(turn)) continue;
       section.agent = turn.agent ?? section.agent;
       section.model = turn.model ?? section.model;
@@ -365,9 +330,6 @@ export class SectionIndex {
     return section;
   }
 
-  // MARK: What a section holds
-
-  /// Whether the turn goes on in the section after `index`.
   #goesOn(conversationId: string, sections: Section[], index: number, turnId: string): boolean {
     const next = sections[index + 1];
     if (!next) return false;
@@ -403,8 +365,6 @@ export class SectionIndex {
     return { items, turns, late };
   }
 
-  /// A long turn's items every part of it needs, the steps its requests are about, and what was noted
-  /// in no turn while it ran; `index`, a section it is in.
   #around(conversationId: string, sections: Section[], index: number, turnId: string): (Item & { of?: string })[] {
     const kinds = ESSENTIAL_KINDS.map(() => '?').join(', ');
     const items = this.#sql.all(`SELECT data, seq FROM items WHERE turn_id = ? AND ${TOP} AND (kind IN (${kinds}) OR kind LIKE 'x.%') ORDER BY position`,
@@ -436,12 +396,10 @@ export class SectionIndex {
     return value === null || value === undefined ? null : Number(value);
   }
 
-  /// Whether the turn's work had begun before `position`.
   #worked(turnId: string, position: number): boolean {
     return this.#sql.all(`SELECT 1 FROM items WHERE turn_id = ? AND position < ? AND kind != 'user' AND ${TOP} LIMIT 1`, [turnId, position]).length > 0;
   }
 
-  /// The section a position falls in, whatever turn it is of.
   #at(sections: Section[], position: number): number {
     let low = 0, high = sections.length - 1;
     while (low < high) {
@@ -455,13 +413,10 @@ export class SectionIndex {
     return index >= 0 && index < sections.length && sections[index]!.parts.some(part => part.turnId === turnId);
   }
 
-  /// The section an item is in: where it stands, or its turn's last one when the conversation had
-  /// gone on to another turn.
   #home(sections: Section[], position: number, turnId: string | null): number {
     const at = this.#at(sections, position);
     if (!turnId || this.#continues(sections, at, turnId)) return at;
     const first = this.#firstOf(turnId);
-    // Its turn begins here, or was taken back whole.
     if (first === null || first >= (sections[at]?.start ?? 0)) return at;
     let index = this.#at(sections, first);
     while (this.#continues(sections, index + 1, turnId)) index += 1;

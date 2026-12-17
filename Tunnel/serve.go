@@ -1,8 +1,3 @@
-// Package tunnel carries the connection between an OrZen app and a Host over Tailcat
-// (github.com/tailscale/tailcat): no account, no VPN slot, no open port. The Host's side runs
-// Serve beside the Host; the app's side runs a Manager, which holds a forward from a local port.
-// The Host's protocol goes through as it is, so neither end knows about the tunnel. See
-// docs/connection.md.
 package tunnel
 
 import (
@@ -24,9 +19,7 @@ import (
 )
 
 const (
-	// HostPort is the port the Host answers on inside the tunnel, whatever it listens on outside.
 	HostPort uint16 = 8765
-	// EchoPort answers UDP with what it gets, for measuring a direct path's loss.
 	EchoPort uint16 = 8766
 )
 
@@ -38,9 +31,6 @@ func setRelayOnly(on bool) {
 	envknob.Setenv("TS_DEBUG_ALWAYS_USE_DERP", strconv.FormatBool(on))
 }
 
-// ParseRelay reads a relay of one's own: host or host:port, optionally
-// ?cert=sha256-raw:… for a self-signed certificate and &stun=port. The bare host needs a real
-// certificate on 443.
 func ParseRelay(text string) (*tailcfg.DERPRegion, error) {
 	text = strings.TrimSpace(text)
 	if !strings.Contains(text, "://") {
@@ -68,25 +58,19 @@ func ParseRelay(text string) (*tailcfg.DERPRegion, error) {
 	return &tailcfg.DERPRegion{RegionID: 900, RegionCode: "orzen", RegionName: "OrZen", Nodes: []*tailcfg.DERPNode{node}}, nil
 }
 
-// ServeOptions says what a Host's side of the tunnel serves.
 type ServeOptions struct {
-	// Dir keeps the key, so the address stays the same across restarts.
 	Dir string
-	// Target is the Host's own address.
 	Target string
-	// Relay is a relay of one's own (ParseRelay); empty uses the public ones.
 	Relay string
 	// RelayOnly never uses a direct path, for a machine whose UDP is known to be bad.
 	RelayOnly bool
 	Logf      func(format string, args ...any)
 }
 
-// Server is a running Host's side of the tunnel.
 type Server struct {
 	inner *tailcat.Server
 }
 
-// Serve starts answering at the address kept in Dir, made the first time.
 func Serve(ctx context.Context, options ServeOptions) (*Server, error) {
 	setRelayOnly(options.RelayOnly)
 	key, err := loadKey(ctx, options.Dir, options.Relay)
@@ -125,10 +109,8 @@ func Serve(ctx context.Context, options ServeOptions) (*Server, error) {
 	return &Server{inner: inner}, nil
 }
 
-// Address is what a device needs to reach this Host, besides the Host's own token.
 func (s *Server) Address() string { return string(s.inner.TailcatAddr()) }
 
-// Close stops answering.
 func (s *Server) Close() error { return s.inner.Close() }
 
 func echo(c tailcat.ConnPacketConn) {
@@ -215,7 +197,6 @@ func relayRegion(ctx context.Context, relay string) (*tailcfg.DERPRegion, error)
 	return relays.Regions[id], nil
 }
 
-// testRegion stands in for the public relays in tests.
 var testRegion *tailcfg.DERPRegion
 
 func quiet(logf func(string, ...any)) func(string, ...any) {

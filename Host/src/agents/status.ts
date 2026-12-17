@@ -35,7 +35,6 @@ export class ProbeCache<T> {
     return this.#running;
   }
 
-  /// What it says may no longer hold: the next `get` probes.
   forget(): void {
     this.#shown = null;
   }
@@ -62,8 +61,6 @@ export class ProbeCache<T> {
   }
 }
 
-/// An agent that starts but is not signed in answers nothing, or answers with its sign-in error as
-/// Claude Code does: it is not one to start conversations or background work with.
 export function withSignIn(status: AgentStatus, signedIn: boolean | null): AgentStatus {
   return status.available && signedIn === false ? { ...status, available: false, reason: `${status.name} 没有登录` } : status;
 }

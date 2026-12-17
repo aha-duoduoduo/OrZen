@@ -3,8 +3,6 @@ import { errorText } from '../../contracts/errors.ts';
 import { optional } from '../../contracts/extensions.ts';
 import { inherited, type Messaging } from './messaging.ts';
 
-// A new conversation the agent suggests, on a card the user starts it from.
-
 const SHOWN_CHARS = 600;
 
 export function registerProposals(host: HostApi, messaging: Messaging): void {

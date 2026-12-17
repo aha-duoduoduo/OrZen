@@ -2,28 +2,18 @@ import AppKit
 import OrZenKit
 import UserNotifications
 
-/// Tells you, while you are not looking at OrZen, that a conversation on any machine OrZen is
-/// connected to needs you or has ended a turn: a system notification that opens it, and the Dock
-/// icon counting the conversations waiting for you. What is worth telling, and in which words, is
-/// `Attention`'s, shared with the other devices; this decides only when, and shows it.
-/// Only changes pushed while connected notify; catching up after a launch does not.
 @MainActor
 final class Notifier: NSObject, UNUserNotificationCenterDelegate {
     static let doneKey = "orzen.notify.done"
     static let waitingKey = "orzen.notify.waiting"
 
     private let app: AppModel
-    /// Brings the main window back, closed or not.
     private let showWindow: () -> Void
     private let center = UNUserNotificationCenter.current()
     private var badge: Observing?
     private var opened: Observing?
-    /// The screen is locked or asleep: OrZen in front is not being looked at.
     private var screenOff = false
-    /// The switches as last checked against the system's permission.
     private var switches: [Bool] = []
-    /// Whether the system may be asked for the permission: not while the first start shows, whose
-    /// opening its alert would cover; it asks once the conversations are imported (`startAsking`).
     private var asks: Bool
 
     init(app: AppModel, asks: Bool, showWindow: @escaping () -> Void) {
@@ -72,7 +62,6 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         checkPermission()
     }
 
-    /// Blocked only matters while OrZen is set to notify: turned off here too, it was meant.
     private func checkPermission() {
         switches = wanted
         let wanted = switches.contains(true)
@@ -87,7 +76,6 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         }
     }
 
-    /// The system's notification settings for this app, where they are allowed again.
     static func openSystemSettings() {
         let id = Identity.bundleID
         if let url = URL(string: "x-apple.systempreferences:com.apple.Notifications-Settings.extension?id=\(id)") {
@@ -101,7 +89,6 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         if NSApp.dockTile.badgeLabel != label { NSApp.dockTile.badgeLabel = label }
     }
 
-    /// You are looking at OrZen: it is in front, one of its windows shows, and the screen is on.
     private var looking: Bool {
         NSApp.isActive && !screenOff && NSApp.keyWindow?.occlusionState.contains(.visible) == true
     }
@@ -111,17 +98,14 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         guard UserDefaults.standard.bool(forKey: attention == .waiting ? Self.waitingKey : Self.doneKey), !looking else { return }
         Task {
             guard let found = await host.notice(attention, for: new), !looking else { return }
-            // Settled while its words were read: nothing would take it back any more.
             if attention == .waiting, host.conversations[new.id]?.status != .waiting { return }
             let route = NotificationRoute(hostId: hostId, conversationId: new.id, kind: attention.kind, requestId: found.request?.id)
-            // The group it stacks in, as the push service's: its project on its machine, or the chats.
             let thread = new.isProject ? "\(hostId)|\(new.projectPath)" : "chats"
             let buttons = found.request.flatMap(NotificationButton.category(of:))
             post(found.notice, route: route, place: app.place(of: new, on: host), thread: thread, sound: attention == .waiting, buttons: buttons)
         }
     }
 
-    /// `buttons`: the category whose buttons answer the request from the notification.
     private func post(_ notice: AttentionNotice, route: NotificationRoute, place: String, thread: String, sound: Bool, buttons: String?) {
         let content = UNMutableNotificationContent()
         content.title = notice.title
@@ -172,7 +156,6 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         await MainActor.run { app.openNoticed(route) }
     }
 
-    /// Whether the answer got there, or the request was settled already, which a notification says.
     private func answer(_ button: NotificationButton, route: NotificationRoute, title: String) async -> Bool {
         for _ in 0..<60 {
             if app.host(hostId: route.hostId)?.isConnected == true { break }
@@ -191,7 +174,6 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         }
     }
 
-    /// Notices are posted only while you are not looking; one that arrives as you come back still shows.
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification) async -> UNNotificationPresentationOptions {
         [.banner, .sound]
     }

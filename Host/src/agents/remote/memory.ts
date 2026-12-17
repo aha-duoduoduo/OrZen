@@ -9,9 +9,6 @@ import type { MemoryFile } from '../../contracts/remote-channel.ts';
 
 const INDEX = 'MEMORY.md';
 
-/// Adds `files` to the memory in `folder`: a file it has not is written, one it has the same is
-/// left, one that differs is kept under another name; the index gets the lines it lacks, linking
-/// the names the files were kept under.
 export async function mergeMemory(folder: string, files: MemoryFile[]): Promise<void> {
   await mkdir(folder, { recursive: true });
   const renamed = new Map<string, string>();

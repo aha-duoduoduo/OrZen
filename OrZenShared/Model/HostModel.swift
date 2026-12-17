@@ -2,10 +2,6 @@ import Foundation
 import Observation
 import OrZenKit
 
-/// One machine: its connection, its conversations, agents and usage limits, and the conversations
-/// opened on this device. The conversations in sight are watched: the one on screen, the one on
-/// the front card, the iPad's other pages (`HostWatching`); the others stay in memory so switching
-/// back shows them at once and then catches up from their last sequence number.
 @MainActor @Observable
 final class HostModel: Identifiable {
     let id: String
@@ -20,21 +16,12 @@ final class HostModel: Identifiable {
     private(set) var agents: [AgentInfo] = []
     var limits: [LimitsEntry] = []
     #if os(macOS)
-    /// Remember which sources can show rings across launches. Nil means the Host has not listed
-    /// its agents yet; an empty list means it has no sources.
     private(set) var usageWindowAgents: [String]?
     static let knownUsageWindowAgents = ["codex", "claude-code"]
     #endif
-    /// The machine's own requests, which no conversation asked (a system dialog on the Mac no
-    /// conversation can be told for): shown in whatever conversation is open, kept nowhere; none
-    /// while it is out of reach, as they could not be answered.
     private(set) var machineRequests: [Item] = []
-    /// What the new-conversation page shows; set only when it changes.
     private(set) var counts = ActivityCounts()
-    /// The sidebar's order and ⌘K's list, changed together with `conversations`.
     private(set) var sidebar = SidebarIndex()
-    /// The settings the apps share through this Host: projects' names, what a new conversation
-    /// starts with, which usage rings show.
     @ObservationIgnored let preferences: HostPreferences
     var projectNames: [String: String] { preferences.projectNames }
     var newConversationDefaults: NewConversationDefaults { preferences.newConversationDefaults }
@@ -42,28 +29,16 @@ final class HostModel: Identifiable {
     var composerHarnesses: [String]? { preferences.composerHarnesses }
     /// The harnesses shown in the composer's picker for this machine, at most four.
     var composerAgents: [AgentInfo] { ComposerHarnesses.shown(in: installedAgents, chosen: composerHarnesses) }
-    /// The agents installed on this machine, the ones its settings and composer offer.
     var installedAgents: [AgentInfo] { agents.filter(\.isInstalled) }
-    /// An update of this machine's Host this app asked for (`HostUpdates.swift`).
     var update: HostUpdate?
-    /// The version its Host runs, as it names it, and the commit its own update source is at
-    /// (`HostUpdates.swift`).
     private(set) var hostVersion: String?
     var latestSource: SourceCommit?
-    /// How many times each project's board or release changed since launch, as the Host pushed
-    /// it: a team panel open on one reads it again.
     private(set) var teamChanges: [String: Int] = [:]
 
-    /// Called when a conversation's summary changes or it is deleted, pushed or caught up after
-    /// reconnecting: the one on screen is marked read, or left when it is gone.
     @ObservationIgnored var onConversationChanged: ((String) -> Void)?
-    /// A conversation of this machine moved to another, named by its Host's id: same id there.
     @ObservationIgnored var onTransferred: ((String, String) -> Void)?
-    /// Something asked of this machine did not happen, in words to show.
     @ObservationIgnored var onFailure: ((String) -> Void)?
-    /// A pushed change moved a conversation from one state to another (running, waiting, idle).
     @ObservationIgnored var onStatusChange: ((_ old: Conversation, _ new: Conversation) -> Void)?
-    /// What waits here is known anew: caught up after connecting, or the machine's own requests changed.
     @ObservationIgnored var onRequests: (() -> Void)?
 
     @ObservationIgnored private var seq = 0
@@ -73,35 +48,22 @@ final class HostModel: Identifiable {
     /// machine's from the app's keychain items.
     @ObservationIgnored private let readToken: @Sendable () -> String?
     @ObservationIgnored let store: SnapshotStore
-    /// The conversations opened on this device, and the order they were last opened in (`HostWatching.swift`).
     @ObservationIgnored var opened: [String: ConversationModel] = [:]
-    /// Conversations the Host deleted since launch: a page still open on one does not write its
-    /// copy back when it is left.
     @ObservationIgnored private var removed: Set<String> = []
-    /// Copies here of conversations no longer on the Host, from before deletions cleared theirs,
-    /// are swept once the whole list is known.
     @ObservationIgnored private var swept = false
     @ObservationIgnored var recent: [String] = []
     @ObservationIgnored var watching: String?
-    /// A second conversation followed beside the one on screen: the side question or subagent on
-    /// the front card, its answer coming in as it is written.
     @ObservationIgnored var watchingBeside: String?
-    /// More conversations on screen at once: the iPad's other pages, in any of its windows.
     @ObservationIgnored var watchingPages: Set<String> = []
     @ObservationIgnored var fetching: Set<String> = []
     @ObservationIgnored var limitsTask: Task<Void, Never>?
     @ObservationIgnored private var agentsTask: Task<Void, Never>?
-    /// The Host's tag of `agents` as they are here, and of the archived conversations.
     @ObservationIgnored private var agentsTag: String?
     @ObservationIgnored var archivedListing: SnapshotStore.ArchivedListing?
     @ObservationIgnored private var loading: Pending<LoadedList?>?
-    /// Commands by agent and folder, kept 5 minutes as the Host keeps them.
     @ObservationIgnored private var commandLists: [String: (at: Date, commands: [AgentCommand])] = [:]
     @ObservationIgnored private let renew: (@MainActor () async throws -> String)?
-    @ObservationIgnored private var trading = false
 
-    /// `renew`: how a machine of the owner's gives this device a fresh token, its certificate traded
-    /// for one (`DeviceSession`); none for the Mac's own Host, reached with its main token.
     init(id: String, name: String, routes: [URL], hostId: String? = nil, token readToken: @escaping @Sendable () -> String?,
          renew: (@MainActor () async throws -> String)? = nil) {
         self.id = id
@@ -129,7 +91,6 @@ final class HostModel: Identifiable {
         loading = Pending { store.loadConversations().map(LoadedList.init) }
         connection.onState = { [weak self] state in
             self?.state = state
-            // Connected again by another route, quietly, the state stays as it was.
             if let route = self?.connection.url, self?.route != route { self?.route = route }
             if state == .connected, let self { Perf.log.info("host \(self.id, privacy: .public) connected by \(HostConnection.isTunnel(self.connection.url) ? "tunnel" : "local", privacy: .public)") }
             self?.followTunnel()
@@ -147,7 +108,6 @@ final class HostModel: Identifiable {
         }
         connection.onConnected = { [weak self] in
             self?.catchUp()
-            self?.takeCertificate()
         }
         if let renew {
             connection.onRefused = { [weak self] in
@@ -181,19 +141,16 @@ final class HostModel: Identifiable {
         }
         connection.onExtension = { [weak self] name, event, data in
             guard let self else { return }
-            // A conversation of this machine moved to another: by its Host's id.
             if name == "moves", event == "transferred", let id = data?["conversationId"]?.string, let machine = data?["machine"]?.string {
                 self.onTransferred?(id, machine)
                 return
             }
-            // The shared settings changed on another device: shown at once.
             if name == "preferences", event == "changed" {
                 if let data, let encoded = try? JSONEncoder().encode(data), let shared = try? JSONDecoder().decode(SharedPreferences.self, from: encoded) {
                     self.preferences.keep(shared)
                 }
                 return
             }
-            // Which models an agent lists was chosen, on this device or another: shown at once.
             if name == "agents", event == "changed" {
                 self.refreshAgents()
                 return
@@ -208,7 +165,6 @@ final class HostModel: Identifiable {
             }
             guard name == "files" else { return }
             switch event {
-            // An icon chosen, on this device or another: it shows at once.
             case "iconChanged": if let cwd = data?["cwd"]?.string { ProjectIcons.shared.reload(host: self, cwd: cwd) }
             case "checkIcon": ProjectIcons.shared.check(data, for: self)
             default: break
@@ -219,8 +175,6 @@ final class HostModel: Identifiable {
     var isConnected: Bool { state == .connected }
     func offers(_ method: String) -> Bool { connection.hello?.methods.contains(method) ?? false }
 
-    /// Takes the list read from this device. It is read and ordered on a background queue while
-    /// the window is built; the window waits here only for what is left before it first shows.
     func finishLoading() {
         guard let loading else { return }
         self.loading = nil
@@ -241,36 +195,26 @@ final class HostModel: Identifiable {
         }
     }
 
-    /// Paired again: the token the machine gave this time, used from now on. Written to the keychain
-    /// alone, the old one went on being refused until the app was opened again.
     func paired(token value: String, routes: [URL]) {
         token.set(value)
         connection.reconnect(routes: routes)
     }
 
-    /// Stops reaching this machine: it was removed.
     func stop() {
         connection.disconnect()
         agentsTask?.cancel()
         limitsTask?.cancel()
     }
 
-    /// The tunnel's state, while it is the route in use.
     private(set) var tunnelStatus: Tunnel.Status?
     @ObservationIgnored private var tunnelWatch: Task<Void, Never>?
-    /// Told the machine's way in through the tunnel, for keeping it with its routes.
     @ObservationIgnored var onTunnelRoute: ((String) -> Void)?
-    /// What the machine says of itself and the owner's other machines, each time it connects.
     @ObservationIgnored var onMachines: ((MachineState) -> Void)?
 
-    /// The machine's name changed, as its Host says: the app keeps it for when it does not answer.
     @ObservationIgnored var onName: ((String) -> Void)?
 
-    /// Whether its Host takes a new name (one older than that does not).
     var canRename: Bool { connection.hello?.methods.contains("host.rename") == true }
 
-    /// Renames the machine itself: its Host keeps the name, and every device, notification and
-    /// other machine shows it.
     func rename(_ next: String) async throws {
         let renamed: HostIdentity = try await request("host.rename", ["name": .string(next)])
         named(renamed.name)
@@ -288,14 +232,10 @@ final class HostModel: Identifiable {
     func setComposerHarnesses(_ ids: [String]?) { preferences.setComposerHarnesses(ids) }
     func shareLimitsDisplay(_ display: LimitsDisplay) { preferences.shareLimitsDisplay(display) }
 
-    /// What kind of machine it is, as its Host says; remembered, for drawing it while it is offline.
     private(set) var platform: String?
 
-    /// Its model and system, as its Host's `machine` extension says; remembered as `platform` is.
     private(set) var machine: MachineInfo?
 
-    /// How a machine is drawn: by its kind, a Synology as a rack, another server as an Xserve; a
-    /// Host that does not say, by its platform, a Mac as a laptop.
     var machineSymbol: String {
         switch machine?.kind {
         case "macbook": "laptopcomputer"
@@ -309,15 +249,12 @@ final class HostModel: Identifiable {
         }
     }
 
-    /// The route in use, as an address and port, or how its tunnel is going.
     var routeLabel: String {
         let route = route ?? connection.url
         return HostConnection.isTunnel(route) ? Tunnel.label(tunnelStatus) : Route.label(route)
     }
-    /// The route in use, as the connection last told.
     private(set) var route: URL?
 
-    /// Follows the tunnel while it is the route in use.
     private func followTunnel() {
         tunnelWatch?.cancel()
         tunnelWatch = nil
@@ -333,11 +270,9 @@ final class HostModel: Identifiable {
         }
     }
 
-    /// A device paired at home learns the way in from outside the first time it is connected.
     private func learnTunnelRoute() async {
         guard offers("tunnel.status") else { return }
         struct Reply: Decodable { var state: String; var route: String? }
-        // A Host that just restarted answers before its tunnel is up, and a device reconnects at once.
         for _ in 0..<12 {
             guard let reply: Reply = try? await connection.request("tunnel.status") else { return }
             if let route = reply.route {
@@ -351,7 +286,6 @@ final class HostModel: Identifiable {
 
     func agent(_ id: String) -> AgentInfo? { agents.first { $0.id == id } }
 
-    /// The agent's slash commands in a folder, the project's own Skills among them.
     func commands(agent: String, cwd: String?) async -> [AgentCommand] {
         let key = "\(agent)|\(cwd ?? "")"
         if let cached = commandLists[key], Date().timeIntervalSince(cached.at) < 300 { return cached.commands }
@@ -363,9 +297,6 @@ final class HostModel: Identifiable {
     }
     func agentName(_ id: String) -> String { agent(id)?.name ?? id }
 
-    /// The project's files and folders matching `query`, best first: the conversation's project,
-    /// or before there is one, `cwd`. Nil when the Host could not look.
-    /// A folder on this machine and the folders in it; nil: where its conversations start.
     func folders(_ path: String?) async throws -> FolderListing {
         try await connection.request("files.folders", path.map { ["path": .string($0)] } ?? [:])
     }
@@ -377,10 +308,7 @@ final class HostModel: Identifiable {
         return result?.entries
     }
 
-    // MARK: Catching up
-
     #if os(iOS)
-    /// The machine's events name the phones to tell by their push keys: this phone's, as of now.
     func followPush() {
         guard !PushService.disabledForTest, connection.hello?.methods.contains("webhooks.follow") == true else { return }
         let key = PushService.key
@@ -391,7 +319,6 @@ final class HostModel: Identifiable {
     }
     #endif
 
-    /// What the machine says of itself and the others, as on each connection (`onMachines`).
     func readMachines() {
         Task {
             if let state: MachineState = try? await request("machines.state"), membership == Owner.joinedDeviceID {
@@ -400,22 +327,6 @@ final class HostModel: Identifiable {
                 }
                 onMachines?(state)
             }
-        }
-    }
-
-    /// Paired with this machine before certificates (docs/connection.md), under an ID of its own
-    /// there: the token is traded for the one this device's certificate gets, under the ID all the
-    /// owner's machines know it by, and the connection opened again with it. Without the owner's
-    /// key the paired token goes on as it is.
-    func takeCertificate() {
-        guard let renew, !trading, let device = connection.hello?.device, device != Owner.deviceId, Owner.certificate != nil else { return }
-        trading = true
-        Task {
-            defer { trading = false }
-            guard let value = try? await renew() else { return }
-            token.set(value)
-            connection.disconnect()
-            connection.connect()
         }
     }
 
@@ -446,15 +357,11 @@ final class HostModel: Identifiable {
                         platform = kind
                         UserDefaults.standard.set(kind, forKey: "platform|\(id)")
                     }
-                    // A Host whose sequence went back was reset, and another Host at this address
-                    // (its data started over) numbers its own way, as may one this Mac has not
-                    // noted yet: start over from its full list.
                     let listed = UserDefaults.standard.string(forKey: listedHostKey)
                     if hello.seq < seq || listed != hello.host.id {
                         seq = 0
                         conversations = [:]
                         sidebar = SidebarIndex()
-                        // The badge too: a Host that starts over empty brings nothing to change it.
                         counts = sidebar.counts
                     }
                     if listed != hello.host.id {
@@ -529,7 +436,6 @@ final class HostModel: Identifiable {
     #if os(macOS)
     private func rememberUsageWindowAgents(_ agents: [AgentInfo]) {
         let sources = offers("limits.get") ? agents.filter { agent in
-            // Older Hosts omit the capability. Pi reports balances but has no windows of its own.
             agent.available && (agent.capabilities?.usageWindows ?? Self.knownUsageWindowAgents.contains(agent.id))
         }.map(\.id).sorted() : []
         guard sources != usageWindowAgents else { return }
@@ -538,7 +444,6 @@ final class HostModel: Identifiable {
     }
     #endif
 
-    /// Once a connection, as a machine's model and system change only with the machine.
     private func readMachine() {
         Task { [weak self] in
             guard let self, let info: MachineInfo = try? await self.connection.request("machine.info"), info != self.machine else { return }
@@ -550,7 +455,6 @@ final class HostModel: Identifiable {
     private func apply(_ changes: ChangeSet) {
         seq = max(seq, changes.seq)
         if let onStatusChange {
-            // Only what `keep` takes: not a record older than the one here, nor one deleted.
             for conversation in changes.conversations where conversation.deletedAt == nil {
                 if let old = conversations[conversation.id], conversation.seq >= old.seq, old.status != conversation.status { onStatusChange(old, conversation) }
             }
@@ -609,15 +513,12 @@ final class HostModel: Identifiable {
         if sidebar.counts != counts { counts = sidebar.counts }
     }
 
-    /// The Host the list kept on this Mac came from.
     private var listedHostKey: String { "orzen.listedHost.\(id)" }
 
     func saveConversations() {
         store.save(seq: seq, conversations: conversations)
     }
 
-    /// The conversation on screen was deleted while this Mac was away, or is not on its Host at
-    /// all: it leaves the list, its copy here goes, and the window leaves it.
     func gone(_ id: String) {
         if let old = conversations[id] {
             sidebar.update(from: old, to: nil)
@@ -629,24 +530,18 @@ final class HostModel: Identifiable {
         onConversationChanged?(id)
     }
 
-    /// A conversation gone from the Host: its open state and its copy here go, and no page left
-    /// open on it writes the copy back.
     private func forget(_ id: String) {
         opened[id] = nil
         removed.insert(id)
         store.remove(id)
     }
 
-    /// Once a launch, with the list and the archived ones in: the copies of conversations not
-    /// among them go.
     func sweepCopies() {
         guard !swept else { return }
         swept = true
         store.prune(keeping: Set(conversations.keys).union(opened.keys))
     }
 
-    /// Keeps a conversation's items and where it was read here, for the next launch; not one the
-    /// Host has deleted.
     func saveCopy(_ model: ConversationModel) {
         guard !removed.contains(model.id) else { return }
         store.save(model.snapshot, id: model.id)

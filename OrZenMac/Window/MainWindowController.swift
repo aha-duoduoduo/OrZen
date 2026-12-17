@@ -8,7 +8,6 @@ import AppKit
 @MainActor
 final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuItemValidation, TranscriptActions {
     private let app: AppModel
-    /// What this window shows besides the app's model: picked and renamed rows, what is over it.
     let ui = WindowState()
     private let split = NSSplitViewController()
     private let detail: DetailController
@@ -21,20 +20,15 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
     private var folderPicker: FolderPicker?
     private var mediaViewer: MediaViewer?
     private var alerting = false
-    /// In full screen, where the title bar stands in the window holding it, whether it is coming
-    /// down, and the watch on it.
     var titlebarTop: CGFloat?
     var titlebarComing = false
     var titlebarWatch: [NSObjectProtocol] = []
-    /// Where the window was before full screen, to animate back to.
     var windowedFrame: NSRect?
     /// Keeps the regular corner for the transition, when the system stops rounding the window.
     var windowedCorner = Theme.sidebarInset + Theme.sidebarCorner
-    /// Going into or out of full screen: the frame moving then is not where the window was left.
     var changingFullScreen = false
 
     var sidebar: NSSplitViewItem!
-    /// The column widths, saved since the window had a subagent panel.
     private static let sidebarDefaults = "NSSplitView Subview Frames OrZen.columns"
 
     init(app: AppModel) {
@@ -48,26 +42,19 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         window.titlebarAppearsTransparent = true
         window.titleVisibility = .hidden
         window.toolbarStyle = .unified
-        // The frosted ground shows the desktop through the window.
         window.isOpaque = false
         window.backgroundColor = .clear
         window.isRestorable = false
         window.isReleasedWhenClosed = false
         window.tabbingMode = .disallowed
-        // The saved frame while the window is still empty (laid out again when filled), and
-        // before it has a delegate, whose move and resize handlers expect the columns.
         let restored = Self.restoreFrame(window)
         super.init(window: window)
         window.delegate = self
         window.isBlankTop = { [weak self] point in self?.isBlankTop(point) ?? false }
-        // An empty toolbar: it only makes the title bar as tall as the top row, so the window's
-        // buttons line up with the row's. Set while the window is empty: added to the filled
-        // window, it lays all of it out again.
         let toolbar = NSToolbar(identifier: "OrZen.main")
         toolbar.allowsUserCustomization = false
         window.toolbar = toolbar
 
-        // Set up as the controller's own split view is: its items are arranged by the controller.
         let columns = UndividedSplitView()
         columns.isVertical = true
         columns.dividerStyle = .thin
@@ -83,7 +70,6 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         sidebar.minimumThickness = 220
         sidebar.maximumThickness = 340
         split.addSplitViewItem(sidebar)
-        // Room for a line of the conversation and the composer's row under it.
         let conversation = NSSplitViewItem(viewController: detail)
         conversation.minimumThickness = 440
         split.addSplitViewItem(conversation)
@@ -97,12 +83,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
             window.center()
         }
         if firstRun {
-            // The sidebar floats 8 in from the window's edges, so its column is 8 wider.
             window.layoutIfNeeded()
             split.splitView.setPosition(Theme.sidebarWidth + 8, ofDividerAt: 0)
         }
-        // The cards float over the columns, under what opens over the whole window (⌘K). The window
-        // opens without them; they come when asked for or when something is shown on one.
         cards.view.frame = split.view.bounds
         cards.view.autoresizingMask = [.width, .height]
         split.view.addSubview(cards.view)
@@ -131,7 +114,6 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
     }
     required init?(coder: NSCoder) { fatalError() }
 
-    /// On the top row, over the detail or the sidebar's top, and on nothing that takes a click.
     private func isBlankTop(_ point: NSPoint) -> Bool {
         guard let row = topBar.superview else { return false }
         let inRow = row.convert(point, from: nil)
@@ -189,11 +171,6 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         return title.isEmpty ? String(localized: "menu.conversation", defaultValue: "对话") : title
     }
 
-    // MARK: Frame
-
-    /// Puts the window back where it was left. AppKit's own restore pulls a window saved on
-    /// another display onto the main one; the saved rectangle is used as it is, as long as most
-    /// of it still lies on a screen.
     private static func restoreFrame(_ window: NSWindow) -> Bool {
         guard let saved = UserDefaults.standard.string(forKey: "NSWindow Frame main") else { return false }
         let parts = saved.split(separator: " ").compactMap { Double($0) }
@@ -222,14 +199,10 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
     func windowDidMove(_ notification: Notification) { saveFrame() }
     func windowDidEndLiveResize(_ notification: Notification) { saveFrame() }
 
-    /// ⌘F opens the find bar; ⌘G and ⇧⌘G move through its matches.
     func find(_ step: Int?) { detail.find(step) }
     func addFiles() { detail.addFiles() }
 
-    /// The text's size for a moment over the conversation's column, as ⌘+, ⌘- and ⌘0 change it.
     func showZoomHUD() { topBar.showZoom() }
-
-    // MARK: Columns
 
     @objc func toggleSidebarColumn(_ sender: Any?) {
         NSAnimationContext.runAnimationGroup { _ in
@@ -241,8 +214,6 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         }
     }
 
-    /// The 显示 menu names what the sidebar's and the cards' items would do; moving through the
-    /// cards needs them shown.
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
         if item.action == #selector(toggleSidebarColumn(_:)) { item.title = sidebar.isCollapsed ? String(localized: "显示侧栏") : String(localized: "隐藏侧栏") }
         if item.action == #selector(toggleCards(_:)) { item.title = cards.isShown ? String(localized: "隐藏卡片") : String(localized: "显示卡片") }
@@ -253,7 +224,6 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
 
     @objc func toggleCards(_ sender: Any?) { cards.toggle() }
     #if ORZEN_TEST_HOOKS
-    /// Where the conversation's middle shows now, on its way or there (`MotionProbe`).
     var textPlace: Double { detail.textPlace }
     #endif
     @objc func nextCard(_ sender: Any?) { cards.next() }
@@ -261,23 +231,18 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
     @objc func toggleTiles(_ sender: Any?) { cards.toggleTiles() }
     @objc func newAside(_ sender: Any?) { cards.newAside() }
 
-    /// The conversation's column and composer keep clear of the cards, sliding over as they come
-    /// and go.
     private func followCards(animated: Bool) {
         let left = cards.coveredFrom.map { detail.view.convert(NSPoint(x: $0, y: 0), from: nil).x }
         detail.cover(from: left, animated: animated)
         topBar.detailRight = min(detail.view.convert(detail.view.bounds, to: nil).maxX, cards.coveredFrom ?? .infinity)
     }
 
-    /// A link in the open conversation, as a card would show it.
     private func previewResource(_ link: String, any: Bool) -> PreviewResource? {
         PreviewResource.link(link, host: app.current?.host, conversation: app.current?.conversation, any: any)
     }
 
     private func preview(_ resource: PreviewResource) { cards.preview(resource) }
 
-    /// What a conversation shows, in the viewer over the window. It stands in for the top row,
-    /// and over the sidebar's titles, in a window of their own.
     func showMedia(_ gallery: MediaGallery, context: MediaContext, from source: @escaping (MediaItem) -> CGRect?) {
         guard mediaViewer == nil, !gallery.items.isEmpty else { return }
         let viewer = MediaViewer(gallery: gallery, context: context)
@@ -307,19 +272,17 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         viewer.open()
     }
 
-    /// A piece of media on a card beside the conversation.
     func showOnCard(_ item: MediaItem) {
         switch item.origin {
         case .attachment(let attachment):
             preview(PreviewResource(content: .attachment(attachment), host: app.current?.host, conversationId: app.current?.conversation?.id))
         case .source(let source):
             if let resource = previewResource(source, any: true) { preview(resource) }
-        case .picture:
+        case .picture, .diagram:
             break
         }
     }
 
-    /// Where the conversation's column runs across the window, for what opens over it.
     private var conversationColumn: ClosedRange<CGFloat> {
         let frame = detail.view.convert(detail.view.bounds, to: split.view)
         return frame.minX...frame.maxX
@@ -328,13 +291,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
     private func followColumns() {
         rememberWindowedCorner()
         for overlay in [palette, folderPicker] as [OverlayView?] { overlay?.column = conversationColumn }
-        // Where the conversation's column starts now, as the sidebar slides: whether it is
-        // folded turns at the start of the slide.
         topBar.detailLeft = detail.view.convert(detail.view.bounds, to: nil).minX
         followCards(animated: false)
     }
-
-    // MARK: Palette
 
     private func showPalette(_ open: Bool) {
         if open, palette == nil {
@@ -349,7 +308,6 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         }
     }
 
-    /// Another machine's folders, for a new conversation there or a conversation moved there.
     private func showFolders(_ request: FolderRequest?) {
         if let request, folderPicker == nil, let host = app.host(request.host) {
             let view = FolderPicker(ui: ui, host: host, request: request)
@@ -373,7 +331,6 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         NSAnimationContext.runAnimationGroup { context in
             context.duration = Theme.quickDuration
             view.animator().alphaValue = 1
-            // The top row is not under the shade; it steps back with the rest.
             topBar.animator().alphaValue = 0.4
         }
     }
@@ -388,24 +345,18 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         }
     }
 
-    // MARK: Errors
-
     private func alert(_ message: String) {
         guard !alerting, let window else { return }
         alerting = true
         let alert = NSAlert()
-        // What went wrong is the title itself, not under a word that says only that something did.
         alert.messageText = message
         alert.addButton(withTitle: String(localized: "好"))
-        // An error that came while this one was up is shown next, not cleared with it.
         alert.beginSheetModal(for: window) { [weak self] _ in
             guard let self else { return }
             self.alerting = false
             if self.app.lastError == message { self.app.lastError = nil } else if let next = self.app.lastError { self.alert(next) }
         }
     }
-
-    // MARK: What the window's text does
 
     func openLink(_ link: String) {
         if !OpenWith.isAddress(link), let resource = previewResource(link, any: true) { preview(resource) } else { OpenWith.openLink(link, app: app) }
@@ -423,8 +374,6 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
     var translate: ((String, NSView?) -> Void)? { detail.translate }
 }
 
-/// The columns float on the ground with edges of their own, so the dividers between them are
-/// not drawn; they can still be dragged.
 private final class UndividedSplitView: NSSplitView {
     override var dividerColor: NSColor { .clear }
 }

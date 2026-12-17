@@ -22,7 +22,6 @@ beforeEach(() => { directory = temporaryDirectory(); });
 afterEach(() => directory.remove());
 
 const environment = async () => ({ ...process.env, SHELL: '/bin/sh' });
-/// A Host that runs its Claude Code, `claude`, for other machines, and one named HK that uses it.
 const runnerHost = async (claude: FakeDriver) => startHost({
   config: await machineConfig(join(directory.path, 'runner'), 'Mac'), agents: [claude], remote: { runs: claude }, log: () => undefined, version: packageVersion()
 });
@@ -33,7 +32,6 @@ const call = (tools: MachineTools, name: string, args: Record<string, unknown>, 
   tools.handle({ id: 1, method: 'tools/call', params: { name, arguments: args } }, signal) as Promise<{ result: { content: { text: string }[]; isError?: boolean } }>;
 const text = (reply: { result: { content: { text: string }[] } }) => reply.result.content[0]!.text;
 
-/// Two channels over a pair of real sockets, which can be cut.
 async function linked() {
   const server: Server = createServer();
   const sockets = new WebSocketServer({ server });
@@ -49,7 +47,6 @@ async function linked() {
     await new Promise(resolve => client.once('open', resolve));
     const socket = await accepted;
     held = client;
-    // As the hellos carry it: how much each has of the other, and of which numbering.
     a.attach(client, b.received, [], b.theirs);
     b.attach(socket, a.received, [], a.theirs);
   };
@@ -87,8 +84,6 @@ test('a side that started its numbering over while the other did not is heard ag
   assert.deepEqual(await a.call('c', { x: 1 }), { echoed: { x: 1 } });
   assert.equal(await b.call('c', 2), 2);
   await cut();
-  // a was told b restarted (another Host had b's identity for a while), b was not: a numbers
-  // from 1 again, below what b has already counted of it.
   a.reset('对方重启了');
   await connect();
   assert.equal(await b.call('c', 3), 3, 'a 的回答没有被当成已经收到的丢掉');
@@ -151,7 +146,6 @@ test('another machine\'s Host runs a session here: its folder here, its events a
   enrollMachines([runner, user]);
   const events: AgentEvent[] = [];
   const cwd = realpathSync(directory.path);
-  // Works before anything asked for its status.
   const session = await driver.open({
     conversationId: 'c1', nativeId: null, state: null, cwd, model: 'small', effort: null, permissionMode: 'default',
     instructions: '额外说明', mcpServers: [{ type: 'http', name: 'orzen', url: 'http://127.0.0.1:1/x' }, { type: 'stdio', name: 'local', command: 'x', args: [] }],
@@ -180,14 +174,12 @@ test('another machine\'s Host runs a session here: its folder here, its events a
   await new Promise(resolve => setTimeout(resolve, 50));
   assert.deepEqual(answers, [{ decision: 'allow' }]);
 
-  // The bridge reaches this machine's tools with the address it was given.
   const bridge = opened.mcpServers[0]!;
   assert.equal(bridge.type, 'http');
   const listed = await fetch((bridge as { url: string }).url, { method: 'POST', body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }) });
   assert.ok(((await listed.json()) as { result: { tools: { name: string }[] } }).result.tools.some(tool => tool.name === 'Bash'));
   assert.equal((await fetch(`http://127.0.0.1:${runner.port}/v2/remote-mcp/wrong/machine`, { method: 'POST', body: '{}' })).status, 404);
 
-  // The Host that runs it restarted: what it ran there has ended here.
   const config = await machineConfig(join(directory.path, 'runner'), 'Mac', runner.port);
   await runner.close();
   const again = await startHost({ config, agents: [new FakeDriver('claude-code')], remote: { runs: new FakeDriver('claude-code') }, log: () => undefined, version: packageVersion() });
@@ -218,7 +210,6 @@ test('a machine uses another machine\'s Claude Code or its own, as chosen: at on
   const mac = new FakeDriver('claude-code');
   const runner = await runnerHost(mac);
   const config = await machineConfig(join(directory.path, 'user'), 'HK');
-  // As on the servers: the install named the Mac, and this machine is not signed in to its own.
   const start = (here: FakeDriver) => {
     const choice = new ClaudeChoice(here, new RemoteDriver({ runner: 'Mac', environment, log: () => {} }), 'Mac');
     return startHost({ config, agents: [choice], remote: { runs: here, uses: choice }, log: () => undefined, version: packageVersion() });

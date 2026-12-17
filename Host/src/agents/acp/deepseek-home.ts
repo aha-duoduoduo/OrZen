@@ -5,7 +5,6 @@ import { parseDocument } from 'yaml';
 
 export const DEEPSEEK_OFFICIAL = 'https://api.deepseek.com';
 
-/// DeepSeek Harness's home: its settings, key, rules and sessions.
 export function dshHome(environment: NodeJS.ProcessEnv): string {
   return environment.DSH_HOME || join(environment.HOME || homedir(), '.dsh');
 }

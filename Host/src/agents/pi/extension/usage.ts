@@ -1,10 +1,3 @@
-// Usage a provider could not have used. Pi sizes each request's output by the context the last
-// response reported: a relay that reported 8.8 million tokens for a 1 million window left the
-// next request room for one token, so the model said one word of its thinking and stopped, and
-// Pi, dropping that cut-off answer to retry, kept the impossible report as the last one, so every
-// turn after it did the same. Such a report is taken as no report: Pi then counts the context
-// from the messages, and the Host is told what was reported.
-
 import { IMPLAUSIBLE_USAGE } from './protocol.ts';
 
 interface Usage {
@@ -32,7 +25,6 @@ export interface UsageApi {
 
 const NO_USAGE = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, reasoning: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } };
 
-/// More tokens than the model's whole window, prompt and answer together.
 export function implausible(usage: Usage | undefined, contextWindow: number | undefined): boolean {
   if (!usage || !contextWindow || contextWindow <= 0) return false;
   const total = usage.totalTokens || (usage.input ?? 0) + (usage.output ?? 0) + (usage.cacheRead ?? 0) + (usage.cacheWrite ?? 0);

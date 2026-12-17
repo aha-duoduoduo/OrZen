@@ -26,7 +26,6 @@ interface ToolResult {
   structuredContent?: unknown;
   details?: unknown;
   isError?: boolean;
-  /// Set when another tool, not the model, made the call.
   parentToolCallId?: string;
 }
 
@@ -55,15 +54,12 @@ export default function backgroundBash(pi: Api): void {
   });
   pi.on('agent_start', () => notes.running(true));
   pi.on('agent_settled', () => notes.running(false));
-  // What came in while the agent works reaches it with its next result, not as a message of its own.
   pi.on('tool_result', event => {
     if (event.parentToolCallId) return undefined;
     const text = notes.forTool();
     if (!text) return undefined;
     return { ...event, content: [...event.content, { type: 'text', text }] };
   });
-  // A message that joins the run would wait for a command running in the foreground to end: the
-  // command goes on in the background, and the agent takes the message at once.
   pi.on('input', event => {
     if (event.streamingBehavior === 'steer') commands.moveForMessage();
     return undefined;

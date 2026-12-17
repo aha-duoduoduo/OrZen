@@ -15,15 +15,10 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const GENERATION = 'orzen-generation';
 const SCOPE = 'orzen-scope';
-/// The running kernel's source folder. Paths are compared as Node resolves modules: real ones,
-/// with links followed.
 const KERNEL = realpathSync(fileURLToPath(new URL('..', import.meta.url)));
-/// Other versions' source folders whose extensions run on this kernel.
 const borrowed = new Set<string>();
 let hooked = false;
 
-/// Imports an extension's entry. Generation 0 is a plain import, as at start; a later one loads
-/// the entry and the files of its `scope` (its folder, or the file itself) anew.
 export async function importExtension(entry: string, scope: string, generation: number): Promise<unknown> {
   if (generation === 0) return import(pathToFileURL(entry).href);
   hook();
@@ -31,13 +26,10 @@ export async function importExtension(entry: string, scope: string, generation: 
   return import(fresh(realpathSync(entry), scope.endsWith(sep) ? real + sep : real, String(generation)));
 }
 
-/// Lets extensions of another version, in the source folder `source`, use this kernel.
 export function runOnThisKernel(source: string): void {
   borrowed.add(realpathSync(source) + sep);
 }
 
-/// A fingerprint of an extension's files: its folder's, without dependencies and hidden files, or
-/// the one file's.
 export function digest(scope: string): string {
   const hash = createHash('sha256');
   const add = (path: string) => {

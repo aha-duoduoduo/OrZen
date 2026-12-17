@@ -4,20 +4,13 @@ import type { SectionContent } from '../store/sections.ts';
 import type { Store } from '../store/store.ts';
 import { wireItem, type WireItem } from './wire.ts';
 
-// What an app that holds only part of a conversation asks for: its outline, the sections near the
-// screen, where words occur, its subagents, the user's messages. Cutting and where things are kept
-// is the store's (`store/sections.ts`).
-
-/// The most sections given at once.
 const MOST = 24;
-/// The least a conversation opens with: enough for a screen at its foot.
 const FIRST_ITEMS = 80;
 
 const pause = () => new Promise<void>(resolve => setImmediate(resolve));
 
 export interface Known { epoch: string; since: number }
 
-/// What an app has of the outline; null when it does not ask for one.
 export function knownOutline(value: unknown): Known | null {
   if (!value || typeof value !== 'object') return null;
   const { epoch, since } = value as Partial<Known>;
@@ -28,15 +21,12 @@ export async function outline(store: Store, id: string, known?: Known): Promise<
   for (;;) {
     const found = store.sections.outline(id, store.seq, known);
     if (found) return found;
-    // Deleted while it was being cut.
     const conversation = store.conversation(id);
     if (!conversation || conversation.deletedAt) throw new HostError('not_found', '对话不存在');
     await store.sections.prepare(id, () => store.seq, pause);
   }
 }
 
-/// As it goes to the apps: a shape as its numbers in order, what is nothing left out. A conversation
-/// of a hundred thousand items has a thousand of these.
 export function wireOutline({ sections, ...rest }: SectionOutline) {
   const numbers = (shape: Shape) => {
     const values = Object.values(shape) as number[];
@@ -51,15 +41,12 @@ export function wireOutline({ sections, ...rest }: SectionOutline) {
   };
 }
 
-/// `inner`: it has steps of its own, which are asked for when it is opened (`conversation.inner`).
 const wired = (content: SectionContent) => {
   const inner = new Set(content.inner);
   const wire = (item: Parameters<typeof wireItem>[0]): WireItem & { inner?: true } => inner.has(item.id) ? { ...wireItem(item), inner: true } : wireItem(item);
   return { start: content.start, seq: content.seq, items: content.items.map(wire), turns: content.turns, around: content.around.map(wire) };
 };
 
-/// The sections a conversation opens with: the last two, and more before them while they hold less
-/// than a screen.
 export function lastSections(store: Store, id: string, outline: Section[]) {
   let first = outline.length, items = 0;
   while (first > 0 && (items < FIRST_ITEMS || outline.length - first < 2)) {
@@ -69,8 +56,6 @@ export function lastSections(store: Store, id: string, outline: Section[]) {
   return outline.slice(first).flatMap(section => store.sections.content(id, section.start) ?? []).map(wired);
 }
 
-/// Without marks that Markdown does not show, spaces, case and width: words the app finds in what
-/// it draws are in here, and at times others it then does not find.
 function bare(text: string): string {
   return text.normalize('NFKC').toLowerCase().replace(/[\s*_~`#>|[\]()!\\<]/g, '');
 }

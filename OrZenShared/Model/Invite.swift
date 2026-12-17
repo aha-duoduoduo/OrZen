@@ -2,14 +2,9 @@ import CryptoKit
 import Foundation
 import OrZenKit
 
-/// Invitations to the owner's devices (docs/connection.md), the one way a device without the owner's
-/// key comes in: any device that has it makes one, a link and its QR code, and the new device takes
-/// the owner's key and machines with it, from whichever machine it reaches, once, within ten minutes.
 @MainActor
 enum Invite {
-    /// What the machines keep sealed for the new device.
     private struct Contents: Codable {
-        /// The owner's key, raw, base64.
         var owner: String
         var machines: [OwnedMachine]
     }
@@ -20,7 +15,6 @@ enum Invite {
         var host: HostInfo
     }
 
-    /// A new invitation: its contents left on every machine reached now, which the link names.
     static func make(_ app: AppModel) async throws -> Invitation {
         guard let key = Owner.key else { throw HostErrorBody(code: "forbidden", message: String(localized: "这台设备还不能添加客户端：先用已有设备的邀请加入。")) }
         let secret = SymmetricKey(size: .bits256).withUnsafeBytes { Data($0) }
@@ -34,8 +28,6 @@ enum Invite {
             guard (try? await host.request("devices.invite", ["id": .string(id), "blob": .string(blob)]) as JSONValue) != nil else { continue }
             reached.append((host, routes))
         }
-        // The link names one machine, for a light QR code: one with a tunnel, which answers off its
-        // network, a server, which stays on, first; the new device reaches the rest by the list it takes.
         let tunneled = { (routes: [String]) in routes.contains { $0.hasPrefix("tailcat:") } }
         let server = { (host: HostModel) in host.connection.hello?.host.platform == "linux" }
         let rank = { (machine: (host: HostModel, routes: [String])) in (tunneled(machine.routes) ? 2 : 0) + (server(machine.host) ? 1 : 0) }
@@ -45,9 +37,7 @@ enum Invite {
     }
 
     static let leaveOfflineCode = "leaveOffline"
-    static let leaveLegacyCode = "leaveLegacy"
 
-    // Only one invitation may replace the membership at a time, including across iPad windows.
     private(set) static var switching = false
 
     /// Leaving a group asks that one of its machines is there to hear it: connected already, it is;
@@ -66,8 +56,6 @@ enum Invite {
         Perf.log.info("previous hosts \(app.hosts.contains(where: \.isConnected) ? "reached" : "not reached", privacy: .public) in \(Perf.milliseconds(since: started), format: .fixed(precision: 0)) ms")
     }
 
-    /// Takes the invitation, then changes membership once the new local identity can be read back.
-    /// A phone asks before clearing an unreachable group or a group paired without a shared key.
     static func join(_ invitation: Invitation, into app: AppModel, tries: Int = 1, leaving: Bool = false,
                      forceLeave: Bool = false, reaching: (Bool) -> Void = { _ in }, willCommit: () -> Void = {},
                      retirePush: () async throws -> Void = {}, refreshPush: () -> Void = {}) async throws -> String {
@@ -78,9 +66,6 @@ enum Invite {
         let membership = Owner.joinedDeviceID
         let previous = Owner.current
         if leaving, !forceLeave {
-            guard previous != nil else {
-                throw HostErrorBody(code: leaveLegacyCode, message: String(localized: "这台设备使用旧配对"))
-            }
             try await reachPrevious(app, reaching: reaching)
             #if ORZEN_TEST_HOOKS
             if UserDefaults.standard.bool(forKey: "OrZenWaitForInviteEdit") {
@@ -103,11 +88,9 @@ enum Invite {
         guard let named = contents.machines.first(where: { $0.hostId == taken.host.id }) else {
             throw HostErrorBody(code: "invalid", message: String(localized: "邀请内容无效。"))
         }
-        // As the machine tells them, its tunnel's last, whichever route took the invitation.
         let routes = Route.ordered(named.routes + [route])
         let source = OwnedMachine(hostId: taken.host.id, name: taken.host.name, routes: routes, updatedAt: now)
         let sameGroup = previous?.id == Owner.id(of: next)
-        // A host taken out here is not kept, though the device that sent the invitation still lists it.
         let out = sameGroup ? Set(Owner.revokingHosts) : []
         let machines = [source] + contents.machines.filter { $0.hostId != source.hostId && !$0.routes.isEmpty && !out.contains($0.hostId) }
         willCommit()
@@ -119,7 +102,6 @@ enum Invite {
             let staged = try Owner.stageJoining(next, machines: machines, previousDevice: sameGroup ? previousDevice : nil)
             try await retirePush()
             try Owner.activate(staged)
-            // The host the invitation came from is one of the owner's again, taken out here before or not.
             Owner.revokedHost(source.hostId)
             app.replaceMembership(previous: membership, revocation: revocation)
             refreshPush()
@@ -128,7 +110,6 @@ enum Invite {
             Owner.revokedHost(source.hostId)
             app.ownerArrived()
         }
-        // The route that took the invitation led to the machine just now: its token is asked there first.
         app.learnRoutes(of: source.hostId) { $0.learn(told: routes, via: Route.url(route)) }
         return taken.host.name
     }
@@ -168,7 +149,6 @@ enum Invite {
                     try Task.checkCancellation()
                     answered = false
                 } catch {
-                    // An answer that is no invitation, as a web page's.
                     try Task.checkCancellation()
                 }
             }

@@ -9,11 +9,6 @@ import { worktreeRepository } from './repository.ts';
 import type { HostEventEmitter } from './service.ts';
 import * as transitions from './transitions/index.ts';
 
-// Conversations deleted and moved, and the agents' own records of their native sessions kept in
-// step: deleted with them, moved with them to another folder. A conversation that goes to another
-// machine leaves as records, and comes in there without native sessions.
-
-/// A conversation moved, and the agents whose native sessions could not move along.
 export interface MoveResult {
   conversation: Conversation;
   failed: string[];
@@ -25,31 +20,21 @@ export interface PlacesDependencies {
   log: Log;
   events: HostEventEmitter;
   chatRoot: string;
-  /// Runs `body` in turn with the conversation's other operations.
   lock<T>(conversationId: string, body: () => Promise<T>): Promise<T>;
-  /// Closes the sessions of conversations about to change under them; refuses running ones.
   release(ids: string[]): Promise<void>;
   busy(id: string): boolean;
-  /// Requests extensions put to the user in these conversations go away unanswered.
   dropAsks(ids: string[]): void;
-  /// These conversations are about to be deleted.
   leaving(ids: string[]): void;
 }
 
-/// Deleting conversations and moving them to other folders, with their native sessions.
 export class ConversationPlaces {
   #deps: PlacesDependencies;
-  /// Conversations exported to go to another machine, by the top one: the ids that go, and how many
-  /// turns and items they had, until the move is settled.
   #leaving = new Map<string, { ids: string[]; size: number }>();
 
   constructor(dependencies: PlacesDependencies) {
     this.#deps = dependencies;
   }
 
-  /// Deletes a conversation with its subagents and team members, and each agent's own record of
-  /// their native sessions. Files in its working directory stay; attachments go once nothing
-  /// refers to them.
   async delete(conversationId: string): Promise<void> {
     await this.#lockFamily(conversationId, () => this.#remove(conversationId));
   }
@@ -67,9 +52,6 @@ export class ConversationPlaces {
     await forgetSessions(this.#deps, threads, thread => cwds.get(thread.conversationId) ?? '');
   }
 
-  /// Moves a conversation, with its subagents working in the same folder, to another folder: it
-  /// works there from now on, and each agent's native session goes along, so the agent lists it
-  /// there and goes on with it. Extensions hear of it, to tidy the folder it left.
   async move(conversationId: string, cwd: string, expectedCwd?: string): Promise<MoveResult> {
     const { store, events, log } = this.#deps;
     if (!isAbsolute(cwd)) throw new HostError('invalid', '需要文件夹的完整路径');
@@ -99,8 +81,6 @@ export class ConversationPlaces {
     });
   }
 
-  /// Deletes every conversation started in a project's folder or listed under it, as `delete`
-  /// does; the folders and their files stay.
   async deleteProject(cwd: string): Promise<{ deleted: number }> {
     const target = resolve(cwd);
     if (this.#inChatRoot(target) || target === resolve(this.#deps.chatRoot)) throw new HostError('invalid', '聊天不是项目');
@@ -155,13 +135,11 @@ export class ConversationPlaces {
     }
   }
 
-  /// Whether the conversation, or the one it is under, is on its way to another machine.
   leaving(conversationId: string): boolean {
     for (const held of this.#leaving.values()) if (held.ids.includes(conversationId)) return true;
     return false;
   }
 
-  /// What another machine exported, written here with its ids, in `cwd`.
   async receive(exported: ConversationExport, place: Omit<transitions.ReceivedPlace, 'kind' | 'project'>): Promise<Conversation> {
     const { store, agents } = this.#deps;
     const top = exported.conversations[0];
@@ -185,7 +163,6 @@ export class ConversationPlaces {
     return hold(0);
   }
 
-  /// The conversation and every conversation under it.
   #family(conversationId: string): string[] {
     const ids = [conversationId];
     for (let index = 0; index < ids.length; index += 1) ids.push(...this.#deps.store.children(ids[index]!).map(child => child.id));
@@ -203,7 +180,6 @@ export interface SessionDependencies {
   log: Log;
 }
 
-/// The attachments the records refer to: every object with an attachment's id and type.
 function referredAttachments(store: Store, records: unknown[]): AttachmentRef[] {
   const found = new Map<string, AttachmentRef>();
   const visit = (value: unknown): void => {
@@ -220,7 +196,6 @@ function referredAttachments(store: Store, records: unknown[]): AttachmentRef[] 
   return [...found.values()];
 }
 
-/// Each native session once: a rewind or a move can leave one in several threads.
 function distinct(threads: Thread[]): Thread[] {
   const seen = new Set<string>();
   return threads.filter(thread => {
@@ -249,9 +224,6 @@ async function forgetSessions({ store, agents, log }: SessionDependencies, threa
   }
 }
 
-/// Moves these native sessions from `from` to `to`, so their agents go on with them there. The
-/// threads whose session goes on as a new one, with its ID, and the agents whose sessions could
-/// not move.
 async function moveSessions(
   { agents, log }: SessionDependencies, threads: Thread[], from: string, to: string
 ): Promise<{ renamed: Map<string, string>; failed: string[] }> {
@@ -264,7 +236,6 @@ async function moveSessions(
     try {
       const moved = await driver.moveSession(nativeId, from, to);
       if (moved === nativeId) continue;
-      // Every thread holding the session.
       for (const same of threads) if (same.nativeId === nativeId && same.agent === thread.agent) renamed.set(same.id, moved);
     } catch (error) {
       failed.push(thread.agent);

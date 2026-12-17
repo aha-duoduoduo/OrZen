@@ -8,23 +8,16 @@ import { emptyTally, merge, ranHere, used, type Ledger, type Tally } from './led
 import { WeeklyWorth } from './weekly.ts';
 import { worth } from './worth.ts';
 
-/// Conversations told of one by one, those that used most today first; with the rest counted, the
-/// answer for a large project stays under some 3,000 characters.
 const LISTED = 20;
 const TURNS_LISTED = 30;
 const NOTE = '百分数是约占那一家每周额度的多少（同一账号在别处也用时偏大）；还换算不出时写美元，“约”是按单价折算的。';
 
-/// `team_usage`: how each of a project's conversations stands, for whoever weighs what to do about
-/// it. Only from what this Host already has: the turns, what the running ones told so far, the
-/// limits as last told and the commands recorded. Nothing is asked of an account for it.
 export class TeamUsage {
   #host: HostApi;
   #ledger: Ledger;
   #agentName: (agent: string) => string;
   #weekly: WeeklyWorth;
-  /// What the running turns used so far, by turn.
   #running = new Map<string, ModelUsage[]>();
-  /// When a model last answered in each conversation, as far as it was heard.
   #called = new Map<string, number>();
 
   constructor(host: HostApi, ledger: Ledger, agentName: (agent: string) => string) {
@@ -94,8 +87,6 @@ export class TeamUsage {
     ].join('\n');
   }
 
-  /// A conversation's turns with its subagents', as used today and in the week, by the day a turn
-  /// ended as the usage page counts them; a running one is today's.
   #take(conversation: Conversation, now: Date): Taken {
     const { day, week, today } = days(now);
     const family = [conversation];
@@ -144,7 +135,6 @@ export class TeamUsage {
     ].join('\n');
   }
 
-  /// What it ran on is said where it is not what `before` ran on.
   #turn(turn: Turn, before: Turn | undefined, taken: Taken, now: Date): string {
     const runs = (entry: Turn) => this.#runs(entry.agent ?? taken.conversation.agent, entry.model, entry.effort);
     const parts = taken.today.filter(part => part.turnId === turn.id);
@@ -161,7 +151,6 @@ export class TeamUsage {
     return [this.#agentName(agent), model, effort].filter(Boolean).join(' ');
   }
 
-  /// What was used, for each agent: the share of its weekly allowance, else dollars, else tokens.
   #amount(parts: Part[]): string {
     const agents = new Map<string, Part[]>();
     for (const part of parts) agents.set(part.agent, [...agents.get(part.agent) ?? [], part]);
@@ -180,7 +169,6 @@ export class TeamUsage {
     return amounts.join('、') || '没有用量';
   }
 
-  /// What each agent has left, as last told, with how old that is.
   #left(now: Date): string {
     const agents = [...this.#weekly.limits].map(([agent, limits]) => {
       const windows = limits.windows.map(window => `${window.label}剩 ${Math.max(0, Math.round(100 - window.usedPercent))}%${window.resetsAt ? `（${clock(new Date(Date.parse(window.resetsAt) + 30_000), now)} 重置）` : ''}`);
@@ -213,8 +201,6 @@ export class TeamUsage {
     return done.length ? `${done.join('、')}${failed ? `，没通过 ${failed}` : ''}` : null;
   }
 
-  /// Dollars used here since a time, of the models that count: ended turns by the hour they ended,
-  /// and the running ones so far.
   #spent(agent: string, counts: (model: string) => boolean, since: number): number {
     const from = new Date(since).toISOString().slice(0, 13);
     const tallies = new Map<string, Tally>();
@@ -238,7 +224,6 @@ export class TeamUsage {
   }
 }
 
-/// What one turn used of one model.
 interface Part {
   conversationId: string;
   turnId: string;
@@ -249,14 +234,11 @@ interface Part {
 
 interface Taken {
   conversation: Conversation;
-  /// Today's turns, its subagents' too.
   turns: Turn[];
   today: Part[];
   week: Part[];
-  /// A running turn whose agent does not tell what it used until it ends.
   untold: boolean;
   lastCall: number | null;
-  /// What the conversation's agent ran last, for one left to the agent's own choice of model.
   lastModel: string | null;
 }
 
@@ -274,7 +256,6 @@ function cost(parts: Part[]): number {
   return parts.reduce((sum, part) => sum + worth(part.agent, part.model, part.used).cost, 0);
 }
 
-/// Where the cost went and over how many calls: "（读缓存 61%、写缓存 22%、输出 15%，412 次调用）".
 function detail(parts: Part[]): string {
   const worths = parts.map(part => worth(part.agent, part.model, part.used));
   const sum = (field: 'cost' | 'read' | 'write' | 'output') => worths.reduce((total, entry) => total + entry[field], 0);
@@ -288,7 +269,6 @@ function detail(parts: Part[]): string {
   return told.length ? `（${told.join('，')}）` : '';
 }
 
-/// How much of what the model was given came from its cache.
 function cached(parts: Part[]): string | null {
   const sum = parts.reduce((total, { used: { inputTokens, cacheReadTokens, cacheWriteTokens } }) =>
     ({ read: total.read + cacheReadTokens, all: total.all + inputTokens + cacheReadTokens + cacheWriteTokens }), { read: 0, all: 0 });
@@ -312,7 +292,6 @@ function ago(milliseconds: number): string {
   return minutes < 1 ? '不到 1 分钟' : minutes < 60 ? `${minutes} 分钟` : minutes < 2_880 ? `${(minutes / 60).toFixed(1)} 小时` : `${Math.round(minutes / 1_440)} 天`;
 }
 
-/// "14:02", with the date when it is another day.
 function clock(date: Date, now: Date): string {
   const two = (value: number) => String(value).padStart(2, '0');
   const time = `${two(date.getHours())}:${two(date.getMinutes())}`;

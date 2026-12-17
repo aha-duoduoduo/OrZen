@@ -1,10 +1,5 @@
 import SwiftUI
 
-// What the sheets that manage an agent's models share (Pi's providers, `SettingsPiModels.swift`;
-// the models OrZen offers of OpenCode and DeepSeek, `SettingsModelChoice.swift`): the list, one
-// model a row, dragged into order, and the way out.
-
-/// One model as a row says it.
 struct ModelRowText {
     var title: String
     var subtitle: String?
@@ -12,14 +7,11 @@ struct ModelRowText {
 }
 
 struct ModelSheetList<Item: Identifiable, Leading: View, Editor: View>: View where Item.ID == String {
-    /// The ones shown, in order.
     var items: [Item]
     var loaded: Bool
     var isDefault: (Item) -> Bool
     var text: (Item) -> ModelRowText
-    /// The model being edited, its editor beside its row.
     @Binding var editing: String?
-    /// The row dragged or moved goes to this place among those shown.
     var move: (String, Int) -> Void
     var setDefault: (Item) -> Void
     /// Nil where a model cannot be taken out.
@@ -37,7 +29,6 @@ struct ModelSheetList<Item: Identifiable, Leading: View, Editor: View>: View whe
 
     var body: some View {
         ScrollView {
-            // Lazy: a provider gateway offers hundreds.
             LazyVStack(spacing: 0) {
                 ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
                     row(item, index: index)
@@ -58,7 +49,6 @@ struct ModelSheetList<Item: Identifiable, Leading: View, Editor: View>: View whe
         let words = text(item)
         let lifted = dragged == item.id
         let chosen = isDefault(item)
-        // Not while a row is carried: the pointer then passes over rows without meaning them.
         let acting = hovered == item.id && dragged == nil
         return HStack(spacing: 10) {
             Image(systemName: StepSymbols.reorder).font(.system(size: 11, weight: .medium)).foregroundStyle(Color(Theme.t3)).frame(width: 14)
@@ -93,7 +83,6 @@ struct ModelSheetList<Item: Identifiable, Leading: View, Editor: View>: View whe
         .padding(.horizontal, 12)
         .frame(height: Self.rowHeight)
         .background {
-            // Lifted, it covers the rows it passes over.
             if lifted {
                 RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color(Theme.sheet))
                     .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color(Theme.pick)))
@@ -105,7 +94,6 @@ struct ModelSheetList<Item: Identifiable, Leading: View, Editor: View>: View whe
         }
         .contentShape(Rectangle())
         .offset(y: lifted ? dragShift : 0)
-        // The row under the pointer goes to its new place at once, the shift keeping it there.
         .transaction { if lifted { $0.animation = nil } }
         .zIndex(lifted ? 1 : 0)
         .onHover { hovered = $0 ? item.id : (hovered == item.id ? nil : hovered) }
@@ -115,7 +103,6 @@ struct ModelSheetList<Item: Identifiable, Leading: View, Editor: View>: View whe
         .popover(isPresented: Binding(get: { editing == item.id }, set: { if !$0 { editing = nil } }), arrowEdge: .trailing) {
             editor(item)
         }
-        // Hidden until hovered, so offered to VoiceOver on the row itself.
         .accessibilityElement(children: .combine)
         .accessibilityActions {
             Button("编辑") { editing = item.id }
@@ -126,7 +113,6 @@ struct ModelSheetList<Item: Identifiable, Leading: View, Editor: View>: View whe
         }
     }
 
-    /// The row follows the pointer; the others make way as it passes half of one.
     private func drag(_ item: Item) -> some Gesture {
         DragGesture(minimumDistance: 3, coordinateSpace: .named(Self.space))
             .onChanged { value in
@@ -148,15 +134,12 @@ struct ModelSheetList<Item: Identifiable, Leading: View, Editor: View>: View whe
 }
 
 extension Array where Element: Identifiable {
-    /// Moves one to the place another holds now: what a row dragged among those shown does to the
-    /// whole list, shown in part or not.
     mutating func move(_ id: Element.ID, to target: Element.ID) {
         guard let from = firstIndex(where: { $0.id == id }), let to = firstIndex(where: { $0.id == target }), from != to else { return }
         move(fromOffsets: [from], toOffset: to > from ? to + 1 : to)
     }
 }
 
-/// Cancel and save, with what went wrong.
 struct ModelSheetFooter: View {
     var error: String?
     var saving: Bool

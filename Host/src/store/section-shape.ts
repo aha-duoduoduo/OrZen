@@ -49,7 +49,6 @@ function measureMessage(item: Item, into: Shape): void {
   }
   const words = shown(item);
   into.messages += 1;
-  // A long one is folded to its first ten lines.
   const lines = words.split('\n').slice(0, 12);
   into.messageLines += words ? lines.length : 0;
   into.messageUnits += lines.reduce((sum, line) => sum + units(line), 0);
@@ -58,17 +57,13 @@ function measureMessage(item: Item, into: Shape): void {
 
 /// Codex's calls about subagents that do not start one, as the apps know them.
 const AGENT_CALLS = new Set(['wait', 'sendInput', 'sendMessage', 'followupTask', 'resumeAgent', 'closeAgent', 'interruptAgent', 'listAgents']);
-/// Tools whose call the transcript leaves out.
 const UNSEEN_TOOLS = new Set(['AskUserQuestion', 'ToolSearch']);
 
 export const startsSubagent = (item: Item): boolean => item.kind === 'subagent' && !AGENT_CALLS.has(text(item.data.tool));
 
-/// What an app needs of a long turn whichever part of it it holds: everything but the ordinary
-/// steps and the words between them.
 export const ESSENTIAL_KINDS = ['user', 'error', 'request', 'plan', 'subagent', 'notice', 'compaction'];
 export const isEssential = (item: Item): boolean => ESSENTIAL_KINDS.includes(item.kind) || item.kind.startsWith('x.');
 
-/// Words that can end a turn: the answer, not a word on its way.
 export const isFinal = (item: Item): boolean => item.kind === 'assistant' && item.data.phase !== 'commentary' && shown(item) !== '';
 export const isSaid = (item: Item): boolean => item.kind === 'assistant' && shown(item) !== '';
 
@@ -80,7 +75,6 @@ function isCountedStep(item: Item): boolean {
   return !text((item.data.display as { conversation?: unknown } | undefined)?.conversation);
 }
 
-/// The Host's notes of a stop, which the apps say in their own words.
 const STOPPED = new Set(['已停止', 'Stopped']);
 
 function lineChanges(item: Item): { added: number; removed: number } {
@@ -105,8 +99,6 @@ function lineChanges(item: Item): { added: number; removed: number } {
   return { added, removed };
 }
 
-/// The part these items are of a long turn; `called`, the steps its requests ask about, which the
-/// apps get with the requests.
 export function turnPart(turnId: string, items: Item[], called: Set<string>, started: number | undefined): TurnPart {
   const part: TurnPart = { turnId, ...(started === undefined ? {} : { started }), steps: 0, paths: [], added: 0, removed: 0, opened: emptyShape() };
   const paths = new Set<string>();
@@ -135,18 +127,13 @@ export function turnPart(turnId: string, items: Item[], called: Set<string>, sta
   return part;
 }
 
-/// A turn another conversation started, which a coordinator folds into a line.
 export const isExchange = (turn: Turn): boolean => (turn as { ext?: Record<string, unknown> }).ext?.relay != null;
 
-/// A schedule's turn that found nothing new, folded into its message's line.
 export const foundNothing = (turn: Turn): boolean =>
   (turn as { ext?: { automation?: { nothingNew?: boolean } } }).ext?.automation?.nothingNew === true;
 
-/// What a turn shows with its work folded, of the part these items are: its messages and header
-/// where it begins, its answer where it ends.
 export function foldedShape(items: Item[], turn: Turn | null, begins: boolean, ends: boolean, into: { shape: Shape; exchange: Shape }): void {
   const shape = turn && isExchange(turn) ? into.exchange : into.shape;
-  // A rewound turn folds with those around it into one line.
   if (turn?.reverted) return;
   const firstWork = items.findIndex(item => item.kind !== 'user');
   const leading = firstWork < 0 ? items : items.slice(0, firstWork);

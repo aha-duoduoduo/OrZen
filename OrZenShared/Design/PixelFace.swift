@@ -21,8 +21,6 @@ struct PixelFace: Hashable, Sendable {
 
     static let count = eyes.count * mouths.count
 
-    /// Faces for a conversation's subagents, given in the order they started: each the one its id
-    /// picks, or the next one not taken yet.
     static func assign(_ ids: [String]) -> [String: PixelFace] {
         var taken = Set<Int>()
         var faces: [String: PixelFace] = [:]
@@ -38,17 +36,12 @@ struct PixelFace: Hashable, Sendable {
     /// Where in its beat a face starts, so faces side by side do not glance and blink together.
     static func seed(_ id: String) -> Double { Double((hash(id) >> 20) % 1000) / 100 }
 
-    /// FNV-1a: Swift's own hash changes from one launch to the next.
     private static func hash(_ id: String) -> UInt64 {
         var hash: UInt64 = 0xcbf29ce484222325
         for byte in id.utf8 { hash = (hash ^ UInt64(byte)) &* 0x100000001b3 }
         return hash
     }
 
-    // MARK: Moving
-
-    /// The cells lit at `time`, as row * 12 + column of the full grid: a working face's eyes moved
-    /// by its glance and closed, row by row from the top, by its blink.
     func lit(_ mood: Mood, at time: Double, seed: Double) -> Set<Int> {
         var shift = 0, closed = 0
         if mood == .working {
@@ -59,14 +52,10 @@ struct PixelFace: Hashable, Sendable {
         }
         var cells = Set<Int>()
         for cell in Self.eyes[eyes] where cell.layer >= closed { cells.insert(cell.row * 12 + cell.column + shift) }
-        // Done, the mouth's wider smile.
         for cell in Self.mouths[mouth] where cell.layer == 0 || mood == .done { cells.insert(cell.row * 12 + cell.column) }
         return cells
     }
 
-    // MARK: Drawing
-
-    /// Draws the face filling `rect`, its cells in `ink` at the brightness its mood gives them.
     func draw(in context: CGContext, rect: CGRect, mood: Mood, lit: Set<Int>, ink: CGColor) {
         let unit = rect.width / Self.span
         let grid = CGMutablePath(), face = CGMutablePath()
@@ -89,20 +78,14 @@ struct PixelFace: Hashable, Sendable {
         context.restoreGState()
     }
 
-    /// The grid drawn spans from the first shown cell's edge to the last's, a little past them.
     private static let origin: CGFloat = 0.62
     private static let span: CGFloat = 10.76
 
-    // MARK: Faces
-
-    /// A cell: its row and column on the grid, and its layer. For eyes the layer is the row a blink
-    /// closes it on (0 first, from the top); for a mouth, 0 is the smile and 1 the wider one's.
     private struct Cell {
         let row: Int, column: Int, layer: Int
         init(_ row: Int, _ column: Int, _ layer: Int) { (self.row, self.column, self.layer) = (row, column, layer) }
     }
 
-    /// Round, happy, blocks, soft, tall, slim and wide.
     private static let eyes: [[Cell]] = [
         [.init(3, 3, 0), .init(3, 8, 0), .init(4, 2, 1), .init(4, 3, 1), .init(4, 4, 1), .init(4, 9, 1), .init(4, 8, 1), .init(4, 7, 1), .init(5, 3, 2), .init(5, 8, 2)],
         [.init(4, 3, 1), .init(4, 8, 1), .init(5, 2, 2), .init(5, 4, 2), .init(5, 9, 2), .init(5, 7, 2)],
@@ -115,7 +98,6 @@ struct PixelFace: Hashable, Sendable {
          .init(5, 9, 2), .init(5, 8, 2), .init(5, 7, 2)]
     ]
 
-    /// Smile, big smile, flat, tiny and open.
     private static let mouths: [[Cell]] = [
         [.init(8, 4, 0), .init(9, 5, 0), .init(9, 6, 0), .init(8, 7, 0), .init(8, 3, 1), .init(9, 4, 1), .init(9, 5, 1), .init(9, 6, 1), .init(9, 7, 1), .init(8, 8, 1)],
         [.init(8, 3, 0), .init(9, 4, 0), .init(9, 5, 0), .init(9, 6, 0), .init(9, 7, 0), .init(8, 8, 0), .init(8, 2, 1), .init(9, 3, 1), .init(9, 4, 1),
@@ -128,7 +110,6 @@ struct PixelFace: Hashable, Sendable {
 }
 
 extension PixelFace.Mood {
-    /// A subagent's mood from the state its list shows.
     init(_ glyph: Glyph) {
         switch glyph {
         case .running, .awaiting, .working: self = .working
@@ -139,14 +120,11 @@ extension PixelFace.Mood {
     }
 }
 
-/// What a face view does on each beat of the clock.
 @MainActor
 protocol PixelFaceTicking: AnyObject {
     func tick(_ time: Double)
 }
 
-/// One clock for every working face on screen, at fifteen beats a second (a blink's steps are
-/// 70 ms), running only while one is there; each face redraws only when what it shows changes.
 @MainActor
 enum PixelFaceClock {
     private final class Weak {

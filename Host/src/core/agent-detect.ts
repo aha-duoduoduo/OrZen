@@ -9,7 +9,6 @@ export interface AgentPresence {
   version: string | null;
   /// Null when it is not installed, or its adapter cannot tell.
   signedIn: boolean | null;
-  /// Its desktop app is here while its CLI is not, or is not signed in.
   setup: AgentSetup | null;
 }
 

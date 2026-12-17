@@ -6,8 +6,6 @@ import SwiftUI
 /// 2026-11-30); at the end, while the system keeps OrZen from notifying, a way to allow it.
 @MainActor
 final class SidebarFooter: NSView {
-    /// A row of the rings. (Briefly 44, to share its middle with a composer standing
-    /// 8 over the window's bottom; the composer went back to 20.)
     static let height: CGFloat = 48
     /// The rings' middle, from the row's top: 28 over the panel's bottom, so as much room is under
     /// them as over them to the text of the list's last row, about 20 each: more than between two
@@ -16,10 +14,7 @@ final class SidebarFooter: NSView {
     static let middle: CGFloat = 20
 
     private(set) var preferredHeight: CGFloat = 0
-    /// The height the list leaves it now: on its way to `preferredHeight` when that changes in a
-    /// window on screen, so the rows over it (归档 at the foot) glide up or down with it.
     private(set) var shownHeight: CGFloat = 0
-    /// Called as `shownHeight` changes.
     var onHeightChange: (() -> Void)?
     private var glide: (from: CGFloat, start: CFTimeInterval)?
     private var link: CADisplayLink?
@@ -58,9 +53,6 @@ final class SidebarFooter: NSView {
 
     override var isFlipped: Bool { true }
 
-    /// The machine being worked on: the open conversation's, else the one a new conversation
-    /// starts on; its agents' accounts are the ones whose limits matter now. One that reports
-    /// none (its Host without usage) gives way to one that does, named on hover.
     private var machine: HostModel? {
         let working = app.current?.host ?? app.host(app.draft.host)
         if let working, showsWindows(working) { return working }
@@ -85,7 +77,6 @@ final class SidebarFooter: NSView {
             // ACP, 2026-12-04): readings with windows are a source whatever it has said.
             if showsWindows(host) { return true }
             if let agents = host.usageWindowAgents { return agents.contains(where: display.shows) }
-            // On first connection reserve the space while the Host identifies its accounts.
             return !host.isOffline && HostModel.knownUsageWindowAgents.contains(where: display.shows)
         }
         let height = notificationsBlocked || hasSource ? Self.height : 0
@@ -93,7 +84,6 @@ final class SidebarFooter: NSView {
             preferredHeight = height
             move()
         }
-        // The number of windows does not decide the footer's height.
         let host = machine
         let shown = (host?.limits ?? []).compactMap { entry -> Usage? in
             let windows = LimitWindow.glance(entry.limits?.windows ?? [])
@@ -117,7 +107,6 @@ final class SidebarFooter: NSView {
 
     override func layout() {
         super.layout()
-        // On the middle of the rows' states and of the new conversation's symbol at the top.
         blocked.frame = CGRect(x: bounds.width - SidebarCell.inset - 8 - Theme.iconSize / 2 - Theme.control / 2, y: Self.middle - Theme.control / 2,
                                width: Theme.control, height: Theme.control)
         // The rings on the middle of the rows' marks above them, as far as the buttons leave room.
@@ -137,8 +126,6 @@ final class SidebarFooter: NSView {
         }
     }
 
-    /// The most each of `widths` may take for all of them to fit in `room`: the longest come down
-    /// together to it, the shorter keep theirs; unbounded when all fit whole.
     private static func share(_ room: CGFloat, among widths: [CGFloat]) -> CGFloat {
         guard room > 0 else { return 0 }
         var rest = room
@@ -151,9 +138,6 @@ final class SidebarFooter: NSView {
         return .greatestFiniteMagnitude
     }
 
-    // MARK: Height
-
-    /// To `preferredHeight`: at once until the window is on screen, gliding after, fading as it goes.
     private func move() {
         guard let window, window.isVisible else {
             glide = nil
@@ -164,7 +148,6 @@ final class SidebarFooter: NSView {
         }
         glide = (shownHeight, CACurrentMediaTime())
         guard link == nil else { return }
-        // The window's: a hidden view's (the foot while it has no height) does not tick.
         let link = window.displayLink(target: self, selector: #selector(step(_:)))
         link.add(to: .main, forMode: .common)
         self.link = link
@@ -172,7 +155,6 @@ final class SidebarFooter: NSView {
 
     @objc private func step(_ link: CADisplayLink) {
         guard let glide else { return }
-        // The curve and length of a group opening (`SidebarController.opening`): ease in and out.
         let linear = min(1, (CACurrentMediaTime() - glide.start) / SidebarController.opening)
         let eased = linear < 0.5 ? 4 * linear * linear * linear : 1 - pow(-2 * linear + 2, 3) / 2
         show(glide.from + (preferredHeight - glide.from) * CGFloat(eased))
@@ -190,7 +172,6 @@ final class SidebarFooter: NSView {
         onHeightChange?()
     }
 
-    /// The limits show while the pointer is on an agent.
     private func hover(_ agent: String, _ inside: Bool) {
         if inside {
             guard let index = usages.firstIndex(where: { $0.agent == agent }) else { return }
@@ -212,19 +193,14 @@ final class SidebarFooter: NSView {
 }
 
 private final class UsageItem: HoverView {
-    /// The ring's width; the name follows it 6 on.
     static let ring: CGFloat = 16
-    /// A cut name's last characters fade out over this much, less when only a little is cut.
     private static let fade: CGFloat = 10
-    /// A name cut shorter than three letters or so fades away as it goes, gone at two: the ring
-    /// alone, named on hover (at the narrowest sidebar, four agents' names would be a letter each).
     private static let fading: ClosedRange<CGFloat> = 14...22
 
     var onHover: ((Bool) -> Void)?
     var emphasized = false { didSet { ring.emphasized = emphasized; needsDisplay = true } }
     private let ring = UsageRingView()
     private let name: String
-    /// What follows the ring as it is drawn: 6, then as much of the name as there is room for.
     var labelWidth: CGFloat = 0 { didSet { if labelWidth != oldValue { needsDisplay = true } } }
 
     init(name: String, windows: [LimitWindow]) {
@@ -237,13 +213,10 @@ private final class UsageItem: HoverView {
     }
     required init?(coder: NSCoder) { fatalError() }
 
-    /// The rings and the agent's name, as the user's reference has them; the figures on hover.
     private var label: NSAttributedString {
         LineText.string(name, font: Theme.meta(), color: emphasized ? Theme.t1 : Theme.t2)
     }
-    /// What follows the ring with the whole name.
     var fullWidth: CGFloat { 6 + LineText.width(label) }
-    /// Whether its whole name is drawn: if not, the hover names it.
     var namesItself: Bool { labelWidth >= fullWidth - 0.5 }
 
     override func layout() {
@@ -251,8 +224,6 @@ private final class UsageItem: HoverView {
         ring.frame = CGRect(x: 0, y: (bounds.height - 16) / 2, width: 16, height: 16)
     }
 
-    /// The name cut where its room ends, the cut fading out so the last letter shows only its
-    /// left; shorter than `fading`, the whole name fading too.
     override func draw(_ dirtyRect: NSRect) {
         let shown = labelWidth - 6
         let opacity = min(1, max(0, (shown - Self.fading.lowerBound) / (Self.fading.upperBound - Self.fading.lowerBound)))
@@ -279,10 +250,7 @@ private final class UsageItem: HoverView {
     override func accessibilityRole() -> NSAccessibility.Role? { .staticText }
 }
 
-/// An agent's limits at a glance: each window the rings show, what is left of it, and when it comes
-/// back, in columns lined up across the rows, the same margin all round. The rest is in settings.
 struct UsagePopover: View {
-    /// The agent's name, when the sidebar shows its ring without it.
     var name: String?
     var windows: [LimitWindow]
 

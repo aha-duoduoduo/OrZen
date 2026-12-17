@@ -2,15 +2,12 @@ import AppKit
 import OrZenKit
 import SwiftUI
 
-/// A folder asked for on another machine: which, where to start, and what the choice is for.
 struct FolderRequest {
     var host: String
     var start: String?
     var choose: @MainActor (String) -> Void
 }
 
-/// A folder on a machine, chosen where it can be: this Mac's own panel, another machine's
-/// folders over the window.
 @MainActor
 enum FolderChoice {
     static func ask(_ ui: WindowState, host: String, start: String?, then choose: @escaping @MainActor (String) -> Void) {
@@ -25,15 +22,12 @@ enum FolderChoice {
     }
 }
 
-/// A folder on another machine, chosen over the window as the palette opens: that machine's
-/// folders, read through its Host a level at a time, or a path typed in.
 @MainActor
 final class FolderPicker: OverlayView {
     private let ui: WindowState
     private let browser: FolderBrowsing
     private let hosting: NSHostingView<FolderBrowser>
     private var keys: Any?
-    /// The path row, the list, the row of buttons, and the lines between them.
     private static var height: CGFloat { FolderBrowser.barHeight * 2 + FolderBrowser.listHeight + 2 }
 
     init(ui: WindowState, host: HostModel, request: FolderRequest) {
@@ -46,7 +40,6 @@ final class FolderPicker: OverlayView {
         super.init(width: PaletteView.width)
         box.addSubview(hosting)
         browser.open(request.start)
-        // ⌘↑ a level up, as in the Finder, wherever the caret is.
         keys = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard let self, self.window != nil, event.keyCode == 126,
                   event.modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting([.numericPad, .function]) == .command else { return event }
@@ -70,7 +63,6 @@ final class FolderPicker: OverlayView {
     override func close() { ui.choosingFolder = nil }
 }
 
-/// What the picker shows: the folder listed, the path in the field, what went wrong.
 @MainActor @Observable
 final class FolderBrowsing {
     let host: HostModel
@@ -84,7 +76,6 @@ final class FolderBrowsing {
         self.choose = choose
     }
 
-    /// The folder asked for last: one asked for before it and answered after it is let go.
     @ObservationIgnored private var asking = 0
 
     func open(_ target: String?) {
@@ -106,7 +97,6 @@ final class FolderBrowsing {
 
     func up() { if let parent = listing?.parent { open(parent) } }
 
-    /// The folder shown, or the one typed in once the Host finds it.
     func pick() {
         let typed = path.trimmingCharacters(in: .whitespacesAndNewlines)
         if let listing, typed.isEmpty || typed == listing.path { return choose(listing.path) }
@@ -123,11 +113,8 @@ final class FolderBrowsing {
     }
 }
 
-/// The machine and the path on top, where ⌘↑ goes a level up; the folders in it, a click going
-/// in; choosing the folder shown or the path typed, which Return does too.
 struct FolderBrowser: View {
     static let barHeight: CGFloat = 52
-    /// Eight folders.
     static var listHeight: CGFloat { 8 * (Theme.row + 2) + 7 * 2 + 16 }
     @Bindable var browser: FolderBrowsing
     var close: () -> Void
@@ -136,8 +123,6 @@ struct FolderBrowser: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            // One column of icons and one edge of text down the panel: the up arrow over the
-            // folders' icons and the machine's, the path over their names.
             HStack(spacing: 5) {
                 Button { browser.up() } label: {
                     Image(systemName: StepSymbols.parentFolder).font(.system(size: 13, weight: .medium))
@@ -149,7 +134,6 @@ struct FolderBrowser: View {
                 .disabled(browser.listing?.parent == nil)
                 .help(String(localized: "上一层（⌘↑）"))
                 .accessibilityLabel(String(localized: "上一层"))
-                // Which machine the path is on, read with it: the machine › the path.
                 Text(browser.host.name).font(.orzenUI).foregroundStyle(Color(Theme.t3)).lineLimit(1).fixedSize()
                 Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold)).foregroundStyle(Color(Theme.t3))
                     .accessibilityHidden(true)
@@ -184,14 +168,12 @@ struct FolderBrowser: View {
             .frame(height: Self.barHeight)
         }
         .onExitCommand(perform: close)
-        // Once it is in the window: on appearing it is not yet.
         .task { typing = true }
         .onChange(of: browser.listing?.path) { hovered = nil }
     }
 
     private var line: some View { Rectangle().fill(Color(Theme.line)).frame(height: 1) }
 
-    /// The folders in this one; a project's mark is filled.
     private var folders: some View {
         ScrollView {
             LazyVStack(spacing: 2) {

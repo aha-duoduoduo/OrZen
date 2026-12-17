@@ -7,24 +7,17 @@ import { errorText } from '../../contracts/errors.ts';
 
 const DAY_MS = 24 * 60 * 60_000;
 const HOUR_MS = 60 * 60_000;
-/// How long snapshots are kept (docs/host.md#checkpoints).
 export const RETENTION = {
-  /// A turn's snapshots, from when the newest of them was taken.
   turnMs: 30 * DAY_MS,
-  /// Every snapshot of a conversation archived this long ago.
   archivedMs: 7 * DAY_MS,
-  /// A preview's snapshot, and files a git command left when it was stopped part way.
   scratchMs: HOUR_MS
 };
 const GIT_TIMEOUT_MS = 60_000;
 const GC_TIMEOUT_MS = 10 * 60_000;
 
 export interface SweepReport {
-  /// Snapshot refs removed, in the Host's own snapshot directories and in repositories.
   refs: number;
-  /// The Host's own snapshot directories removed whole.
   directories: number;
-  /// Bytes of files git commands left behind when stopped.
   leftBytes: number;
 }
 
@@ -42,7 +35,6 @@ interface Group {
 export async function sweep(host: HostApi, directory: string, inUse: (gitDirectory: string) => boolean, now = Date.now()): Promise<SweepReport> {
   const report: SweepReport = { refs: 0, directories: 0, leftBytes: 0 };
   const own = (await readdir(directory).catch(() => [] as string[])).filter(name => name.endsWith('.git')).map(name => join(directory, name));
-  // One directory failing, a ref locked by the user's own git say, leaves the others to go on.
   const failed = (gitDirectory: string) => (error: unknown) => host.log('checkpoints.sweep.failed', { gitDirectory, error: errorText(error) });
   for (const gitDirectory of own) {
     await (async () => {
@@ -54,7 +46,6 @@ export async function sweep(host: HostApi, directory: string, inUse: (gitDirecto
         await rm(gitDirectory, { recursive: true, force: true });
         report.directories += 1;
       } else if (removed) {
-        // Objects written in the last hour may belong to a snapshot being taken now.
         await git(gitDirectory, ['gc', '--quiet', '--prune=1.hour.ago'], GC_TIMEOUT_MS);
       }
     })().catch(failed(gitDirectory));
@@ -65,7 +56,6 @@ export async function sweep(host: HostApi, directory: string, inUse: (gitDirecto
   return report;
 }
 
-/// Removes the expired refs of one git directory; returns how many.
 async function expire(host: HostApi, gitDirectory: string, own: boolean, now: number): Promise<number> {
   const groups = new Map<string, Group>();
   const listing = await git(gitDirectory, ['for-each-ref', '--format=%(refname)%09%(committerdate:unix)', 'refs/orzen/']);
@@ -88,8 +78,6 @@ async function expire(host: HostApi, gitDirectory: string, own: boolean, now: nu
   return expired.reduce((count, group) => count + group.refs.length, 0);
 }
 
-/// A conversation this Host does not know only expires by age in a repository: another Host on
-/// this machine, a test one say, may keep snapshots there.
 function isExpired(host: HostApi, group: Group, own: boolean, now: number): boolean {
   if (group.name === 'preview') return now - group.newest > RETENTION.scratchMs;
   const conversation = host.read.conversation(group.conversationId);
@@ -99,14 +87,12 @@ function isExpired(host: HostApi, group: Group, own: boolean, now: number): bool
   return now - group.newest > RETENTION.turnMs;
 }
 
-/// A conversation started under another is archived with it.
 function topOf(host: HostApi, conversation: Conversation): Conversation {
   let top = conversation;
   for (let parent = top.parentId ? host.read.conversation(top.parentId) : null; parent; parent = parent.parentId ? host.read.conversation(parent.parentId) : null) top = parent;
   return top;
 }
 
-/// The git directories (shared by a repository's worktrees) of the repositories conversations work in.
 async function repositories(host: HostApi): Promise<string[]> {
   const chatRoot = resolve(host.paths.chatRoot);
   const folders = new Set(host.read.conversations({ includeArchived: true }).map(conversation => resolve(conversation.cwd)));
@@ -119,7 +105,6 @@ async function repositories(host: HostApi): Promise<string[]> {
   return [...found];
 }
 
-/// Files named `tmp_*` that a git command stopped part way left under `objects`, older than an hour.
 async function removeLeftovers(objects: string, now: number): Promise<number> {
   let bytes = 0;
   for (const entry of await readdir(objects, { recursive: true }).catch(() => [] as string[])) {

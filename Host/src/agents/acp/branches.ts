@@ -4,12 +4,10 @@ import { withTimeout } from '../process.ts';
 import { connectAgent, forConversation, type AcpAgentConfig, type AcpConnection, type ClientHandlers } from './session.ts';
 
 const FORK_TIMEOUT_MS = 60_000;
-/// How long a branch's process waits for the conversation to open the branch.
 const KEPT_MS = 30_000;
 /// "Invalid params": what agy 1.5.29 answers for a message it cannot cut after.
 const INVALID_PARAMS = -32602;
 
-/// A connection whose updates and requests go to whoever holds it.
 export type HeldConnection = AcpConnection & { client: ClientHandlers };
 
 /// Branches of an agent's sessions, by the protocol's `session/fork` and the agent's own way to say
@@ -19,7 +17,6 @@ export type HeldConnection = AcpConnection & { client: ClientHandlers };
 export class AcpBranches {
   #config: AcpAgentConfig;
   #options: Parameters<typeof connectAgent>[2];
-  /// By conversation.
   #kept = new Map<string, { nativeId: string; cwd: string; connection: HeldConnection; timer: NodeJS.Timeout }>();
 
   constructor(config: AcpAgentConfig, options: Parameters<typeof connectAgent>[2]) {
@@ -40,8 +37,6 @@ export class AcpBranches {
       if (!connected.initialized.agentCapabilities?.sessionCapabilities?.fork) throw new Error(`这一版的 ${this.#config.name} 不能分支会话`);
       for (let kept = keep; kept > 0; kept -= 1) {
         const anchor = turns[kept - 1]?.nativeTurnId;
-        // One that ended without an answer, or ran before this was recorded, has no message to cut
-        // after; the session's last turn needs none.
         if (!anchor && kept !== turns.length) continue;
         const forked = await withTimeout(connected.connection.unstable_forkSession({
           sessionId: nativeId, cwd, mcpServers: [], ...(anchor ? { _meta: this.#config.flavor!.forkAfter!(anchor) } : {})
@@ -62,7 +57,6 @@ export class AcpBranches {
     }
   }
 
-  /// The process that made the branch the conversation now opens, if it is still there.
   take({ conversationId, nativeId, cwd }: OpenSessionOptions): HeldConnection | null {
     const kept = this.#kept.get(conversationId);
     if (!kept) return null;

@@ -1,7 +1,6 @@
 import Foundation
 import OrZenKit
 
-/// What one machine's agents have (`harness-config.list`).
 struct HarnessConfigList: Decodable, Sendable {
     struct Agent: Decodable, Sendable, Identifiable, Hashable {
         var id: String
@@ -27,9 +26,6 @@ struct HarnessConfigList: Decodable, Sendable {
     var items: [Item]
 }
 
-/// Every MCP server and skill, by machine and Harness: each row an item, each column one Harness on
-/// one machine. A tick copies an item there from wherever it is; the app reaches every machine, so
-/// copying is reading from one and writing to another.
 @MainActor @Observable
 final class HarnessMatrix {
     struct Row: Identifiable, Equatable {
@@ -42,13 +38,11 @@ final class HarnessMatrix {
 
     enum Cell { case absent, same, different, broken, plugin, disabled }
 
-    /// One Harness on one machine.
     struct Place: Hashable {
         var hostId: String
         var agent: String
     }
 
-    /// One way an item exists: where it was found first, and what it is like.
     struct Version: Identifiable {
         var host: HostModel
         var agent: HarnessConfigList.Agent
@@ -56,7 +50,6 @@ final class HarnessMatrix {
         var id: String { item.hash }
     }
 
-    /// What a click asks before it changes anything.
     struct Pending: Identifiable {
         var row: Row
         var host: HostModel
@@ -113,7 +106,6 @@ final class HarnessMatrix {
         return item.detail
     }
 
-    /// The different copies of an item, this Mac's first, each where it was first found.
     func versions(_ row: Row, _ hosts: [HostModel]) -> [Version] {
         var seen: Set<String> = []
         return hosts.flatMap { host in
@@ -136,7 +128,6 @@ final class HarnessMatrix {
         busy.contains("\(row.id)@\(host.id)/\(agent.id)")
     }
 
-    /// Nothing to bring in, or nothing that can be changed here.
     func isInert(_ row: Row, _ host: HostModel, _ agent: HarnessConfigList.Agent, _ hosts: [HostModel]) -> Bool {
         switch cell(row, host, agent, hosts) {
         case .absent: versions(row, hosts).isEmpty
@@ -149,7 +140,6 @@ final class HarnessMatrix {
         let all = versions(row, hosts)
         switch cell(row, host, agent, hosts) {
         case .absent:
-            // With one copy there is nothing to ask.
             if all.count == 1, let only = all.first {
                 run(row, host, agent, hosts) { try await self.copy(row, from: only, to: host, agent) }
             } else if !all.isEmpty {
@@ -200,7 +190,6 @@ final class HarnessMatrix {
             let _: JSONValue = try await host.request("harness-config.write", target.merging(["value": read["value"] ?? .null]) { $1 })
             return
         }
-        // A skill can be larger than one message.
         let upload = UUID().uuidString
         var cursor = JSONValue.null
         repeat {
@@ -212,8 +201,6 @@ final class HarnessMatrix {
         } while cursor != .null
     }
 
-    // MARK: Adding
-
     func addServer(name: String, server: [String: JSONValue], to places: [(HostModel, HarnessConfigList.Agent)], _ hosts: [HostModel]) async -> String? {
         await adding(places, hosts) { host, agent in
             let _: JSONValue = try await host.request("harness-config.write", [
@@ -222,7 +209,6 @@ final class HarnessMatrix {
         }
     }
 
-    /// A folder on this Mac, sent to each Harness.
     func addSkill(folder: URL, to places: [(HostModel, HarnessConfigList.Agent)], _ hosts: [HostModel]) async -> String? {
         await adding(places, hosts) { host, agent in
             let upload = UUID().uuidString
@@ -238,7 +224,6 @@ final class HarnessMatrix {
         }
     }
 
-    /// A git repository, cloned by the first Harness's machine and copied from there to the others.
     func addSkill(url: String, path: String, to places: [(HostModel, HarnessConfigList.Agent)], _ hosts: [HostModel]) async -> String? {
         guard let (first, agent) = places.first else { return nil }
         do {
@@ -273,7 +258,6 @@ final class HarnessMatrix {
     }
 }
 
-/// A skill folder on this Mac, cut into messages as the Host reads its own.
 struct SkillFolderPages: Sendable {
     private static let pageBytes = 4 * 1024 * 1024
     private static let skipped: Set<String> = [".DS_Store", "node_modules", ".git", "__pycache__"]
@@ -329,7 +313,6 @@ struct SkillFolderPages: Sendable {
         }
     }
 
-    /// Links followed, each to what it points at, as the Host does; a folder reached twice counts once.
     private static func files(in folder: URL, prefix: String, visited: inout Set<String>) -> [(String, URL)] {
         guard visited.insert(folder.resolvingSymlinksInPath().path).inserted else { return [] }
         let names = ((try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []).filter { !skipped.contains($0) }.sorted()

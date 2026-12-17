@@ -5,7 +5,6 @@ const DECLINE = '拒绝';
 
 type Schema = Record<string, any>;
 
-/// A tool call of an MCP server, from its `item/started` notification.
 export interface McpCall {
   itemId: string;
   server: string;
@@ -18,9 +17,6 @@ export function isToolApproval(params: Record<string, any>): boolean {
   return params._meta?.codex_approval_kind === 'mcp_tool_call';
 }
 
-/// The approval as a permission like a command's, named as the call's step is (`server/tool`),
-/// with what the tool was given. The request carries no tool name; the call it is about started
-/// just before.
 export function toolApproval(params: Record<string, any>, call: McpCall | undefined, threadId: string): RequestData {
   const server = String(params.serverName ?? 'MCP');
   const input = call?.arguments ?? params._meta?.tool_params ?? {};
@@ -33,14 +29,12 @@ export function toolApproval(params: Record<string, any>, call: McpCall | undefi
   };
 }
 
-/// Allowing for the session asks Codex to stop asking for this tool until the thread ends.
 export function toolApprovalAnswer(answer: RequestAnswer): Record<string, unknown> {
   const decision = 'decision' in answer ? answer.decision : 'deny';
   if (decision === 'deny') return { action: 'decline', content: null, _meta: null };
   return { action: 'accept', content: {}, _meta: decision === 'allowForSession' ? { persist: 'session' } : null };
 }
 
-/// The call that started with these arguments, the latest one when several did.
 export function callFor(params: Record<string, any>, calls: Iterable<McpCall>): McpCall | undefined {
   const server = String(params.serverName ?? '');
   const given = JSON.stringify(params._meta?.tool_params ?? null);
@@ -48,7 +42,6 @@ export function callFor(params: Record<string, any>, calls: Iterable<McpCall>): 
   return running.findLast(call => JSON.stringify(call.arguments ?? null) === given) ?? running.at(-1);
 }
 
-/// What a tool was given on one line, as `key=value`.
 function argumentsLine(input: unknown): string {
   if (!input || typeof input !== 'object') return '';
   const line = Object.entries(input as Record<string, unknown>)
@@ -56,8 +49,6 @@ function argumentsLine(input: unknown): string {
   return line.length > 300 ? `${line.slice(0, 299)}…` : line;
 }
 
-/// An MCP server's request for input, as questions the user answers: one per form field, or for
-/// a link to open, whether they finished there.
 export function elicitationQuestions(params: Record<string, any>): Question[] {
   const server = String(params.serverName ?? 'MCP');
   if (params.mode === 'url') {
@@ -79,7 +70,6 @@ export function elicitationQuestions(params: Record<string, any>): Question[] {
   }));
 }
 
-/// The answers as what the MCP server asked for. No answer at all, or "decline", declines.
 export function elicitationAnswer(params: Record<string, any>, answer: RequestAnswer): Record<string, unknown> {
   const declined = { action: 'decline', content: null, _meta: null };
   const answers = 'answers' in answer ? answer.answers : {};
@@ -102,7 +92,6 @@ export function elicitationAnswer(params: Record<string, any>, answer: RequestAn
   return { action: 'accept', content, _meta: null };
 }
 
-/// The fixed choices of a field: yes and no, or its enum, with the labels the user sees.
 function choices(schema: Schema): { label: string; value: unknown }[] {
   if (schema.type === 'boolean') return [{ label: '是', value: true }, { label: '否', value: false }];
   const items = schema.type === 'array' ? schema.items ?? {} : schema;

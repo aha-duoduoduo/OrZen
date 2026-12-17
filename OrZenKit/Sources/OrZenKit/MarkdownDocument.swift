@@ -1,7 +1,6 @@
 import Foundation
 import Markdown
 
-/// A picture inside a line of a document, at its own size or the width written for it.
 public struct InlineImage: Sendable, Equatable, Hashable {
     public var source: String
     public var alt: String
@@ -12,7 +11,6 @@ public struct InlineImage: Sendable, Equatable, Hashable {
     }
 }
 
-/// One block of a document, as `MarkdownBlock`, and which way a `<div align>` around it sets it.
 public struct DocumentBlock: Sendable, Equatable {
     public var block: MarkdownBlock
     public var alignment: TableAlignment
@@ -22,10 +20,7 @@ public struct DocumentBlock: Sendable, Equatable {
     }
 }
 
-/// A Markdown file read as a whole, unlike an answer: pictures stay in their lines, with what a
-/// README writes in HTML (a centered title, badges, sized pictures, links, tables) read as it means.
 public enum MarkdownDocument {
-    /// The character a picture stands in the text as.
     public static let imageMark = "\u{FFFC}"
 
     public static func parse(_ text: String) -> [DocumentBlock] {
@@ -56,7 +51,6 @@ public enum MarkdownDocument {
         return blocks + reader.take()
     }
 
-    /// The address GitHub gives a heading, which a README's own links are written for.
     public static func slug(_ text: String) -> String {
         String(text.lowercased().compactMap { character -> Character? in
             if character == " " { return "-" }
@@ -64,7 +58,6 @@ public enum MarkdownDocument {
         })
     }
 
-    /// A picture's width as HTML writes it: pixels, not a share of the page.
     static func pixels(_ value: String?) -> Double? {
         guard let value, !value.hasSuffix("%") else { return nil }
         return Double(value.replacingOccurrences(of: "px", with: "").trimmingCharacters(in: .whitespaces))
@@ -72,7 +65,6 @@ public enum MarkdownDocument {
 
     private static let entities = ["lt": "<", "gt": ">", "quot": "\"", "apos": "'", "nbsp": "\u{00A0}", "middot": "·", "amp": "&"]
 
-    /// HTML's own words for characters, each read once: `&amp;#65;` is `&#65;`, not `A`.
     static func decoded(_ text: String) -> String {
         guard text.contains("&") else { return text }
         return text.replacing(/&(?:#([xX]?)([0-9a-fA-F]+)|([a-zA-Z]+));/) { match in
@@ -84,7 +76,6 @@ public enum MarkdownDocument {
     }
 }
 
-/// A tag as HTML writes it.
 struct HTMLTag {
     var name: String
     var closes: Bool
@@ -105,7 +96,6 @@ struct HTMLTag {
         return InlineImage(source: source, alt: attributes["alt"] ?? "", width: MarkdownDocument.pixels(attributes["width"]))
     }
 
-    /// How a run of text changes inside this tag, for those that say so.
     func apply(to run: inout InlineRun) {
         switch name {
         case "b", "strong": run.bold = !closes
@@ -118,15 +108,11 @@ struct HTMLTag {
     }
 }
 
-/// Reads the HTML in a document, block by block: a `<div>` opened in one block may close several
-/// later, around Markdown.
 struct HTMLReader {
     private static var tags: Regex<Substring> { /<!--[\s\S]*?-->|<\/?[a-zA-Z][\w-]*(?:[^>"']|"[^"]*"|'[^']*')*>/  }
     private static let breaking: Set<String> = ["p", "div", "center", "section", "article", "header", "footer", "h1", "h2", "h3", "h4", "h5", "h6",
                                                 "ul", "ol", "li", "details", "summary", "blockquote", "figure", "figcaption", "dl", "dt", "dd"]
 
-    /// Each open block tag with the alignment it gave, if any: a closing tag ends its own, so an inner
-    /// `<div>` closing does not end the outer one's centering.
     private var aligned: [(tag: String, alignment: TableAlignment?)] = []
     private var blocks: [DocumentBlock] = []
     private var runs: [InlineRun] = []
@@ -156,7 +142,6 @@ struct HTMLReader {
             text(rest[..<match.range.lowerBound])
             rest = rest[match.range.upperBound...]
             guard let tag = HTMLTag(match.output) else { continue }
-            // What these hold is not text to read, or is read as it stands.
             if !tag.closes, ["script", "style", "pre"].contains(tag.name) {
                 let inside: Substring
                 if let end = rest.range(of: "</\(tag.name)>", options: .caseInsensitive) {
@@ -256,7 +241,6 @@ struct HTMLReader {
         }
     }
 
-    /// What has been read so far ends a paragraph or a heading.
     mutating func flush() {
         defer { runs = [] }
         while let last = runs.last, last.image == nil, last.text.allSatisfy(\.isWhitespace) { runs.removeLast() }
@@ -281,7 +265,6 @@ struct HTMLReader {
         table?.row = []
     }
 
-    /// A table ends, at its closing tag or where Markdown takes over before it.
     mutating func closeTable() {
         guard table != nil else { return }
         closeCell()

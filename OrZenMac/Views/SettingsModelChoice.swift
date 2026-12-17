@@ -1,36 +1,28 @@
 import OrZenKit
 import SwiftUI
 
-/// All of an agent's models on a machine, the ones offered and the others (`agents.models`).
 private struct ChoiceList: Decodable, Sendable {
     var models: [ChoiceModel]
-    /// The one the user made the default, offered or not.
     var chosenDefault: String?
-    /// The agent's own, where it is known.
     var ownDefault: String?
 }
 
 struct ChoiceModel: Decodable, Sendable, Identifiable, Equatable {
     var id: String
-    /// The agent's own name for it.
     var name: String
     var alias: String?
     var shown: Bool
 
     var title: String { alias ?? name }
 
-    /// Its id as people read it: DeepSeek Harness writes provider and model as a JSON pair.
     var readableId: String {
         guard id.hasPrefix("["), let parts = try? JSONDecoder().decode([String].self, from: Data(id.utf8)) else { return id }
         return parts.joined(separator: "/")
     }
 }
 
-/// Which of an agent's models OrZen offers on your devices, under which names and in which order,
-/// and the default. Saved on every machine that has the agent; its own files are left as they are.
 struct ModelChoiceSheet: View {
     var agent: AgentInfo
-    /// The machines that have the agent, the one the page shows first.
     var targets: [HostModel]
     @Environment(\.dismiss) private var dismiss
     @State private var models: [ChoiceModel] = []
@@ -58,8 +50,6 @@ struct ModelChoiceSheet: View {
     private var checked: Int { models.count { $0.shown } }
     private var changed: Bool { models != original || preferred != originalPreferred }
 
-    /// As the Host decides it: the chosen default while checked, else the agent's own, else the
-    /// first checked; none where the agent's own is not known and nothing is hidden.
     private var defaultId: String? {
         let shown = models.filter(\.shown)
         for id in [preferred, own] {
@@ -119,7 +109,6 @@ struct ModelChoiceSheet: View {
                 set: { on in if let index = models.firstIndex(where: { $0.id == id }) { models[index].shown = on } })
     }
 
-    /// The name typed for it; the agent's own, or nothing, is no name of the user's.
     private func alias(_ id: String) -> Binding<String> {
         Binding(get: { models.first { $0.id == id }?.alias ?? "" }, set: { typed in
             guard let index = models.firstIndex(where: { $0.id == id }) else { return }
@@ -127,7 +116,6 @@ struct ModelChoiceSheet: View {
         })
     }
 
-    /// The ones the search shows, all of them without one.
     private func check(_ on: Bool) {
         let ids = Set(listed.map(\.id))
         for index in models.indices where ids.contains(models[index].id) { models[index].shown = on }
@@ -156,7 +144,6 @@ struct ModelChoiceSheet: View {
             case let .failure(error): failed.append(String(localized: "\(host.name)：\(error.localizedDescription)"))
             }
         }
-        // The first machine's order and names, then what only the others have.
         var found: [ChoiceModel] = []
         var seen: Set<String> = []
         var gotFirst = false
@@ -203,7 +190,6 @@ struct ModelChoiceSheet: View {
     }
 }
 
-/// The name a model goes by in OrZen; empty is the agent's own.
 private struct ChoiceNameEditor: View {
     var name: String
     @Binding var alias: String

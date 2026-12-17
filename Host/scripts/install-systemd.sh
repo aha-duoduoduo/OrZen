@@ -10,11 +10,8 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 HOST_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
-# Run from the repository, the Host updates from it; run from a copy or a staged version, it has no
-# source of its own and updates from the machine that has one, over the machine connections.
 SOURCE_LINE=""
 [ -d "$HOST_DIR/../.git" ] && SOURCE_LINE="Environment=ORZEN_UPDATE_SOURCE=$HOST_DIR"
-# ORZEN_SERVICE installs a second Host beside the one in use, with its own folders, as a test does.
 NAME="${ORZEN_SERVICE:-orzen-host}"
 CONFIG_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/$NAME"
 DATA_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/$NAME"
@@ -32,8 +29,6 @@ if [[ "$("$NODE_BIN" -p 'const [a, b] = process.versions.node.split(".").map(Num
 fi
 NODE=("$NODE_BIN" --disable-warning=ExperimentalWarning)
 
-# Copies the Host, installs its dependencies in the copy and checks that it loads, while the
-# running Host goes on.
 mkdir -p "$ROOT"
 VERSION="$("${NODE[@]}" "$HOST_DIR/scripts/stage-runtime.ts" --source "$HOST_DIR" --root "$ROOT")"
 
@@ -82,10 +77,8 @@ UNIT
 systemctl --user stop "$NAME.service" 2>/dev/null || true
 mkdir -p "$ROOT/launcher"
 cp "$ROOT/versions/$VERSION/launcher/launcher.ts" "$ROOT/launcher/launcher.ts"
-# The version's own copy installs it: the one in $ROOT/launcher may not load yet (see launcher.ts).
 "${NODE[@]}" "$ROOT/versions/$VERSION/launcher/launcher.ts" --root "$ROOT" --install "$VERSION"
 
-# Without lingering, user services stop when the last session of this user ends.
 loginctl enable-linger "$(id -un)" 2>/dev/null || echo "提示：无法开启 linger，退出登录后 Host 会停止；可用 sudo loginctl enable-linger $(id -un)" >&2
 systemctl --user daemon-reload
 systemctl --user enable "$NAME.service" >/dev/null

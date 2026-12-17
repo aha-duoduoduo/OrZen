@@ -13,8 +13,6 @@ interface SearchHit {
   at: string;
 }
 
-/// Search over titles and messages: clients page through messages, and agents search earlier
-/// conversations through the `search_conversations` tool.
 export function library(): Extension {
   return {
     name: 'library',

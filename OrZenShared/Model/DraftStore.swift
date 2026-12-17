@@ -13,7 +13,6 @@ final class DraftStore {
     struct Draft: Codable, Equatable {
         var text: String
         var attachments: [AttachmentRef]
-        /// Long pastes waiting as tiles; none in drafts kept before they were.
         var pasted: [String]?
     }
 
@@ -35,7 +34,6 @@ final class DraftStore {
         "new|\(owner ?? "legacy")|\(host)"
     }
 
-    /// The phone used to keep one unscoped draft. Keep it with the current host before changing groups.
     func scopeLegacyNewDraft(to key: String) {
         guard let prior = drafts.removeValue(forKey: "new") else { return }
         if drafts[key] == nil { drafts[key] = prior }
@@ -44,14 +42,12 @@ final class DraftStore {
 
     func draft(_ key: String) -> Draft? { drafts[key] }
 
-    /// The draft opened again: its files still wait, on `host`.
     func reopen(_ key: String, on host: HostModel?) -> Draft? {
         let draft = drafts[key]
         if let draft, !draft.attachments.isEmpty { host?.holdAttachments(draft.attachments.map(\.id)) }
         return draft
     }
 
-    /// Nothing typed, pasted or added: no draft. Files new to it wait on `host`.
     func set(_ key: String, text: String, attachments: [AttachmentRef], pasted: [String], on host: HostModel?) {
         let empty = text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && attachments.isEmpty && pasted.isEmpty
         let next = empty ? nil : Draft(text: text, attachments: attachments, pasted: pasted.isEmpty ? nil : pasted)
@@ -90,7 +86,6 @@ final class DraftStore {
         pending?.cancel()
         pending = nil
         do { try JSONEncoder().encode(drafts).write(to: url, options: .atomic) } catch {
-            // Still here in memory: the next change, or leaving, writes them again.
             Perf.log.error("drafts not written: \(error.localizedDescription, privacy: .public)")
         }
     }

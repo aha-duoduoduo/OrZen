@@ -5,10 +5,8 @@ import type { NativeConfig, NativeServer } from '../../contracts/agents.ts';
 import { filled, ownFields, sharedSkillFolder } from '../native-config.ts';
 import { agentDirectory } from './sessions.ts';
 
-/// The timeout is not among them: a server copied from an agent with no such setting keeps the one it has.
 const COMMON = ['type', 'command', 'args', 'env', 'cwd', 'url', 'headers'];
 
-/// Pi's `mcp.json` and its skill folders.
 export function piNativeConfig(environment: () => Promise<NodeJS.ProcessEnv>): NativeConfig {
   const path = async () => join(agentDirectory(await environment()), 'mcp.json');
   return {
@@ -53,7 +51,6 @@ function entries(path: string): Record<string, Record<string, any>> {
   return (whole(path).mcpServers ?? {}) as Record<string, Record<string, any>>;
 }
 
-/// The servers changed, the rest of the file as it was. It may hold keys, so only its owner reads it.
 function write(path: string, servers: Record<string, unknown>): void {
   mkdirSync(join(path, '..'), { recursive: true });
   const temporary = `${path}.${randomBytes(4).toString('hex')}`;

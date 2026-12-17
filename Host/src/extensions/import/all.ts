@@ -47,18 +47,11 @@ export async function pendingSessions(host: HostApi, agents: string[]): Promise<
   return { pending, unlisted };
 }
 
-export interface SelectionProgress extends ImportProgress {
-  id: string;
-  succeeded: string[];
-}
-
 interface StoredProgress extends ImportProgress {
   id?: string;
   succeeded?: string[];
 }
 
-/// Each window submits the whole job in one request. The first-start choice and the manual job
-/// have separate progress. The queue is saved once, before reading any individual session.
 export class ImportJob {
   #host: HostApi;
   #places: () => ImportPlaces;

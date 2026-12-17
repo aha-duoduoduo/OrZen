@@ -4,25 +4,17 @@ import type { Conversation } from '../../contracts/records.ts';
 // Who else changes files in the working directory a turn starts in, told to its agent so two
 // conversations do not edit the same files in the same folder.
 
-/// How many of an idle conversation's last turns count for files it left uncommitted, and how
-/// long after its last activity.
 const RECENT_TURNS = 3;
 const LEFT_WINDOW_MS = 3 * 24 * 3_600_000;
 const FILES_SHOWN = 12;
 
 export interface OverlapReader {
   host: HostApi;
-  /// The top of the working tree a conversation works in; null for none.
   topOf(conversation: Conversation): Promise<string | null>;
-  /// The snapshot its running turn began with.
   turnBegan(conversation: Conversation): string | null;
-  /// The paths that differ between two snapshots; `HEAD` is the commit checked out.
   differ(from: string, to: string): Promise<string[]>;
 }
 
-/// Ahead of a turn whose working tree at `top` is now the snapshot `now`: the other conversations,
-/// not of its own family, that are running there, with what changed since their turn began, and
-/// those that left files uncommitted there; null when there are none.
 export async function overlapNote(reader: OverlapReader, conversation: Conversation, top: string, now: string): Promise<string | null> {
   const { host } = reader;
   const family = familyOf(host, conversation);
@@ -55,7 +47,6 @@ export async function overlapNote(reader: OverlapReader, conversation: Conversat
   ].join('\n');
 }
 
-/// The conversation, those above it and those under them: they work together by design.
 export function familyOf(host: HostApi, conversation: Conversation): Set<string> {
   let root = conversation;
   for (let parent = root.parentId ? host.read.conversation(root.parentId) : null; parent; parent = parent.parentId ? host.read.conversation(parent.parentId) : null) root = parent;

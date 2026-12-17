@@ -9,27 +9,18 @@ import { isMerged, type Worktree } from '../shared/worktree.ts';
 import { olderHost } from './files.ts';
 import { olderText } from './parties.ts';
 
-// Where conversations are found: by id, by the name they have now or had, with their roles, and
-// the list an agent reads to choose where to send.
-
-/// How many of a project's conversations a query gives in detail; the others by name and id.
 const DETAILED = 8;
 /// A conversation of the caller's project unused for longer is listed by name and id only. On
 /// 2026-12-13, 21 of this project's 43 had been used within three days.
 const QUIET_MS = 3 * 24 * 60 * 60 * 1000;
-/// Names kept for a conversation, newest last.
 const FORMER_KEPT = 10;
 
-/// What a conversation does in its project: its role, a few words that are also its name, and
-/// what that covers.
 export interface Standing {
   role: string;
   duty?: string;
-  /// It coordinates the project's conversations: one in a project.
   coordinator?: boolean;
 }
 
-/// What the extension keeps on a conversation: its standing, and the worktree it works in.
 export interface Kept extends Partial<Standing> {
   worktree?: Worktree;
 }
@@ -38,7 +29,6 @@ export function kept(conversation: Conversation): Kept {
   return (conversation.ext.relay as Kept | undefined) ?? {};
 }
 
-/// Changes what the extension keeps on a conversation; an undefined field goes.
 export function keep(host: HostApi, conversationId: string, change: Partial<Record<keyof Kept, unknown>>): Conversation {
   const conversation = host.read.requireConversation(conversationId);
   const next: Record<string, unknown> = { ...kept(conversation), ...change };
@@ -52,13 +42,10 @@ export function standing(conversation: Conversation): Standing | null {
   return { role: value.role, ...(value.duty ? { duty: value.duty } : {}), ...(value.coordinator ? { coordinator: true } : {}) };
 }
 
-/// A project's conversations with its coordinator first, the others as they were.
 export function coordinatorFirst(conversations: Conversation[]): Conversation[] {
   return [...conversations].sort((one, other) => Number(Boolean(standing(other)?.coordinator)) - Number(Boolean(standing(one)?.coordinator)));
 }
 
-/// The names conversations had before, as people and models rename them. A name cut from the
-/// first message is not one anyone called it by, so it is not kept.
 export class Names {
   #host: HostApi;
   #known = new Map<string, { last: string; source: Conversation['titleSource']; former: string[] }>();
@@ -95,19 +82,14 @@ export class Names {
   }
 }
 
-/// The owner under which the extension keeps a project's board and release.
 export function project(cwd: string): string {
   return `project:${cwd}`;
 }
 
-/// The conversations a message can go to here: top ones, not deleted.
 export function reachable(host: HostApi): Conversation[] {
   return host.read.conversations({ includeArchived: true }).filter(entry => !entry.parentId && !entry.deletedAt);
 }
 
-/// A conversation by its id or name, looked for in the project in `near` first (none: ''): the name it has now,
-/// one it had, then a part of its name when only one has it. An archived one counts only when no
-/// other does. With `exact`, only an id, the exact current name, or an exact former name is accepted. `missing`: none here has that id or name.
 export function find(host: HostApi, names: Names, near: string, wanted: string, { exact = false }: { exact?: boolean } = {}): { conversation: Conversation; former: string | null } | { error: string; missing?: true } {
   if (!normalized(wanted)) return { error: 'Give the name or id of a conversation.' };
   const found = matches(host, names, near, wanted);
@@ -126,8 +108,6 @@ export function isExactMatch(entry: { id: string; title: string; former?: true }
   return entry.id === wanted.trim() || normalized(entry.title) === normalized(wanted) || entry.former === true;
 }
 
-/// The conversations with that id, else the best tier of names that has any: those in `near`
-/// when only one there has it. Null when none has it.
 function matches(host: HostApi, names: Names, near: string, wanted: string): { conversations: Conversation[]; former: boolean; exact: boolean } | null {
   const all = reachable(host);
   const byId = all.find(entry => entry.id === wanted.trim());
@@ -150,8 +130,6 @@ function matches(host: HostApi, names: Names, near: string, wanted: string): { c
   return null;
 }
 
-/// What another machine is told of the conversations here with that id or name, and who actually
-/// receives a message for each when the project has a coordinator.
 export type Found = { id: string; title: string; agent: string; cwd: string; receiverId?: string; former?: true }[];
 
 export function lookup(host: HostApi, names: Names, wanted: string, coordinatorOf?: (cwd: string) => Conversation | null): Found {
@@ -163,7 +141,6 @@ export function lookup(host: HostApi, names: Names, wanted: string, coordinatorO
   });
 }
 
-/// The coordinator that receives a new conversation asked for in `project` from another machine, if any.
 export function lookupProject(host: HostApi, project: string, coordinatorOf: (cwd: string) => Conversation | null): Found {
   const cwd = project.trim() ? folderPath(host.paths.home, project.trim()) : null;
   const coordinator = cwd ? coordinatorOf(cwd) : null;
@@ -243,8 +220,6 @@ function normalized(name: string): string {
   return name.trim().toLowerCase().replace(/\s+/g, ' ');
 }
 
-/// A conversation as the list gives it: how full its context is, and the worktree it works in
-/// with whether its branch is merged into the main line.
 export async function entry(names: Names, conversation: Conversation, self: string | null) {
   const own = standing(conversation);
   const former = names.former(conversation);
@@ -260,9 +235,6 @@ export async function entry(names: Names, conversation: Conversation, self: stri
   };
 }
 
-/// The projects on this machine, the caller's first; by the names the apps show them by. Without
-/// a query the caller's lists its conversations and the others only say what they have: agents
-/// read the list again with every later call. `release` says who is releasing a project, when one is.
 export async function projects(host: HostApi, names: Names, self: Conversation | null, query: string, release: (cwd: string) => unknown) {
   const words = normalized(query);
   const found = new Map<string, Conversation[]>();
@@ -293,7 +265,6 @@ export async function projects(host: HostApi, names: Names, self: Conversation |
   return listed.filter(Boolean);
 }
 
-/// What another project has: its coordinator, how many conversations, and how many run now.
 function summary(conversations: Conversation[]) {
   const coordinator = conversations.find(conversation => standing(conversation)?.coordinator);
   const running = conversations.filter(conversation => conversation.status === 'running').length;
@@ -303,9 +274,6 @@ function summary(conversations: Conversation[]) {
   };
 }
 
-/// The folder of a project a new conversation starts in: one that exists, or one made for it, as
-/// this machine reads the name; `undo` takes away the folders made for it when the conversation did
-/// not start, from the project's up, each only while empty: something may have come into one since.
 export async function projectFolder(host: HostApi, folder: string): Promise<{ path: string; undo(): Promise<void> }> {
   const path = folderPath(host.paths.home, folder.trim());
   if (!path) throw new Error('Give the project a folder name without slashes, or its full path.');
@@ -324,7 +292,6 @@ export async function projectFolder(host: HostApi, folder: string): Promise<{ pa
   };
 }
 
-/// The agents a new conversation can run on here, with their models and efforts.
 export async function agentChoices(host: HostApi) {
   return (await host.agents()).filter(agent => agent.available).map(agent => ({
     agent: agent.id, name: agent.name,

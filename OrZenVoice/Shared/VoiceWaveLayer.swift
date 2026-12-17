@@ -1,16 +1,11 @@
 import QuartzCore
 
-/// Around the composer while it listens: its edge glows with the voice, and rings leave the edge
-/// and fade, more often and further the louder the voice; in silence one now and then says it is
-/// still listening. The composer's shape is given each frame, so the wave follows it as it grows.
 final class VoiceWaveLayer: CALayer {
     private let glow = CAShapeLayer()
-    /// Everything but the composer: the wave is outside it, the glass stays clear.
     private let outside = CAShapeLayer()
     private var shape: (rect: CGRect, radius: CGFloat) = (.zero, 0)
     private var level: CGFloat = 0
     private var shown: CGFloat = 0
-    /// Towards the next ring: one leaves at 1.
     private var due: CGFloat = 1
     private var lastStep: CFTimeInterval = 0
     private var listening = false
@@ -24,7 +19,6 @@ final class VoiceWaveLayer: CALayer {
     override init() {
         super.init()
         glow.fillColor = nil
-        // Half of it is under the glass; the other half shows.
         glow.lineWidth = 3
         glow.shadowOffset = .zero
         glow.shadowOpacity = 1
@@ -37,11 +31,8 @@ final class VoiceWaveLayer: CALayer {
     override init(layer: Any) { super.init(layer: layer) }
     required init?(coder: NSCoder) { fatalError() }
 
-    /// The voice's loudness, 0 to 1.
     func set(level: Float) { self.level = CGFloat(level) }
 
-    /// Listening starts: the edge lights and the first ring goes at once. Stopped, the rings out
-    /// finish and the glow fades.
     func set(listening: Bool) {
         self.listening = listening
         if listening {
@@ -56,7 +47,6 @@ final class VoiceWaveLayer: CALayer {
         }
     }
 
-    /// Each frame while shown: the composer's rectangle and corner radius, in this layer's space.
     func step(rect: CGRect, radius: CGFloat, now: CFTimeInterval) {
         shape = (rect, min(radius, min(rect.width, rect.height) / 2))
         let elapsed = lastStep == 0 ? 0 : min(now - lastStep, 0.1)
@@ -72,7 +62,6 @@ final class VoiceWaveLayer: CALayer {
         glow.path = edge
         CATransaction.commit()
         guard listening else { return }
-        // Rises fast with the voice, falls back slowly.
         shown += (level - shown) * (level > shown ? 0.5 : 0.12)
         CATransaction.begin()
         CATransaction.setDisableActions(true)

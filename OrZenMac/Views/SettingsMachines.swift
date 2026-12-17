@@ -3,11 +3,6 @@ import CoreImage.CIFilterBuiltins
 import OrZenKit
 import SwiftUI
 
-/// The owner's devices (设备与连接): what has a new version first (`UpdatesCard`); adding a host and
-/// adding a client side by side; then the hosts, each a card with its state and the route in use,
-/// all closed at first; opened, its versions (the Host's and the agents' installed there, each
-/// brought up to date here), how it is reached, and renaming and removing it. Then the clients,
-/// each once whichever host told of it, this Mac not among them.
 struct MachinesSection: View {
     var model: SettingsModel
     @State private var versions = VersionsModel()
@@ -21,12 +16,10 @@ struct MachinesSection: View {
 
     var body: some View {
         UpdatesCard(model: model, versions: versions)
-        // The owner's clients come in by invitations alone (docs/connection.md).
         SettingsCard {
             SettingsRow(title: String(localized: "添加主机"), detail: String(localized: "新服务器的安装命令，或已装好的主机"), first: true) {
                 CardButton(title: String(localized: "添加…"), style: .soft, small: true) { adding = true }
             }
-            // Opened, the invitation says what it is itself.
             SettingsRow(title: String(localized: "添加客户端"), detail: invitingInline ? nil : String(localized: "手机、iPad 或另一台 Mac 扫码加入")) {
                 CardButton(title: invitingInline ? String(localized: "收起") : String(localized: "邀请"), style: .soft, small: true) {
                     withAnimation(.easeInOut(duration: 0.25)) { invitingInline.toggle() }
@@ -64,8 +57,6 @@ struct MachinesSection: View {
     }
 }
 
-/// The owner's clients, each once whichever host told of it, the latest it was seen: this Mac is
-/// not among them. One taken out can no longer reach the hosts, and comes back by an invitation.
 private struct ClientsCard: View {
     var model: SettingsModel
     @State private var hovered: String?
@@ -120,7 +111,6 @@ private struct ClientsCard: View {
     }
 }
 
-/// Where an update of the machine's Host stands, or how it ended.
 struct UpdateLine: View {
     var update: HostUpdate
 
@@ -171,7 +161,6 @@ private struct MachineRow: View {
                     MachineDot(state: host.state)
                     SettingsWords(title: host.name, detail: detail, detailColor: host.needsUpdate ? Theme.warm : Theme.t3)
                     Spacer(minLength: 12)
-                    // Answering, the dot says so; anything else in words.
                     if !host.isConnected {
                         Text(stateText).font(.orzenMeta).foregroundStyle(Color(failed ? Theme.fail : Theme.t3)).lineLimit(1)
                     }
@@ -189,7 +178,6 @@ private struct MachineRow: View {
         }
     }
 
-    /// In from the dot, on the name's edge.
     private static let indent: CGFloat = 17
 
     @ViewBuilder private var details: some View {
@@ -198,9 +186,6 @@ private struct MachineRow: View {
             hostVersion
             agentVersions
             TunnelRows(host: host, hasRoutes: !(model.app.machines.first { $0.id == host.id }?.routes.isEmpty ?? true)) { routes }
-            // Things to do read as buttons, not as more of the details above them; removing, in
-            // red at the far end, apart from the rest. This Mac is renamed as the others are, and
-            // not removed.
             let removable = host.id != LocalHost.key
             if host.canRename || removable {
                 HStack(spacing: 8) {
@@ -212,8 +197,6 @@ private struct MachineRow: View {
             }
         }
     }
-
-    // MARK: Versions
 
     private var hostVersion: some View {
         let latest = model.app.latestHost, waits = host.waitsForItsApp(latest)
@@ -261,9 +244,6 @@ private struct MachineRow: View {
         return nil
     }
 
-    // MARK: Connection
-
-    /// The routes the Host reports, tried in this order; the one in use marked.
     @ViewBuilder private var routes: some View {
         if let record = model.app.machines.first(where: { $0.id == host.id }) {
             let inUse = host.isConnected ? host.route : nil
@@ -276,8 +256,6 @@ private struct MachineRow: View {
         }
     }
 
-    /// The route in use, or that it is this Mac, and whether the Host needs an update to work with
-    /// this app.
     private var detail: String {
         var parts = [host.id == LocalHost.key ? String(localized: "这台 Mac") : host.routeLabel]
         if host.needsUpdate { parts.append(String(localized: "需要更新")) }
@@ -301,11 +279,8 @@ private struct MachineRow: View {
 /// one-line command listens on itself only, and stayed 正在连接 for good (2026-12-09).
 private let tunnelSettingsCuttingTheWayIn: Set<String> = ["enabled", "relay"]
 
-/// How the machine itself is reached from outside, as its tunnel extension keeps it: whether at
-/// all, by its own relay, by the relay alone. Read from the machine when it is opened.
 private struct TunnelRows<Routes: View>: View {
     var host: HostModel
-    /// The routes come first, under the part's name, which shows only when there is something.
     var hasRoutes: Bool
     @ViewBuilder var routes: Routes
     @State private var tunnel: ExtensionInfo?

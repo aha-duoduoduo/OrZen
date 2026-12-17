@@ -13,7 +13,6 @@ scale_world() {
     node scripts/host-call.mjs "[\"conversation.update\", {\"id\": \"$id\", \"title\": \"$1\"}]" > /dev/null
   }
   if [ -n "${ORZEN_SCALE_ANSWERS:-}" ]; then
-    # One long enough to scroll, for answers arriving in it.
     scale_chat "500 条"
     node scripts/seed-turns.mjs "$id" 100
     scale_ids="$id"
@@ -30,7 +29,6 @@ scale_world() {
   scale_chat "协调"; folded="$id"
   node scripts/seed-turns.mjs "$id" 20
   kill "$host_pid"; wait "$host_pid" 2> /dev/null || true
-  # The seeded turns are about five items each; how many it takes is counted.
   for items in "${!ids[@]}"; do
     turns=$(sqlite3 "$data/host/host.sqlite" "SELECT ${lengths[$items]} * COUNT(DISTINCT turn_id) / COUNT(*) FROM items WHERE conversation_id = '${ids[$items]}'")
     [ "$turns" -le 101 ] || node --disable-warning=ExperimentalWarning scripts/seed-turns.mjs "${ids[$items]}" "$turns" "$data/host/host.sqlite"
@@ -43,7 +41,6 @@ scale_world() {
 # The app's own log, each step as it is measured.
 follow_log() { local test_subsystem="$1"; shift; "$@" log stream --level info --style compact --predicate "subsystem == \"$test_subsystem\" AND category == \"perf\"" > "$folder/app.log" 2>&1 & logger=$!; }
 
-# Waits for the app's last line.
 measured() {
   for _ in $(seq 1 2400); do
     grep -q '"done"' "$results" 2> /dev/null && return 0

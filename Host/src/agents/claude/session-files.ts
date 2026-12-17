@@ -4,9 +4,6 @@ import { mkdir, readFile, readdir, realpath, rename, rm, stat } from 'node:fs/pr
 import { homedir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 
-// Where Claude Code keeps its session records, and moving and deleting them.
-
-/// Claude Code's own folder, as the environment it runs in names it: `home` in the functions here.
 export function claudeHome(environment: NodeJS.ProcessEnv): string {
   return environment.CLAUDE_CONFIG_DIR || join(homedir(), '.claude');
 }
@@ -33,8 +30,6 @@ export async function settled(nativeId: string, waitMs = 4_000): Promise<void> {
   }
 }
 
-/// Deletes a session's record with what Claude Code keeps beside it: its subagents' records,
-/// the files it can undo, its environment.
 export async function deleteSessionRecord(home: string, nativeId: string): Promise<void> {
   await settled(nativeId);
   const file = await sessionFile(home, nativeId);
@@ -43,13 +38,10 @@ export async function deleteSessionRecord(home: string, nativeId: string): Promi
   for (const path of beside) await rm(path, { recursive: true, force: true });
 }
 
-/// Moves a session's record, with its subagents' records, to the projects folder of `cwd`, where
-/// Claude Code looks for it when it resumes there.
 export async function moveSessionRecord(home: string, nativeId: string, cwd: string): Promise<void> {
   await settled(nativeId);
   const file = await sessionFile(home, nativeId);
   if (!file) throw new Error('找不到这个 Claude Code 会话');
-  // Claude Code names the folder for the path it runs in, symbolic links resolved.
   const target = projectFolder(home, await realpath(cwd).catch(() => cwd));
   if (dirname(file) === target) return;
   await mkdir(target, { recursive: true });
@@ -61,7 +53,6 @@ export async function moveSessionRecord(home: string, nativeId: string, cwd: str
   await rename(file, join(target, basename(file)));
 }
 
-/// Where a session's record is: in the projects folder of the folder it ran in, found by its ID.
 export async function sessionFile(home: string, nativeId: string): Promise<string | null> {
   const projects = join(home, 'projects');
   for (const folder of await readdir(projects).catch(() => [] as string[])) {
@@ -71,7 +62,6 @@ export async function sessionFile(home: string, nativeId: string): Promise<strin
   return null;
 }
 
-/// The name Claude Code last gave the session itself; null when it has given none.
 export async function aiTitle(home: string, nativeId: string): Promise<string | null> {
   const file = await sessionFile(home, nativeId);
   if (!file) return null;
@@ -80,8 +70,6 @@ export async function aiTitle(home: string, nativeId: string): Promise<string | 
   return typeof title === 'string' && title.trim() ? title.trim() : null;
 }
 
-/// The call that started one of a session's subagents, as Claude Code notes it beside the
-/// session's record (`record`, the session's file) when the subagent starts.
 export function subagentCall(record: string, taskId: string): string | null {
   if (!/^[\w-]+$/.test(taskId)) return null;
   try {

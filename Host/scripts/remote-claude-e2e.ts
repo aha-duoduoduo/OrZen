@@ -31,7 +31,6 @@ const SETTINGS: Record<string, Record<string, unknown>> = {
   pi: { agent: 'pi', model: PI_MODEL, effort: null, permissionMode: 'default' }
 };
 const tool = secretTool();
-/// The Host that runs Claude Code, and what stands for the tunnel to it with the connections through.
 let withClaude: Host | null = null;
 let proxy: Server | null = null;
 const open = new Set<Socket>();

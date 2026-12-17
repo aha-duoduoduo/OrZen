@@ -17,14 +17,11 @@ interface RequestMessage {
   params?: Record<string, unknown>;
 }
 
-/// One client or plugin connection. Requests run as they arrive; after `sync` the connection
-/// receives the changes of every conversation summary, and the rest for conversations it watches.
 export class Connection implements ConnectionState {
   readonly id: string;
   subscribed = false;
   readonly watching = new Set<string>();
   client: string | null = null;
-  /// The app's language, from `hello`: what the Host says goes out in it.
   language: Language = 'zh';
   readonly access: Access;
   #socket: WebSocket;
@@ -34,7 +31,6 @@ export class Connection implements ConnectionState {
   constructor(id: string, socket: WebSocket, access: Access, methods: Methods, log: Log) {
     this.id = id;
     this.access = access;
-    // A paired device is known by the name it was paired with, not by what it says.
     if (access.kind === 'device') this.client = access.device.name;
     this.#socket = socket;
     this.#methods = methods;
@@ -62,7 +58,6 @@ export class Connection implements ConnectionState {
     if (this.watching.has(delta.conversationId)) this.#send({ type: 'delta', ...delta });
   }
 
-  /// What an extension pushes to this app.
   deliver(message: Record<string, unknown>): void {
     this.#send(message);
   }

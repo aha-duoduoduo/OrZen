@@ -4,13 +4,9 @@ import { classifyTool, inlineMedia, textParts, withoutInlineData } from '../tool
 import { BACKGROUND_MESSAGE } from './extension/protocol.ts';
 import type { PiRecord } from './rpc.ts';
 
-/// Turns Pi's session events into items. Assistant messages are numbered as they start; their
-/// blocks are named by message and content index, so streamed pieces and the finished message
-/// land on the same item. Tool calls use their own IDs. Usage adds up per model over the turn.
 export class PiEventMapper {
   #prefix: string;
   #messages = 0;
-  /// Compactions so far: two with no message between them are two items.
   #compactions = 0;
   #notes = 0;
   #message: string | null = null;
@@ -77,7 +73,6 @@ export class PiEventMapper {
     }
   }
 
-  /// The turn's end, once Pi has no more work for it.
   settled(record: PiRecord): AgentTurnEndedEvent {
     const status = record.aborted ? 'interrupted' : this.#error ? 'failed' : 'completed';
     return {
@@ -129,7 +124,6 @@ export class PiEventMapper {
   }
 }
 
-/// Pi reports a provider's failure as text; its wording tells the kind.
 export function classify(message: string): Failure {
   const text = message.toLowerCase();
   const kind = /\b429\b|rate.?limit|quota|usage limit|insufficient/.test(text) ? 'usage_limit'

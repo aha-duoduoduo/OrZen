@@ -13,7 +13,6 @@ typedef struct OrzenOrtTensor OrzenOrtTensor;
 typedef struct OrzenOrtKVCache OrzenOrtKVCache;
 typedef struct OrzenBZ2Reader OrzenBZ2Reader;
 
-/* Matches ONNX TensorProto.DataType values. */
 enum OrzenOrtDataType {
     ORZEN_ORT_FLOAT   = 1,
     ORZEN_ORT_UINT8   = 2,
@@ -26,7 +25,6 @@ enum OrzenOrtDataType {
 
 void orzen_ort_free_string(char* str);
 
-/* Sessions */
 OrzenOrtSession* orzen_ort_session_create(
     const char* model_path,
     int threads,
@@ -46,7 +44,6 @@ const char* orzen_ort_session_output_name(const OrzenOrtSession* session, int in
 int orzen_ort_session_output_type(const OrzenOrtSession* session, int index);
 int orzen_ort_session_output_dims(const OrzenOrtSession* session, int index, int64_t* out_dims, int max_ndims);
 
-/* Tensors */
 OrzenOrtTensor* orzen_ort_tensor_create(
     int dtype,
     const int64_t* dims,
@@ -62,8 +59,6 @@ int orzen_ort_tensor_dims(const OrzenOrtTensor* tensor, int64_t* out_dims, int m
 const void* orzen_ort_tensor_data(const OrzenOrtTensor* tensor);
 size_t orzen_ort_tensor_byte_len(const OrzenOrtTensor* tensor);
 
-/* Returns argmax along the last axis. For 3D [1, T, V] or 2D [T, V], row_index selects T
- * (negative values count from the end, e.g. -1 for the last row). */
 int orzen_ort_tensor_argmax(
     const OrzenOrtTensor* tensor,
     int64_t row_index,
@@ -71,7 +66,6 @@ int orzen_ort_tensor_argmax(
     char** out_error
 );
 
-/* Preallocated in-place KV cache [1, max_len, kv_heads, head_dim] x (2 * layers). */
 OrzenOrtKVCache* orzen_ort_kv_create(
     int layers,
     int64_t max_len,
@@ -83,8 +77,6 @@ OrzenOrtKVCache* orzen_ort_kv_create(
 void orzen_ort_kv_reset(OrzenOrtKVCache* kv);
 void orzen_ort_kv_destroy(OrzenOrtKVCache* kv);
 
-/* Runs the session. When kv_cache != NULL, appends the 2*layers cache tensors under kv_in_names
- * and writes back the model's kv_out_names deltas in place starting at kv_start_pos. */
 int orzen_ort_session_run(
     OrzenOrtSession* session,
     const char* const* input_names,
@@ -101,9 +93,7 @@ int orzen_ort_session_run(
     char** out_error
 );
 
-/* Streaming bzip2 file reader (backed by system libbz2) for safe .tar.bz2 extraction. */
 OrzenBZ2Reader* orzen_bz2_open(const char* file_path, char** out_error);
-/* Returns bytes read (> 0), 0 on clean EOF, or -1 on error. */
 int orzen_bz2_read(OrzenBZ2Reader* reader, void* buffer, int capacity, char** out_error);
 void orzen_bz2_close(OrzenBZ2Reader* reader);
 

@@ -1,15 +1,8 @@
 import CryptoKit
 import Foundation
 
-/// An invitation to the owner's devices (docs/connection.md): a link `<scheme>://join?s=<secret>&r=<route>…`,
-/// also shown as a QR code, the scheme the identity's (`Config/identity.xcconfig`). The device inviting
-/// left what the new device takes on the owner's machines (`devices.invite`): the owner's key and
-/// machines, sealed with `secret`, which only the link holds. The link names one machine's routes, its
-/// tunnel's and one on its own network, short enough for a light QR code; the new device takes it from
-/// there (`POST /v2/invite`), once, within ten minutes, and reaches the others by the list it brings.
 public struct Invitation: Equatable, Sendable {
     public var routes: [String]
-    /// base64url, 32 bytes.
     public var secret: String
 
     public init(routes: [String], secret: String) {
@@ -17,8 +10,6 @@ public struct Invitation: Equatable, Sendable {
         self.secret = secret
     }
 
-    /// The link that opens the app on the other device: the routes as they are, `:` and `/` being
-    /// plain in a query.
     public func link(scheme: String) -> URL? {
         var parts = URLComponents()
         parts.scheme = scheme
@@ -27,7 +18,6 @@ public struct Invitation: Equatable, Sendable {
         return parts.url
     }
 
-    /// An invitation link with this scheme; nil for one that is not OrZen's.
     public static func parse(_ text: String, scheme: String) -> Invitation? {
         guard let link = URLComponents(string: text.trimmingCharacters(in: .whitespacesAndNewlines)), link.scheme == scheme, link.host == "join",
               let items = link.queryItems, let secret = items.first(where: { $0.name == "s" })?.value,
@@ -36,7 +26,6 @@ public struct Invitation: Equatable, Sendable {
         return routes.isEmpty ? nil : Invitation(routes: routes, secret: secret)
     }
 
-    /// Under what the machines keep its contents.
     public var id: String? { InviteSeal.data(base64url: secret).map(InviteSeal.id) }
 }
 

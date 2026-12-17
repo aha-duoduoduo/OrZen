@@ -9,16 +9,11 @@ import (
 	"testing"
 )
 
-// The tunnel's Go sources keep to the length the Host's do (Host/test/architecture.test.ts): a file
-// past fileLimit lines holds more than one job and is split by job. Up to longFileLimit is allowed
-// only for a file listed in longFiles with the reason it stays whole. Tests are not counted, as the
-// Host's are not.
 const (
 	fileLimit     = 700
 	longFileLimit = 1500
 )
 
-// Path from Tunnel/: why it stays whole.
 var longFiles = map[string]string{}
 
 func TestNoFileGrowsLongEnoughToHoldSeveralJobs(t *testing.T) {

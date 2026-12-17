@@ -41,7 +41,6 @@ async function main(): Promise<void> {
   const port = values.port ?? '8765';
   const deadline = Date.now() + 180_000;
 
-  // The Host makes its token on its first start, and opens once the launcher commits it.
   let token = '';
   while (Date.now() < deadline) {
     token = (() => { try { return readFileSync(values['token-file']!, 'utf8').trim(); } catch { return ''; } })();
@@ -69,7 +68,6 @@ async function main(): Promise<void> {
   });
 
   const hello = await call('hello', { client: 'install' });
-  // The relay the other machine uses: the tunnel starts over with it, and its address changes.
   const relay = values.relay ?? '';
   if (relay) await call('extensions.configure', { name: 'tunnel', values: { relay } });
   let route: string | null = null;

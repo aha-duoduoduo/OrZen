@@ -1,6 +1,5 @@
 import Foundation
 
-/// JavaScript runtime shim injected into each `VoiceCustomRuntime` sandbox context.
 enum VoiceCustomShim {
     static let runtime = """
     var module = { exports: null };

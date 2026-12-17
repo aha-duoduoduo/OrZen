@@ -23,7 +23,6 @@ if ! chat=$(kept_chat); then
     new_subagent "$chat" "${task%%|*}" "${task#*|}"
     sleep 1
   done
-  # The second asked last lists first.
   for text in 第一个旁问 第二个旁问; do new_side_question "$chat" "$text"; sleep 2; done
   echo "$chat" > "$data/chat"
 fi
@@ -32,7 +31,6 @@ failed=0
 for look in ${ORZEN_CARDS_LOOKS:-dark light}; do
   rm -f "$out/at" "$out/steps.json"
   open_copy "$chat" "$look" ${ORZEN_CARDS_PERF:+--perf} -OrZenCardsCheck "$out"
-  # Two minutes without a step, not for all of them: on a busy Mac one step alone takes 20 seconds.
   still=0
   while [ ! -s "$out/steps.json" ] && [ "$still" -lt 1200 ]; do
     if [ -s "$out/at" ]; then

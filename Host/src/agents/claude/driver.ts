@@ -30,9 +30,6 @@ import { parseObject } from '../jsonl.ts';
 import { identity } from '../../identity.ts';
 import { lightModel } from '../light.ts';
 
-/// Under the SDK's own name (`sdk-ts`) its requests count about 1.7 times as much against the
-/// 5-hour limit as Claude Code's own interface's (`cli`) do (anthropics/claude-code#97074); the
-/// name they carry instead is the identity's (Config/identity.xcconfig).
 const ENTRYPOINT = identity.claudeEntrypoint;
 const OPTIONS: SettingSpec[] = [
   defaultPermissionOption(CLAUDE_PERMISSION_MODES, 'bypassPermissions'),
@@ -43,8 +40,6 @@ const OPTIONS: SettingSpec[] = [
   { key: 'progressSummaries', label: '子代理进度摘要', description: '子代理面板约每 30 秒用英文写一句它在做什么，由子代理自己的模型写，会多用一些额度', type: 'boolean', default: false }
 ];
 const PROBE_TIMEOUT_MS = 30_000;
-/// How long the plan's windows read with `/usage` are kept; a read asked fresh still takes one
-/// this recent, as the usage endpoint limits how often an account asks it.
 const PLAN_FRESH_MS = 10 * 60_000;
 const PLAN_FRESH_ASKED_MS = 60_000;
 /// The sign-in is read again at most this often; asking takes a process start.
@@ -59,12 +54,9 @@ interface ClaudeDriverOptions {
   environment: () => Promise<NodeJS.ProcessEnv>;
   log: Log;
   trace?: AgentTrace;
-  /// Given each process it starts for conversations, as it starts.
   onProcess?: (child: ChildProcess) => void;
 }
 
-/// Claude Code running the user's own `claude`: their login, settings, CLAUDE.md, skills, plugins,
-/// MCP servers and hooks are the ones its own interface uses. It runs through the Agent SDK.
 export class ClaudeDriver implements AgentDriver {
   readonly id = 'claude-code';
   readonly name = 'Claude Code';
@@ -81,9 +73,7 @@ export class ClaudeDriver implements AgentDriver {
   #claudePath: string | null = null;
   #status = new ProbeCache(() => this.#probe(), status => status.available);
   #account: ClaudeAccount;
-  /// The plan's windows as last read, the read itself while it runs.
   #plan: { at: number; value: Promise<UsageLimits | null> } | null = null;
-  /// What that read gave, with what the sessions reported since.
   #known: UsageLimits | null = null;
   #limitsListeners: ((limits: UsageLimits) => void)[] = [];
 
@@ -96,12 +86,10 @@ export class ClaudeDriver implements AgentDriver {
 
   async status(): Promise<AgentStatus> {
     const status = await this.#status.get();
-    // Also when it does not start: signed out is one reason.
     const login = await this.login().catch(() => null);
     return { ...withSignIn(status, login?.signedIn ?? null), login };
   }
 
-  /// The claude.ai sign-in this machine keeps.
   login(): Promise<AgentLogin> {
     if (this.#loginRead && Date.now() - this.#loginRead.at < LOGIN_FRESH_MS) return this.#loginRead.value;
     const value = this.#resolve().then(async ({ claudePath }) => claudeLogin(claudePath, await this.#options.environment()));
@@ -129,7 +117,6 @@ export class ClaudeDriver implements AgentDriver {
 
   async open(given: OpenSessionOptions, listener: (event: AgentEvent) => void): Promise<AgentSession> {
     const { sdk, claudePath } = await this.#resolve();
-    // Claude Code reads the record as it opens; with no session yet the record starts here.
     const written = await writeHistory(given, listener, details => this.#options.log('claude.history.failed', details),
       async history => appendToRecord(await this.#home(), given.nativeId, given.cwd, history));
     const options = { ...given, model: namedModel(given.model), ...(written ? { nativeId: written } : {}) };
@@ -187,7 +174,6 @@ export class ClaudeDriver implements AgentDriver {
     });
   }
 
-  /// The windows as a running session reports them, into what was read.
   async #reported(report: RateLimitReport): Promise<void> {
     const next = this.#known && withReport(this.#known, report);
     if (!next) return;
@@ -204,7 +190,6 @@ export class ClaudeDriver implements AgentDriver {
     return this.#account.claim(reset);
   }
 
-  /// A copy of the session record up to the last entry of the last turn kept that has one.
   async branch({ nativeId, cwd, turns, keep }: BranchInput): Promise<BranchResult> {
     const { sdk } = await this.#resolve();
     for (let kept = keep; kept > 0; kept -= 1) {
@@ -216,18 +201,15 @@ export class ClaudeDriver implements AgentDriver {
     throw new Error('这个会话没有可以分支的位置');
   }
 
-  /// Claude Code keeps no archive.
   async listSessions({ limit, cwd, archived }: SessionListing): Promise<NativeSessionSummary[]> {
     if (archived) return [];
     const { sdk } = await this.#resolve();
-    // Sessions kept here for other machines are theirs, listed there.
     const others = join(this.#options.dataDirectory, REMOTE_WORKSPACES);
     const sessions = (await sdk.listSessions({ limit, ...(cwd ? { dir: cwd } : {}) })).filter(info => cwd || !info.cwd?.startsWith(others));
     const home = await this.#home();
     return Promise.all(sessions.map(async info => ({ ...sessionSummary(info), cwd: info.cwd || await recordedCwd(home, info.sessionId) })));
   }
 
-  /// The whole conversation, from its record: the SDK's own reading starts at the last compaction.
   async readSession(nativeId: string): Promise<NativeHistory> {
     const { sdk } = await this.#resolve();
     const info = await sdk.getSessionInfo(nativeId);
@@ -245,7 +227,6 @@ export class ClaudeDriver implements AgentDriver {
     return { named: Boolean(info.customTitle?.trim()), ...(source ? { source } : {}) };
   }
 
-  /// As Claude Code works it out for the model, with the user's settings: no message goes to it.
   async contextLimit(model: string | null, cwd: string): Promise<ContextLimit> {
     const usage = await this.#idle(query => withTimeout(query.getContextUsage({ detail: 'summary' }), PROBE_TIMEOUT_MS), cwd, model);
     return { window: usage.maxTokens, compactAt: usage.isAutoCompactEnabled ? usage.autoCompactThreshold ?? null : null };
@@ -268,8 +249,6 @@ export class ClaudeDriver implements AgentDriver {
     return nativeId;
   }
 
-  /// Claude Code's auto memory for the folder: the one its user settings name, else the memory
-  /// folder beside the folder's sessions.
   async memoryFolder(cwd: string): Promise<string | null> {
     const home = await this.#home();
     const settings = await readFile(join(home, 'settings.json'), 'utf8').then(text => parseObject(text) as { autoMemoryDirectory?: unknown } | null, () => null);
@@ -278,13 +257,11 @@ export class ClaudeDriver implements AgentDriver {
     return join(projectFolder(home, cwd), 'memory');
   }
 
-  /// Every Claude Code the SDK starts names the same client, as T3 Code's do (pingdotgg/t3code#28410).
   async #sdkEnvironment(): Promise<NodeJS.ProcessEnv> {
     const environment = { ...await this.#options.environment(), ...SESSION_VARIABLES };
     return this.#entrypoint ? { ...environment, CLAUDE_CODE_ENTRYPOINT: ENTRYPOINT } : environment;
   }
 
-  /// Claude Code's folder in the environment it runs in, which may name its own.
   async #home(): Promise<string> {
     return claudeHome(await this.#options.environment());
   }
@@ -293,13 +270,11 @@ export class ClaudeDriver implements AgentDriver {
     return rulesFile(await this.#home(), ['CLAUDE.md']);
   }
 
-  /// Commands, skills and plugins as Claude Code loads them for a project.
   async commands(cwd: string): Promise<AgentCommand[]> {
     const init = await this.#idle(query => withTimeout(query.initializationResult(), PROBE_TIMEOUT_MS), cwd);
     return describe(init).commands;
   }
 
-  /// One answer with no tools, no settings or hooks, and no saved session.
   async generate(input: GenerateInput): Promise<string> {
     const resolved = await this.#resolve();
     const abort = new AbortController();
@@ -399,7 +374,6 @@ interface ClaudeSettings {
 /// billed as extra usage (2.1.345's debug log, 2026-12-11), so those models show none.
 export async function defaultEfforts(query: Pick<ReturnType<Sdk['query']>, 'initializationResult'>): Promise<{ init: SDKControlInitializeResponse; efforts: Map<string, string | null> }> {
   const init = await query.initializationResult();
-  // Not in the SDK's types: the reply to get_settings, whose `applied` is what the next message runs.
   const settings = await (query as unknown as { getSettings(): Promise<ClaudeSettings> }).getSettings();
   const named = (value: unknown) => typeof value === 'string' && value ? value : null;
   const efforts = new Map<string, string | null>();
@@ -415,7 +389,6 @@ export async function defaultEfforts(query: Pick<ReturnType<Sdk['query']>, 'init
 }
 
 export function describe(init: SDKControlInitializeResponse, defaults = new Map<string, string | null>()): Pick<AgentStatus, 'version' | 'models' | 'commands'> {
-  // Its "haiku" follows the user's own choice of it in Claude Code (ANTHROPIC_DEFAULT_HAIKU_MODEL).
   const light = lightModel(init.models.map(model => ({ id: model.value, name: model.displayName })))?.id;
   return {
     version: init.claude_code_version ?? null,
@@ -423,7 +396,6 @@ export function describe(init: SDKControlInitializeResponse, defaults = new Map<
       const efforts: string[] = model.supportsEffort ? [...(model.supportedEffortLevels ?? [])] : [];
       const preferred = defaults.get(model.value);
       const known = preferred && efforts.includes(preferred) ? preferred : null;
-      // The default says which model it runs first: "Opus 5.5 · Best for everyday, complex tasks".
       const named = model.description?.split(' · ')[0];
       const runs = init.models.find(other => other !== model && other.displayName === named)?.value;
       return {

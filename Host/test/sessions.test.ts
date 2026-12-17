@@ -123,7 +123,6 @@ test('a chat\'s agent moves the chat to a project when its turn ends, and goes o
   assert.match(next.sent[0]?.text ?? '', /已移到项目[\s\S]*开始写第一版/);
   await waitFor(() => !existsSync(chatFolder));
 
-  // A project's conversation moves on to another project the same way; the files stay.
   writeFileSync(join(target, 'plan.md'), '计划');
   assert.equal((await callTool(next, 'move_to_project', { folder: target, next: '开干' })).isError, true, '已经在这个文件夹');
   const other = join(directory.path, 'Documents', '另一个项目');

@@ -11,24 +11,19 @@ final class WordFade {
     private struct Word {
         var row: String
         var range: NSRange
-        /// Where it starts in the answer (`AnswerPath`).
         var place: Int
         var start: CFTimeInterval = 0
     }
 
     private var answer: String?
     private var fading: [Word] = []
-    /// The words to come, and how long each row of them is.
     private var waiting: [Word] = []
     private var lengths: [String: Int] = [:]
-    /// The answer's words up to here have come, or are coming.
     private var lit = 0
 
-    /// The rows with words fading in.
     var rows: Set<String> { Set(fading.map(\.row)) }
     var isEmpty: Bool { fading.isEmpty }
 
-    /// Another conversation, or all of it at once: nothing fades.
     func reset() {
         answer = nil
         fading = []
@@ -36,8 +31,6 @@ final class WordFade {
         lengths = [:]
     }
 
-    /// The answer as laid out now, shown up to `place`: what is further on waits. What had come
-    /// stays as it is, also when marks closing changed the words.
     func take(_ path: AnswerPath, shownTo place: Double) {
         if answer != path.answer {
             reset()
@@ -63,7 +56,6 @@ final class WordFade {
         }
     }
 
-    /// The answer shows up to `place` from now on.
     func light(to place: Double, at now: CFTimeInterval) {
         let come = waiting.prefix { Double($0.place) < place }
         guard let last = come.last else { return }
@@ -94,7 +86,6 @@ final class WordFade {
     }
     #endif
 
-    /// Words in full now are no longer fading.
     func prune(at now: CFTimeInterval) {
         fading.removeAll { now - $0.start >= Self.duration }
     }

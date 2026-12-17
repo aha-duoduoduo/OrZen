@@ -1,7 +1,6 @@
 import OrZenKit
 import SwiftUI
 
-/// A model of a Pi provider as the page shows it (`pi-config.models`, `pi-config.offered`).
 struct PiModel: Decodable, Sendable, Identifiable, Equatable {
     var id: String
     var name: String
@@ -9,11 +8,9 @@ struct PiModel: Decodable, Sendable, Identifiable, Equatable {
     var maxTokens: Int?
     var reasoning: Bool
     var image: Bool
-    /// One to add: its entry as the machine made it, and whether Pi's catalog knew the model.
     var entry: String?
     var known: Bool?
 
-    /// Its window, whether it thinks and whether it takes images; one Pi does not know takes Pi's defaults.
     var detail: String {
         if known == false { return String(localized: "参数按默认") }
         var parts: [String] = []
@@ -23,7 +20,6 @@ struct PiModel: Decodable, Sendable, Identifiable, Equatable {
         return parts.joined(separator: " · ")
     }
 
-    /// What differs from `base`, as `pi-config.setModels` takes it: a number taken out is null.
     func changes(from base: PiModel) -> [String: JSONValue] {
         var changes: [String: JSONValue] = [:]
         let number = { (value: Int?) in value.map { JSONValue.number(Double($0)) } ?? .null }
@@ -35,7 +31,6 @@ struct PiModel: Decodable, Sendable, Identifiable, Equatable {
         return changes
     }
 
-    /// 1,048,576 is 1M, 262,144 is 256K, 272,000 is 272K.
     static func tokens(_ count: Int) -> String {
         if count >= 1_000_000 {
             let millions = (Double(count) / 1_000_000 * 10).rounded() / 10
@@ -44,13 +39,10 @@ struct PiModel: Decodable, Sendable, Identifiable, Equatable {
         return count % 1024 == 0 ? "\(count / 1024)K" : "\(count / 1000)K"
     }
 
-    /// 1048576 as 1,048,576, which the field reads back.
     static func grouped(_ count: Int) -> String {
         count.formatted(.number.locale(Locale(identifier: "en_US")))
     }
 
-    /// A count of tokens as typed: digits, with separators or a K or M after them; empty is none,
-    /// for Pi's default. Nil when it is not one.
     static func count(_ text: String) -> Int?? {
         var digits = text.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: ",", with: "").replacingOccurrences(of: "_", with: "")
         if digits.isEmpty { return .some(nil) }
@@ -64,7 +56,6 @@ struct PiModel: Decodable, Sendable, Identifiable, Equatable {
     }
 }
 
-/// A model's own settings: its name, how much it reads and writes, whether it thinks and takes images.
 struct PiModelEditor: View {
     @Binding var model: PiModel
     @State private var window = ""
@@ -102,7 +93,6 @@ struct PiModelEditor: View {
         }
     }
 
-    /// A change of the user's: the model then says what it is, not that Pi does not know it.
     private func update(_ change: (inout PiModel) -> Void) {
         change(&model)
         model.known = nil
@@ -112,7 +102,6 @@ struct PiModelEditor: View {
         Text(text).font(.orzenUI).foregroundStyle(Color(Theme.t2)).gridColumnAlignment(.trailing)
     }
 
-    /// Kept as typed; the model takes it once it reads as a count, and it stays red until then.
     private func number(_ text: Binding<String>, placeholder: String, set: @escaping (Int?) -> Void) -> some View {
         let valid = PiModel.count(text.wrappedValue) != nil
         return TextField("", text: Binding(get: { text.wrappedValue }, set: { typed in

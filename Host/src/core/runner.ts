@@ -23,8 +23,6 @@ const BACKGROUND_SETTLE_MS = 15_000;
 export interface TextDelta {
   conversationId: string;
   itemId: string;
-  /// Length of the item's text before this delta; a client whose copy differs waits for the next
-  /// stored version instead.
   offset: number;
   text: string;
 }
@@ -35,19 +33,15 @@ export interface RunnerDependencies {
   hostVersion: string;
   attachmentDirectory: string;
   sessionAdditions(context: SessionOpenContext): Promise<SessionAdditions>;
-  /// Where the conversation's agent is to compact (`compactionPoint`); null for its own settings.
   compactAt(conversation: Conversation): number | null;
-  /// Counts changes to the extensions loaded, whose tools and instructions a session takes when it opens.
   extensionsRevision(): number;
   turnContext(context: TurnStartContext): Promise<{ text: string[]; attachments: AttachmentRef[] }>;
   attachmentsFor(input: TurnInput): StoredAttachment[];
   onDelta(delta: TextDelta): void;
   onTurnEnded(turn: Turn): void;
   onBackgroundEnded(conversation: Conversation): void;
-  /// The machine running the agent restarted: ends what went on here as this Host's restart does.
   onCut(cut: CutConversation): void;
   onAgentTitled(conversation: Conversation, title: string): void;
-  /// The agent changed the conversation's permission mode by itself.
   onAgentMode(conversationId: string): void;
   onUsage(conversationId: string, turnId: string, usage: ModelUsage[]): void;
   onRequestOpened(item: Item): void;
@@ -61,9 +55,6 @@ interface StreamBuffer {
   timer: NodeJS.Timeout | null;
 }
 
-/// Runs one conversation's turns in an agent session and hands what the agent reports to the
-/// state transitions. The session belongs to the conversation's current agent; when the agent
-/// changes, the next turn opens that agent's session.
 export class ConversationRunner {
   readonly conversationId: string;
   #deps: RunnerDependencies;
@@ -73,11 +64,8 @@ export class ConversationRunner {
   #threadIsNew = false;
   #threadPatch: Partial<Pick<Thread, 'agentVersion' | 'model' | 'state'>> = {};
   #opening: Promise<void> | null = null;
-  /// The extensions' revision the open session took its tools and instructions from.
   #revision = 0;
-  /// Where the open session was told to compact; null for the agent's own settings.
   #compactAt: number | null = null;
-  /// The permission mode the open session is in; undefined where that is not known.
   #mode: string | null | undefined;
   #turnId: string | null = null;
   #lastTurnId: string | null = null;
@@ -87,25 +75,17 @@ export class ConversationRunner {
   #starting: AbortController | null = null;
   #deadline: { deadline?: number } = {};
   #steering = new Set<AbortController>();
-  /// The message was given to the session, which has yet to say it took it.
   #handed = false;
-  /// A stop that also ends what the agent has in the background, by closing it once the turn ends.
   #closeAfterTurn = false;
-  /// This turn already moved to a new native session, after its own could not go on.
   #rebuilt = false;
   #responders = new Map<string, (answer: RequestAnswer) => void>();
   #requestItems = new Map<string, string>();
   #buffers = new Map<string, StreamBuffer>();
   #idleTimer: NodeJS.Timeout | null = null;
   #settleTimer: NodeJS.Timeout | null = null;
-  /// The turn began while the agent had work in the background: another question in between.
   #amid = false;
-  /// Such a turn ended and the work had ended with it. The agent heard of that in the turn, or is
-  /// about to begin one of its own for it: until then extensions are not told that it ended.
   #untold = false;
-  /// Settings changed while a turn runs, for the next turn.
   #pendingSettings: AgentSettings | null = null;
-  /// Settings currently applying to the idle session; the next turn waits for this.
   #applying: Promise<void> = Promise.resolve();
 
   constructor(conversationId: string, dependencies: RunnerDependencies) {
@@ -123,7 +103,6 @@ export class ConversationRunner {
     return this.#turnId !== null && (this.#starting !== null || this.#steering.size > 0);
   }
 
-  /// How its turn stands, should it be cut now.
   get cutState(): CutState {
     return { stoppedBy: this.#stoppedBy, ...(this.#unsent ? { unsent: true } : {}), ...(this.#unsent && !this.#handed ? { waiting: true } : {}) };
   }
@@ -136,13 +115,11 @@ export class ConversationRunner {
     return Boolean(this.#session?.backgroundWork);
   }
 
-  /// What the session has going on without the user, for the conversation's record.
   get #background(): BackgroundWork {
     if (!this.#session?.backgroundWork) return null;
     return this.#session.wakeupsOnly ? 'wakeup' : 'background';
   }
 
-  /// Whether something the agent runs in the background, not just a wake-up, would end with it.
   get backgroundTasks(): boolean {
     return this.#background === 'background';
   }
@@ -198,18 +175,12 @@ export class ConversationRunner {
 
   async #run(turn: Turn, userItem: Item): Promise<void> {
     await this.#applying;
-    // Extensions changed since the session opened (an update took them on without a restart):
-    // it opens again, resuming its native session, so the agent has their tools and
-    // instructions as they are now; not while it has work going on in the background.
     if (this.#session && this.#revision !== this.#deps.extensionsRevision() && !this.backgroundTasks) await this.close();
-    // So does one told to compact elsewhere than the conversation now says: the agents take it
-    // only as a session opens.
     if (this.#session && this.#deps.compactAt(this.#conversation()) !== this.#compactAt && !this.backgroundTasks) await this.close();
     this.#handed = false;
     await this.#ensureSession(userItem.position);
     await this.#takeSettings(userItem.position);
     const session = this.#session!;
-    // The stored thread knows what earlier turns of this session have seen.
     const thread = this.#deps.store.thread(this.#thread!.id) ?? this.#thread!;
     const conversation = this.#conversation();
     const running = this.#write(tx => transitions.recordTurnRun(tx, turn.id, {
@@ -218,12 +189,9 @@ export class ConversationRunner {
       permissionMode: conversation.permissionMode, hostVersion: this.#deps.hostVersion
     }));
     const added = await this.#deps.turnContext({ conversation, turn: running, thread, newThread: this.#threadIsNew, ...this.#deadline });
-    // The compaction command goes alone: words ahead of it would make it a message.
     const context = isCompactCommand(turn.input.text) ? { text: [], attachments: [] } : added;
-    // Changed while the extensions were asked: another session, perhaps, which starts again.
     if (this.#due() && !this.#stoppedBy) return this.#run(turn, userItem);
     this.#threadIsNew = false;
-    // Stopped while its session opened, or while it was opened again: the message does not go.
     if (this.#stoppedBy) return this.#turnEnded({ type: 'turnEnded', status: 'interrupted', failure: null, usage: null, durationMs: null });
     // The Host closed meanwhile: the turn is over, or waits for the next one.
     if (this.#deps.store.turn(turn.id)?.status !== 'running') {
@@ -232,12 +200,9 @@ export class ConversationRunner {
     }
     this.#handed = true;
     await session.send(forAgent(userItem, turn.input, context, this.#deps.attachmentsFor), this.#starting?.signal);
-    // Stopped while it went: the session had nothing to stop when asked.
     if (this.#stoppedBy && this.#turnId === turn.id) void this.interrupt(this.#stoppedBy, this.#closeAfterTurn);
   }
 
-  /// Settings changed while the session opened, which it opened without: they hold for the message
-  /// it is about to be given, or it would work in a mode the user had just taken from it.
   async #takeSettings(before: number): Promise<void> {
     for (let settings = this.#due(); settings && !this.#stoppedBy; settings = this.#due()) {
       this.#pendingSettings = null;
@@ -247,8 +212,6 @@ export class ConversationRunner {
     }
   }
 
-  /// Those, and the conversation's permission mode where the session is in another one. Moved to
-  /// another agent as this one started, the conversation has that agent's mode, for its next turn.
   #due(): AgentSettings | null {
     const { agent, permissionMode } = this.#conversation();
     return agent !== this.#agent || permissionMode === this.#mode ? this.#pendingSettings : { ...this.#pendingSettings, permissionMode };
@@ -309,7 +272,6 @@ export class ConversationRunner {
     for (const waiting of [this.#starting, ...this.#steering]) waiting?.abort();
     const session = this.#session;
     const turnId = this.#turnId;
-    // None open, as while it opens again: the turn ends before its message goes (`#run`).
     if (!session) return;
     const asked = session.interrupt().catch(error => {
       this.#deps.log('runner.interrupt.failed', { conversationId: this.conversationId, error: errorText(error) });
@@ -317,7 +279,6 @@ export class ConversationRunner {
     const began = Date.now();
     await Promise.race([asked, new Promise(resolve => setTimeout(resolve, STOP_GRACE_MS).unref())]);
     if (turnId === null || this.#turnId !== turnId) return;
-    // One grace in all, however long asking took of it.
     setTimeout(() => {
       if (this.#turnId !== turnId) return;
       this.#deps.log('runner.interrupt.forced', { conversationId: this.conversationId, turnId });
@@ -326,9 +287,6 @@ export class ConversationRunner {
     }, Math.max(0, STOP_GRACE_MS - (Date.now() - began))).unref();
   }
 
-  /// Applies settings to the live session. Settings the agent takes only at start close the
-  /// session, at once or when the running turn ends, and the next turn resumes with them.
-  /// A change while a turn runs is for the next turn: it applies once this one ends.
   async update(settings: AgentSettings): Promise<void> {
     if (this.#turnId !== null) {
       this.#pendingSettings = { ...this.#pendingSettings, ...settings };
@@ -346,8 +304,6 @@ export class ConversationRunner {
     return result;
   }
 
-  /// The session takes on the conversation's permission mode: at once where it can, a running turn
-  /// included; else it closes when idle, and the next turn starts in it.
   permissionNow(): void {
     if (this.#session?.permissionNow) {
       this.#session.permissionNow(this.#conversation().permissionMode);
@@ -371,7 +327,6 @@ export class ConversationRunner {
     this.#agent = null;
     this.#thread = null;
     await session?.close();
-    // What it had in the background ended with it, whether or not it says so.
     this.#refreshBackground(null);
   }
 
@@ -398,13 +353,11 @@ export class ConversationRunner {
     const resumed = previous && previous.seenPosition >= 0 ? previous : null;
     let written = false as boolean;
     const seen = (threadId: string) => this.#write(tx => transitions.historySeen(tx, threadId, history!.through));
-    // As they are by now: they may have changed while the extensions were asked.
     const current = this.#conversation();
     if (current.agent === agent) this.#pendingSettings = null;
     const settings = current.agent === agent ? current : conversation;
     const opening = driver.open({
       conversationId: this.conversationId,
-      // A fresh session a rewind or fork left has no native session yet.
       nativeId: resumed?.nativeId ?? null,
       state: resumed?.state ?? null,
       cwd: conversation.cwd,
@@ -488,7 +441,6 @@ export class ConversationRunner {
             transitions.endLeftRunning(tx, this.conversationId);
             transitions.recordAgentStatus(tx, this.conversationId, null, null);
           });
-          // What it did in the background ended with it.
           this.#refreshBackground(null);
           if (event.error) this.#deps.log('runner.session.ended', { conversationId: this.conversationId, error: event.error });
           return;
@@ -500,7 +452,6 @@ export class ConversationRunner {
     }
   }
 
-  /// The machine running the agent restarted, and its turn and background work went with it.
   #cut(message: string): void {
     this.#flushBuffers();
     this.#deps.onCut({ conversationId: this.conversationId, message, requests: [...this.#responders.keys()] });
@@ -579,7 +530,6 @@ export class ConversationRunner {
     this.#turnId = null;
     this.#responders.clear();
     this.#requestItems.clear();
-    // The Host may have ended the turn already, when it stopped.
     if (!turnId || this.#deps.store.turn(turnId)?.status !== 'running') return;
     const turn = this.#write(tx => transitions.endTurn(tx, turnId, {
       status: event.status, failure: event.failure, usage: event.usage, durationMs: event.durationMs,
@@ -604,8 +554,6 @@ export class ConversationRunner {
     }
   }
 
-  /// The conversation goes on with what is left in the background; extensions hear when what would
-  /// finish by itself ended with no turn to say so.
   #refreshBackground(background: BackgroundWork): void {
     const before = this.#deps.store.conversation(this.conversationId)?.continues;
     this.#write(tx => transitions.refreshContinuation(tx, this.conversationId, background));
@@ -621,7 +569,6 @@ export class ConversationRunner {
     if (event.version || event.model) {
       this.#saveThread({ ...(event.version ? { agentVersion: event.version } : {}), ...(event.model ? { model: event.model } : {}) });
     }
-    // The model an agent reports once a turn runs is the one that ran it.
     const turnId = this.#turnId;
     if (turnId && event.usage) this.#deps.onUsage(this.conversationId, turnId, event.usage);
     if (turnId && (event.model || event.version)) {
@@ -634,11 +581,7 @@ export class ConversationRunner {
     if (context) this.#write(tx => transitions.recordContext(tx, this.conversationId, context, this.#turnId ?? this.#lastTurnId));
     const status = event.status;
     if (status) this.#write(tx => transitions.recordAgentStatus(tx, this.conversationId, status.key, status.text));
-    // The work the agent left in the background is done: it goes on no more if no turn of its own
-    // begins for it.
     if (event.background === false && this.#turnId === null && !this.#settleTimer) this.#settle();
-    // The agent changed its own mode (Claude Code entering plan mode): the conversation shows it.
-    // Adapters report a mode only when it changes.
     const conversation = this.#conversation();
     if (event.permissionMode) this.#mode = event.permissionMode;
     if (event.permissionMode && event.permissionMode !== conversation.permissionMode) {
@@ -647,7 +590,6 @@ export class ConversationRunner {
     }
   }
 
-  /// What the agent says about its native session; kept until the session's thread is known.
   #saveThread(patch: Partial<Pick<Thread, 'agentVersion' | 'model' | 'state'>>): void {
     this.#threadPatch = { ...this.#threadPatch, ...patch };
     const thread = this.#thread;
@@ -671,7 +613,6 @@ export class ConversationRunner {
     this.#clearIdle();
     this.#idleTimer = setTimeout(() => {
       if (this.busy) return;
-      // Closing the agent would end what it does in the background; it is looked at again later.
       if (this.backgroundWork) this.#scheduleIdleClose();
       else void this.close();
     }, IDLE_CLOSE_MS);

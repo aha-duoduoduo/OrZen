@@ -5,8 +5,6 @@ import AppKit
 import UIKit
 #endif
 
-/// A light passing over a running turn's line, drawn by the render server: a mask over the text,
-/// brighter where the light is.
 enum Shimmer {
     static func mask(_ layer: CALayer) {
         guard layer.mask == nil else { return }

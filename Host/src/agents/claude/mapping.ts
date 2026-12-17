@@ -10,43 +10,27 @@ type Counters = Record<BlockKind, number>;
 
 type MappedEvent = AgentEvent | { type: 'result'; result: SDKResultMessage };
 
-/// Turns the Agent SDK's messages into items. Streamed blocks and the complete messages that
-/// follow them describe the same text, so both sides name a block the same way: the API message
-/// ID, the block kind and its count within that message. Tool calls use their own IDs.
 export class ClaudeMessageMapper {
   #streamed = new Map<string, Counters>();
   #completed = new Map<string, Counters>();
   #streamMessageId: string | null = null;
   #streamBlocks = new Map<number, { nativeId: string; kind: BlockKind } | null>();
-  /// The tool calls being written, by block: what is whole of their input so far.
   #streamTools = new Map<number, { id: string; name: string; input: PartialInput }>();
   #toolKinds = new Map<string, ItemKind>();
   #limits = new Map<string, string | null>();
-  /// The compaction running, until its boundary comes.
   #compacting: string | null = null;
   get compacting(): boolean { return this.#compacting !== null; }
-  /// Subagents and commands working in the background, by the call that started them.
   #background = new Set<string>();
-  /// Subagents that have not reported yet, wherever they work: what Claude Code says they are
-  /// doing is for them alone.
   #working = new Set<string>();
-  /// The main thread's tool calls whose results have not come, from when each began to be written.
   readonly calls = new Map<string, OpenCall>();
-  /// The call that started each subagent, by Claude Code's task id. A message sent to one that
-  /// finished (SendMessage) starts it again under that call's id, and it works on as before.
   #tasks = new Map<string, string>();
-  /// The call that started a subagent this process did not see start, from the session's record.
   readonly #startedBy: (taskId: string) => string | null;
 
   constructor(startedBy: (taskId: string) => string | null = () => null) {
     this.#startedBy = startedBy;
   }
-  /// The turn's last entry in the session record, where a fork keeps everything up to and
-  /// including this turn (the SDK refuses an earlier point), and the error the API attached to the
-  /// last assistant message.
   lastEntryId: string | null = null;
   lastError: string | null = null;
-  /// What Claude Code said about that error, in the message it made up for it.
   lastErrorText: string | null = null;
   /// Why the turn's compaction failed, as Claude Code says (`compact_error`): it still ends the turn
   /// with a successful result, its words the answer (2.1.318).
@@ -60,7 +44,6 @@ export class ClaudeMessageMapper {
     this.calls.clear();
   }
 
-  /// When a plan limit that blocks requests lifts, if one does: the latest of the blocked windows.
   usageLimit(): { resetAt: string | null } | null {
     if (!this.#limits.size) return null;
     const times = [...this.#limits.values()];
@@ -76,8 +59,6 @@ export class ClaudeMessageMapper {
         if (!message.parent_tool_use_id) {
           this.lastEntryId = message.uuid;
           this.lastError = message.error ?? null;
-          // An API error comes as a message Claude Code writes itself: it is the turn's failure,
-          // said there, not an answer.
           if (message.error) {
             this.lastErrorText = textParts((message.message as AssistantContent).content, '').trim() || null;
             return [];
@@ -154,7 +135,6 @@ export class ClaudeMessageMapper {
       const kind = blockKind(block.type);
       if (!kind) continue;
       const text = block.type === 'thinking' ? block.thinking ?? '' : block.text ?? '';
-      // A subagent's own messages are not streamed; they are kept under the call that started it.
       const nativeId = nextBlockId(this.#completed, message.id, kind);
       if (parentToolUseId && kind === 'reasoning') continue;
       events.push({
@@ -173,8 +153,6 @@ export class ClaudeMessageMapper {
     return { type: 'item', nativeId: id, parentNativeId: parentToolUseId, kind, status: 'running', data };
   }
 
-  /// A subagent starting: under its own call, or again under the call of a message sent to it,
-  /// when it works on in the background under the call that started it, a new run.
   #subagentStarted(taskId: string, toolUseId: string): MappedEvent[] {
     if (this.#toolKinds.get(toolUseId) === 'subagent') {
       this.#tasks.set(taskId, toolUseId);
@@ -195,12 +173,10 @@ export class ClaudeMessageMapper {
       this.calls.delete(block.tool_use_id);
       const kind = this.#toolKinds.get(block.tool_use_id) ?? 'tool';
       const output = withoutInlineData(textParts(block.content));
-      // A subagent that went to the background answers at once that it did; it goes on working.
       if (kind === 'subagent' && !block.is_error && launched(structured, output)) {
         this.#background.add(block.tool_use_id);
         return [{ type: 'item', nativeId: block.tool_use_id, kind, status: 'running', data: { background: true } }];
       }
-      // So does a command started in the background or moved there while it ran; it runs on.
       if (kind === 'command' && !block.is_error && BACKGROUNDED.test(output)) {
         this.#background.add(block.tool_use_id);
         return [{ type: 'item', nativeId: block.tool_use_id, kind, status: 'running', data: { background: true, output } }];
@@ -229,7 +205,6 @@ export class ClaudeMessageMapper {
     }
     if (message.subtype === 'status') {
       const events: MappedEvent[] = [];
-      // The mode changed within the session: a plan approved, or Claude Code entering plan mode.
       if (message.permissionMode) events.push({ type: 'info', permissionMode: message.permissionMode });
       if (message.status === 'compacting') events.push(...this.compactionStarted(message.uuid ?? 'status'));
       else if (message.compact_result === 'failed') this.compactionError = message.compact_error ?? '压缩失败';
@@ -243,16 +218,13 @@ export class ClaudeMessageMapper {
       return this.#subagentStarted(message.task_id, message.tool_use_id);
     }
     const call = (message.task_id && this.#tasks.get(message.task_id)) || message.tool_use_id;
-    // While a subagent works, Claude Code writes now and then a line on what it is doing.
     if (message.subtype === 'task_progress' && call && message.summary && this.#working.has(call)) {
       return [{ type: 'item', nativeId: call, kind: 'subagent', status: 'running', data: { progress: message.summary } }];
     }
-    // A command in the background reports when it ends, with what it said.
     if (message.subtype === 'task_notification' && call && this.#background.has(call) && this.#toolKinds.get(call) === 'command') {
       this.#background.delete(call);
       return [{ type: 'item', nativeId: call, kind: 'command', status: NOTIFIED[message.status ?? ''] ?? 'completed', data: { output: message.summary ?? '' } }];
     }
-    // A subagent in the background reports when it is done or stopped; a later report replaces an earlier one.
     if (message.subtype === 'task_notification' && call && this.#background.has(call)) {
       this.#working.delete(call);
       const usage = message.usage;
@@ -276,7 +248,6 @@ export class ClaudeMessageMapper {
     return [];
   }
 
-  /// Compaction as it starts, so it shows while it runs; its boundary finishes the same item.
   compactionStarted(key: string): MappedEvent[] {
     if (this.#compacting) return [];
     this.#compacting = `compaction:${key}`;
@@ -298,9 +269,6 @@ export class ClaudeMessageMapper {
   }
 }
 
-/// Claude Code hands a subagent's report back to the model in a frame: a preamble, the report
-/// indented two spaces, the agent's id and what it used. The report is what people read; the id
-/// and the usage are kept beside it.
 export function subagentReport(text: string): Record<string, unknown> | null {
   const marker = 'The report follows:';
   if (!text.startsWith('[Subagent hand-back]') || !text.includes(marker)) return null;
@@ -340,13 +308,10 @@ const NOTIFIED: Record<string, ItemStatus> = { completed: 'completed', failed: '
 /// With why it went there before it, when the Host moved it (`joined.ts`).
 const BACKGROUNDED = /^(?:\[OrZen moved [^\]]*\]\n)?Command (?:running in background|was manually backgrounded by user) with ID:/;
 
-/// Claude Code's answer to a subagent call that went to the background: the agent was launched.
 function launched(structured: unknown, output: string): boolean {
   const value = structured as { status?: unknown; isAsync?: unknown } | null | undefined;
   return value?.status === 'async_launched' || value?.isAsync === true || output.startsWith('Async agent launched successfully.');
 }
-
-// The parts of SDK and API types this mapping reads.
 
 type StreamEvent =
   | { type: 'message_start'; message: { id: string } }
@@ -403,7 +368,6 @@ interface SystemMessage {
   tool_use_id?: string;
   task_id?: string;
   task_type?: string;
-  /// A task's state, or what a status message says Claude Code is doing (`compacting`).
   status?: string | null;
   summary?: string;
   usage?: { total_tokens?: number; tool_uses?: number; duration_ms?: number };

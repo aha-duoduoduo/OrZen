@@ -10,13 +10,10 @@ import SwaTexRender
 /// Safe on any thread: transcript layout measures formulas in the background and shares
 /// `FormulaCache.shared` with the views that draw them.
 enum MathRenderer {
-    /// Vertical breathing room around standalone display formulas.
     static let blockPadding = PlatformInsets(top: 10, left: 0, bottom: 10, right: 0)
     /// Horizontal breathing room on each side of an inline formula so it never crowds adjacent text.
     static let inlineSidePad: CGFloat = 2
 
-    /// KaTeX glyphs have a smaller x-height than SF Pro / PingFang, so inline math steps up
-    /// slightly to match surrounding prose.
     static func inlineFontSize(for font: PlatformFont) -> CGFloat {
         (font.pointSize * 1.12 * 2).rounded() / 2
     }
@@ -34,19 +31,15 @@ enum MathRenderer {
         return DisplayListRenderer.metrics(for: list, options: RenderOptions(fontSize: fontSize, padding: 0))
     }
 
-    /// Total row height (without row gap) for a standalone display formula, or nil on parse failure.
     static func displayHeight(_ latex: String, fontSize: CGFloat = displayFontSize()) -> CGFloat? {
         guard let metrics = displayMetrics(latex, fontSize: fontSize) else { return nil }
         return ceil(metrics.height) + blockPadding.top + blockPadding.bottom
     }
 
-    /// Builds a dynamic-color `NSTextAttachment` for an inline formula, or nil on parse failure.
     static func inlineAttachment(_ latex: String, font: PlatformFont, color: PlatformColor) -> NSTextAttachment? {
         makeAttachment(latex, style: .text, fontSize: inlineFontSize(for: font), color: color, sidePad: inlineSidePad)
     }
 
-    /// Builds a dynamic-color `NSTextAttachment` for a display formula rendered inside a text view
-    /// (such as a Markdown preview or an opened step box), or nil on parse failure.
     static func displayAttachment(_ latex: String, fontSize: CGFloat = displayFontSize(), color: PlatformColor = Theme.t1) -> NSTextAttachment? {
         makeAttachment(latex, style: .display, fontSize: fontSize, color: color, sidePad: 0)
     }
@@ -114,8 +107,6 @@ final class MathTextAttachment: NSTextAttachment, @unchecked Sendable {
         let capturedColor = color
         let capturedHeight = metrics.height
         let capturedPad = sidePad
-        // NSImage drawingHandler runs at draw time under the view's current NSAppearance, so one
-        // attributed string draws vector-crisp in both dark and light mode.
         image = NSImage(size: NSSize(width: width, height: height), flipped: true) { rect in
             guard let ctx = NSGraphicsContext.current?.cgContext,
                   let swa = MathRenderer.swaColor(capturedColor),

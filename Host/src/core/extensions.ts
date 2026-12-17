@@ -18,9 +18,7 @@ import { changedSettings, describeSettings, settingValues } from './settings.ts'
 import { load, type ExtensionModule, type FoundExtension } from './loader.ts';
 
 const NAME = /^[a-z][a-z0-9-]*$/;
-/// Where an extension's saved settings are kept, in its own state.
 const SETTINGS_KEY = '#settings';
-/// The longest an agent waits on one of its tools.
 const TOOL_TIMEOUT_SECONDS = 3600;
 
 export interface ExtensionHostOptions {
@@ -40,20 +38,15 @@ export interface ExtensionHostOptions {
   info: HostInfo;
   log: Log;
   paths: ExtensionPaths;
-  /// Extensions the machine's configuration turns off, whatever the apps set.
   disabled: string[];
 }
 
-/// A hook an extension registered, under its name.
 export type Hook<C, R> = { extension: string; run: (context: C) => R | Promise<R>; last?: boolean };
 
-/// Where an extension came from.
 export interface ExtensionSource {
   kind: 'built-in' | 'local';
   path: string | null;
-  /// Its file or folder's name, the same in every version; the extension's name when given directly.
   key?: string;
-  /// A fingerprint of its files: one loaded again only when they changed.
   digest?: string;
 }
 
@@ -71,7 +64,6 @@ interface Entry {
   source: ExtensionSource;
   loaded: boolean;
   error: string | null;
-  /// Undoes what the extension registered, so it can be stopped while the Host runs.
   undo: (() => void)[];
 }
 
@@ -81,29 +73,18 @@ export interface ExtensionPaths {
   defaultDirectory: string;
 }
 
-/// Loads extensions and keeps what they register: methods for clients, tools for agents, task
-/// handlers and hooks. Extensions reach the kernel only through the `HostApi` made here. Each
-/// registration can be undone, so an extension is enabled, disabled, added, removed or loaded
-/// again from changed files while the Host runs. A local extension with the name of a built-in
-/// one takes its place, and gives it back when removed.
 export class ExtensionHost {
   readonly methods = new Map<string, MethodHandler>();
   readonly tools = new Map<string, ToolDefinition & { extension: string }>();
-  /// Where agents reach the MCP server, set once the HTTP server listens.
   mcpBaseUrl: string | null = null;
-  /// Where the Host answers on this machine, set once it listens.
   localAddress: string | null = null;
-  /// The owner's other machines, set before extensions load.
   machines: MachineNetwork | null = null;
-  /// What extensions registered through their `HostApi`: routes for pairing, and hooks.
   readonly routeProviders = new Set<() => string[]>();
   readonly sessionHooks: Hook<SessionOpenContext, SessionAdditions | null>[] = [];
   readonly turnHooks: Hook<TurnStartContext, string | TurnAddition | null>[] = [];
   readonly coordinatorHooks: Hook<Conversation, boolean>[] = [];
   readonly projectNameHooks: Hook<string, string | null>[] = [];
-  /// Delivers what extensions push to apps; set by the server.
   push: (target: PushTarget, message: Record<string, unknown>) => void = () => undefined;
-  /// Runs when the extensions loaded change, so apps learn the methods there are now.
   changed: () => void = () => undefined;
 
   /// Counts the changes to the extensions loaded: a session opened before the last one has tools
@@ -113,12 +94,9 @@ export class ExtensionHost {
   }
   #options: ExtensionHostOptions;
   #entries = new Map<string, Entry>();
-  /// Everything found, by kind and key, before a local one takes a built-in one's place.
   #found = new Map<string, FoundExtension>();
-  /// How many times modules were loaded again: each time gets URLs of its own.
   #generation = 0;
   #revision = 0;
-  /// Changes one at a time: a folder that changed while an update swaps extensions waits.
   #queue: Promise<unknown> = Promise.resolve();
 
   constructor(options: ExtensionHostOptions) {
@@ -129,8 +107,6 @@ export class ExtensionHost {
     return [...this.#entries].filter(([, entry]) => entry.loaded).map(([name]) => name);
   }
 
-  /// Makes extensions available and loads the enabled ones; one with the key of an earlier one
-  /// replaces it.
   async add(extensions: FoundExtension[]): Promise<void> {
     await this.#serially(async () => {
       const next = new Map(this.#found);
@@ -139,8 +115,6 @@ export class ExtensionHost {
     });
   }
 
-  /// Brings the extensions of a kind to the modules found now: a new one is added, a missing one
-  /// removed, and one whose files changed loaded again; the others keep running as they are.
   sync(kind: ExtensionSource['kind'], modules: ExtensionModule[]): Promise<ExtensionSync> {
     return this.#serially(async () => {
       const previous = this.#found;
@@ -180,7 +154,6 @@ export class ExtensionHost {
     }));
   }
 
-  /// Routes extensions offer, for devices being paired.
   routes(): string[] {
     return [...this.routeProviders].flatMap(provide => provide());
   }
@@ -189,7 +162,6 @@ export class ExtensionHost {
     return settingValues(this.#entries.get(name)?.extension.settings ?? [], this.#saved(name));
   }
 
-  /// Saves settings after checking them against what the extension declares; null resets one.
   configure(name: string, values: Record<string, unknown>): void {
     const specs = this.#entries.get(name)?.extension.settings;
     if (!specs) throw new HostError('not_found', `扩展 ${name} 没有设置`);
@@ -201,7 +173,6 @@ export class ExtensionHost {
     for (const name of [...this.#entries.keys()].reverse()) await this.#unload(name);
   }
 
-  /// What extensions add to an agent session, and the Host's MCP server when tools exist.
   async sessionAdditions(context: SessionOpenContext): Promise<SessionAdditions> {
     const mcpServers: McpServer[] = [];
     const instructions: string[] = [];
@@ -214,7 +185,6 @@ export class ExtensionHost {
       history ??= added.history;
     }
     if (this.tools.size && this.mcpBaseUrl) {
-      // Extensions' tools may wait long, as a delegated task's result can.
       mcpServers.push({ type: 'http', name: MCP_SERVER_NAME, url: `${this.mcpBaseUrl}/${this.#token(context.conversation.id)}`, trusted: true, timeoutSeconds: TOOL_TIMEOUT_SECONDS });
     }
     return { mcpServers, instructions: instructions.join('\n\n'), ...(history ? { history } : {}) };
@@ -225,8 +195,6 @@ export class ExtensionHost {
     return [...this.sessionHooks.filter(hook => !hook.last), ...this.sessionHooks.filter(hook => hook.last)];
   }
 
-  /// What each extension but `except` adds to a session's system prompt, in order, for a view of
-  /// what an agent gets: the hooks run as at a session's opening.
   async sessionInstructions(context: SessionOpenContext, except: string): Promise<{ extension: string; text: string }[]> {
     const parts: { extension: string; text: string }[] = [];
     for (const hook of this.#ordered()) {
@@ -237,8 +205,6 @@ export class ExtensionHost {
     return parts;
   }
 
-  /// What the extensions add to a turn's message: their text, and the attachments they hand over.
-  /// The name an extension gives the project in `cwd`; null when none does.
   projectName(cwd: string): string | null {
     for (const hook of this.projectNameHooks) {
       try {
@@ -251,7 +217,6 @@ export class ExtensionHost {
     return null;
   }
 
-  /// Whether an extension says the conversation coordinates a project.
   coordinates(conversation: Conversation): boolean {
     return this.coordinatorHooks.some(hook => {
       try {
@@ -275,7 +240,6 @@ export class ExtensionHost {
     return { text, attachments };
   }
 
-  /// The conversation an MCP token was issued for.
   conversationForToken(token: string): string | null {
     const dot = token.lastIndexOf('.');
     if (dot < 0) return null;
@@ -291,7 +255,6 @@ export class ExtensionHost {
     return run;
   }
 
-  /// The extension of each name: built-in ones, then local ones in their place.
   #effective(found: Map<string, FoundExtension>): Map<string, FoundExtension> {
     const effective = new Map<string, FoundExtension>();
     const all = [...found.values()];
@@ -302,7 +265,6 @@ export class ExtensionHost {
     return effective;
   }
 
-  /// Unloads the extensions that are gone or replaced, then loads the replacements that are enabled.
   async #apply(next: Map<string, FoundExtension>): Promise<{ replaced: string[]; removed: string[] }> {
     const before = this.#effective(this.#found);
     const after = this.#effective(next);
@@ -357,8 +319,6 @@ export class ExtensionHost {
     await entry.extension.stop?.().catch(error => this.#options.log('extension.stop.failed', { name, error: String(error) }));
   }
 
-  /// The token in the MCP server's address for a conversation's agent: the conversation, signed
-  /// with a key the Host keeps, so an agent that runs on across a restart still reaches the server.
   #token(conversationId: string): string {
     return `${conversationId}.${this.#sign(conversationId)}`;
   }

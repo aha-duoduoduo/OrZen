@@ -8,17 +8,12 @@ import AppKit
 final class EffortBar: NSView {
     private var dots = EffortDots()
     var levels: [String] { dots.levels }
-    /// A level was taken.
     var onChoose: ((String) -> Void)?
-    /// Done with the bar: the composer comes back.
     var onDone: (() -> Void)?
 
     private var dragging = false
     private var hovering = false
-    /// A level was taken and the bar would go: it waits for the pointer to leave.
     private var closeWhenLeft = false
-    /// Going back into the composer a moment after a level is taken: called off when the bar
-    /// closes or opens again first.
     private var doneSoon: DispatchWorkItem?
     private var link: CADisplayLink?
     private var lastStep = CACurrentMediaTime()
@@ -26,7 +21,6 @@ final class EffortBar: NSView {
     override var isFlipped: Bool { true }
     override var acceptsFirstResponder: Bool { true }
 
-    /// Shows `levels` with `current` taken; the fill grows to it from nothing.
     func open(levels: [String], current: String?) {
         dots.open(levels: levels, current: current)
         closeWhenLeft = false
@@ -43,8 +37,6 @@ final class EffortBar: NSView {
         dots.draw(in: context, bounds: bounds, fill: Theme.sel, ink: Theme.t1, tick: Theme.t3.withAlphaComponent(0.6))
     }
 
-    // MARK: Picking
-
     private func pick(_ index: Int) {
         guard dots.pick(index) else { return }
         setAccessibilityValue(dots.word)
@@ -59,7 +51,6 @@ final class EffortBar: NSView {
 
     override func mouseDragged(with event: NSEvent) { follow(event) }
 
-    /// The fill follows the pointer; the word, the level nearest it.
     private func follow(_ event: NSEvent) {
         let before = dots.word
         dots.follow(x: convert(event.locationInWindow, from: nil).x, width: bounds.width)
@@ -73,8 +64,6 @@ final class EffortBar: NSView {
         animate()
         guard let level = dots.level else { return }
         onChoose?(level)
-        // A moment to see it taken, longer at the top, then the composer comes back; not while
-        // the pointer is still on the bar.
         doneSoon?.cancel()
         let done = DispatchWorkItem { [weak self] in
             guard let self, !self.dragging else { return }
@@ -98,13 +87,10 @@ final class EffortBar: NSView {
         }
     }
 
-    // MARK: Pointer
-
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
         for area in trackingAreas { removeTrackingArea(area) }
         addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self))
-        // Opened under the pointer, it gets no entry: where the pointer is decides.
         if let window { hovering = bounds.contains(convert(window.mouseLocationOutsideOfEventStream, from: nil)) }
     }
 
@@ -120,9 +106,6 @@ final class EffortBar: NSView {
         }
     }
 
-    // MARK: Motion
-
-    /// Runs frames while the bar shows: the dots always flow.
     private func animate() {
         needsDisplay = true
         guard link == nil, window != nil else { return }
@@ -151,7 +134,6 @@ final class EffortBar: NSView {
         }
     }
 
-    /// Stops the frames once it is out of sight.
     func close() {
         closeWhenLeft = false
         doneSoon?.cancel()

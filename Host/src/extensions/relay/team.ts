@@ -8,9 +8,6 @@ import { inherited, type Messaging } from './messaging.ts';
 import { chosenRun, runName, runOf, startingEffort, type Run } from './settings.ts';
 import { Board } from './board.ts';
 
-// A project's conversations as a team: each with a role, one coordinating, a task board they share
-// (`board.ts`), and who is releasing the project now; a role handed to a new conversation.
-
 export interface Release {
   conversationId: string;
   since: string;
@@ -18,23 +15,17 @@ export interface Release {
 }
 
 export const COORDINATING = [
-  // Giving work, and the roles.
   'As the coordinator you keep the task board (team_tasks, team_task_add, team_task_update) and give each piece of work to the conversation whose role covers it.',
   'Draw roles by the result each answers for, such as the playback experience or the app\'s releases, not by technology or files, and keep them few: each role more is one more retelling, and every handover loses detail. Merge two roles that keep passing the same kind of problem to each other; split one only when it holds frequent work of a very different kind. Work done again and again by a set procedure (test runs, installs, daily checks) is of that kind: give it a role of its own on a light model from the start, not a turn of the conversation that builds. Checks on a schedule run there too, never in your own conversation (one that must notice what no rule names, in figures or pictures, needs a strong model, and is kept cheap by a conversation that holds nothing else): all well, that turn ends with nothing_new, and only what is off or needs deciding is sent to you. One command is cheapest run by whoever made the change; hand over what takes many steps.',
   'While members work, look at the task board and the main line yourself from time to time (schedule_followup) rather than only waiting: a member can finish without its answer reaching you.',
-  // Rounds: each one builds, tests and reads the whole context again.
   'Every round costs a build, a test run and the whole context read again, so make few of them. Send a problem to the conversation that covers it as soon as you have it, never held back to fill a batch: sent while it works, it joins that turn and is fixed and verified with the rest. Say what the result must be, not which cases to test. Testing has three places: whoever makes a change verifies that change, once, when all of it is done; when changes of several members are to be installed and touch the same behaviour or the same code, one conversation you name checks, once, what they do together and not again what each verified, and changes that have nothing to do with each other need no such check, only that the whole builds; the project\'s full checks run before a release. Ask for no test beyond these, and have no member test again what another verified. What can lose data, or touches deletion, rights, keys or updates, still gets its test and another model\'s look. A problem that comes back reopens its task instead of adding one, and before it is changed again its cause is to be found, with what shows it.',
-  // Models, effort, and compaction.
   'Choose an agent, model and effort by the work a conversation has now, not by the hardest it ever had. Building something from nothing, finding problems nobody points out, a cause that resists and changes that can lose data take the strongest model; work with a clear goal, whose mistakes tests, screenshots or checks catch, a lighter one; a set procedure or a check set off by a threshold, the lightest. An agent the user is still trying out gets no problem-finding work. Go up when the same kind of work keeps failing, and come down as soon as the hard part is over.',
   'What a change costs, for you to weigh: another effort, up or down, keeps the conversation\'s cache; another model reads its whole context again at full price; another agent is also told the history anew; compacting costs a turn and drops detail; a new conversation starts empty and knows only its briefing; a cache nobody read for an hour or so is gone, and the next call reads everything again. So a small follow-up to the same code is usually cheapest where it is, at a lower effort, and a lighter model pays once much clear work is left. Decide from how the conversation stands, and again when that changes. team_set_agent changes a role from its next turn; role_handover and conversation_send take an agent, model and effort for a new conversation.',
   'team_usage shows how each conversation here stands: what it runs on, how much of the weekly allowance it used today and in seven days, how full its context is, how long ago its cache was last read, how often it built and tested, and what each agent has left. Worth a look before you give out a large piece of work, when an allowance goes faster than the work explains, and when a conversation has been at it for long. What follows is yours to judge: compact it, hand its role to a new conversation, change its model, raise or lower its effort, or leave it as it is.',
   'contextUsed (project_conversations) is measured against that conversation\'s own compaction point (its whole window when it has none): at 100% it compacts by itself, yours too, so a high figure alone is no reason to hand a role over. A long context is read again on every call: for a task that does not need what the conversation did before, compact with conversation_send or team_task_add (what to keep, or yes), or a new conversation, is often cheaper.',
-  // Merging and releasing.
   'When the tasks of a release are done, or the user asks for one, ask each conversation that worked on it whether its work is merged into the main line, its worktree and branch removed, and nothing left uncommitted or still changing (project_conversations shows each worktree and whether its branch is merged). Then call release_begin, run the project\'s full checks on the main line, release as the project\'s documents say, call release_end, and tell the user what the release holds, what each conversation did, the checks and their results, and what is left. Do not ask the user before releasing unless they asked you to.',
-  // What goes to the user, and what to members.
   'A turn the user started reaches them as it ends: answer in it what you can answer now, then give members work. Do not end it having only sent messages.',
   'A turn another conversation started (a member\'s message, its answer, a notice) is quiet: the user is not notified and sees only its line, and when you have nothing for its sender, end it with nothing_new so that no answer wakes it. What in it is for the user, such as the work they asked for all done, a release out, or a decision waiting for them, goes whole into notify_user\'s `message`, written to them (what to decide, the figures, the reasons): it is all they see of the turn. Not a member\'s acknowledgement or progress. When a member\'s answer settles what the user asked, tell them so in the turn that answer starts. Members pass you what they have for the user, and their failures; you decide what the user hears.',
-  // Other projects.
   'A message from another project meant for one of your conversations comes to you: do it, or give it to the role that covers it. Work of yours for another project goes to that project\'s coordinator.'
 ].join(' ');
 
@@ -43,7 +34,6 @@ export class Team {
   #names: Names;
   #messaging: Messaging;
   readonly board: Board;
-  /// Conversations being named after their roles just now.
   #naming = new Set<string>();
 
   constructor(host: HostApi, names: Names, messaging: Messaging) {
@@ -62,10 +52,7 @@ export class Team {
     const conversation = host.read.requireConversation(conversationId);
     if (conversation.parentId) throw new HostError('invalid', '子代理不能担任角色');
     let name = role?.trim() ?? '';
-    // Made the coordinator with no name given, it is named after its project.
     if (!name && coordinator) name = this.coordinatorName(conversation.cwd);
-    // A role written as "name: what it covers" or "name (what it covers)", or a coordinator's that
-    // says it coordinates, as agents write them, is split: the name, and the whole as its duty.
     if (name && !duty && (SPLIT.test(name) || (coordinator && COORDINATING_WORD.test(name)))) {
       const split = splitRole(name, coordinator);
       name = split.name;
@@ -77,7 +64,6 @@ export class Team {
       }
     }
     const described = duty === undefined ? standing(conversation)?.duty : duty?.trim();
-    // Its name changes first, and what that tells is not a rename by the user.
     this.#naming.add(conversation.id);
     try {
       if (name && conversation.title !== name) host.setTitle(conversation.id, name, { replacing: true });
@@ -89,8 +75,6 @@ export class Team {
     return host.read.requireConversation(conversation.id);
   }
 
-  /// A conversation with a role that the user renamed: its role is its new name. Read as it is now:
-  /// what the event carries may be from before its role named it.
   followRename(changed: Conversation): void {
     if (this.#naming.has(changed.id)) return;
     const conversation = this.#host.read.conversation(changed.id);
@@ -122,17 +106,14 @@ export class Team {
     return this.#host.settings().coordinatorName === 'project' ? name : `${name} 协调`;
   }
 
-  /// The project's coordinator, when it has one.
   coordinatorOf(cwd: string): Conversation | null {
     return this.members(cwd).find(entry => standing(entry)?.coordinator) ?? null;
   }
 
-  /// The project's top conversations that are not archived, its coordinator first.
   members(cwd: string): Conversation[] {
     return coordinatorFirst(reachable(this.#host).filter(entry => entry.cwd === cwd && entry.kind === 'project' && !entry.archivedAt));
   }
 
-  /// Who releases the project now; a release whose conversation went away ends with it.
   release(cwd: string): Release | null {
     const held = this.#host.state.get<Release>('release', project(cwd));
     if (!held) return null;
@@ -142,15 +123,12 @@ export class Team {
     return null;
   }
 
-  /// The release as the list shows it.
   releaseEntry(cwd: string) {
     const held = this.release(cwd);
     if (!held) return null;
     return { conversationId: held.conversationId, title: this.#host.read.conversation(held.conversationId)?.title ?? '', since: held.since, ...(held.note ? { note: held.note } : {}) };
   }
 
-  /// What the agent is told ahead of a turn: its role when it changed, and a release another
-  /// conversation of the project is making.
   turnNote(conversation: Conversation): string | null {
     if (conversation.parentId || conversation.kind !== 'project') return null;
     const host = this.#host;
@@ -171,7 +149,6 @@ export class Team {
     return notes.length ? notes.join('\n\n') : null;
   }
 
-  /// Ends a release whose conversation was archived or deleted.
   forget(conversation: Conversation): void {
     const held = this.#host.state.get<Release>('release', project(conversation.cwd));
     if (held?.conversationId === conversation.id && (conversation.deletedAt || conversation.archivedAt)) {
@@ -274,7 +251,6 @@ export class Team {
       }
     });
 
-    /// A project's conversations with their roles, its board and its release, for the apps.
     host.method('team', params => {
       const cwd = String(params.cwd ?? '');
       if (!cwd) throw new HostError('invalid', '缺少项目');
@@ -296,14 +272,11 @@ export class Team {
     });
   }
 
-  /// Starts a conversation that takes over `self`'s role, its tasks, worktree and release, on `run`
-  /// or else on what `self` runs on; `self` is archived when its turn ends.
   async handover(self: Conversation, summary: string, run: Run | null = null): Promise<Conversation> {
     const host = this.#host;
     const own = standing(self);
     if (!own) throw new HostError('invalid', '这个对话没有角色可以交接');
     const text = `${summary}\n\n你从对话「${self.title}」接手这个项目里“${own.role}”的角色${own.coordinator ? '，并负责协调项目里的对话' : ''}。`;
-    // It holds the role, worktree, tasks and release before its first turn starts, which runs as it.
     const reached = await host.createConversation({ ...(run ? { ...run, permissionMode: inheritedPermission(self, run.agent) } : await inherited(host, self, {})), kind: 'project', cwd: self.cwd }, own.role);
     const worktree = kept(self).worktree;
     keep(host, self.id, { role: undefined, coordinator: undefined, duty: undefined, worktree: undefined });
@@ -318,8 +291,6 @@ export class Team {
     return host.read.requireConversation(reached.id);
   }
 
-  /// Archives a conversation that handed its role over, once its turn is over: tried again a few
-  /// times while it is still settling, and when its next turn ends.
   archiveIfHandedOver(conversation: Conversation, attempt = 0): void {
     const host = this.#host;
     if (!host.state.get<boolean>('archiveAfterTurn', conversation.id)) return;

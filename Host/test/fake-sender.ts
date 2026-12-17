@@ -1,8 +1,3 @@
-// Test only: an extension the phone's UI tests install on their own Host
-// (`scripts/ios-test-host.sh`, ORZEN_TEST_RELAYED=1), to send a message into a conversation as
-// another conversation's agent, on the user's behalf through an extension (`via`), or as itself:
-// the messages the user did not type (docs/relayed-messages.md), made without an agent to send them.
-
 interface Host {
   method(name: string, handler: (params: Record<string, unknown>) => unknown): void;
   send(input: Record<string, unknown>): Promise<{ conversationId: string }>;

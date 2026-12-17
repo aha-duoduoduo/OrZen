@@ -12,7 +12,6 @@ final class ComposerVoice: NSObject {
     private let waveView = WaveView()
     private let notice = NoticeLabel()
     private var link: CADisplayLink?
-    /// Where the words are in the field's text while they come.
     private var spoken: NSRange?
     /// What the words took the place of, back if they are dropped.
     private var replaced = ""
@@ -24,11 +23,8 @@ final class ComposerVoice: NSObject {
     /// Switched away from the conversation, machine or edit target before the final words arrived:
     /// even returning before they come must not auto-send them.
     private var left = false
-    /// Esc, watched for while it listens or finishes.
     private var escape: Any?
-    /// The wave goes once the last ring is out.
     private var hideWave: DispatchWorkItem?
-    /// Whether `notice` is currently displaying a persistent status (e.g. model download).
     private var showingStatus = false
 
     init(composer: ComposerView) {
@@ -47,13 +43,10 @@ final class ComposerVoice: NSObject {
         dictation.onFailure = { [weak self] reason in self?.show(reason) }
     }
 
-    // MARK: Holding
-
     private func held(_ hold: ComposerTextView.Hold) -> Bool {
         guard let composer else { return false }
         switch hold {
         case .pressed:
-            // Connecting while the button is down saves the wait for the first words.
             if composer.bar == nil { dictation.prewarm() }
             return true
         case .held:
@@ -85,20 +78,15 @@ final class ComposerVoice: NSObject {
         }
     }
 
-    /// The composer moved to another conversation, machine or edit target while dictation was
-    /// in flight.
     func leftTarget() {
         if spoken != nil { left = true }
     }
 
-    /// Text prepended ahead of the active field (e.g. an unsent message coming back) shifts the
-    /// range this hold is replacing.
     func prepended(_ length: Int, in draft: String) {
         guard length > 0, heldDraft == draft, let range = spoken else { return }
         spoken = NSRange(location: range.location + length, length: range.length)
     }
 
-    /// Esc: the microphone closes and the field is as it was.
     private func cancel() {
         dictation.cancel()
         guard let composer, let range = spoken else { return }
@@ -126,8 +114,6 @@ final class ComposerVoice: NSObject {
         }
     }
 
-    // MARK: The words
-
     private func put(_ words: String, final: Bool) {
         guard let composer, let held = spoken else { return }
         let heard = !words.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -147,8 +133,6 @@ final class ComposerVoice: NSObject {
             return
         }
         spoken = nil
-        // What was selected is back under the final words, so one undo brings it back; nothing
-        // heard leaves it as it was.
         let current = (field.text as NSString).substring(with: range)
         if current != replaced { field.replaceQuietly(range, with: replaced) }
         guard heard else { return }
@@ -157,8 +141,6 @@ final class ComposerVoice: NSObject {
         if VoicePreferences.sends, !dictation.cut, !left, composer.host?.id == heldHost { composer.submit() }
     }
 
-    /// The words, or what they took the place of, into the draft or parked edit they were for,
-    /// which the field no longer shows.
     private func writeBackAway(_ words: String, at range: NSRange) {
         guard let composer else { return }
         if let target = heldTarget {
@@ -170,8 +152,6 @@ final class ComposerVoice: NSObject {
         writeBack(words, at: range)
     }
 
-    /// The words, or what they took the place of, into the draft they were for, which the field
-    /// no longer shows.
     private func writeBack(_ words: String, at range: NSRange) {
         guard let composer, let key = heldDraft else { return }
         let stored = DraftStore.shared.draft(key)
@@ -188,8 +168,6 @@ final class ComposerVoice: NSObject {
         let location = min(range.location, length)
         return NSRange(location: location, length: min(range.length, length - location))
     }
-
-    // MARK: The wave
 
     private func follow(_ phase: VoiceDictation.Phase) {
         switch phase {
@@ -223,13 +201,11 @@ final class ComposerVoice: NSObject {
     }
 
     @objc private func frame(_ link: CADisplayLink) {
-        // The window gone with its composer: nothing left to draw.
         guard let composer else {
             link.invalidate()
             self.link = nil
             return
         }
-        // Room around the box for the rings, wherever the box has grown to.
         let glass = composer.surface.frame
         waveView.frame = glass.insetBy(dx: -32, dy: -32)
         let rect = waveView.convert(glass, from: composer)
@@ -242,8 +218,6 @@ final class ComposerVoice: NSObject {
         (view?.effectiveAppearance ?? NSApp.effectiveAppearance).performAsCurrentDrawingAppearance { color = Theme.t1.cgColor }
         return color
     }
-
-    // MARK: Failures & Status
 
     private func showStatus(_ text: String?) {
         guard let composer else { return }
@@ -278,7 +252,6 @@ final class ComposerVoice: NSObject {
     }
 }
 
-/// Holds the wave under the glass; it takes no clicks.
 private final class WaveView: NSView {
     let wave = VoiceWaveLayer()
 
@@ -292,7 +265,6 @@ private final class WaveView: NSView {
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }
 
-/// Why voice input did not work, for a moment above the composer, on glass.
 private final class NoticeLabel: NSGlassEffectView {
     private let label = NSTextField(labelWithString: "")
 

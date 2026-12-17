@@ -12,15 +12,11 @@ import AppKit
 /// external display it stayed a flat gray, and the frosted ground read as if the picture had
 /// changed).
 final class GroundController: NSViewController {
-    /// The picture the ground draws while it has one, or nil: what else has a frosted ground of
-    /// its own (the cards) draws it too, with nothing of the desktop behind the window to frost.
     var onPicture: ((GroundPicture?) -> Void)?
     static let standInFade: TimeInterval = 0.5
     private let content: NSViewController
     private let topBar: TopBar
-    /// What fills the window, under the top row.
     private var filling: [NSView] = []
-    /// Only the picture: the glass and the shade over it frost it.
     private let standIn = GroundStandIn(frosted: false)
     private let picture = DesktopPicture()
 
@@ -34,7 +30,6 @@ final class GroundController: NSViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
         picture.onLoad = { [weak self] in self?.refreshStandIn() }
-        // A picture that follows the appearance turns with the system's.
         DistributedNotificationCenter.default().addObserver(self, selector: #selector(systemAppearanceChanged), name: .init("AppleInterfaceThemeChangedNotification"), object: nil)
     }
 
@@ -75,9 +70,6 @@ final class GroundController: NSViewController {
         if standIn.alphaValue > 0, let window = view.window { standIn.place(at: window.frame.origin) }
     }
 
-    // MARK: Full screen
-
-    /// Reads the desktop picture of the window's screen, ahead of going into full screen.
     func prepare() {
         if let screen = view.window?.screen { picture.load(for: screen) }
     }
@@ -92,7 +84,6 @@ final class GroundController: NSViewController {
         refreshStandIn()
     }
 
-    /// The picture read, or another one now, where it lies.
     private func refreshStandIn() {
         guard standIn.alphaValue > 0, let window = view.window, let screen = window.screen ?? NSScreen.main else { return }
         let shown = GroundPicture(snapshot: picture.current(for: screen), screen: screen.frame)
@@ -114,7 +105,6 @@ final class GroundController: NSViewController {
         }
     }
 
-    /// Clips the ground to `radius` at once, or animates there from `from` over `duration`.
     func roundCorners(to radius: CGFloat, from: CGFloat? = nil, duration: TimeInterval = 0) {
         guard let layer = view.layer else { return }
         layer.cornerCurve = .continuous
@@ -129,31 +119,23 @@ final class GroundController: NSViewController {
         layer.add(animation, forKey: "cornerRadius")
     }
 
-    /// The system's corners are in place again; the ground stops clipping.
     func endCorners() {
         view.layer?.masksToBounds = false
         view.layer?.cornerRadius = 0
     }
 }
 
-/// The desktop picture the ground draws in place of the desktop, and the screen it lies on.
 struct GroundPicture {
     var snapshot: DesktopPicture.Snapshot?
     var screen: CGRect
 }
 
-/// The ground as it will look on the full-screen space: the desktop picture where it lies on
-/// the screen, under the ground's material and tint, blended inside the window. Without a
-/// picture, the same over black, as the space looks before its picture comes.
 final class GroundStandIn: NSView {
     private let backdrop = NSView()
     private let material = NSVisualEffectView()
     private let tint = FillView(fill: Theme.groundTint)
-    /// Where the picture lies, in screen coordinates.
     private var pictureRect: CGRect?
 
-    /// `frosted`: under the ground's material and shade of its own, as a card draws it; without,
-    /// the picture alone, as the window's glass frosts it.
     init(frosted: Bool = true) {
         super.init(frame: .zero)
         wantsLayer = true
@@ -174,9 +156,6 @@ final class GroundStandIn: NSView {
         pictureRect = picture.snapshot?.rect(on: picture.screen)
     }
 
-    /// Keeps the picture still on the screen while the window moves and grows over it: `origin`
-    /// is where this view's lower left corner lies on the screen, and it shows at `scale` of its
-    /// size (a card made a tile).
     func place(at origin: CGPoint, scale: CGFloat = 1) {
         guard let pictureRect else {
             backdrop.frame = .zero

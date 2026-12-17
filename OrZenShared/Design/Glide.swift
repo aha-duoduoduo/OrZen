@@ -15,7 +15,6 @@ extension CADisplayLink {
     @MainActor static func onScreen(of view: NSView, target: Any, selector: Selector) -> CADisplayLink {
         let link = (view.window?.screen ?? .main)?.displayLink(target: target, selector: selector) ?? view.displayLink(target: target, selector: selector)
         #if ORZEN_TEST_HOOKS
-        // Another rate than the screen's, to see that what moves goes as fast at any (`scripts/scale-check.sh`).
         let rate = Float(UserDefaults.standard.integer(forKey: "OrZenFrameRate"))
         if rate > 0 { link.preferredFrameRateRange = CAFrameRateRange(minimum: rate, maximum: rate, preferred: rate) }
         #endif
@@ -49,9 +48,7 @@ final class Glide: NSObject {
     private var target: CGFloat = 0
     private var velocity: CGFloat = 0
     private var last: CFTimeInterval = 0
-    /// About how long it takes to come to rest.
     var response: CGFloat
-    /// The longest a frame is counted for: one that took longer is made up for by the next few.
     private let longestStep: CGFloat
     private var link: CADisplayLink?
     private let step: () -> Void
@@ -65,7 +62,6 @@ final class Glide: NSObject {
 
     var isMoving: Bool { link != nil }
 
-    /// There at once, any move on the way stopped; `quietly` leaves telling to the caller.
     func set(_ value: CGFloat, quietly: Bool = false) {
         stop()
         velocity = 0
@@ -74,8 +70,6 @@ final class Glide: NSObject {
         if !quietly { step() }
     }
 
-    /// Out of a window, or hidden, there is nothing to step for: there at once. A transcript out of
-    /// sight that kept a move on its way would finish it when shown again.
     func follow(_ target: CGFloat, in view: GlideView) {
         #if os(macOS)
         let hidden = view.isHiddenOrHasHiddenAncestor
@@ -91,7 +85,6 @@ final class Glide: NSObject {
         self.link = link
     }
 
-    /// A critically damped spring, stepped exactly over the frame's time.
     @objc private func frame(_ link: CADisplayLink) {
         let dt = CGFloat(min(longestStep, max(0, link.targetTimestamp - last)))
         last = link.targetTimestamp
@@ -104,8 +97,6 @@ final class Glide: NSObject {
         step()
     }
 
-    /// One step of a critically damped spring, exactly over `dt`; `response` is about how long it
-    /// takes to come to rest.
     nonisolated static func spring(_ value: inout CGFloat, _ velocity: inout CGFloat, to target: CGFloat,
                                    response: CGFloat, over dt: CGFloat) {
         let omega = 2 * .pi / response

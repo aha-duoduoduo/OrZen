@@ -1,6 +1,5 @@
 import Foundation
 
-/// A link in an answer to a file on the conversation's machine.
 enum FileLink {
     /// Its path and line: `path:12`, `path:12:5` (a column after the line, as Codex writes them),
     /// `path#L12` or `path#L12C5`, `file://` and escapes taken off.

@@ -150,7 +150,6 @@ extension VoiceCustomRuntime {
     }
 }
 
-/// One live voice utterance running against a user-imported custom recognition service.
 public final class VoiceCustomSession: VoiceRecognition, @unchecked Sendable {
     private let runtime: VoiceCustomRuntime
     private let manifest: VoiceCustomManifest

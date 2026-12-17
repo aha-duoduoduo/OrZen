@@ -1,8 +1,6 @@
 import AppKit
 import SwiftUI
 
-/// The first start's window: small, fixed, on the settings window's material, with no buttons of
-/// its own. It closes on 开始 and the main window opens.
 @MainActor
 final class FirstLaunchWindowController: NSWindowController {
     init(model: FirstLaunch, done: @escaping () -> Void) {
@@ -38,15 +36,12 @@ struct FirstLaunchView: View {
     private var step: FirstLaunch.Step { model.step }
     private var listing: Bool { step == .found || step == .importing }
 
-    /// The opening has started; only a test holds it back (`-OrZenFirstLaunchDelay <seconds>`, for
-    /// a recording that takes a moment to start).
     @State private var playing = false
     @State private var setupHelp = false
 
     var body: some View {
         ZStack(alignment: .top) {
             if playing { mark }
-            // In once the mark has gone up, out at once.
             if listing { agents.transition(.asymmetric(insertion: .opacity.animation(.easeOut(duration: 0.5).delay(0.55)), removal: .opacity.animation(.easeOut(duration: 0.18)))) }
             if case .failed(let reason) = step { failure(reason).transition(.opacity) }
             if step == .owner { owner.transition(.opacity) }
@@ -66,8 +61,6 @@ struct FirstLaunchView: View {
         }
     }
 
-    // MARK: The mark
-
     /// In the middle while it opens, small at the top while the agents show, back over 开始.
     private var mark: some View {
         let place: (size: CGFloat, y: CGFloat) = switch step {
@@ -83,8 +76,6 @@ struct FirstLaunchView: View {
     }
 
     private var isFailed: Bool { if case .failed = step { true } else { false } }
-
-    // MARK: The agents
 
     private var agents: some View {
         ZStack(alignment: .top) {
@@ -122,7 +113,6 @@ struct FirstLaunchView: View {
     private static let tileGap: CGFloat = 6
     private static let dividerGap: CGFloat = 10
 
-    /// 104 wide each, narrower when more are found than the window holds.
     private var tileWidth: CGFloat {
         let count = model.agents.count + (model.ucuInstalled ? 1 : 0)
         let room = Self.size.width - 40 - (model.ucuInstalled ? 1 + Self.dividerGap * 2 : 0) - Self.tileGap * CGFloat(max(count - 1, 0))
@@ -157,7 +147,6 @@ struct FirstLaunchView: View {
         .frame(width: tileWidth)
     }
 
-    /// Install UCU, on at first; its page beside it when the identity has one.
     private var ucuOffer: some View {
         @Bindable var model = model
         return HStack(spacing: 8) {
@@ -173,9 +162,6 @@ struct FirstLaunchView: View {
         }
     }
 
-    // MARK: The owner
-
-    /// No owner's key here: this Mac is the owner's first, or joins the others by an invitation.
     private var owner: some View {
         VStack(spacing: 10) {
             Text("这是你的第一台设备吗？").font(.system(size: 17)).foregroundStyle(Color(Theme.t1))
@@ -186,7 +172,6 @@ struct FirstLaunchView: View {
         .padding(.top, 150)
     }
 
-    /// The invitation link, pasted here or opened from AirDrop or Messages.
     private var joining: some View {
         @Bindable var model = model
         return VStack(spacing: 14) {
@@ -202,16 +187,11 @@ struct FirstLaunchView: View {
                 if let failure = model.joinFailure { Text(failure).foregroundStyle(Color(Theme.fail)) }
                 if model.taking { ProgressView().controlSize(.small) }
             }
-            // Two lines' room: the English takes two.
             .font(.system(size: 12)).multilineTextAlignment(.center).frame(width: 460, height: 34, alignment: .top)
         }
         .padding(.top, 128)
     }
 
-    // MARK: The CLIs
-
-    /// For each Harness whose desktop app is here without its CLI, the command left to run, each
-    /// done as soon as it is.
     private var setup: some View {
         let space = Self.setupSpace(rows: model.settingUp.count, open: setupHelp)
         return VStack(spacing: 0) {
@@ -223,7 +203,6 @@ struct FirstLaunchView: View {
                     HarnessSetupRow(agent: agent.id, name: agent.name, setup: agent.setup, height: space.row)
                 }
             }
-            // Room for the longest command whole beside the names (`HarnessSetupRow`).
             .frame(width: 572)
             .padding(.top, space.head)
         }
@@ -231,10 +210,6 @@ struct FirstLaunchView: View {
         .padding(.top, space.top)
     }
 
-    /// The title stays where it is under the mark however many rows there are, and what is left
-    /// goes over 继续; the rows are looser the fewer they are. Only five with the words open take
-    /// the title up, so a name's two lines stay apart from the next (checked in the test copy: 18
-    /// points left over 继续, which starts at 352).
     private static func setupSpace(rows: Int, open: Bool) -> (top: CGFloat, title: CGFloat, head: CGFloat, row: CGFloat, gap: CGFloat) {
         switch rows {
         case ...2: (88, 8, 30, 36, 14)
@@ -244,8 +219,6 @@ struct FirstLaunchView: View {
         }
     }
 
-    // MARK: A Host that did not start
-
     private func failure(_ reason: String) -> some View {
         VStack(spacing: 8) {
             Text("这台 Mac 的 Host 没有启动").font(.system(size: 15)).foregroundStyle(Color(Theme.fail))
@@ -254,8 +227,6 @@ struct FirstLaunchView: View {
         .frame(width: 480)
         .padding(.top, 176)
     }
-
-    // MARK: The buttons
 
     @ViewBuilder private var footer: some View {
         VStack(spacing: 0) {
@@ -314,7 +285,6 @@ struct FirstLaunchView: View {
             .allowsHitTesting(shows)
     }
 
-    /// The import of everything going on behind: a thin line and how many of how many.
     private var importProgress: some View {
         let progress = model.progress
         let done = progress?.done ?? 0, total = progress?.total ?? 0
@@ -325,10 +295,8 @@ struct FirstLaunchView: View {
                 Capsule().fill(Color(Theme.t3)).frame(width: total > 0 ? 120 * CGFloat(done) / CGFloat(total) : 0)
             }
             .frame(width: 120, height: 2)
-            // Counted first: the words come in with the numbers, not one line over another.
             Group {
                 if let progress, !progress.running, missed > 0 {
-                    // Kept said: those can be tried again in the settings.
                     Text(String(localized: "导入了 \(progress.imported) 个，\(missed) 个没有成功，可在设置的“导入旧会话”里重试"))
                         .foregroundStyle(Color(Theme.fail))
                 } else {
@@ -341,7 +309,6 @@ struct FirstLaunchView: View {
     }
 }
 
-/// UCU's pointer as its icon draws it, in outline, for the row of what was found.
 private struct UCUMark: Shape {
     func path(in rect: CGRect) -> Path {
         let s = min(rect.width, rect.height) / 100

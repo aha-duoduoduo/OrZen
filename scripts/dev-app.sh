@@ -21,7 +21,6 @@ app="$root/DerivedData.noindex/dev/Build/Products/Release/OrZen.app"
 lease="$HOME/Library/Caches/orzen-test-copy"
 lease_minutes=30
 
-# The test copy's processes, from wherever they were built: each OrZen.app running, by its id.
 running() {
   ps -axo pid=,comm= | while read -r pid path; do
     [[ "$path" == */OrZen.app/Contents/MacOS/OrZen ]] || continue
@@ -35,17 +34,13 @@ quit() {
   for _ in $(seq 1 40); do [ -n "$(running)" ] || return 0; sleep 0.25; done
   for pid in $(running); do kill "$pid" 2>/dev/null || true; done
 }
-# The Host's login item is the test copy's: it installed it. grep reads all of the output, as -q
-# would end the pipe early, which pipefail counts as a failure.
 host_id="$(identity ORZEN_HOST_ID)"
 test_host() { launchctl print "gui/$(id -u)/$host_id" 2>/dev/null | grep "parent bundle identifier = $test_id\$" >/dev/null; }
-# Takes it off as the app does (-OrZenUninstallHost): its login item, data, logs and token.
 remove_test_host() {
   test_host || return 0
   if [ -d "$app" ]; then
     open -g "$app" --args -ApplePersistenceIgnoreState YES -OrZenUninstallHost YES
     for _ in $(seq 1 80); do test_host || break; sleep 0.25; done
-    # The app quits by itself once the files and the token are gone too.
     for _ in $(seq 1 40); do [ -n "$(running)" ] || break; sleep 0.25; done
     quit
   fi
@@ -54,7 +49,6 @@ remove_test_host() {
   fi
   echo "测试副本装的主机已卸掉（$host_id）"
 }
-# Whose it is: the checkout that opened it, while it runs and for 30 minutes since.
 holder() {
   [ -f "$lease/owner" ] && [ -n "$(running)" ] || return 0
   local since; since=$(stat -f %m "$lease/owner")
@@ -95,8 +89,6 @@ if [ -n "$fresh" ]; then
   defaults delete "$test_id" >/dev/null 2>&1 || true
   rm -rf "$HOME/Library/Application Support/$test_id" "$HOME/Library/Caches/$test_id" "$HOME/Library/HTTPStorages/$test_id" \
     "$HOME/Library/Saved Application State/$test_id.savedState"
-  # Its items in the login keychain (OrZenShared/Model/Keychain.swift): the tokens Hosts gave it, its
-  # device key, its push secret. One goes at each call.
   for kind in machine device push owner voice; do
     while security delete-generic-password -s "$test_id.$kind" >/dev/null 2>&1; do :; done
   done
@@ -109,8 +101,6 @@ for _ in $(seq 1 40); do [ -z "$(running)" ] || break; sleep 0.25; done
 if [ "$(test_copies)" != "$app" ]; then
   echo "系统记着的测试副本不止这一份：" >&2; test_copies >&2; exit 1
 fi
-# Opened without being given a Host on this Mac, it leaves this Mac's Host alone: one
-# that connects to its port in the first three seconds is quit.
 case " $* " in *" -OrZenInstallHost "*|*" -OrZenLocalHost "*) ;; *)
   port="$(identity ORZEN_HOST_PORT)"
   for _ in $(seq 1 12); do

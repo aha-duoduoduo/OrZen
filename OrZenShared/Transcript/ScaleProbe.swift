@@ -7,33 +7,24 @@ import SwiftUI
 /// would, and what each took goes to the file, a line of JSON a conversation. Only in test builds.
 @MainActor
 final class ScaleProbe: NSObject {
-    /// The transcripts, by conversation.
     static var shown: [String: Weak] = [:]
-    /// Every transcript bound so far, to see which are let go.
     static var bound: [Weak] = []
     static var alive: Int { living.count }
 
-    /// The transcript of a conversation on screen: the phone may have several pages of one.
     static func page(_ id: String) -> TranscriptRows? { bound.lazy.compactMap(\.rows).last { $0.model?.id == id && $0.isSeen } ?? shown[id]?.rows }
     private static var living: [ObjectIdentifier: TranscriptRows] {
         bound.removeAll { $0.rows == nil }
         return Dictionary(bound.compactMap { $0.rows.map { (ObjectIdentifier($0), $0) } }, uniquingKeysWith: { first, _ in first })
     }
-    /// As many as the app keeps: the phone's last four pages, the Mac's last six and two ahead.
     #if os(iOS)
     private static let mostPages = 4
     #else
     private static let mostPages = 8
     #endif
-    /// What came from the Host, in bytes.
     nonisolated(unsafe) static var received = 0
-    /// How many sections were read, here or from the Host, and how often each, in this part, within a
-    /// second of being let go: once is a place come by again, or the other end of a run of exchanges
-    /// folded into one line; more than once, it is let go and read in a round.
     static var sections = 0
     private static var again: [String: Int] = [:]
     private static var gone: [String: CFTimeInterval] = [:]
-    /// The probe scrolls, as a hand on the text or the scroll bar.
     private(set) static var isMoving = false
 
     static func read(_ starts: [Int], of id: String) {
@@ -53,18 +44,13 @@ final class ScaleProbe: NSObject {
         init(_ rows: TranscriptRows) { self.rows = rows }
     }
 
-    /// The whole text's height and where the top of what shows is in it, for each app's own to give.
     protocol Scrolls: TranscriptRows {
         var probeRange: ClosedRange<CGFloat> { get }
         var probePlace: CGFloat { get set }
-        /// 2 while a finger drags the text, 1 as it coasts after it.
         var probeHand: Int { get }
-        /// In a stack of pages, under the one shown or the one itself.
         var probeStacked: Bool { get }
-        /// Where the top of a row is on screen.
         func probeTop(ofRow index: Int) -> CGFloat
         func probeToFoot()
-        /// How much of the answer arriving is laid out and does not show yet, in characters.
         func probeHidden(at now: CFTimeInterval) -> Double
     }
 
@@ -80,8 +66,6 @@ final class ScaleProbe: NSObject {
     }
     private var answers: [(gaps: [Double], builds: [Double], mains: [Double])] = []
 
-    /// `-OrZenScaleFrames <file>`: while a UI test scrolls with a finger, each frame's place and how
-    /// far a row on screen went since the last.
     private static var frames: FrameLog?
 
     static func startIfRequested(_ app: AppModel) {
@@ -112,7 +96,6 @@ final class ScaleProbe: NSObject {
         for id in ids {
             guard let host = app.hosts.first(where: { $0.conversations[id] != nil }) else { continue }
             result = ["id": id, "title": host.conversations[id]?.title ?? ""]
-            // How evenly answers arrive, in the first: `-OrZenScaleAnswers only` leaves the rest out.
             let only = UserDefaults.standard.string(forKey: "OrZenScaleAnswers") == "only"
             if !only { await measure(id, host) }
             if only || id == ids.first(where: { host.conversations[$0]?.isCoordinator != true }) { result["arrive"] = await arrivals(id, host) }
@@ -121,8 +104,6 @@ final class ScaleProbe: NSObject {
         }
         write(["done": true])
     }
-
-    // MARK: One conversation
 
     private func measure(_ id: String, _ host: HostModel) async {
         let long = host.conversations[id]?.title.contains("一轮") == true
@@ -143,7 +124,6 @@ final class ScaleProbe: NSObject {
             try? await Task.sleep(for: .seconds(1.5))
             result["bar"] = await scroll(rows, speed: (rows.probeRange.upperBound - rows.probeRange.lowerBound) / 4, for: 4)
             result["rest"] = await rest(rows)
-            // The phone's pages lie one over another, to go back to: those are not left over.
             let away = Self.living.values.filter { ($0 as? any Scrolls)?.probeStacked != true }
             result["pagesOver"] = max(0, away.count - Self.mostPages)
             return rows.probeToFoot()
@@ -152,7 +132,6 @@ final class ScaleProbe: NSObject {
             result["scroll"] = await scroll(rows, speed: 3000, for: 8)
             result["fling"] = await scroll(rows, speed: 12000, for: 4)
             try? await Task.sleep(for: .seconds(1))
-            // The scroll bar dragged through all of it, up in four seconds.
             rows.probeToFoot()
             try? await Task.sleep(for: .seconds(1.5))
             let span = rows.probeRange.upperBound - rows.probeRange.lowerBound
@@ -160,6 +139,7 @@ final class ScaleProbe: NSObject {
             try? await Task.sleep(for: .seconds(1.5))
             result["middleMs"] = await timed { rows.pinned = false; rows.probePlace = rows.probeRange.lowerBound + span / 2 } until: { self.filled(rows) }
             try? await Task.sleep(for: .seconds(1))
+            if let records = rows.model?.records, let first = records.outline.first { result["topHeld"] = records.held.contains(first.start) ? 1 : 0 }
             result["topMs"] = await timed { rows.probePlace = rows.probeRange.lowerBound } until: { self.filled(rows) }
             try? await Task.sleep(for: .seconds(1))
             result["footMs"] = await timed { rows.probeToFoot() } until: { self.filled(rows) }
@@ -233,8 +213,6 @@ final class ScaleProbe: NSObject {
             let span = rows.probeRange.upperBound - rows.probeRange.lowerBound
             rows.probePlace = rows.probeRange.lowerBound + span * (1 - (CGFloat(index) + 0.5) / CGFloat(places))
             if await !wait(5, { self.filled(rows) }) { blank += 1 }
-            // What is near comes too, until a third of a second passes without a read: a line that
-            // stands for hundreds of turns reads them all, once.
             var last = Self.sections, since = CACurrentMediaTime()
             let settled = await wait(20) {
                 if Self.sections != last { last = Self.sections; since = CACurrentMediaTime() }
@@ -252,8 +230,6 @@ final class ScaleProbe: NSObject {
         return ["places": places, "restless": restless.count, "blank": blank, "where": restless]
     }
 
-    /// Over the whole text, so every section has been laid out and its height is its own: how far off
-    /// the whole was as it opened, in hundredths, and the most one place was.
     private func walk(_ rows: any Scrolls) async {
         let guessed = rows.model?.heights, outline = rows.model?.records.outline ?? []
         rows.pinned = false
@@ -292,7 +268,6 @@ final class ScaleProbe: NSObject {
         return ["firstMs": first ?? -1, "allMs": all, "count": counts, "nextMs": next, "held": rows.model?.records.held.count ?? 0, "bytes": Self.received - before]
     }
 
-    /// A long answer arriving, with how evenly it showed and what the app took for it.
     private func answer(_ id: String, _ host: HostModel, _ rows: any Scrolls, _ text: String, long: Bool) async {
         guard let model = rows.model else { return }
         answers = []
@@ -325,7 +300,6 @@ final class ScaleProbe: NSObject {
         try? await Task.sleep(for: .seconds(1))
     }
 
-    /// To another conversation and back, ten times.
     private func leaveAndReturn(_ id: String, _ host: HostModel) async {
         guard let other = host.conversations.keys.first(where: { $0 != id && !ids.contains($0) }) ?? ids.first(where: { $0 != id }) else { return }
         let before = Self.received
@@ -372,14 +346,11 @@ final class ScaleProbe: NSObject {
         return ["laid": laid ? 1 : 0, "stale": stale ? 1 : 0, "moved": Double(moved), "grew": Double(grew)]
     }
 
-    // MARK: Looking
-
     private func settled(_ id: String) -> Bool {
         guard let rows = Self.page(id) as? any Scrolls, !rows.rows.isEmpty else { return false }
         return rows.isSeen && filled(rows)
     }
 
-    /// Nothing on screen is a stretch that is not here.
     private func filled(_ rows: any Scrolls) -> Bool {
         guard let seen = rows.visibleRows(), !seen.rows.isEmpty else { return false }
         return seen.rows.allSatisfy { rows.blank(rows.rows[$0]) == nil }
@@ -391,7 +362,6 @@ final class ScaleProbe: NSObject {
         return await wait(limit, done) ? (CACurrentMediaTime() - started) * 1000 : -1
     }
 
-    /// Looked at each frame.
     func wait(_ limit: Double, _ done: @escaping () -> Bool) async -> Bool {
         if done() { return true }
         let started = CACurrentMediaTime()
@@ -411,7 +381,6 @@ final class ScaleProbe: NSObject {
         return ["p50": at(0.5), "p95": at(0.95), "max": (most * 10).rounded() / 10]
     }
 
-    /// Seconds of processor time so far.
     static var processor: Double {
         var usage = rusage()
         getrusage(RUSAGE_SELF, &usage)
@@ -433,10 +402,6 @@ final class ScaleProbe: NSObject {
     }
 }
 
-/// What a hand scrolling sees, a line a frame: the time, the place, how far the first row on screen
-/// moved since the last frame, 1 when a stretch on screen was not here, whether a finger drags
-/// the text (2), it coasts (1) or rests (0), how many sections were read so far, the lowest
-/// place, and how many transcripts are alive.
 @MainActor
 private final class FrameLog {
     private var lines = "", held: (id: String, top: CGFloat)?, last = 0.0
@@ -454,7 +419,6 @@ private final class FrameLog {
             if let seen = rows.visibleRows() {
                 let here = seen.rows.filter { rows.blank(rows.rows[$0]) == nil }
                 blank = here.count == seen.rows.count ? 0 : 1
-                // Not the first, which a change above could take off screen.
                 if let index = here.dropFirst().first ?? here.first { self.held = (rows.rows[index].id, rows.probeTop(ofRow: index)) }
             }
             self.lines += String(format: "%.4f %.1f %@ %d %d %d %.1f %d\n", now, place, moved.map { String(format: "%.1f", $0) } ?? "-", blank, rows.probeHand, ScaleProbe.sections, rows.probeRange.upperBound, ScaleProbe.alive)
@@ -468,7 +432,6 @@ private final class FrameLog {
     }
 }
 
-/// Calls back each frame until told no.
 @MainActor
 final class FrameTicker: NSObject {
     private let body: (CFTimeInterval) -> Bool
@@ -482,7 +445,6 @@ final class FrameTicker: NSObject {
         #else
         let link = CADisplayLink(target: self, selector: #selector(frame(_:))).atFullRate()
         #endif
-        // The link holds it until it is done.
         link.add(to: .main, forMode: .common)
         self.link = link
     }

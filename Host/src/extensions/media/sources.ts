@@ -1,15 +1,11 @@
 import { isMedia } from '../../contracts/media-types.ts';
 
 const IMAGE = /!\[[^\]]*\]\(\s*(?:<([^>\n]+)>|([^)\s]+))(?:\s+"[^"\n]*")?\s*\)/g;
-/// A line that is only a link, inline code or a path, after a list marker or a short label: what
-/// an agent that did not write an image means to show, as the apps read it (`MarkdownBlocks`).
 const PREFIX = String.raw`^\s*(?:(?:[-*+]|\d+\.)\s+)?(?:[^\s\`\[\]()]{1,24}[:：]\s*)?`;
 const LINK = new RegExp(PREFIX + String.raw`\[[^\]]*\]\(\s*(?:<([^>\n]+)>|([^)\s]+))(?:\s+"[^"\n]*")?\s*\)\s*$`);
 const CODE = new RegExp(PREFIX + String.raw`\`([^\`\n]+)\`\s*$`);
 const BARE = new RegExp(PREFIX + String.raw`([^\s\`\[\]()]+)\s*$`);
 
-/// What a Markdown answer shows, in order and once each: every image, and whole lines that name a
-/// picture, video, sound or PDF. Fenced code is not read.
 export function mediaSources(text: string): string[] {
   const found = new Set<string>();
   let fence: string | null = null;

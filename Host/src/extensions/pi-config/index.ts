@@ -15,26 +15,18 @@ export type PiItemKind = 'provider' | 'extension';
 interface PiItem {
   kind: PiItemKind;
   name: string;
-  /// Tells two machines' copies apart, without the keys they hold going anywhere.
   hash: string;
   detail: string;
 }
 
-/// An extension's files as they travel: its own path, and its bytes.
 interface ExtensionFiles {
   files: { path: string; data: string }[];
 }
 
 const EXTENSION_FILE = /\.(ts|js|mjs)$/;
-/// Enough for what an extension is, and within a message.
 const EXTENSION_LIMIT = 8 * 1024 * 1024;
 const SKIPPED = /^(\.DS_Store|node_modules|\.git)$/;
 
-/// What Pi on this machine has of what can differ between machines: its model providers with their
-/// keys (`models.json`) and its extensions; its system prompts by model are the prompts
-/// extension's, which keeps them in Pi's folder. An app reaches every
-/// machine, so it reads an item from one and writes it to another; nothing here knows of the
-/// others. Pi reads all of them as a session starts.
 export function piConfig(): Extension {
   return {
     name: 'pi-config',
@@ -47,8 +39,6 @@ export function piConfig(): Extension {
         if (!folder) throw new HostError('unsupported', '这台主机的 Host 没有 Pi');
         return folder;
       };
-      // The extension an earlier Host installed follows this one, as a task that runs once the Host
-      // has opened to apps: a version tried and given up leaves Pi's folder as it was.
       host.tasks.handle('install', async () => {
         const folder = await locate();
         const templates = folder ? new PiTemplates(folder) : null;
@@ -102,7 +92,6 @@ export function piConfig(): Extension {
         return null;
       });
 
-      /// A provider's models in Pi's order, which is the order apps list them in.
       host.method('models', async params => {
         const models = provider(await required(), entryName(params.name)).models;
         return { models: Array.isArray(models) ? models.map(summary) : [] };
@@ -113,8 +102,6 @@ export function piConfig(): Extension {
         provider(await required(), entryName(params.name)), typeof params.id === 'string' && params.id.trim() ? params.id.trim() : undefined
       ));
 
-      /// The provider's models, in this order: each kept as it is, or one of `added` (an entry as
-      /// text) put in, with what `changes` changes of it. The rest of the provider stays.
       host.method('setModels', async params => {
         const folder = await required();
         const name = entryName(params.name);
@@ -136,7 +123,6 @@ export function piConfig(): Extension {
         return null;
       });
 
-      /// The model Pi starts with, as choosing one in its terminal makes it.
       host.method('setDefault', async params => {
         const folder = await required();
         const [name, ...rest] = text(params.model, '模型').split('/');
@@ -206,7 +192,6 @@ function provider(folder: string, name: string): Record<string, any> {
   return value as Record<string, any>;
 }
 
-/// One entry changed, the rest of the file as it was. These files hold keys, so only their owner reads them.
 async function writeSection(folder: string, name: string, value: unknown): Promise<void> {
   const path = join(folder, FILE);
   const whole = readJson(path);
@@ -217,7 +202,6 @@ async function writeSection(folder: string, name: string, value: unknown): Promi
   await replaceFile(path, `${JSON.stringify({ ...whole, [KEY]: entries }, null, 2)}\n`, 0o600);
 }
 
-/// Read off the event loop: an extension's files are read whole for their digest.
 async function listItems(folder: string): Promise<PiItem[]> {
   const providers = Object.entries(section(folder)).map(([name, value]) => {
     const count = Array.isArray((value as { models?: unknown }).models) ? (value as { models: unknown[] }).models.length : 0;
@@ -266,8 +250,6 @@ async function readExtension(folder: string, name: string): Promise<ExtensionFil
   return { files: await Promise.all(list.map(async file => ({ path: relative(path, file), data: (await readFile(file)).toString('base64') }))) };
 }
 
-/// Whole or not at all: an extension half written would stop Pi loading it, and the one it
-/// replaces stays until the new one is in.
 async function writeExtension(folder: string, name: string, value: ExtensionFiles): Promise<void> {
   if (!Array.isArray(value?.files) || !value.files.length) throw new HostError('invalid', '内容不对');
   const root = join(folder, 'extensions');

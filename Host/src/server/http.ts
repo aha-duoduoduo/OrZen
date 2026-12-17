@@ -25,12 +25,9 @@ import { INSTALL_JOINED_PATH, INSTALL_SCRIPT_PATH, type Installs } from './machi
 
 export const SOCKET_PATH = '/v2/socket';
 export const MCP_PATH = '/v2/mcp';
-/// Where Claude Code run for another machine reaches that machine's MCP servers.
 export const REMOTE_MCP_PATH = '/v2/remote-mcp';
 const ATTACHMENTS_PATH = '/v2/attachments';
-/// A device trades its certificate for a token here (`device-sessions.ts`).
 const SESSION_PATH = '/v2/session';
-/// A new device takes what an invitation left for it here (`invites.ts`).
 const INVITE_PATH = '/v2/invite';
 const MAX_SMALL_BODY_BYTES = 8192;
 const PING_INTERVAL_MS = 30_000;
@@ -38,10 +35,8 @@ const PING_INTERVAL_MS = 30_000;
 const GOODBYE_MS = 500;
 
 export interface HostServerOptions {
-  /// Runs this machine's Claude Code for other machines, when it has one.
   remote?: RemoteRunner;
   machines: Machines;
-  /// One-line installs on new machines, which fetch their script and the Host from here.
   installs: Installs;
   bindAddress: string;
   port: number;
@@ -52,33 +47,23 @@ export interface HostServerOptions {
   methods: Methods;
   attachments: AttachmentStore;
   mcp: McpEndpoint;
-  /// The Host's source, for the machines that update from this one.
   bundleSource?: string | null;
   log: Log;
 }
 
-/// HTTP for health checks, devices coming in, attachments and the MCP server, WebSocket for
-/// everything else. Clients present the owner's token or their device's, from the Authorization
-/// header or a `token` query parameter; agents reach MCP with the per-conversation token in its path. Other machines'
-/// Hosts connect without a token and prove who they are on the connection (`machines/`).
 export class HostServer {
   #options: HostServerOptions;
   #http: Server;
   #sockets = new WebSocketServer({ noServer: true, maxPayload: 16 * 1024 * 1024 });
-  /// Other machines' Hosts.
   #machines = new WebSocketServer({ noServer: true, maxPayload: MAX_FRAME_BYTES });
   #connections = new Set<Connection>();
   #alive = new WeakMap<WebSocket, boolean>();
   #ping: NodeJS.Timeout | null = null;
-  /// Until `open()` every request but the health check is turned away: what the last run left is
-  /// still being ended, and the launcher has yet to commit this Host.
   #open = false;
-  /// The server closing, once it is.
   #closed: Promise<void> | null = null;
 
   constructor(options: HostServerOptions) {
     this.#options = options;
-    // An upload as long as it takes: a video through the relay takes longer than Node's five minutes.
     this.#http = createServer({ requestTimeout: 0 }, (request, response) => void this.#request(request, response));
     this.#http.on('upgrade', (request, socket, head) => {
       if (!this.#open) {
@@ -134,7 +119,6 @@ export class HostServer {
     for (const connection of this.#connections) connection.delta(delta);
   }
 
-  /// Delivers what an extension pushes: to one connection, to those viewing a conversation, or to all.
   deliver(target: PushTarget, message: Record<string, unknown>): void {
     for (const connection of this.#connections) {
       const wanted = 'all' in target || ('connectionId' in target ? connection.id === target.connectionId : connection.watching.has(target.conversationId));
@@ -142,7 +126,6 @@ export class HostServer {
     }
   }
 
-  /// Closes the connections of a device whose token was revoked.
   disconnect(deviceId: string): void {
     for (const connection of this.#connections) {
       if (connection.access.kind === 'device' && connection.access.device.id === deviceId) connection.close(4001, '设备已被移除');
@@ -166,7 +149,6 @@ export class HostServer {
     await this.#options.machines.stop();
     this.#http.closeAllConnections();
     const cut = setTimeout(() => {
-      // Upgraded sockets keep the server from closing.
       for (const ws of [...this.#sockets.clients, ...this.#machines.clients]) ws.terminate();
     }, GOODBYE_MS);
     await this.#closed;
@@ -240,8 +222,6 @@ export class HostServer {
       }
       const id = url.pathname.slice(ATTACHMENTS_PATH.length + 1);
       const attachment = (request.method === 'GET' || request.method === 'HEAD') && id ? this.#options.attachments.get(id) : null;
-      // A file gone from under its record is missing too; read regardless, the stream's error
-      // went unhandled and ended the Host.
       const file = attachment ? await stat(attachment.path).catch(() => null) : null;
       if (!attachment || !file?.isFile()) return sendJson(response, 404, { error: '附件不存在' });
       const range = byteRange(request.headers.range, file.size);
@@ -257,7 +237,6 @@ export class HostServer {
         'content-disposition': `inline; filename*=UTF-8''${encodeURIComponent(attachment.name)}`
       });
       if (request.method === 'HEAD' || file.size === 0) return void response.end();
-      // Either end gone, the other goes too: piped, a reader that left kept the file open.
       pipeline(createReadStream(attachment.path, range ?? {}), response, () => {});
     } catch (error) {
       sendJson(response, 400, { error: errorText(error) });
@@ -272,7 +251,6 @@ export class HostServer {
     if (!source) return sendJson(response, 404, { error: '这台主机没有 Host 的源码' });
     const { build, stream, stop } = sourceBundle(source, url.searchParams.get('platform') ?? '', url.searchParams.get('arch') ?? '');
     response.writeHead(200, { 'content-type': 'application/gzip', ...(build ? { 'x-orzen-build': build } : {}) });
-    // The machine stopped reading, its connection cut: the packing stops with it.
     pipeline(stream, response, error => { if (error) stop(); });
   }
 
@@ -285,21 +263,18 @@ export class HostServer {
     return machine ? { kind: 'machine', machine } : null;
   }
 
-  /// `{}` gets a value to sign; `{certificate, nonce, proof, previous?}` a device token.
   async #session(request: IncomingMessage, response: ServerResponse): Promise<void> {
     await this.#small(request, response, async params => {
       if (params.certificate === undefined) return { status: 200, body: this.#options.sessions.challenge() };
-      const { device, token } = this.#options.sessions.open(params.certificate, String(params.nonce ?? ''), params.proof, typeof params.previous === 'string' ? params.previous : undefined);
+      const { device, token } = this.#options.sessions.open(params.certificate, String(params.nonce ?? ''), params.proof);
       return { status: 201, body: { device, token, host: this.#options.host } };
     });
   }
 
-  /// `{id, claim?}`: the sealed contents for one claimant, with retries on this Host.
   async #invite(request: IncomingMessage, response: ServerResponse): Promise<void> {
     await this.#small(request, response, async params => ({ status: 200, body: { blob: this.#options.invites.redeem(params.id, params.claim), host: this.#options.host } }));
   }
 
-  /// A small JSON request, answered with what `handle` makes of it, or the Host's error.
   async #small(request: IncomingMessage, response: ServerResponse,
     handle: (params: Record<string, unknown>) => Promise<{ status: number; body: unknown }>): Promise<void> {
     const body = await readBody(request, MAX_SMALL_BODY_BYTES).catch(() => null);
@@ -310,7 +285,6 @@ export class HostServer {
     } catch (error) {
       const code = error instanceof HostError ? error.code : 'invalid';
       const status = { forbidden: 403, not_found: 404, busy: 429, expired: 408, unsupported: 409 }[code as string] ?? 400;
-      // Shown by the app: in its language, as on a connection.
       sendJson(response, status, localize({ error: { code, message: errorText(error) } }, languageOf(request.headers['accept-language'])));
     }
   }
@@ -321,8 +295,6 @@ function bearer(request: IncomingMessage): string {
   return header.startsWith('Bearer ') ? header.slice(7) : '';
 }
 
-/// The part of a file a `Range` header asks for, as a player's requests have it: one range of
-/// bytes. Anything else is answered with the whole file.
 function byteRange(header: string | undefined, size: number): { start: number; end: number } | 'unsatisfiable' | null {
   const match = header ? /^bytes=(\d*)-(\d*)$/.exec(header.trim()) : null;
   if (!match || (!match[1] && !match[2])) return null;

@@ -1,5 +1,3 @@
-// Each agent's own configuration through its real program, in temporary folders: what the extension
-// writes is what the program then reads. Needs `claude`, `codex` and `pi` installed; no login is used.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -87,7 +85,6 @@ await pi.nativeConfig.removeServer('tool');
 assert.deepEqual(await pi.nativeConfig.servers(), {});
 console.log('Pi: 写入、移除，`pi mcp list` 读到');
 
-// The Host's own skills, with the home folder in here too: the shared folder is under it.
 const away = async (): Promise<NodeJS.ProcessEnv> => ({ ...await environment(), HOME: join(root, 'home') });
 const agents = [
   { agent: 'claude', config: new ClaudeDriver({ executablePath: null, dataDirectory: root, environment: away, log }).nativeConfig },

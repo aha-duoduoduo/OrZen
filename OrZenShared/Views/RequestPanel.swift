@@ -2,27 +2,15 @@ import ImageIO
 import OrZenKit
 import SwiftUI
 
-/// The request at the top of the composer: the mark of what it asks, its kind, what it is about,
-/// and its choices, a number or an icon before each. What is written in the composer under it
-/// answers a question in your own words, or declines an agent's permission or plan in words; an
-/// extension's request takes its buttons alone.
 struct RequestPanel: View {
     let ask: ComposerAsk
-    /// Several requests waiting: which of them this is.
     var counter: String?
-    /// Its machine, which an extension's picture is fetched from.
     var host: HostModel?
-    /// No composer under it, as on the phone's list: a question's own words are typed in a dialog.
     var writes = false
-    /// A permission's, plan's or extension's choice taken, with the answer it gives: an extension's
-    /// password with it when it takes one.
     let decide: (RequestDecision.Choice, JSONValue) -> Void
-    /// The button waiting for its password to be typed.
     @State private var asking: RequestDecision.Choice?
     @State private var typed = ""
-    /// A kept password being fetched, behind its owner.
     @State private var fetching = false
-    /// A question's own words being typed, with no composer to type them in.
     @State private var wording = false
 
     var body: some View {
@@ -52,7 +40,6 @@ struct RequestPanel: View {
     private func questions(_ answering: QuestionAnswering) -> some View {
         let question = answering.current
         return VStack(alignment: .leading, spacing: 0) {
-            // The machine's own, as its choices are: marked by the computer and named by its machine.
             head(ask.machine ? .machine : .ask, ask.machine ? host?.name ?? question.header : question.header,
                  counter: answering.counter, back: answering.step > 0 ? { answering.back() } : nil)
             bold(question.question)
@@ -169,7 +156,6 @@ struct RequestPanel: View {
         ["choice": .string(choice.id), "password": .string(password)]
     }
 
-    /// What is asked; its links open, as the sign-in page a machine asks you to approve.
     private func bold(_ text: String) -> some View {
         Text((try? AttributedString(markdown: text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(text))
             .font(.system(size: Theme.readSize, weight: .semibold))
@@ -178,8 +164,6 @@ struct RequestPanel: View {
             .padding(.top, 6)
     }
 
-    /// The choices one to a line; the row's light reaches past the words, which line up with the
-    /// question's. Under the last, what is written follows, with no line between.
     private func choices(@ViewBuilder _ lines: () -> some View) -> some View {
         VStack(spacing: 0) {
             lines()
@@ -194,9 +178,7 @@ struct RequestPanel: View {
 /// abrupt, 2026-11-12). Marked while pressed and once chosen.
 private struct ChoiceLine: View {
     enum Prefix {
-        /// A question's choice of one, by its key: on the Mac its number chooses it.
         case number(Int)
-        /// A question's choice of several: a box to tick.
         case box
         case icon(RequestDecision.Choice.Icon)
     }
@@ -206,9 +188,7 @@ private struct ChoiceLine: View {
     let prefix: Prefix
     var warm = false
     let chosen: Bool
-    /// One of several, taken on a click: an arrow under the pointer says so.
     let arrow: Bool
-    /// The first has no line above it.
     let first: Bool
     let action: () -> Void
     @State private var hover = false
@@ -222,7 +202,6 @@ private struct ChoiceLine: View {
     private static let height: CGFloat = 52
     private static let padding: CGFloat = 9
     #endif
-    /// Where the words start: past what comes before them.
     private static let words: CGFloat = 8 + 22 + 10
 
     var body: some View {
@@ -288,7 +267,6 @@ private struct ChoiceLine: View {
     }
 }
 
-/// A choice's light: chosen, pressed, under the pointer, or none.
 private struct ChoicePress: ButtonStyle {
     let chosen: Bool
     let hover: Bool
@@ -320,7 +298,6 @@ private struct RequestPicture: View {
             .frame(height: Self.height)
             .overlay {
                 if let image {
-                    // Without its colors: the dialog's own blue button is not one to press here.
                     Image(decorative: image, scale: 2).resizable().scaledToFit().saturation(0).opacity(0.85).padding(6)
                 } else if missing {
                     Text(String(localized: "无法截取这个对话框")).font(.orzenMeta).foregroundStyle(Color(Theme.t3))
@@ -340,7 +317,6 @@ private struct RequestPicture: View {
     }
 }
 
-/// A file's change before it is made: its path, then up to 12 lines, added and removed tinted.
 struct DiffPreview: View {
     var path: String
     var diff: String
@@ -353,12 +329,10 @@ struct DiffPreview: View {
                 .padding(EdgeInsets(top: 8, leading: 12, bottom: 6, trailing: 12))
             ForEach(Array(lines.prefix(Self.shown).enumerated()), id: \.offset) { _, line in
                 let changed = line.hasPrefix("+") || line.hasPrefix("-")
-                // The mark quieter than the line it marks; the tint already says which it is.
                 (Text(line.prefix(1)).foregroundStyle(Color(Theme.t3))
                     + Text(line.dropFirst()).foregroundStyle(Color(changed ? Theme.t1 : Theme.t2)))
                     .font(.orzenMono)
                     .lineLimit(1)
-                    // A whole-point height, so the tints of adjacent lines meet without a seam.
                     .frame(maxWidth: .infinity, minHeight: Theme.codeLine, maxHeight: Theme.codeLine, alignment: .leading)
                     .padding(.horizontal, 12)
                     .background(line.hasPrefix("+") ? Color(Theme.added) : line.hasPrefix("-") ? Color(Theme.removed) : .clear)
@@ -374,8 +348,6 @@ struct DiffPreview: View {
     }
 }
 
-/// A device's way of keeping the password an extension's request takes, behind its owner. A device
-/// without one asks each time.
 @MainActor
 protocol PasswordKeeper {
     func has(_ key: String) -> Bool

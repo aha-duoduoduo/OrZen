@@ -8,10 +8,8 @@ import PDFKit
 /// are best seen. Its buttons are in `MediaViewerActions.swift`, the arrows and the strip of
 /// everything it goes through in `MediaStrip.swift`.
 final class MediaViewer: NSView {
-    /// Where a piece of media shows in the window now, to open from and close to.
     var sourceFrame: ((MediaItem) -> CGRect?)?
     var onClose: (() -> Void)?
-    /// Puts it on a card beside the conversation.
     var onCard: ((MediaItem) -> Void)?
 
     private(set) var gallery: MediaGallery
@@ -20,7 +18,6 @@ final class MediaViewer: NSView {
     private let backdrop = NSVisualEffectView()
     private let shade = NSView()
     private let track = NSView()
-    /// Over the blurred ground and the pages, under the controls: what flies in and out.
     private let flight = FlippedView()
     private var pages: [Int: any MediaPage] = [:]
     private let titleLabel = NSTextField(labelWithString: "")
@@ -39,7 +36,6 @@ final class MediaViewer: NSView {
     private var keys: Any?
     private var swipe: CGFloat = 0
     private var swiping = false
-    /// How fast the fingers last moved sideways, in points a second, and when.
     private var swipeSpeed: CGFloat = 0
     private var lastSwipe: TimeInterval = 0
     private var swipeQuiet: DispatchWorkItem?
@@ -84,16 +80,12 @@ final class MediaViewer: NSView {
     required init?(coder: NSCoder) { fatalError() }
     override var isFlipped: Bool { true }
 
-    /// The most found while it could not grow yet.
     private var coming: [MediaItem]?
 
-    /// More of what the conversation shows was found: what is shown stays, the rest takes its place
-    /// around it. False once the viewer is closing.
     func grow(to items: [MediaItem]) -> Bool {
         guard !closing else { return false }
         let shown = gallery.items[index].id
         guard items.count != gallery.items.count, let at = items.firstIndex(where: { $0.id == shown }) else { return true }
-        // Under the fingers, or on its way: once it rests.
         guard !swiping, track.layer?.animationKeys()?.isEmpty != false, !track.isHidden else {
             let waits = coming != nil
             coming = items
@@ -118,8 +110,6 @@ final class MediaViewer: NSView {
         show(animated: false)
         return true
     }
-
-    // MARK: Opening and closing
 
     func open() {
         watchKeys()
@@ -197,7 +187,6 @@ final class MediaViewer: NSView {
         return flying
     }
 
-    /// Explicit: a layer added in this pass has nothing for an implicit animation to start from.
     private func fly(_ flying: CALayer, to frame: CGRect, corner: CGFloat, duration: TimeInterval, done: @escaping @MainActor () -> Void) {
         let from = (position: flying.position, bounds: flying.bounds, corner: flying.cornerRadius)
         CATransaction.begin()
@@ -224,8 +213,6 @@ final class MediaViewer: NSView {
         CATransaction.commit()
     }
 
-    // MARK: Moving through
-
     private func page(_ at: Int) -> (any MediaPage)? {
         guard gallery.items.indices.contains(at) else { return nil }
         if let page = pages[at] { return page }
@@ -249,7 +236,6 @@ final class MediaViewer: NSView {
         return page
     }
 
-    /// The pages near this one exist, the rest go; what shows is what `index` says.
     private func show(animated: Bool, from direction: Int = 0) {
         for at in pages.keys where abs(at - index) > 1 {
             pages[at]?.showing(false)
@@ -286,12 +272,10 @@ final class MediaViewer: NSView {
             return
         }
         let step = target - index
-        // Coming from far along the strip, only the neighbor slides in.
         index = target
         show(animated: true, from: step > 0 ? 1 : -1)
     }
 
-    /// There is nothing further that way.
     private func bounce(_ direction: CGFloat) {
         stopSlide()
         NSAnimationContext.runAnimationGroup({ context in
@@ -308,8 +292,6 @@ final class MediaViewer: NSView {
     }
 
     private func swiped(_ event: NSEvent) {
-        // A mouse's wheel tells no gesture: enough of it sideways is one step, and what follows
-        // of the same turn does nothing.
         if !event.hasPreciseScrollingDeltas || (event.phase.isEmpty && event.momentumPhase.isEmpty) {
             guard abs(event.scrollingDeltaX) > abs(event.scrollingDeltaY), event.timestamp - lastWheelStep > 0.35 else { return }
             wheel += event.scrollingDeltaX
@@ -319,15 +301,12 @@ final class MediaViewer: NSView {
             lastWheelStep = event.timestamp
             return
         }
-        // The fingers are off once the glide after them begins, whether or not their end came.
         if !event.momentumPhase.isEmpty {
             if swiping { letGo(at: event.timestamp) }
             return
         }
         switch event.phase {
         case .mayBegin, .began, .changed:
-            // Fingers down, or moving again after resting: the track stops where it shows, a slide
-            // still under way included, and follows them from there.
             if !swiping { catchTrack(at: event.timestamp) }
             swiping = true
             follow(event)
@@ -369,7 +348,6 @@ final class MediaViewer: NSView {
         track.frame.origin.x = edge ? swipe * 0.28 : swipe
     }
 
-    /// Let go: on to the next past a sixth of the width or flicked that way, else back.
     private func settle(at time: TimeInterval) {
         let speed = time - lastSwipe < 0.1 ? swipeSpeed : 0
         let far = bounds.width * 0.16
@@ -394,15 +372,12 @@ final class MediaViewer: NSView {
         CardMotion.slide(layer, by: CGPoint(x: x, y: 0), settle: settle)
     }
 
-    /// The track stays where it shows now, a slide under way stopped there.
     private func stopSlide() {
         guard let layer = track.layer, layer.animationKeys()?.isEmpty == false else { return }
         let shown = track.frame.minX + (layer.presentation()?.position.x ?? layer.position.x) - layer.position.x
         layer.removeAllAnimations()
         track.frame.origin.x = shown
     }
-
-    // MARK: Keys
 
     private func watchKeys() {
         keys = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
@@ -436,17 +411,13 @@ final class MediaViewer: NSView {
     }
 
     override var acceptsFirstResponder: Bool { true }
-    /// A click on nothing closes it.
     override func mouseDown(with event: NSEvent) {
         guard !closing, event.clickCount == 1 else { return }
         let point = convert(event.locationInWindow, from: nil)
         if let page = pages[index], !page.convert(page.fittedFrame, to: self).contains(point) { close() }
     }
-    /// A swipe over a video, or beside what shows.
     override func scrollWheel(with event: NSEvent) { swiped(event) }
     override func magnify(with event: NSEvent) {}
-
-    // MARK: Controls
 
     private var roomInsets: NSEdgeInsets {
         NSEdgeInsets(top: 56, left: 72, bottom: gallery.items.count > 1 ? 84 : 28, right: 72)
@@ -494,19 +465,15 @@ final class MediaViewer: NSView {
     }
     override func mouseMoved(with event: NSEvent) { showChrome() }
 
-    // MARK: Layout
-
     override func layout() {
         super.layout()
         backdrop.frame = bounds
         shade.frame = bounds
-        // Only its size: setting where it is would end a slide under way at once.
         if track.frame.size != bounds.size { track.frame = CGRect(x: track.frame.minX, y: 0, width: bounds.width, height: bounds.height) }
         flight.frame = bounds
         for (at, page) in pages {
             page.frame = CGRect(x: CGFloat(at - index) * bounds.width, y: 0, width: bounds.width, height: bounds.height)
         }
-        // Past the window's buttons, as its title is.
         let actionWidth = CGFloat(buttons.count) * BarButton.size.width + 8
         actionsGlass.frame = CGRect(x: bounds.width - actionWidth - 12, y: 6, width: actionWidth, height: 40)
         actions.frame = CGRect(origin: .zero, size: actionsGlass.frame.size)

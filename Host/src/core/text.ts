@@ -1,4 +1,3 @@
-/// Cuts every string longer than `limit` inside `value`, and lists where it did as dotted paths.
 export function truncateStrings<T>(value: T, limit: number): { value: T; truncated: string[] } {
   const truncated: string[] = [];
   const visit = (current: unknown, path: string): unknown => {

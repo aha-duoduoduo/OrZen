@@ -16,12 +16,8 @@ interface Identity {
   models: { value: string; name: string }[];
   efforts: string[];
   modes: { id: string; name: string }[];
-  /// The context window its models report.
   window: number;
-  /// How the agent asks a question: Antigravity by a permission request with an `interaction_`
-  /// ID, which the Host's flavor for it shows as a question; the others have no way the Host reads.
   asks: boolean;
-  /// How it names a session: in an update as the turn runs, in its session list, or not at all.
   names: 'update' | 'list' | null;
 }
 
@@ -52,8 +48,6 @@ const IDENTITIES: Record<string, Identity> = {
 const who = process.env.DEMO_ACP ?? 'antigravity';
 const identity = IDENTITIES[who];
 if (!identity) throw new Error(`DEMO_ACP must be one of ${Object.keys(IDENTITIES).join(', ')}`);
-// ORZEN_DEMO_MODELS=<n>: OpenCode and DeepSeek list n more, as a gateway to many providers does,
-// for the page that chooses which ones OrZen offers.
 const providers = ['openrouter', 'xapi', 'zai', 'moonshot', 'qwen', 'mistral', 'minimax', 'stepfun'];
 const families = ['GLM', 'Kimi', 'Qwen', 'Mistral', 'MiniMax', 'Step'];
 identity.models.push(...Array.from({ length: who === 'antigravity' ? 0 : Number(process.env.ORZEN_DEMO_MODELS ?? 0) }, (_, index) => {
@@ -71,11 +65,9 @@ interface Session {
   mode: string | null;
   title: string | null;
   updatedAt: string;
-  /// Prompts sent while a turn runs, taken into it; each answers when the turn's work is done.
   joined: string[];
   running: Promise<PromptResponse> | null;
   cancelled: boolean;
-  /// Ends the pause the turn is in, when it is cancelled.
   wake: (() => void) | null;
 }
 
@@ -95,7 +87,6 @@ function open(id: string, cwd: string, servers: McpServer[]): Session {
   return session;
 }
 
-/// A pause a cancel ends: a wait of an hour or more is a turn left running until it is stopped.
 function pause(session: Session, seconds: number, kept = false): Promise<void> {
   if (session.cancelled) return Promise.resolve();
   return Promise.race([sleep(seconds, kept), new Promise<void>(resolve => { session.wake = resolve; })]).finally(() => { session.wake = null; });
@@ -123,7 +114,6 @@ function modes(session: Session): SessionModeState | undefined {
 
 const KINDS: Record<string, ToolKind> = { command: 'execute', read: 'read', search: 'search', edit: 'edit', write: 'edit', web_search: 'fetch', web_fetch: 'fetch' };
 
-/// What the agent titles a call, as its tools do.
 function title(step: ToolStep): string {
   const input = step.input;
   switch (step.name) {
@@ -137,7 +127,6 @@ function title(step: ToolStep): string {
   }
 }
 
-/// A title for a conversation from its first message, or from the Host's request for one.
 function titleFor(prompt: string): string {
   const message = prompt.includes('User message:\n') ? prompt.split('User message:\n').at(-1)! : prompt;
   return message.trim().split('\n')[0]!.slice(0, 20) || '新对话';
@@ -148,7 +137,6 @@ const text = (words: string): ToolCallContent[] => (words ? [{ type: 'content', 
 new AgentSideConnection(client => {
   const send = (session: Session, update: SessionUpdate) => client.sessionUpdate({ sessionId: session.id, update });
 
-  /// A tool call as it starts; the ID it runs under.
   async function begin(session: Session, step: ToolStep, status: 'pending' | 'in_progress'): Promise<string> {
     const id = `call_${++calls}`;
     const path = typeof step.input.path === 'string' ? step.input.path : null;
@@ -177,7 +165,6 @@ new AgentSideConnection(client => {
     });
   }
 
-  /// Each question as Antigravity asks one: a permission request whose options are the answers.
   async function ask(session: Session, questions: Question[]): Promise<boolean> {
     if (!identity!.asks) return true;
     for (const question of questions) {
@@ -192,7 +179,6 @@ new AgentSideConnection(client => {
     return true;
   }
 
-  /// One step; false when the turn ends with it.
   async function play(session: Session, step: Step): Promise<boolean> {
     if ('think' in step) await say(session, step.think, 'agent_thought_chunk');
     else if ('say' in step) await say(session, step.say, 'agent_message_chunk');
@@ -230,7 +216,6 @@ new AgentSideConnection(client => {
     return true;
   }
 
-  /// The prompt's turn, then each prompt sent into it.
   async function run(session: Session, prompt: string): Promise<PromptResponse> {
     let context = 0;
     let said = 0;
@@ -272,7 +257,6 @@ new AgentSideConnection(client => {
       const session = open(`${who}-${process.pid}-${++made}`, params.cwd, params.mcpServers);
       return { sessionId: session.id, configOptions: configOptions(session), ...(modes(session) ? { modes: modes(session) } : {}) };
     },
-    // A session of an earlier process goes on with no history: the Host already has it.
     resumeSession: async params => {
       const session = sessions.get(params.sessionId) ?? open(params.sessionId, params.cwd, params.mcpServers ?? []);
       return { configOptions: configOptions(session), ...(modes(session) ? { modes: modes(session) } : {}) };
@@ -321,7 +305,6 @@ new AgentSideConnection(client => {
         session.joined.push(words);
         return session.running;
       }
-      // The Host's own session for a single answer, such as a title, has none of its tools.
       if (!session.servers.length) {
         await send(session, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: titleFor(words) } });
         return { stopReason: 'end_turn' };

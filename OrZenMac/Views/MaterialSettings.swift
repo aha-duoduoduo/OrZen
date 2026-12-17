@@ -1,9 +1,6 @@
 import AppKit
 import SwiftUI
 
-/// The window's materials, tried over one's own wallpaper (`MaterialTuning`): for the dark and
-/// the light appearance apart, each surface's glass or frost and what goes with it. They change
-/// in the window as they are moved.
 struct MaterialSection: View {
     private let tuning = MaterialTuning.shared
     private let look = MaterialTuning.look(of: NSApp.effectiveAppearance)
@@ -83,7 +80,6 @@ struct MaterialSection: View {
         }
     }
 
-    /// The system's frosts, by what it made each for.
     private static let materials: [(NSVisualEffectView.Material, String)] = [
         (.underWindowBackground, String(localized: "窗口底层")),
         (.windowBackground, String(localized: "窗口背景")),

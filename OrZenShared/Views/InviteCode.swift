@@ -32,10 +32,8 @@ struct InviteCode: View {
         .accessibilityLabel(Text("邀请二维码"))
     }
 
-    /// The quiet margin around the code, in modules, as the standard asks.
     static let margin = 4
 
-    /// The code's modules, row by row, without the generator's own margin.
     static func modules(_ text: String) -> [[Bool]]? {
         if let cached = cache[text] { return cached }
         let filter = CIFilter.qrCodeGenerator()
@@ -64,7 +62,6 @@ struct InviteCode: View {
     @MainActor private static var cache: [String: [[Bool]]] = [:]
 }
 
-/// How long an invitation still holds, counted down from when it was made: "9:41 后过期 · 仅可使用一次".
 struct InviteExpiry: View {
     var made: Date
     static let length: TimeInterval = 600
@@ -78,9 +75,6 @@ struct InviteExpiry: View {
     }
 }
 
-/// The invitation being shown (docs/connection.md): made as it opens, left on the machines reached
-/// now, and made again when it runs out while still shown. Its QR code is drawn light straight on
-/// the dark, the new device scans it; its link is copied or shared to a Mac.
 @MainActor @Observable
 final class InvitationState {
     var link: URL?
@@ -88,7 +82,6 @@ final class InvitationState {
     var error: String?
     var copied = false
 
-    /// Makes one, and a new one each time it runs out, for as long as the task that calls it lasts.
     func keep(_ app: AppModel) async {
         while !Task.isCancelled {
             do {
@@ -103,8 +96,6 @@ final class InvitationState {
         }
     }
 
-    /// A test build's made-up link of an invitation's length (`-OrZenInviteSample <link>`): the page
-    /// without an owner's key or a machine.
     static var sample: URL? {
         #if ORZEN_TEST_HOOKS
         UserDefaults.standard.string(forKey: "OrZenInviteSample").flatMap(URL.init(string:))
@@ -151,7 +142,6 @@ final class InvitationState {
             .disabled(link == nil)
     }
 
-    /// Drawn as CardButton's quiet one, beside the copy.
     @ViewBuilder var shareButton: some View {
         if let link {
             ShareLink(item: link) {

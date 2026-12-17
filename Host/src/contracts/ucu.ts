@@ -1,6 +1,3 @@
-// Where the `ucu` program is: the link UCU's installer from source puts in ~/.local/bin, else the
-// program inside UCU.app, which the downloaded app has and links nowhere. The app is found by its id,
-// in the usual folders and then by Spotlight. What registers it with agents still names it `ucu`.
 import { constants } from 'node:fs';
 import { access } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -18,7 +15,6 @@ export function inMachineHost(paths: { home: string; data: string }, extension: 
 
 export type UcuSearch = AppSearch;
 
-/// The program's path; null without UCU.
 export async function ucuProgram(home: string, search: UcuSearch = {}): Promise<string | null> {
   const link = join(home, '.local', 'bin', 'ucu');
   if (await executable(link)) return link;

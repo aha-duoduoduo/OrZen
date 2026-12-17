@@ -15,9 +15,7 @@ final class QuoteTray: NSView, NSTextFieldDelegate {
 
     private var cards: [Card] = []
     private(set) var quotes: [QuoteDraft] = []
-    /// A note or a removal changed the quotes; the tray's height may have too.
     var onChange: (([QuoteDraft]) -> Void)?
-    /// Return in a note: on to the message.
     var onReturn: (() -> Void)?
     private static let gap: CGFloat = 6
     private static var noteHeight: CGFloat { max(22, (22 * Theme.fontScale).rounded()) }
@@ -63,7 +61,6 @@ final class QuoteTray: NSView, NSTextFieldDelegate {
         refreshFont(width: width)
     }
 
-    /// The cards' words at the text size now; what is being written in a note stays.
     func refreshFont(width: CGFloat) {
         for (card, quote) in zip(cards, quotes) {
             card.passage.attributedStringValue = TextStyles.plain(quote.text.replacingOccurrences(of: "\n", with: " "), font: Theme.meta(),
@@ -74,7 +71,6 @@ final class QuoteTray: NSView, NSTextFieldDelegate {
         needsLayout = true
     }
 
-    /// The passages' heights at this width: one line or two.
     func measure(width: CGFloat) {
         let textWidth = max(40, width - 12 - 10 - 32)
         for card in cards {
@@ -83,7 +79,6 @@ final class QuoteTray: NSView, NSTextFieldDelegate {
         }
     }
 
-    /// Puts the caret in the newest note.
     func focusLastNote() {
         guard let last = cards.last else { return }
         window?.makeFirstResponder(last.note)

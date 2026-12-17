@@ -9,7 +9,6 @@ export interface PiTemplate {
   name: string;
   mode: TemplateMode;
   content: string;
-  /// Pi models (`provider/model`) that use it.
   models: string[];
   updatedAt: string;
 }
@@ -19,18 +18,12 @@ export interface SaveTemplate {
   mode: TemplateMode;
   content: string;
   models: string[];
-  /// The name it had, when renamed.
   previous?: string;
 }
 
-/// The extension file in Pi's extensions folder; OrZen owns it.
 export const TEMPLATES_EXTENSION = 'orzen-model-prompts.ts';
 const SOURCE = new URL('./pi-model-prompts.ts', import.meta.url);
 
-/// Pi's model templates on this machine, in its agent folder (`~/.pi/agent`): a Markdown file a
-/// template in `model-prompts/`, its mode in the front matter, and `models.json` naming each
-/// model's template. Pi applies them through `pi-model-prompts.ts`, installed into Pi's
-/// extensions folder with the first template.
 export class PiTemplates {
   readonly folder: string;
   readonly extension: string;
@@ -59,8 +52,6 @@ export class PiTemplates {
     }).sort((a, b) => a.name.localeCompare(b.name));
   }
 
-  /// Writes the template and gives it exactly these models: one taken from another template
-  /// moves here, one this template had and no longer lists goes back to Pi's own prompt.
   async save(input: SaveTemplate): Promise<PiTemplate> {
     const name = templateName(input.name);
     const previous = input.previous ? templateName(input.previous) : null;
@@ -85,15 +76,12 @@ export class PiTemplates {
     await this.#writeModels(Object.fromEntries(Object.entries(this.#models()).filter(([, template]) => template !== name)));
   }
 
-  /// The provider's models under its new name.
   async renameProvider(from: string, to: string): Promise<void> {
     const models = this.#models();
     const renamed = Object.entries(models).map(([model, template]) => [model.startsWith(`${from}/`) ? `${to}/${model.slice(from.length + 1)}` : model, template]);
     if (renamed.some(([model]) => !(model! in models))) await this.#writeModels(Object.fromEntries(renamed));
   }
 
-  /// Puts the extension into Pi's folder, or brings an installed one up to this Host's version.
-  /// Pi loads it when a session starts; a running one takes it with `/reload`.
   async install(): Promise<void> {
     const source = readFileSync(SOURCE, 'utf8');
     if (existsSync(this.extension) && readFileSync(this.extension, 'utf8') === source) return;

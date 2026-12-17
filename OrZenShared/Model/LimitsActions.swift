@@ -1,10 +1,6 @@
 import Foundation
 import OrZenKit
 
-/// An agent's account as the settings and the phone's menu show its limits: one account once,
-/// whatever machines report it (the latest report), with the machine that reported it, which acts
-/// for it, and the name it goes by: the agent's, the account's added when the agent has more than
-/// one.
 struct LimitsAccount: Identifiable {
     var host: HostModel
     var agent: String
@@ -24,7 +20,6 @@ struct LimitsAccount: Identifiable {
             guard let limits = entry.limits,
                   let host = hosts.first(where: { $0.limits.contains { $0.agent == entry.agent && $0.limits == limits } }) else { return nil }
             var name = host.agentName(entry.agent)
-            // Only with more than one account of an agent is there anything to tell apart.
             if entries.filter({ $0.agent == entry.agent }).count > 1, let account = limits.account?.label { name += " · \(account)" }
             return LimitsAccount(host: host, agent: entry.agent, name: name, limits: limits)
         }
@@ -36,24 +31,19 @@ struct LimitsAccount: Identifiable {
 /// when it was not what was asked.
 @MainActor @Observable
 final class LimitsActions {
-    /// What is being done: `query|<agent>` or the reset's id.
     private(set) var busy: String?
-    /// What to tell, as an alert.
     var notice: String?
-    /// The reset waiting for its confirmation.
     var confirming: Pending?
 
     struct Pending: Identifiable {
         var host: HostModel
         var agent: String
         var reset: LimitReset
-        /// What it fills up again, as the confirmation says.
         var restores: String
         var id: String { reset.id }
         var title: String { String(localized: "使用\(reset.label ?? String(localized: "重置"))？") }
     }
 
-    /// The agents whose resets are open in settings.
     var opened: Set<String> = []
 
     func isQuerying(_ agent: String) -> Bool { busy == "query|\(agent)" }

@@ -2,11 +2,6 @@ import AppKit
 import OrZenKit
 import WebKit
 
-/// A page or a file, on a card of its own: the page in WebKit (kept apart from the browser's data),
-/// Markdown set as a document (`DocumentView`), a picture, PDF or video on the viewer's own pages,
-/// anything else as text in its language's colors. A file on another machine is read through its Host
-/// into a copy, removed with the card. A text file can be changed in place (`FileEditing`). Reloading,
-/// editing and opening it outside are in the card's title row.
 @MainActor
 final class PreviewController: NSViewController, CardContent, WKNavigationDelegate, WKUIDelegate {
     var onCardChange: (() -> Void)?
@@ -23,7 +18,6 @@ final class PreviewController: NSViewController, CardContent, WKNavigationDelega
     private var shown: NSView?
     private var web: WKWebView?
     private var editing: FileEditing<SourceEditor>?
-    /// How far down it was read, to come back to once it shows again.
     private var returning: CGFloat?
 
     init(app: AppModel, resource: PreviewResource) {
@@ -42,7 +36,6 @@ final class PreviewController: NSViewController, CardContent, WKNavigationDelega
         return canEdit ? [edit] + own : own
     }
 
-    /// A text file that has been read, on a machine whose Host can write it.
     private var canEdit: Bool {
         guard case .file = resource.content, [.markdown, .text, .page].contains(resource.kind) else { return false }
         return loaded != nil && resource.host?.offers("files.write") == true
@@ -63,7 +56,6 @@ final class PreviewController: NSViewController, CardContent, WKNavigationDelega
         show()
     }
 
-    /// Pages pause their sound and video while the card is behind another or put away.
     override func viewWillAppear() {
         super.viewWillAppear()
         web?.setAllMediaPlaybackSuspended(false)
@@ -73,8 +65,6 @@ final class PreviewController: NSViewController, CardContent, WKNavigationDelega
         super.viewDidDisappear()
         web?.setAllMediaPlaybackSuspended(true)
     }
-
-    // MARK: Showing
 
     private func show() {
         let next = resource
@@ -117,7 +107,6 @@ final class PreviewController: NSViewController, CardContent, WKNavigationDelega
         }
     }
 
-    /// A video or sound plays where it is on this Mac, and by address from another machine's copy.
     private func showVideo(_ resource: PreviewResource) {
         guard let item = resource.mediaItem else { return }
         var local: URL?
@@ -131,7 +120,6 @@ final class PreviewController: NSViewController, CardContent, WKNavigationDelega
         switch resource.kind {
         case .web, .page:
             let web = page()
-            // Its own folder too, for what the page loads beside it.
             web.loadFileURL(ready.url, allowingReadAccessTo: ready.url.deletingLastPathComponent())
             display(web)
         case .picture, .document:
@@ -158,10 +146,8 @@ final class PreviewController: NSViewController, CardContent, WKNavigationDelega
         }
     }
 
-    /// A page or a file follows no conversation.
     func cardCameForward() {}
 
-    /// The card is closed: the copy of a file goes, a page stops loading.
     func cardClosed() {
         loading?.cancel()
         editing?.saveLast { [app] in app.lastError = $0 }
@@ -199,15 +185,12 @@ final class PreviewController: NSViewController, CardContent, WKNavigationDelega
         }
     }
 
-    /// Room under text, clear of the card's corners.
     private static let textFoot: CGFloat = 12
 
     private static func failure(_ error: Error, remote: Bool) -> String {
         if (error as? CocoaError)?.code == .fileReadCorruptFile { return String(localized: "不是文本文件") }
         return remote ? String(localized: "读不到这个文件：\(error.localizedDescription)") : error.localizedDescription
     }
-
-    // MARK: Actions
 
     private func startEditing() {
         guard editing == nil else { return }
@@ -223,7 +206,6 @@ final class PreviewController: NSViewController, CardContent, WKNavigationDelega
                 self.display(editing.editor)
                 self.view.window?.makeFirstResponder(editing.editor.focusTarget)
                 self.onCardChange?()
-                // Once it has its size, at about where it was being read.
                 DispatchQueue.main.async { editing.editor.open(at: fraction) }
             } catch {
                 guard !Task.isCancelled, let window = self.view.window else { return }
@@ -236,8 +218,6 @@ final class PreviewController: NSViewController, CardContent, WKNavigationDelega
         }
     }
 
-    /// Goes back to reading once the file says what was typed, at about the same place. A file
-    /// that could not be written stays open, with what was typed.
     private func finishEditing() {
         guard let editing else { return }
         Task { [weak self] in
@@ -260,8 +240,6 @@ final class PreviewController: NSViewController, CardContent, WKNavigationDelega
         if case .web = resource.content { web?.reload() } else { show() }
     }
 
-    /// A page in the browser; a file on this Mac in the editor its folder opens in, a copy of one
-    /// from another machine in the app that opens its kind.
     private func openOutside() {
         switch resource.content {
         case .web(let url): NSWorkspace.shared.open(web?.url ?? url)
@@ -275,8 +253,6 @@ final class PreviewController: NSViewController, CardContent, WKNavigationDelega
         }
     }
 
-    // MARK: Pages
-
     private func page() -> WKWebView {
         if let web { return web }
         let configuration = WKWebViewConfiguration()
@@ -288,7 +264,6 @@ final class PreviewController: NSViewController, CardContent, WKNavigationDelega
         return web
     }
 
-    /// Links to other kinds of address (mail, an app's own) go to the system.
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction, decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void) {
         guard let url = action.request.url, let scheme = url.scheme?.lowercased(), !["http", "https", "file", "about", "data", "blob"].contains(scheme) else {
             return decisionHandler(.allow)
@@ -297,7 +272,6 @@ final class PreviewController: NSViewController, CardContent, WKNavigationDelega
         decisionHandler(.cancel)
     }
 
-    /// A link meant for a new window opens here instead.
     func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration, for action: WKNavigationAction,
                  windowFeatures: WKWindowFeatures) -> WKWebView? {
         if action.targetFrame == nil { webView.load(action.request) }
@@ -307,8 +281,6 @@ final class PreviewController: NSViewController, CardContent, WKNavigationDelega
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) { failed(error) }
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { failed(error) }
 
-    /// A load given up for the next one (a redirect, another link) or handed to a download is
-    /// not a failure; one that is says why over the page.
     private func failed(_ error: Error) {
         let error = error as NSError
         if error.domain == NSURLErrorDomain, error.code == NSURLErrorCancelled { return }
@@ -362,7 +334,6 @@ private final class TextPreview: NSScrollView {
             view.textContainer?.widthTracksTextView = false
             view.textContainer?.size = CGSize(width: CGFloat.greatestFiniteMagnitude, height: .greatestFiniteMagnitude)
         }
-        // A long file lays out as far as it is read, not all at once.
         view.layoutManager?.allowsNonContiguousLayout = true
         if numbered {
             let numbers = LineNumbers(text.string)
@@ -379,8 +350,6 @@ private final class TextPreview: NSScrollView {
 }
 
 private extension NSTextView {
-    /// Brings a line to the top, three lines of what comes before it above, marked as a found word
-    /// is, as the phone shows it.
     func reveal(line: Int) {
         let text = string as NSString
         var location = 0

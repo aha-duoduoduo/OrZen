@@ -9,7 +9,6 @@ import { connectAgent, type AcpAgentConfig } from './session.ts';
 const DEFAULT_SUMMARY_TIMEOUT_MS = 30_000;
 const INVALID_PARAMS = -32602;
 
-/// Same brief Codex's `summarizeThread` gives: no tool calls, exact details, user's language.
 const SUMMARY_PROMPT = [
   'Do not call any tool. Another AI agent takes this conversation over and cannot read your context.',
   'Write what it needs to go on: what the user asked for, decisions made and why, commands run and what they showed,',

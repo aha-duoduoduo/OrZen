@@ -1,15 +1,11 @@
 import AppKit
 import OrZenKit
 
-/// What the list above the composer offers: the agent's commands while a message starts with
-/// `/`, or the project's files and folders while a word starts with `@`.
 enum Suggestion: Equatable {
     case command(AgentCommand)
     case file(ProjectEntry)
 }
 
-/// The suggestions above the composer. Up and down move the highlight; the composer takes the
-/// highlighted one on Return or Tab.
 @MainActor
 final class SuggestionListView: NSView {
     var onChoose: ((Suggestion) -> Void)?
@@ -23,7 +19,6 @@ final class SuggestionListView: NSView {
     static let rowHeight: CGFloat = 32
     static let maxVisible = 7
     static let padding: CGFloat = 6
-    /// The composer's text and add button, from its left edge (`ComposerView`).
     static let textLeft: CGFloat = 42
     static let iconCenter: CGFloat = 22
 
@@ -38,7 +33,6 @@ final class SuggestionListView: NSView {
         scroll.autohidesScrollers = true
         scroll.scrollerStyle = .overlay
         scroll.automaticallyAdjustsContentInsets = false
-        // The composer's corners, its rows' concentric inside them.
         glass.cornerRadius = Theme.cardRadius
         // Darker than the composer's glass: it floats over text, which should not read through it.
         glass.tintColor = Theme.groundTint
@@ -52,8 +46,6 @@ final class SuggestionListView: NSView {
 
     override var isFlipped: Bool { true }
 
-    /// The commands matching `query`, the name typed after `/`: those whose name starts with it
-    /// first, then those that contain it.
     static func matches(_ commands: [AgentCommand], _ query: String) -> [AgentCommand] {
         let query = query.lowercased()
         guard !query.isEmpty else { return commands }
@@ -69,8 +61,6 @@ final class SuggestionListView: NSView {
         if case .file = items.first { setAccessibilityLabel(String(localized: "文件")) } else { setAccessibilityLabel(String(localized: "命令")) }
         while rows.count < items.count {
             let row = PaletteRow(frame: .zero)
-            // The words start where the composer's do, under what was typed; a file's symbol
-            // over the add button.
             row.leading = Self.textLeft - Self.padding
             row.iconCenter = Self.iconCenter - Self.padding
             row.onHover = { [weak self, weak row] in
@@ -91,10 +81,7 @@ final class SuggestionListView: NSView {
         let appearing = isHidden && !items.isEmpty
         isHidden = items.isEmpty
         needsLayout = true
-        // A new list starts at its top.
         if keep == nil { list.scroll(.zero) }
-        // It comes in softly; it goes at once, as a choice is made. On the layer: the glass in it
-        // does not follow the view's alpha.
         if appearing, let layer {
             let fade = CABasicAnimation(keyPath: "opacity")
             fade.fromValue = 0
@@ -120,8 +107,6 @@ final class SuggestionListView: NSView {
         list.scrollToVisible(rows[index].frame.insetBy(dx: 0, dy: -Self.padding))
     }
 
-    /// A command by its name and what it does; a file by its name and the folder it is in, a
-    /// folder with “/” after its name.
     private func entry(_ item: Suggestion) -> PaletteEntry {
         switch item {
         case .command(let command):

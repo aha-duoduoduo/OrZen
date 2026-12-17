@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process';
+import { access } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { RequestPermissionRequest, SessionUpdate } from '@agentclientprotocol/sdk';
 import type { AcpFlavor, FlavorQuestion } from './flavor.ts';
@@ -12,14 +13,8 @@ import { AntigravityQuota, isAntigravityQuotaFolder } from './antigravity-quota.
 import { antigravityNativeConfig } from './antigravity-config.ts';
 import { rulesFile } from '../rules-file.ts';
 
-/// Where Google's installer reads the newest version for each system.
 const MANIFESTS = 'https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests';
 
-/// Google's Antigravity CLI, through its ACP server (`agy acp`), the way Google offers it to other
-/// clients. What it does its own way (docs/host.md, “Antigravity”): a message sent mid-turn is the
-/// next prompt; questions come as permission requests with `interaction_` IDs; its checklist is
-/// an `update_steps` tool call; it takes HTTP MCP servers without declaring them, and the
-/// conversation's instructions in `_meta.antigravity`.
 export const antigravityFlavor: AcpFlavor = {
   // 1.5.0 takes a prompt sent during a turn into it; 1.4 queued it.
   steersWithPrompt: initialized => atLeast(initialized.agentInfo?.version, [1, 5, 0]),
@@ -29,8 +24,6 @@ export const antigravityFlavor: AcpFlavor = {
   forkAfter: messageId => ({ jetbrains: { air: { fork: { messageId } } } }),
   // 1.5.18 answered “/compact Keep the code word.” as a message, searching and all (2026-11-27).
   compactAlone: true,
-  // Its ACP server does not notify compaction or expose a summary; handoff asks a read-only fork
-  // to summarize its context when older history does not fit.
   silentCompaction: true,
   modes: {
     default: { name: '逐项确认', description: '修改文件、运行命令前先问你' },
@@ -76,8 +69,6 @@ export const antigravityFlavor: AcpFlavor = {
   }
 };
 
-/// When "Resets in 33h22m5s" is, said at `now`; any of days, hours, minutes and seconds may be
-/// missing. Null when it says no time.
 function resetsIn(text: string, now: number): string | null {
   const [, days, hours, minutes, seconds] = /\bresets in\s+(?:(\d+)d)?\s*(?:(\d+)h)?\s*(?:(\d+)m)?\s*(?:(\d+)s)?/i.exec(text) ?? [];
   const length = ((Number(days ?? 0) * 24 + Number(hours ?? 0)) * 60 + Number(minutes ?? 0)) * 60 + Number(seconds ?? 0);
@@ -94,7 +85,6 @@ export async function antigravityAgent(
   const program = antigravityProgram(command, environment);
   return {
     id: 'antigravity', name: 'Antigravity', command, args: ['acp', '--disable-telemetry'],
-    // OrZen updates it by hand; it would replace itself in the background, several times a week.
     env: { AGY_CLI_DISABLE_AUTO_UPDATE: 'true' },
     flavor: antigravityFlavor,
     program,
@@ -111,14 +101,26 @@ export async function antigravityAgent(
 
 /// Whether agy is signed in, as `agy login --status` says: 0 signed in, 1 not (since 1.5.28, by its
 /// release notes). It finds the sign-in wherever its version keeps it: 1.5.32 has none in the file
-/// or the keychain item earlier ones used (GitHub issue #4, 2026-12-16). Unknown for an older one.
+/// or the keychain item earlier ones used (GitHub issue #4, 2026-12-16). An older one has no such
+/// command and is looked for where those versions keep it.
 export function antigravitySignedIn(command: string, environment: NodeJS.ProcessEnv, version?: string | null): Promise<boolean | null> {
-  if (version && !atLeast(version, [1, 5, 28])) return Promise.resolve(null);
+  if (version && !atLeast(version, [1, 5, 28])) return signedInBefore128(environment);
   return new Promise(resolve => {
     const child = execFile(command, ['login', '--status'], { env: { ...environment, AGY_CLI_DISABLE_AUTO_UPDATE: 'true' }, timeout: 15_000 },
       error => resolve(!error ? true : error.code === 1 ? false : null));
     child.stdin?.end();
   });
+}
+
+/// Before 1.5.28: a file under the user's folder, or on a Mac since 1.5.19 the login keychain
+/// (service gemini, account antigravity) with no file (2026-12-04). Unknown elsewhere.
+async function signedInBefore128(environment: NodeJS.ProcessEnv): Promise<boolean | null> {
+  if (await access(join(environment.HOME || homedir(), '.gemini', 'jetski-standalone-oauth-token')).then(() => true, () => false)) return true;
+  if (platform() !== 'darwin') return null;
+  // Without -w or -g it says only whether the item is there: no secret, no keychain prompt; 44 when
+  // it is not (macOS 27.2, 2026-12-04). The same HOME as agy's, whose keychains it searches.
+  return new Promise(resolve => execFile('/usr/bin/security', ['find-generic-password', '-s', 'gemini', '-a', 'antigravity'],
+    { env: environment, timeout: 10_000 }, error => resolve(!error ? true : error.code === 44 ? false : null)));
 }
 
 /// Brought up to date by its own `agy update`, from the release Google's installer reads; not put
@@ -140,7 +142,6 @@ export function antigravityProgram(command: string, environment: () => Promise<N
   };
 }
 
-/// A question: one choice of the options, by their names; nothing written of one's own.
 function question(request: RequestPermissionRequest): FlavorQuestion | null {
   if (!request.toolCall.toolCallId.startsWith('interaction_') || !request.options.length) return null;
   const label = (option: RequestPermissionRequest['options'][number]) => option.name.trim() || option.optionId;
@@ -175,7 +176,6 @@ function written(question: Question): string {
   return `\n${question.question}\n${question.options.map((option, index) => `- [${index + 1}] ${option.label}\n`).join('')}`;
 }
 
-/// A call of its question tool, which it names beside the protocol's fields.
 function askCall(update: { title?: string | null }): boolean {
   return (update as { name?: unknown }).name === 'ask_question' || update.title === 'Run ask_question';
 }
@@ -185,9 +185,7 @@ function askCall(update: { title?: string | null }): boolean {
 /// tool's calls, and the question it writes out after one, are dropped too: `asks` shows it.
 function updates(options?: { replay?: boolean }): (update: SessionUpdate) => SessionUpdate | null {
   const calls = new Set<string>();
-  /// Its question tool's calls, whose later updates may name the call alone.
   const asked = new Set<string>();
-  /// The question as agy writes it out after asking, which the question card already shows.
   let echo = '';
   return update => {
     if (update.sessionUpdate === 'agent_message_chunk' && echo && update.content.type === 'text') {
@@ -201,8 +199,6 @@ function updates(options?: { replay?: boolean }): (update: SessionUpdate) => Ses
       return rest ? { ...update, content: { ...update.content, text: rest } } : null;
     }
     if (update.sessionUpdate !== 'tool_call' && update.sessionUpdate !== 'tool_call_update') return update;
-    // The question shows as a question, not as the call that asked it, nor as its text after it.
-    // While replaying past turns there is no question card, so the text written after it stays.
     if (askCall(update) || asked.has(update.toolCallId)) {
       if (update.sessionUpdate === 'tool_call' && !options?.replay) echo = (asks(update) ?? []).map(written).join('');
       if (update.status === 'completed' || update.status === 'failed') asked.delete(update.toolCallId);

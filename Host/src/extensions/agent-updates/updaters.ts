@@ -1,18 +1,14 @@
 import type { AgentProgram } from '../../contracts/agents.ts';
 import { errorText } from '../../contracts/errors.ts';
 
-/// How long a check for the newest version holds.
 const LATEST_KEPT_MS = 30 * 60_000;
 
 export interface AgentVersion {
   id: string;
   name: string;
-  /// The version here; null when it is not on this machine.
   version: string | null;
-  /// The newest there is; null when that could not be found out, which `checked` tells from there being none.
   latest: string | null;
   checked: boolean;
-  /// This machine's Node can run the newest.
   runnable: boolean;
   /// It can be put on a machine that has none. An agent that needs signing in afterwards cannot, from here.
   installable: boolean;
@@ -20,8 +16,6 @@ export interface AgentVersion {
   error: string | null;
 }
 
-/// One agent's program on this machine: which version it is, and bringing it up to date the way its
-/// adapter says. Sessions running keep what they started with.
 export class AgentUpdater {
   readonly id: string;
   #name: string;
@@ -48,7 +42,6 @@ export class AgentUpdater {
     };
   }
 
-  /// Starts bringing it to the newest version, or the one given; `status` says how it goes.
   start(version?: string): void {
     if (this.#state === 'installing') return;
     this.#state = 'installing';
@@ -98,7 +91,6 @@ export class AgentUpdater {
   }
 }
 
-/// Whether a Node version meets `>=x.y.z`, the only form these state. Anything else is taken as met.
 export function nodeSatisfies(version: string, engines: string | null): boolean {
   const wanted = /^>=\s*(\d+)(?:\.(\d+))?(?:\.(\d+))?$/.exec(engines?.trim() ?? '');
   if (!wanted) return true;

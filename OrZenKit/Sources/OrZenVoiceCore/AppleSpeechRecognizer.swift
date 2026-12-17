@@ -2,8 +2,6 @@ import AVFoundation
 import Foundation
 import Speech
 
-/// Built-in default speech recognition using Apple's on-device `SpeechAnalyzer` framework
-/// (`DictationTranscriber` with automatic punctuation, falling back to `SpeechTranscriber`).
 public enum AppleOnDeviceSpeech {
     private final class PrewarmGate: @unchecked Sendable {
         private let lock = NSLock()
@@ -44,7 +42,6 @@ public enum AppleOnDeviceSpeech {
         }
     }
 
-    /// Resolves the user's preferred speech locale.
     static func preferredLocale() -> Locale {
         if let first = Locale.preferredLanguages.first, !first.isEmpty {
             return Locale(identifier: first)
@@ -53,7 +50,6 @@ public enum AppleOnDeviceSpeech {
     }
 }
 
-/// One live on-device recognition utterance backed by `SpeechAnalyzer`.
 public final class AppleSpeechSession: VoiceRecognition, @unchecked Sendable {
     private let inputSampleRate: Double
     private let locale: Locale
@@ -201,7 +197,6 @@ public final class AppleSpeechSession: VoiceRecognition, @unchecked Sendable {
                 emit(.final(finalText.trimmingCharacters(in: .whitespacesAndNewlines)))
             }
         } catch is CancellationError {
-            // Cancelled by user.
         } catch {
             if !isCancelled {
                 let message = (error as? VoiceServiceError)?.message ?? error.localizedDescription

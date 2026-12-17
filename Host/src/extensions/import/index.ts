@@ -34,8 +34,6 @@ export function importer(): Extension {
       const selection = new ImportJob(host, places, 'selection');
       jobs = [all, selection];
       host.on('recovered', () => { for (const job of jobs) job.resume(); });
-      /// `{agent, cwd?, query?, limit?, archived?}`: the agent's sessions, newest first, with whether
-      /// each is already imported and whether its folder still exists; `archived`, those it keeps archived.
       host.method('candidates', async params => {
         const agent = required(params.agent, 'agent');
         const limit = Math.min(Math.max(Math.floor(Number(params.limit)) || 50, 1), MAX_LIST);
@@ -89,8 +87,6 @@ export function importer(): Extension {
         return { progress: progress && (params.id === undefined || params.id === progress.id) ? progress : null };
       });
 
-      /// `{agents}`: imports every session of theirs not in yet, in the background, and answers at
-      /// once with its progress; `import.progress` and the `progress` push follow it.
       host.method('all', params => {
         const agents = Array.isArray(params.agents) ? [...new Set(params.agents.map(String).filter(Boolean))] : [];
         if (!agents.length) throw new HostError('invalid', '没有选择要导入的 Agent');
@@ -105,7 +101,6 @@ export function importer(): Extension {
         return { counts: Object.fromEntries(agents.map(agent => [agent, pending.filter(entry => entry.agent === agent).length])), unlisted };
       });
 
-      /// The running import of everything, or the last one; null before any.
       host.method('progress', () => ({ progress: all.progress }));
     }
   };

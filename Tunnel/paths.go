@@ -20,15 +20,12 @@ const (
 	probeSpacing = 10 * time.Millisecond
 	probeWait    = 1500 * time.Millisecond
 	lossyPercent = 8
-	// One clean measurement can be luck: 40 packets at 15% loss come back this well about one time
-	// in seven. A path counts as good after this many, and is looked at again now and then.
 	cleanToTrust   = 3
 	measureAgain   = 10 * time.Minute
 	checkInterval  = 15 * time.Second
 	settleInterval = 2 * time.Second
 	settleChecks   = 6
 	failuresToDrop = 3
-	// Two checks of a direct path failing within this long send the forwards to the relay.
 	outageWindow = 10 * time.Minute
 	// Data through the tunnel this recently keeps a forward whose checks fail.
 	busyWindow = 30 * time.Second
@@ -97,7 +94,6 @@ func (f *forward) monitor(ctx context.Context) {
 			if client != nil && path == "direct" && auto && (clean < cleanToTrust || time.Since(measuredAt) > measureAgain) {
 				loss, err := m.measure(ctx, client)
 				if err == nil && loss >= lossyPercent {
-					// Once may be a burst on a good network: the same again decides.
 					loss, err = m.measure(ctx, client)
 				}
 				if err == nil {
@@ -125,7 +121,6 @@ func (f *forward) monitor(ctx context.Context) {
 	}
 }
 
-// check asks which way a ping goes now.
 func (f *forward) check(ctx context.Context) (path string, rttMs int, err error) {
 	client := f.currentClient()
 	if client == nil {

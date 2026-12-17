@@ -5,9 +5,7 @@ import { truncateStrings } from '../text.ts';
 import { HostError } from '../../contracts/errors.ts';
 import { withoutImagePaths } from '../../contracts/media-types.ts';
 
-/// Longer strings in item data are cut before they are stored.
 const STORED_TEXT_LIMIT = 512 * 1024;
-/// How much of an answer a conversation keeps as its preview.
 const PREVIEW_LENGTH = 200;
 
 export const now = (): string => new Date().toISOString();
@@ -34,7 +32,6 @@ export function stored(data: Record<string, unknown>): Record<string, unknown> {
   return truncateStrings(data, STORED_TEXT_LIMIT).value;
 }
 
-/// A new turn at the end of the conversation, with what is given and nothing else yet.
 export function newTurn(
   tx: Writer, { conversationId, status, input, from, ...given }: Pick<Turn, 'conversationId' | 'status' | 'input' | 'from'> & Partial<Turn>
 ): Turn {
@@ -54,7 +51,6 @@ export function newThread({ conversationId, agent, nativeId, model, ...given }: 
   };
 }
 
-/// The start of an answer, as a conversation shows it in the list.
 export function previewOf(text: string): string {
   return withoutImagePaths(text).trim().slice(0, PREVIEW_LENGTH);
 }

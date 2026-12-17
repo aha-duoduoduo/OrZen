@@ -1,4 +1,3 @@
-// Finding a Mac app by its bundle id: in the usual folders, then by Spotlight.
 import { execFile } from 'node:child_process';
 import { access } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -7,14 +6,10 @@ import { promisify } from 'node:util';
 const exec = promisify(execFile);
 
 export interface AppSearch {
-  /// Folders the app may be in; by default /Applications and ~/Applications.
   folders?: string[];
-  /// Whether to ask Spotlight for the app when it is in none of them, or a stand-in for tests.
   spotlight?: boolean | ((id: string) => Promise<string[]>);
 }
 
-/// `ORZEN_APP_FOLDERS` (folders joined by `:`): the only places apps are looked for, without
-/// Spotlight, so a test Host sees the apps it was given and not this Mac's.
 export function appSearch(environment: NodeJS.ProcessEnv = process.env): AppSearch {
   const folders = environment.ORZEN_APP_FOLDERS?.split(':').filter(Boolean);
   return folders?.length ? { folders, spotlight: false } : {};

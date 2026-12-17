@@ -14,6 +14,8 @@
 //                                    demo arguments, on the user's own Host (2026-12-06).
 //   stage type <pid> <text>          puts the text in the focused text area
 //   stage frame <window number>      prints the window's bounds: x y width height (points, top left)
+//   stage look <light|dark>          the test copy's look switched as settings would switch it (a test
+//                                    hook of the test build), with no window brought forward
 //   stage doubleclick <x> <y>        a real double click there (points, top left); the pointer goes back
 import AppKit
 import ApplicationServices
@@ -58,7 +60,6 @@ func backdrop(_ number: Int, _ path: String) {
     let window = NSWindow(contentRect: cocoa, styleMask: .borderless, backing: .buffered, defer: false)
     window.hasShadow = false
     window.isOpaque = true
-    // The picture fills the screen (aspect fill); the window shows the part of it under the window.
     let s = screen.frame
     let size = CGSize(width: picture.width, height: picture.height)
     let scale = max(s.width / size.width, s.height / size.height)
@@ -97,7 +98,6 @@ case "windows" where args.count == 2:
         (CGWindowListCopyWindowInfo([option], kCGNullWindowID) as? [[String: Any]] ?? [])
             .filter { ($0[kCGWindowOwnerPID as String] as? Int) == Int(args[2])! && ($0[kCGWindowLayer as String] as? Int) == 0 }
     }
-    // None on screen: the desktop they are on is not the one shown (a full-screen app is in front).
     let shown = windows(.optionOnScreenOnly)
     for info in shown.isEmpty ? windows(.optionAll) : shown {
         let r = CGRect(dictionaryRepresentation: info[kCGWindowBounds as String] as! NSDictionary)!
@@ -110,6 +110,8 @@ case "front" where args.count == 2:
     var error: NSDictionary?
     NSAppleScript(source: script)?.executeAndReturnError(&error)
     if let error { fail("\(error)") }
+case "look" where args.count == 2:
+    DistributedNotificationCenter.default().postNotificationName(.init("orzen.test.appearance"), object: args[2], userInfo: nil, deliverImmediately: true)
 case "frame" where args.count == 2:
     let r = bounds(Int(args[2])!)
     print(Int(r.minX), Int(r.minY), Int(r.width), Int(r.height))

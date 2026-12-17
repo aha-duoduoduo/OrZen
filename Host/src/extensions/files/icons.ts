@@ -2,8 +2,6 @@ import { open, readdir, realpath, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, dirname, extname, join, relative, resolve, sep } from 'node:path';
 
-/// A picture in a project that may be its own mark, best first: the app draws the first that
-/// makes a clear one-color shape.
 export interface IconCandidate {
   path: string;
   mimeType: string;
@@ -11,7 +9,6 @@ export interface IconCandidate {
   modifiedAt: string;
 }
 
-/// Where the icon the user chose lives, relative to the project: drawn before anything else.
 export const OWN_ICON = '.orzen/icon.svg';
 const LIMIT = 3;
 const THRESHOLD = 30;
@@ -20,11 +17,8 @@ const MAX_FOLDERS = 400;
 const MAX_SVG_BYTES = 200 * 1024;
 const MAX_PNG_BYTES = 4 * 1024 * 1024;
 const MIME: Record<string, string> = { '.svg': 'image/svg+xml', '.png': 'image/png' };
-// An app icon's pictures: an Xcode asset catalog's, or the folder `iconutil` makes an .icns from.
 const ICON_SET = /\.(appiconset|iconset)$/i;
 
-// Folders whose pictures belong to something else: dependencies and builds, other projects kept
-// for reference or research, tests, evidence and scratch work.
 const FOREIGN_FOLDERS = new Set([
   'node_modules', 'dist', 'out', 'target', 'vendor', 'pods', 'deriveddata', 'deriveddata.noindex', '.venv', 'venv', '__pycache__',
   '.next', '.nuxt', 'coverage', '.build', '.cache', 'tmp', 'temp', 'third_party', 'thirdparty', 'deps', 'references', 'reference',
@@ -32,8 +26,6 @@ const FOREIGN_FOLDERS = new Set([
   'tests', '__tests__', 'spec', 'evidence', 'artifacts', 'work', 'screenshots', 'snapshots', 'backup', 'backups', 'archive',
   'old', 'legacy', 'playground', '参考', '截图', '备份'
 ]);
-// Folders that only sort a project's own files; any other folder names a part of its own, or
-// another thing, whose pictures are less likely the project's.
 const PLAIN_FOLDERS = new Set([
   'assets', 'asset', 'images', 'image', 'img', 'icons', 'icon', 'logo', 'logos', 'brand', 'branding', 'media', 'static', 'public',
   'resources', 'resource', 'res', 'docs', 'doc', 'design', 'src', 'app', 'apps', 'web', 'www', 'site', 'client', 'frontend', 'ui',
@@ -41,10 +33,8 @@ const PLAIN_FOLDERS = new Set([
   'graphics', 'art', 'artwork'
 ]);
 const FOLDER_BONUS: Record<string, number> = { brand: 25, branding: 25, logo: 25, logos: 25, '.github': 15, assets: 10, images: 10, img: 10, icons: 10, icon: 10, public: 10, static: 10, media: 10, docs: 5 };
-// Other makers' marks that templates and docs carry.
 const FOREIGN_MARKS = /^(vite|react|vue|svelte|next|nuxt|vercel|netlify|angular|typescript|javascript|tauri|electron|node|nodejs|deno|bun|github|gitlab|docker|npm|pnpm|yarn|apple|google|android|windows|linux|chrome|firefox|safari|edge|discord|slack|telegram|twitter|x|facebook|wechat|cloudflare|rust|go|python|swift|tailwind|figma|openai|claude|anthropic)$/i;
 const DRAFTS = /(candidate|exploration|concept|preview|comparison|screenshot|screen-shot|demo|mock|draft|wip|sample|example|banner|cover|og-image|social|hero|placeholder|sprite|background|splash|reference)/i;
-// Words a mark's file name may carry beside the mark itself.
 const VARIANTS = new Set(['logo', 'icon', 'app', 'mark', 'symbol', 'emblem', 'glyph', 'favicon', 'brand', 'dark', 'light', 'white', 'black', 'mono', 'color', 'colour', 'small', 'large', 'big', 'mini', 'full', 'text', 'square', 'round', 'rounded', 'circle', 'transparent', 'horizontal', 'vertical', 'stacked', 'sm', 'md', 'lg', 'xl', 'hd', 'hq', 'ink', 'paper', 'template', 'master', 'main', 'default', 'primary', 'alt', 'inverse', 'inverted', 'negative', 'touch', 'mask', 'only', 'outline', 'filled', 'solid', 'flat', 'simple', 'plain', 'shape', 'cropped', 'crop', 'trimmed', 'final', 'new', 'tray', 'menu', 'bar', 'status', 'mac', 'ios', 'web', 'apple', 'android', 'chrome', 'maskable', 'active']);
 
 /// The pictures in a project folder most likely to be its own mark, best first; none for a
@@ -59,7 +49,6 @@ export async function projectIcons(root: string, home: string, name?: string): P
     const score = await rate(root, path, names, bonus);
     if (score !== null) scored.set(path, Math.max(score, scored.get(path) ?? -Infinity));
   };
-  // The README's first picture is most often the logo; its second, as often something else.
   for (const [index, path] of (await readmeImages(root)).entries()) await consider(path, index === 0 ? 100 : 40);
   for (const path of await walk(root)) await consider(path, 0);
   const best = [...scored].filter(([, score]) => score >= THRESHOLD).sort((a, b) => b[1] - a[1]).slice(0, LIMIT).map(([path]) => path);
@@ -85,8 +74,6 @@ async function rate(root: string, path: string, names: string[][], bonus: number
   if (FOREIGN_MARKS.test(stem) || (words.length === 1 && FOREIGN_MARKS.test(words[0]!))) return null;
   const info = await stat(path).catch(() => null);
   if (!info?.isFile() || info.size > (extension === '.svg' ? MAX_SVG_BYTES : MAX_PNG_BYTES)) return null;
-  // An app icon is the mark the project ships, as a brand folder's is. Its pictures are named for
-  // their sizes and platforms, and an iPhone's is opaque: the system rounds it.
   const iconSet = folders.some(folder => ICON_SET.test(folder));
   const keyword = /logo/i.test(stem) ? 40 : /(mark|symbol|emblem|glyph)/i.test(stem) ? 30 : /icon/i.test(stem) ? 25 : /favicon/i.test(stem) ? 15 : 0;
   const shape = extension === '.svg' ? await svgShape(path) : await pngShape(path);
@@ -95,7 +82,6 @@ async function rate(root: string, path: string, names: string[][], bonus: number
   if (!shape || (shape.opaque && !iconSet && !keyword)) return null;
 
   let score = bonus;
-  // Named for the project, or for something else: “waffo-logo” is another maker's.
   const named = words.filter(word => !VARIANTS.has(word) && !/^\d+x?\d*$/.test(word));
   const joined = words.join('');
   score += Math.max(...names.map(project => {
@@ -108,7 +94,6 @@ async function rate(root: string, path: string, names: string[][], bonus: number
   const inMarkFolder = iconSet || folders.some(folder => /^(logo|logos|brand|branding|icon|icons)$/i.test(folder)) ? 25 : 0;
   score += Math.max(keyword, inMarkFolder);
   score += Math.max(iconSet ? FOLDER_BONUS.brand! : 0, ...folders.map(folder => FOLDER_BONUS[folder.toLowerCase()] ?? 0));
-  // Deeper is less likely; a folder that names something else, much less.
   for (const folder of folders) score -= PLAIN_FOLDERS.has(folder.toLowerCase()) || folder.endsWith('.xcassets') || ICON_SET.test(folder) ? 3 : 25;
   if (shape.opaque && !iconSet) score -= 15;
   if (extension === '.svg') score += shape.template ? 25 : 10;
@@ -117,7 +102,6 @@ async function rate(root: string, path: string, names: string[][], bonus: number
   return score;
 }
 
-/// The first two local pictures the README shows: a project's logo is usually the first.
 async function readmeImages(root: string): Promise<string[]> {
   const names = await readdir(root).catch(() => [] as string[]);
   const readme = names.find(name => /^readme\.md$/i.test(name));
@@ -135,10 +119,6 @@ async function readmeImages(root: string): Promise<string[]> {
   return found;
 }
 
-/// The SVG and PNG files a few folders deep, past the folders that hold other things. An asset
-/// catalog and its app icons count no deeper than the folder holding them, which in an Xcode
-/// project is often already a few down (`Apps/Mac/Assets.xcassets/AppIcon.appiconset`); an app
-/// icon's pictures are one picture at many sizes, its largest stands for them.
 async function walk(root: string): Promise<string[]> {
   const files: string[] = [];
   const queue = [{ folder: root, depth: 0 }];
@@ -165,8 +145,6 @@ async function walk(root: string): Promise<string[]> {
   return files;
 }
 
-/// A PNG's size, when it is not a wide banner, and whether it has nothing see-through (no alpha
-/// channel or transparent color).
 async function pngShape(path: string): Promise<{ width: number; height: number; opaque: boolean; template?: boolean } | null> {
   const head = await readBytes(path, 65536);
   if (head.length < 33 || head.readUInt32BE(0) !== 0x89504e47) return null;
@@ -183,8 +161,6 @@ async function pngShape(path: string): Promise<{ width: number; height: number; 
   return { width, height, opaque: true };
 }
 
-/// An SVG's proportions from its view box or size, when it is not a wide wordmark; `template`
-/// when it is filled with `currentColor`, drawn to take any one color.
 async function svgShape(path: string): Promise<{ width?: number; height?: number; opaque: false; template: boolean } | null> {
   const text = await readHead(path, 4096);
   const tag = /<svg\b[^>]*>/i.exec(text)?.[0];
@@ -200,8 +176,6 @@ async function svgShape(path: string): Promise<{ width?: number; height?: number
   return { opaque: false, template };
 }
 
-/// A name's words, lowercased: split at anything but letters and digits, and where a lowercase
-/// letter meets an uppercase one.
 function tokens(name: string): string[] {
   return name.replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase().split(/[^a-z0-9一-鿿]+/).filter(Boolean);
 }

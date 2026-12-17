@@ -12,8 +12,6 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 HOST_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
-# Run from the repository, the Host updates from it; run from a copy or a staged version, it has no
-# source of its own and updates from the machine that has one, over the machine connections.
 SOURCE_LINE=""
 [ -d "$HOST_DIR/../.git" ] && SOURCE_LINE="Environment=ORZEN_UPDATE_SOURCE=$HOST_DIR"
 NAME="orzen-host"
@@ -33,7 +31,6 @@ if [[ "$("$NODE_BIN" -p 'const [a, b] = process.versions.node.split(".").map(Num
 fi
 NODE=("$NODE_BIN" --disable-warning=ExperimentalWarning)
 
-# /tmp is small and noexec on DSM, and npm's cache follows the home.
 export HOME="$RUNTIME/home" TMPDIR="$RUNTIME/tmp" ORZEN_DATA_DIR="$DATA_DIR"
 mkdir -p "$HOME" "$TMPDIR" "$ROOT" "$CONFIG_DIR"
 chmod 700 "$DATA_DIR" "$CONFIG_DIR"
@@ -50,8 +47,6 @@ SETTINGS
   )
 fi
 
-# Copies the Host, installs its dependencies in the copy and checks that it loads, while the
-# running Host goes on.
 VERSION="$("${NODE[@]}" "$HOST_DIR/scripts/stage-runtime.ts" --source "$HOST_DIR" --root "$ROOT")"
 
 cat > "/etc/systemd/system/$NAME.service" <<UNIT
@@ -88,7 +83,6 @@ UNIT
 systemctl stop "$NAME.service" 2>/dev/null || true
 mkdir -p "$ROOT/launcher"
 cp "$ROOT/versions/$VERSION/launcher/launcher.ts" "$ROOT/launcher/launcher.ts"
-# The version's own copy installs it: the one in $ROOT/launcher may not load yet (see launcher.ts).
 "${NODE[@]}" "$ROOT/versions/$VERSION/launcher/launcher.ts" --root "$ROOT" --install "$VERSION"
 
 systemctl daemon-reload

@@ -1,7 +1,5 @@
 import AppKit
 
-/// Over the composer while a message is being edited: what sending does, by its name (the turns
-/// it goes back over fold as rewound, in sight), and a way out.
 final class EditBanner: NSView {
     static let height: CGFloat = 30
     var target: MessageTarget?
@@ -30,7 +28,6 @@ final class EditBanner: NSView {
 
     override func layout() {
         super.layout()
-        // As wide as its word, which is longer in English.
         let width = ceil(cancel.attributedTitle.size().width) + 8
         cancel.frame = CGRect(x: bounds.width - 14 - width, y: 6, width: width, height: bounds.height - 6)
     }

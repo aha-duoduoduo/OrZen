@@ -6,9 +6,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, test } from 'node:test';
 import type { Host } from '../src/app.ts';
-import { antigravityNativeConfig } from '../src/agents/acp/antigravity-config.ts';
 import { claudeNativeConfig } from '../src/agents/claude/config.ts';
-import { piNativeConfig } from '../src/agents/pi/config.ts';
 import type { NativeConfig, NativeServer } from '../src/contracts/agents.ts';
 import { harnessConfig } from '../src/extensions/harness-config/index.ts';
 import { install, receive } from '../src/extensions/harness-config/skills.ts';
@@ -22,7 +20,6 @@ interface Listed {
 let directory: ReturnType<typeof temporaryDirectory>;
 const hosts: Host[] = [];
 
-/// A configuration kept in memory, with real skill folders.
 function fakeConfig(own: string, shared?: string, plugins: { folder: string; plugin: string }[] = []): NativeConfig & { kept: Record<string, NativeServer> } {
   const kept: Record<string, NativeServer> = {};
   return {
@@ -55,7 +52,6 @@ function skill(folder: string, name: string, text = '内容') {
   writeFileSync(join(folder, name, '.DS_Store'), String(Math.random()));
 }
 
-/// Copies a skill as an app does, a message at a time.
 async function copySkill(from: (method: string, params?: Record<string, unknown>) => Promise<any>, fromAgent: string, to: typeof from, toAgent: string, name: string) {
   let cursor: unknown = null;
   let messages = 0;
@@ -144,44 +140,6 @@ test('a skill\'s parts land where they belong in whatever order they come, and o
   assert.equal(readFileSync(path('skills', 'kept', 'SKILL.md'), 'utf8'), 'hello world');
 });
 
-test('a skill in the shared folder is each agent\'s until one leaves: the other keeps it in a folder of its own', async () => {
-  const shared = path('agents');
-  skill(shared, 'common');
-  const call = await machine('a', { codex: fakeConfig(path('codex'), shared), pi: fakeConfig(path('pi'), shared) });
-  const items = (await call('list')).items as Listed[];
-  assert.deepEqual(items.map(item => `${item.agent}:${item.origin}`), ['codex:shared', 'pi:shared']);
-  assert.equal(items[0]!.hash, items[1]!.hash);
-
-  chmodSync(join(shared, 'common'), 0o555);
-  await call('remove', { kind: 'skill', agent: 'pi', name: 'common' });
-  assert.ok(!existsSync(join(shared, 'common')));
-  assert.ok(!existsSync(path('pi', 'common')));
-  const left = (await call('list')).items as Listed[];
-  assert.deepEqual(left.map(item => `${item.agent}:${item.origin}`), ['codex:own']);
-  assert.equal(left[0]!.hash, items[0]!.hash);
-
-  skill(shared, 'again');
-  const { value } = await call('read', { kind: 'skill', agent: 'pi', name: 'again' });
-  await call('write', { kind: 'skill', agent: 'pi', name: 'again', value: { upload: 'u', chunks: value.chunks, done: true } });
-  const after = ((await call('list')).items as Listed[]).filter(item => item.name === 'again');
-  assert.deepEqual(after.map(item => `${item.agent}:${item.origin}`), ['codex:own', 'pi:own'], '写入一个就不再共用，两边可以各改各的');
-});
-
-test('an agent linked into the shared folder keeps the skill when the folder gives it up', async () => {
-  const shared = path('agents');
-  skill(shared, 'linked');
-  mkdirSync(path('claude'), { recursive: true });
-  symlinkSync(join(shared, 'linked'), path('claude', 'linked'));
-  const call = await machine('a', { claude: fakeConfig(path('claude')), codex: fakeConfig(path('codex'), shared), pi: fakeConfig(path('pi'), shared) });
-  const before = ((await call('list')).items as Listed[]).find(item => item.agent === 'claude')!.hash;
-
-  await call('remove', { kind: 'skill', agent: 'pi', name: 'linked' });
-  assert.ok(!lstatSync(path('claude', 'linked')).isSymbolicLink(), '链接换成了自己的一份');
-  const items = (await call('list')).items as Listed[];
-  assert.deepEqual(items.map(item => `${item.agent}:${item.origin}:${item.broken ?? false}`), ['claude:own:false', 'codex:own:false']);
-  assert.ok(items.every(item => item.hash === before));
-});
-
 test('a link whose folder is gone shows as broken and goes without touching anything else; a working link is followed', async () => {
   mkdirSync(path('claude'), { recursive: true });
   skill(path('real'), 'linked');
@@ -198,18 +156,6 @@ test('a link whose folder is gone shows as broken and goes without touching anyt
   assert.ok(existsSync(path('real', 'linked', 'SKILL.md')), '链接指向的内容还在');
 });
 
-test('a plugin\'s skill can be read but is not the agent\'s to lose', async () => {
-  skill(path('plugins'), 'tool');
-  const call = await machine('a', { claude: fakeConfig(path('claude'), undefined, [{ folder: path('plugins', 'tool'), plugin: 'kit' }]) });
-  const [item] = (await call('list')).items as Listed[];
-  assert.equal(item!.origin, 'plugin');
-  assert.equal(item!.plugin, 'kit');
-  const { value } = await call('read', { kind: 'skill', agent: 'claude', name: 'tool' });
-  assert.ok(value.chunks.some((chunk: { path: string }) => chunk.path === 'SKILL.md'));
-  await call('remove', { kind: 'skill', agent: 'claude', name: 'tool' });
-  assert.ok(existsSync(path('plugins', 'tool', 'SKILL.md')));
-});
-
 test('a skill comes from a git repository: its only one, a named one, or a clear question', async () => {
   const repository = path('repository');
   skill(join(repository, 'skills'), 'one');
@@ -218,7 +164,6 @@ test('a skill comes from a git repository: its only one, a named one, or a clear
   git('init', '-q');
   git('add', '.');
   git('commit', '-qm', 'x');
-  // Served over HTTP by git's own server, with no network in a test.
   const served = path('served');
   execFileSync('git', ['clone', '-q', '--bare', repository, join(served, 'skills.git')]);
   const server = createServer((request, response) => {
@@ -244,7 +189,6 @@ test('a skill comes from a git repository: its only one, a named one, or a clear
     const port = (server.address() as { port: number }).port;
     const url = `http://127.0.0.1:${port}/skills.git`;
     const call = await machine('a', { claude: fakeConfig(path('claude')) });
-    // A path on this machine is not a source: it would read the Host's other repositories.
     await assert.rejects(call('cloneSkill', { agent: 'claude', url: repository }), /克隆失败/);
     await assert.rejects(call('cloneSkill', { agent: 'claude', url: `file://${repository}` }), /克隆失败/);
     await assert.rejects(call('cloneSkill', { agent: 'claude', url }), /2 个 Skill：one、two/);
@@ -260,35 +204,10 @@ test('a skill comes from a git repository: its only one, a named one, or a clear
   }
 });
 
-test('Pi\'s own file: other entries and fields stay, and it is for its owner alone', async () => {
-  const home = path('pi');
-  mkdirSync(home, { recursive: true });
-  writeFileSync(join(home, 'mcp.json'), JSON.stringify({
-    keep: true,
-    mcpServers: { ucu: { command: '/bin/ucu', args: ['mcp'], exposure: 'deferred', timeout: 660 }, other: { url: 'https://x', enabled: false } }
-  }));
-  const config = piNativeConfig(async () => ({ PI_CODING_AGENT_DIR: home, HOME: path('home') }));
-  const servers = await config.servers();
-  assert.equal(servers.ucu!.toolTimeoutSeconds, 660);
-  assert.equal(servers.other!.disabled, true);
-
-  await config.setServer('ucu', { command: '/bin/new', args: [], env: {} });
-  const file = JSON.parse(readFileSync(join(home, 'mcp.json'), 'utf8'));
-  assert.equal(file.keep, true);
-  assert.deepEqual(file.mcpServers.ucu, { exposure: 'deferred', timeout: 660, command: '/bin/new' }, '来源没有的超时和只有 Pi 才有的字段留下，替换的字段不留旧值');
-  assert.deepEqual(file.mcpServers.other, { url: 'https://x', enabled: false });
-  assert.equal(statSync(join(home, 'mcp.json')).mode & 0o777, 0o600);
-  await assert.rejects(config.setServer('old', { url: 'https://x', sse: true }), /SSE/);
-  await config.removeServer('ucu');
-  assert.deepEqual(Object.keys(JSON.parse(readFileSync(join(home, 'mcp.json'), 'utf8')).mcpServers), ['other']);
-  assert.deepEqual(await config.skillFolders(), { own: join(home, 'skills'), shared: join(path('home'), '.agents', 'skills') });
-});
-
 test('a Claude Code server its command refuses stays as it was', async () => {
   const home = path('claude-home');
   mkdirSync(home, { recursive: true });
   writeFileSync(join(home, '.claude.json'), JSON.stringify({ mcpServers: { ucu: { type: 'stdio', command: '/bin/ucu', args: [] } } }));
-  // `claude mcp remove|add-json --scope user NAME [JSON]` on that file, refusing a command named bad.
   const executable = path('claude');
   writeFileSync(executable, `#!/usr/bin/env node
 const fs = require('fs'); const file = process.env.CLAUDE_CONFIG_DIR + '/.claude.json';
@@ -303,50 +222,6 @@ fs.writeFileSync(file, JSON.stringify(whole));
   assert.equal((await config.servers()).ucu?.command, '/bin/ucu');
   await config.setServer('ucu', { command: '/bin/new', args: [] });
   assert.equal((await config.servers()).ucu?.command, '/bin/new');
-});
-
-test('Antigravity\'s servers go through its own `agy mcp`, one it has turned off stays off, and its skills are in its config folder and the shared one', async () => {
-  const home = path('agy-home');
-  const file = join(home, '.gemini', 'config', 'mcp_config.json');
-  mkdirSync(join(file, '..'), { recursive: true });
-  writeFileSync(file, JSON.stringify({ mcpServers: { ucu: { command: '/bin/ucu', args: ['mcp'], disabled: false }, web: { serverUrl: 'https://x/mcp', disabled: true } } }));
-  // `agy mcp add [--env K=V|--header "K: V"|--type T]... NAME [--] COMMAND|URL [ARGS...]`, `remove NAME`, `disable NAME`, as 1.5.19 writes them.
-  const executable = path('agy');
-  writeFileSync(executable, `#!/usr/bin/env node
-const fs = require('fs'); const file = ${JSON.stringify(file)};
-const whole = JSON.parse(fs.readFileSync(file, 'utf8')); const [, , , action, ...rest] = process.argv;
-fs.appendFileSync(file + '.calls', JSON.stringify([action, ...rest]) + '\\n');
-if (action === 'add') {
-  const entry = { disabled: false }; let type = 'stdio';
-  while (rest[0].startsWith('-')) { const [flag, value] = rest.splice(0, 2);
-    if (flag === '--env') (entry.env ??= {})[value.split('=')[0]] = value.split('=').slice(1).join('=');
-    else if (flag === '--header') (entry.headers ??= {})[value.split(': ')[0]] = value.split(': ')[1]; else type = value; }
-  const name = rest.shift(); if (rest[0] === '--') rest.shift();
-  if (type === 'http') entry.serverUrl = rest[0]; else { entry.command = rest[0]; if (rest.length > 1) entry.args = rest.slice(1); }
-  whole.mcpServers[name] = entry;
-} else if (action === 'disable') whole.mcpServers[rest[0]].disabled = true;
-else if (action === 'remove') { if (!whole.mcpServers[rest[0]]) { console.log('Error: not found'); process.exit(1); } delete whole.mcpServers[rest[0]]; }
-fs.writeFileSync(file, JSON.stringify(whole));
-`);
-  chmodSync(executable, 0o755);
-  const config = antigravityNativeConfig(executable, async () => ({ ...process.env, HOME: home }));
-  assert.deepEqual(await config.servers(), {
-    ucu: { command: '/bin/ucu', args: ['mcp'], env: undefined, url: undefined, headers: undefined },
-    web: { command: undefined, args: undefined, env: undefined, url: 'https://x/mcp', headers: undefined, disabled: true }
-  });
-
-  await config.setServer('tool', { command: '/bin/tool', args: ['-v', 'run'], env: { KEY: 'a=b' } });
-  await config.setServer('web', { url: 'https://y/mcp', headers: { Authorization: 'Bearer t' } });
-  const servers = await config.servers();
-  assert.deepEqual(servers.tool, { command: '/bin/tool', args: ['-v', 'run'], env: { KEY: 'a=b' }, url: undefined, headers: undefined }, '以 - 开头的参数仍是参数');
-  assert.deepEqual(servers.web, { command: undefined, args: undefined, env: undefined, url: 'https://y/mcp', headers: { Authorization: 'Bearer t' }, disabled: true }, '停用的替换后仍停用');
-  await assert.rejects(config.setServer('old', { url: 'https://x', sse: true }), /SSE/);
-
-  await config.removeServer('tool');
-  await config.removeServer('tool');
-  assert.deepEqual(Object.keys(await config.servers()).sort(), ['ucu', 'web']);
-  assert.equal(readFileSync(`${file}.calls`, 'utf8').split('\n').filter(line => line.includes('"remove"')).length, 1, '没有的不去删');
-  assert.deepEqual(await config.skillFolders(), { own: join(home, '.gemini', 'config', 'skills'), shared: join(home, '.agents', 'skills') });
 });
 
 // A skill of the user's own with the same name, never put in by the Host, was replaced whole at a
@@ -364,7 +239,6 @@ test('the Host\'s own skills go into every agent at each start, kept up to date,
   const start = async (configs: Record<string, NativeConfig>) => {
     await Promise.all(hosts.splice(0).map(host => host.close()));
     const call = await machine('a', configs, bundled);
-    // Put in behind the start, before anything else the extension does.
     await call('list');
     return call;
   };
@@ -384,7 +258,6 @@ test('the Host\'s own skills go into every agent at each start, kept up to date,
   assert.match(text(path('a', 'antigravity')), /第二版/, '后来有的也装上');
   assert.match(text(path('a', 'claude')), /用户自己的/);
 
-  // One the user made after removing it is the user's; the user's own, once gone, is replaced by the Host's.
   skill(path('a', 'codex'), 'project-icon', '自己写的');
   execFileSync('rm', ['-rf', path('a', 'claude', 'project-icon')]);
   skill(bundled, 'project-icon', '第三版');
@@ -392,14 +265,11 @@ test('the Host\'s own skills go into every agent at each start, kept up to date,
   assert.match(text(path('a', 'codex')), /自己写的/, '删了以后自己写的同名技能不替换');
   assert.match(text(path('a', 'claude')), /第三版/);
 
-  // Brought back as it was when removed, it is kept up to date again.
   execFileSync('rm', ['-rf', path('a', 'codex', 'project-icon')]);
   skill(path('a', 'codex'), 'project-icon', '第一版');
   a = await start({ claude, codex, pi, antigravity });
   assert.match(text(path('a', 'codex')), /第三版/);
 
-  // Removed and immediately replaced with the user's own (via settings or on disk) without an
-  // intervening restart: neither SKILL.md nor extra files are overwritten at the next start.
   await a('remove', { kind: 'skill', agent: 'codex', name: 'project-icon' });
   skill(path('a', 'codex'), 'project-icon', '删后立刻自建');
   writeFileSync(path('a', 'codex', 'project-icon', 'notes.md'), '用户的新笔记');

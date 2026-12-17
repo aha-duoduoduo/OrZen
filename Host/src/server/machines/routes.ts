@@ -11,11 +11,8 @@ const HANDSHAKE_MS = 20_000;
 /// A direct route answers at once when it is reachable; one on another network only times out,
 /// before the tunnel's is tried.
 const DIRECT_MS = 5_000;
-/// A session's traffic can be large: a picture, a file a tool read.
 export const MAX_FRAME_BYTES = 64 * 1024 * 1024;
 
-/// How this Host reaches other Hosts' routes: a `ws://` route as it is, a Tailcat one through a
-/// forward of this machine's tunnel program, which keeps running while the Host does.
 export class Routes {
   #tunnels = new Map<string, { child: ChildProcess; port: Promise<number> }>();
   #log: Log;
@@ -24,14 +21,10 @@ export class Routes {
     this.#log = log;
   }
 
-  /// The route as an address on this machine's side: `ws://host:port`. `name` is the machine's,
-  /// for the log.
   async base(route: string, name?: string): Promise<string> {
     return route.startsWith(TAILCAT) ? `ws://127.0.0.1:${await this.#tunnel(route.slice(TAILCAT.length), name)}` : route.replace(/\/+$/, '');
   }
 
-  /// A connection to the machines path of the Host at `route`, its messages kept from the start:
-  /// the first can come with the answer that opens it.
   async open(route: string, name?: string): Promise<{ socket: WebSocket; handshake: Handshake }> {
     const socket = new WebSocket(`${await this.base(route, name)}${MACHINES_PATH}`, {
       handshakeTimeout: route.startsWith(TAILCAT) ? HANDSHAKE_MS : DIRECT_MS, maxPayload: MAX_FRAME_BYTES
@@ -40,8 +33,6 @@ export class Routes {
     await new Promise<void>((resolve, reject) => {
       socket.once('open', () => resolve());
       socket.once('error', reject);
-      // Answered with something else: the answer is read off and the connection closed, or both
-      // stay open, as ws leaves them to whoever listens for this.
       socket.once('unexpected-response', (_request, response) => {
         response.resume();
         reject(new Error(`对方返回 ${response.statusCode}`));
@@ -54,7 +45,6 @@ export class Routes {
     return { socket, handshake };
   }
 
-  /// An HTTP request to the Host at `route`.
   async fetch(route: string, path: string, headers: Record<string, string>, signal?: AbortSignal, name?: string): Promise<Response> {
     return fetch(`${(await this.base(route, name)).replace(/^ws/, 'http')}${path}`, { headers, ...(signal ? { signal } : {}) });
   }
@@ -91,8 +81,6 @@ export class Routes {
       child.once('error', reject);
       child.once('exit', code => reject(new Error(`隧道退出了（${code}）`)));
     });
-    // Ended at any time, a signal from the system among others: the next connection starts another.
-    // Its port was kept as long as no exit code came, and a process a signal ended has none.
     const forget = () => { if (this.#tunnels.get(address)?.child === child) this.#tunnels.delete(address); };
     child.once('exit', forget);
     child.once('error', forget);
@@ -102,7 +90,6 @@ export class Routes {
   }
 }
 
-/// What a forward reports of itself every few seconds (`Tunnel/forward.go`).
 interface TunnelStatus {
   state?: string;
   path?: string;
@@ -112,8 +99,6 @@ interface TunnelStatus {
   error?: string;
 }
 
-/// Messages of a connection being set up, in order, until the channel takes it over with those
-/// that came early: a peer that finished first may already be sending.
 export class Handshake {
   #socket: WebSocket;
   #queue: string[] = [];

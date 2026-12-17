@@ -40,7 +40,6 @@ export function relay(): Extension {
       team = new Team(host, names, messaging);
       const own = team;
 
-      // Archived or deleted, a conversation answers nothing more; once for each time it goes.
       const gone = new Set<string>();
       const leave = (conversation: Conversation) => {
         if (!conversation.archivedAt && !conversation.deletedAt) return void gone.delete(conversation.id);
@@ -56,8 +55,6 @@ export function relay(): Extension {
           if (!conversation.parentId) leave(conversation);
         }
       });
-      // Roles given before a role was the name are named once, as soon as the extension is set up:
-      // at the Host's start, or when an update takes the extension on without one.
       setTimeout(() => {
         try {
           own.nameRoles();
@@ -83,11 +80,9 @@ export function relay(): Extension {
         }
       });
 
-      // A project's coordinator compacts at its agent's coordinator point.
       host.hooks.coordinates(conversation => Boolean(standing(conversation)?.coordinator));
       host.hooks.sessionOpen(({ conversation }) => (conversation.parentId ? null : { instructions: guidance(host, conversation, messaging.member(conversation, conversation.cwd)) }));
       host.hooks.turnStart(({ conversation, turn }) => {
-        // Nothing goes ahead of a compaction: what is told once waits for the turn after it.
         if (isCompactCommand(turn.input.text)) return null;
         const notes = [relayedNote(host, turn), quietNote(turn, messaging.member(conversation, conversation.cwd)), own.turnNote(conversation), messaging.nothingNote(conversation)].filter(Boolean);
         return notes.length ? notes.join('\n\n') : null;
@@ -105,7 +100,6 @@ export function relay(): Extension {
           throw new Error(`不支持 relay.${method}`);
         }
       });
-      // Answers kept while their sender's machine was away.
       host.machines.on('online', machine => messaging.flush(machine.id));
 
       host.tool({
@@ -192,7 +186,6 @@ export function relay(): Extension {
   };
 }
 
-/// What every top conversation's agent is told when its session opens, the same on every agent.
 function guidance(host: HostApi, conversation: Conversation, member: boolean): string {
   const role = standing(conversation);
   const where = conversation.kind === 'project' ? ` in the project "${host.read.projectName(conversation.cwd)}" (${conversation.cwd})` : '';
@@ -216,8 +209,6 @@ function guidance(host: HostApi, conversation: Conversation, member: boolean): s
   ].filter(Boolean).join('\n');
 }
 
-/// A turn another conversation started is not pushed to the user: its agent is told where its
-/// answer goes, and how what is for the user reaches them.
 function quietNote(turn: Turn, member: boolean): string | null {
   const byOthers = turn.from.kind === 'agent' ? turn.from.conversationId !== turn.conversationId : turn.from.kind === 'extension' && turn.from.name === 'relay';
   if (!byOthers) return null;
@@ -227,8 +218,6 @@ function quietNote(turn: Turn, member: boolean): string | null {
     (member ? 'Anything the user should hear goes to the coordinator through notify_user.' : 'Anything in it for the user goes, whole, into notify_user\'s `message`, written to them: they see nothing else of this turn.');
 }
 
-/// `notify_user`: the running turn tells the user `message` when it ends (`Turn.alert`). A member
-/// of a project with a coordinator passes it to the coordinator instead, which speaks to the user.
 async function notifyTool(host: HostApi, messaging: Messaging, team: Team, args: Record<string, unknown>, conversationId: string): Promise<{ text: string; isError?: boolean } | string> {
   // Sessions that called it with a line of `reason` before 2026-11-24 go on doing so, and the user
   // got that line alone: the whole of what was for them stayed in the folded answer.
@@ -252,7 +241,6 @@ async function notifyTool(host: HostApi, messaging: Messaging, team: Team, args:
     : 'The user will be notified with your message when this turn ends.';
 }
 
-/// Who sent the message a turn starts with goes to the agent ahead of it; the message stays as written.
 function relayedNote(host: HostApi, turn: Turn): string | null {
   const relayed = turn.ext.relay as Relayed | undefined;
   if (!relayed) return null;

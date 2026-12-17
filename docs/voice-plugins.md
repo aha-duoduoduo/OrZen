@@ -110,277 +110,33 @@ models: [
 - 模型目录自动排除在 iCloud 备份之外；移除服务、清除或重下已就绪模型均需确认。
 - 所有资源校验并解压完成后，在**无网络桥接**沙盒中执行一次可取消的 `prepare(ctx)`（适合清理多余示例文件、转换权重布局等）；全部成功后写入就绪标记。可在顶层声明可选的 `prepareVersion`（字符串或数字）标明准备结果的版本；未声明时，含 `prepare` 的脚本每次内容变更都会触发重新准备。
 
-### 开源端侧模型完整示例（Qwen3-ASR 0.6B INT8）
+### 端侧模型脚本结构示例
 
-下面是一份可直接导入使用的开源端侧语音识别脚本（模型来自社区开源导出包 `sherpa-onnx`），导入后在设置里点击下载模型即可完全离线识别：
+完整的社区端侧识别脚本在独立仓库 `voice-plugins` 维护；最小结构如下：
 
 ```js
 defineVoiceService({
-  name: "Qwen3-ASR 0.6B（离线）",
+  name: "端侧识别示例",
   models: [
-    {
-      id: "qwen3-asr-0.6b-int8",
-      name: "Qwen3-ASR 0.6B INT8",
-      url: "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-qwen3-asr-0.6B-int8-2026-03-25.tar.bz2",
-      path: "qwen3",
-      size: 878702423,
-      sha256: "393f8a14e2f5fb96746aaab342997a40641001fbd5bf9592a080a8329178ee96",
-      extract: "tar.bz2"
-    }
+    { id: "model-int8", name: "Model INT8", url: "https://example.com/model.tar.bz2",
+      path: "model", size: 123456789, sha256: "<64位十六进制>", extract: "tar.bz2" }
   ],
-  fields: [
-    {
-      key: "language",
-      label: "识别语言",
-      type: "choice",
-      default: "zh",
-      choices: [
-        { value: "auto", label: "自动检测" },
-        { value: "zh", label: "中文" },
-        { value: "en", label: "英文" },
-        { value: "ja", label: "日文" }
-      ]
-    }
-  ],
-  audio: { format: "pcm", sampleRate: 16000, frameMs: 20, chunkFrames: 5 },
-  keepAlive: true,
-
-  async prepare(ctx) {
-    const root = findModelRoot(ctx);
-    const wavs = root + "/test_wavs";
-    if (ctx.modelFiles.exists(wavs)) ctx.modelFiles.remove(wavs);
-    const needed = ["conv_frontend.onnx", "encoder.int8.onnx", "decoder.int8.onnx", "tokenizer/vocab.json"];
-    for (let i = 0; i < needed.length; i++) {
-      if (!ctx.modelFiles.exists(root + "/" + needed[i])) {
-        throw new Error("模型文件不完整，缺少 " + needed[i]);
-      }
-    }
-  },
-
-  async prewarm(ctx) {
-    ensureQwenLoaded(ctx);
-  },
-
+  audio: { format: "pcm", sampleRate: 16000, channels: 1, chunkMs: 100 },
+  prepareVersion: "1",
+  async prepare(ctx) { /* 可选：无网络沙盒中校验或转换模型权重 */ },
   async start(ctx) {
-    const model = ensureQwenLoaded(ctx);
+    const session = ctx.onnx.load("model/encoder.onnx", { threads: 4 });
     const chunks = [];
-    let totalBytes = 0;
-
     return {
-      onAudio(pcm) {
-        chunks.push(pcm);
-        totalBytes += pcm.byteLength;
+      push(chunk) { chunks.push(chunk); },
+      async finish() {
+        // 提取声学特征（ctx.audio.whisperMel / createFbank）并执行 session.run(...)
+        ctx.emitFinal("识别结果");
       },
-      finish() {
-        if (totalBytes < 3200) return "";
-        const merged = new Uint8Array(totalBytes);
-        let offset = 0;
-        for (let i = 0; i < chunks.length; i++) {
-          merged.set(chunks[i], offset);
-          offset += chunks[i].byteLength;
-        }
-        return runQwenASR(ctx, model, merged);
-      },
-      cancel() {}
+      cancel() { chunks.length = 0; }
     };
   }
 });
-
-let __qwenCache = null;
-
-function findModelRoot(ctx) {
-  if (ctx.modelFiles.exists("qwen3/conv_frontend.onnx")) return "qwen3";
-  const entries = ctx.modelFiles.list("qwen3");
-  for (let i = 0; i < entries.length; i++) {
-    const cand = "qwen3/" + entries[i];
-    if (ctx.modelFiles.exists(cand + "/conv_frontend.onnx")) return cand;
-  }
-  throw new Error("未找到 Qwen3-ASR 模型目录");
-}
-
-function buildUnicodeToByte() {
-  const bs = [];
-  for (let b = 33; b <= 126; b++) bs.push(b);
-  for (let b = 161; b <= 172; b++) bs.push(b);
-  for (let b = 174; b <= 255; b++) bs.push(b);
-  const cs = bs.slice();
-  let n = 0;
-  for (let b = 0; b < 256; b++) {
-    if (bs.indexOf(b) < 0) {
-      bs.push(b);
-      cs.push(256 + n);
-      n++;
-    }
-  }
-  const map = new Map();
-  for (let i = 0; i < bs.length; i++) map.set(cs[i], bs[i]);
-  return map;
-}
-
-function ensureQwenLoaded(ctx) {
-  if (__qwenCache) return __qwenCache;
-  const root = findModelRoot(ctx);
-  const vocabObj = JSON.parse(ctx.modelFiles.readText(root + "/tokenizer/vocab.json"));
-  const idToToken = [];
-  const keys = Object.keys(vocabObj);
-  for (let i = 0; i < keys.length; i++) {
-    idToToken[vocabObj[keys[i]]] = keys[i];
-  }
-  const conv = ctx.onnx.load(root + "/conv_frontend.onnx", { threads: 4 });
-  const enc = ctx.onnx.load(root + "/encoder.int8.onnx", { threads: 4 });
-  const dec = ctx.onnx.load(root + "/decoder.int8.onnx", { threads: 4 });
-
-  const kvIn = [];
-  const kvOut = [];
-  for (let i = 4; i < dec.inputs.length; i++) kvIn.push(dec.inputs[i].name);
-  for (let i = 1; i < dec.outputs.length; i++) kvOut.push(dec.outputs[i].name);
-  const kvMeta = dec.inputs[4];
-  const kvDims = kvMeta.dims;
-  const maxLen = kvDims[1] > 0 ? kvDims[1] : 512;
-
-  __qwenCache = {
-    conv: conv,
-    enc: enc,
-    dec: dec,
-    convIn: conv.inputs[0].name,
-    convOut: conv.outputs[0].name,
-    encIn0: enc.inputs[0].name,
-    encIn1: enc.inputs[1].name,
-    encOut: enc.outputs[0].name,
-    decIdsIn: dec.inputs[0].name,
-    decAudioIn: dec.inputs[1].name,
-    decMaskIn: dec.inputs[2].name,
-    decPosIn: dec.inputs[3].name,
-    decLogitsOut: dec.outputs[0].name,
-    kvIn: kvIn,
-    kvOut: kvOut,
-    kvLayers: Math.floor(kvIn.length / 2),
-    kvMaxLen: maxLen,
-    kvHeads: kvDims[2],
-    kvHeadDim: kvDims[3],
-    kvDtype: kvMeta.type === "float16" ? "float16" : "float32",
-    idToToken: idToToken,
-    u2b: buildUnicodeToByte()
-  };
-  return __qwenCache;
-}
-
-function featToAudioLen(featLen) {
-  const c3 = (n) => { n = Math.floor((n + 1) / 2); n = Math.floor((n + 1) / 2); return Math.floor((n + 1) / 2); };
-  const ac = (x) => {
-    if (x <= 0) return 0;
-    x = Math.floor((x - 1) / 2) + 1;
-    x = Math.floor((x - 1) / 2) + 1;
-    return Math.floor((x - 1) / 2) + 1;
-  };
-  return Math.floor(featLen / 100) * c3(100) + (featLen % 100 > 0 ? ac(featLen % 100) : 0);
-}
-
-function decodeQwenTokens(ctx, model, ids) {
-  const bytes = [];
-  for (let i = 0; i < ids.length; i++) {
-    const tok = model.idToToken[ids[i]];
-    if (!tok) continue;
-    for (let j = 0; j < tok.length; j++) {
-      const b = model.u2b.get(tok.charCodeAt(j));
-      if (b !== undefined) bytes.push(b);
-    }
-  }
-  return ctx.encoding.utf8Decode(new Uint8Array(bytes));
-}
-
-function runQwenASR(ctx, model, pcmBytes) {
-  const mel = ctx.audio.whisperMel(pcmBytes, { sampleRate: 16000, numMelBins: 128, normalize: true });
-  if (mel.numFrames < 2) return "";
-
-  const convRes = model.conv.run({
-    [model.convIn]: { type: "float32", dims: [1, mel.numFrames, 128], data: mel.data }
-  });
-  const convOut = convRes[model.convOut];
-  let encOut = null;
-  const kv = ctx.onnx.createKVCache({
-    layers: model.kvLayers,
-    maxLen: model.kvMaxLen,
-    kvHeads: model.kvHeads,
-    headDim: model.kvHeadDim,
-    dtype: model.kvDtype
-  });
-
-  try {
-    const convT = convOut.dims[1];
-    const validT = Math.min(featToAudioLen(mel.numFrames), convT);
-    const mask = new Uint8Array(convT);
-    for (let i = 0; i < validT; i++) mask[i] = 1;
-    const encRes = model.enc.run({
-      [model.encIn0]: convOut,
-      [model.encIn1]: { type: "bool", dims: [1, convT], data: mask }
-    });
-    convOut.dispose();
-    encOut = encRes[model.encOut];
-
-    const audioLen = Math.min(validT, encOut.dims[1]);
-    const ids = [151644, 8948, 198, 151645, 198, 151644, 872, 198, 151669];
-    for (let i = 0; i < audioLen; i++) ids.push(151676);
-
-    const lang = ctx.config.language || "zh";
-    const langTokens = { zh: 8453, en: 6364, ja: 10769 };
-    const suffix = lang !== "auto" && langTokens[lang]
-      ? [151670, 151645, 198, 151644, 77091, 198, 11528, langTokens[lang], 151704]
-      : [151670, 151645, 198, 151644, 77091, 198];
-    for (let i = 0; i < suffix.length; i++) ids.push(suffix[i]);
-
-    const ctxLen = ids.length;
-    const prePos = new Array(ctxLen);
-    const preMask = new Array(ctxLen);
-    for (let i = 0; i < ctxLen; i++) { prePos[i] = i; preMask[i] = 1; }
-
-    const preOut = model.dec.run(
-      {
-        [model.decIdsIn]: { type: "int64", dims: [1, ctxLen], data: ids },
-        [model.decAudioIn]: encOut,
-        [model.decMaskIn]: { type: "int64", dims: [1, ctxLen], data: preMask },
-        [model.decPosIn]: { type: "int64", dims: [ctxLen], data: prePos }
-      },
-      {
-        outputs: [model.decLogitsOut],
-        kv: { cache: kv, inputNames: model.kvIn, outputNames: model.kvOut, position: 0 }
-      }
-    );
-    let nextId = preOut[model.decLogitsOut].argmax(ctxLen - 1);
-    preOut[model.decLogitsOut].dispose();
-
-    const gen = [];
-    let seenAsrText = lang !== "auto" && Boolean(langTokens[lang]);
-    let curLen = ctxLen;
-    while (nextId !== 151645 && nextId !== 151643 && gen.length < 192 && curLen < model.kvMaxLen && !ctx.signal.aborted) {
-      if (nextId === 151704) {
-        seenAsrText = true;
-      } else if (seenAsrText) {
-        gen.push(nextId);
-        if (gen.length % 4 === 0) ctx.emitPartial(decodeQwenTokens(ctx, model, gen));
-      }
-      const stepOut = model.dec.run(
-        {
-          [model.decIdsIn]: { type: "int64", dims: [1, 1], data: [nextId] },
-          [model.decAudioIn]: encOut,
-          [model.decMaskIn]: { type: "int64", dims: [1, 1], data: [1] },
-          [model.decPosIn]: { type: "int64", dims: [1], data: [curLen] }
-        },
-        {
-          outputs: [model.decLogitsOut],
-          kv: { cache: kv, inputNames: model.kvIn, outputNames: model.kvOut, position: curLen }
-        }
-      );
-      nextId = stepOut[model.decLogitsOut].argmax(0);
-      stepOut[model.decLogitsOut].dispose();
-      curLen++;
-    }
-    return decodeQwenTokens(ctx, model, gen).trim();
-  } finally {
-    if (encOut) encOut.dispose();
-    kv.dispose();
-  }
-}
 ```
 
 ### 运行时提供的通用能力

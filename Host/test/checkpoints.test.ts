@@ -13,7 +13,6 @@ let directory: ReturnType<typeof temporaryDirectory>;
 let repository: string;
 let driver: FakeDriver;
 let host: Host;
-/// The clock old snapshots are judged by.
 let clock: number;
 const run = promisify(execFile);
 const git = async (...args: string[]) => (await run('git', ['-C', repository, ...args])).stdout;
@@ -43,7 +42,6 @@ const turnItem = (conversationId: string, turnId: string) => waitFor(() =>
 
 test('each turn records the files it changed, and files go back to how they were before a turn', async () => {
   const sent = await host.service.send({ requestId: 'r', from: { kind: 'user' }, create: { agent: 'fake', kind: 'project', cwd: repository }, text: '改文件' });
-  // The agent works while the user has something staged of their own.
   writeFileSync(join(repository, 'a.txt'), 'one\ntwo\n');
   writeFileSync(join(repository, 'b.txt'), 'new\n');
   rmSync(join(repository, 'c.txt'));
@@ -66,7 +64,6 @@ test('each turn records the files it changed, and files go back to how they were
   assert.match(patch.patch, /-two/);
   assert.ok(!patch.patch.includes('later.txt'));
   assert.equal(patch.truncated, false);
-  // The path is taken as it is, not as a pattern matching several files.
   assert.equal((await client.call('checkpoints.restore', { conversationId: sent.conversationId, turnId: sent.turnId, previewPath: '*.txt' })).patch, '');
   assert.equal(preview.restored, false);
   assert.deepEqual(preview.files.map((file: { path: string }) => file.path).sort(), ['a.txt', 'b.txt', 'c.txt']);
@@ -123,7 +120,6 @@ test('starting over puts files back and goes back in one step, and neither happe
 
 test('only the files a conversation changed itself go back, and with none, another running in the folder does not keep it from starting over', async () => {
   const client = await connect(host.port);
-  // 甲 talks while 乙 changes a file in the same folder.
   const talk = await host.service.send({ requestId: 't', from: { kind: 'user' }, create: { agent: 'fake', kind: 'project', cwd: repository }, text: '甲乙' });
   const talking = driver.latest;
   const other = await host.service.send({ requestId: 'w', from: { kind: 'user' }, create: { agent: 'fake', kind: 'project', cwd: repository }, text: '丙丁' });
@@ -136,7 +132,6 @@ test('only the files a conversation changed itself go back, and with none, anoth
   assert.deepEqual(back.reverted, [talk.turnId]);
   assert.equal(readFileSync(join(repository, 'theirs.txt'), 'utf8'), '戊己\n');
 
-  // 甲 changes a file it names while 乙 still works: only that one is its own.
   const edit = await host.service.send({ requestId: 'e', from: { kind: 'user' }, conversationId: talk.conversationId, text: '庚辛' });
   const editing = driver.latest;
   writeFileSync(join(repository, 'a.txt'), '壬癸\n');
@@ -146,7 +141,6 @@ test('only the files a conversation changed itself go back, and with none, anoth
   await turnItem(talk.conversationId, edit.turnId);
   const preview = await client.call('checkpoints.restore', { conversationId: talk.conversationId, turnId: edit.turnId });
   assert.deepEqual(preview.files.map((file: { path: string }) => file.path), ['a.txt']);
-  // Putting a file back waits for the folder to be quiet.
   await assert.rejects(client.call('checkpoints.startOver', { conversationId: talk.conversationId, turnId: edit.turnId, paths: ['a.txt'] }), /正在运行/);
   working.end();
   await waitFor(() => host.store.conversation(other.conversationId)!.status === 'idle');
@@ -185,7 +179,6 @@ test('a chat folder, which is no repository, is snapshotted in a git directory t
   assert.ok(!existsSync(join(cwd, '.git')), '聊天文件夹里不留 .git');
   assert.equal(readdirSync(join(directory.path, 'extension-data', 'checkpoints')).filter(name => name.endsWith('.git')).length, 1);
 
-  // A fork has its own copy of the snapshots: the original can go, and the fork still shows them.
   const fork = await host.service.fork(sent.conversationId, sent.turnId);
   const copied = host.store.conversationTurns(fork.id)[0]!;
   const forked = await waitFor(() => host.store.recentItems(fork.id, 50)
@@ -228,7 +221,6 @@ test('snapshots go 30 days after their turn, or 7 days after their conversation 
   await turnItem(chat.conversationId, chat.turnId);
   const snapshots = join(directory.path, 'extension-data', 'checkpoints');
   const own = join(snapshots, readdirSync(snapshots).find(name => name.endsWith('.git'))!);
-  // What a git command stopped by its time limit leaves.
   const left = join(own, 'objects', 'pack', 'tmp_pack_x');
   writeFileSync(left, Buffer.alloc(1000));
   utimesSync(left, new Date(clock - 2 * 60 * 60_000), new Date(clock - 2 * 60 * 60_000));
@@ -249,6 +241,5 @@ test('snapshots go 30 days after their turn, or 7 days after their conversation 
 });
 
 test('git that fails before reading what is written to it fails its call, and does not stop the Host', async () => {
-  // More than a pipe holds, to a command git refuses at once.
   await assert.rejects(gitWithInput(['no-such-command'], 10_000, 'delete refs/orzen/x\n'.repeat(20_000)));
 });

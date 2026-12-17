@@ -1,11 +1,6 @@
 import AppKit
 import OrZenKit
 
-/// ⌘K over the whole window: find a conversation by its title or its project's name, or run an
-/// action. The list is worked out only when the query changes, and its rows draw their own text,
-/// as the sidebar's do. Keys read the list as it is when they are pressed. Message text is
-/// searched only when asked, on every machine that can, a page at a time; a message found opens
-/// with its words found in it.
 @MainActor
 final class PaletteView: OverlayView, NSTextFieldDelegate {
     private let app: AppModel
@@ -15,14 +10,11 @@ final class PaletteView: OverlayView, NSTextFieldDelegate {
     private let topLine = Hairline()
     private let scroll = NSScrollView()
     private let list = FlippedView()
-    /// Projects whose names were found, above the conversations: one chosen is shown in the sidebar.
     private var projects: [PaletteEntry] = []
     private var conversations: [PaletteEntry] = []
-    /// Message text: the row that searches it, then what was found.
     private var texts: [PaletteEntry] = []
     private var actions: [PaletteEntry] = []
     private var textSearch: Task<Void, Never>?
-    /// Where each machine's search of message text goes on from.
     private var cursors: [String: Int] = [:]
     private var index = 0
     private var rows: [PaletteRow] = []
@@ -30,11 +22,9 @@ final class PaletteView: OverlayView, NSTextFieldDelegate {
     private var rest: Timer?
 
     static let width: CGFloat = 600
-    /// A project's mark, 14 wide, centered here; its name after it, as the sidebar spaces them.
     private static let markCenter: CGFloat = 19
     private static let markedLeading: CGFloat = 34
     private static let searchHeight: CGFloat = 52
-    /// The list grows with what it holds, up to this.
     private static let listHeight: CGFloat = 460
     private var contentHeight: CGFloat = 0
 
@@ -70,9 +60,6 @@ final class PaletteView: OverlayView, NSTextFieldDelegate {
     /// Puts the caret in the field; the view must be in the window.
     func focus() { window?.makeFirstResponder(field) }
 
-    // MARK: Layout
-
-    /// The list up to the room the window has under the field.
     private func listHeight(room: CGFloat) -> CGFloat {
         min(Self.listHeight, max(120, room - Self.searchHeight - 1), contentHeight)
     }
@@ -92,7 +79,6 @@ final class PaletteView: OverlayView, NSTextFieldDelegate {
         let middle = Self.searchHeight / 2
         icon.frame = CGRect(x: 20, y: middle - 8, width: icon.fittingWidth, height: 16)
         let fieldHeight = field.intrinsicContentSize.height
-        // The field draws its text 2 in from its edge.
         let fieldX = icon.frame.maxX + 10 - 2
         field.frame = CGRect(x: fieldX, y: middle - fieldHeight / 2, width: box.bounds.width - 20 - fieldX, height: fieldHeight)
         topLine.isHidden = listHeight == 0
@@ -101,7 +87,6 @@ final class PaletteView: OverlayView, NSTextFieldDelegate {
         placeRows()
     }
 
-    /// VStack(spacing: 2), padded 8: a section's label (28 high), then its rows (40 high).
     private func placeRows() {
         var y: CGFloat = 8
         var placed: [NSView] = []
@@ -144,7 +129,6 @@ final class PaletteView: OverlayView, NSTextFieldDelegate {
             let fade = (layer.mask as? CAGradientLayer) ?? CAGradientLayer()
             if layer.mask !== fade {
                 fade.colors = [NSColor.black, .black, .clear].map(\.cgColor)
-                // The scroll view's layer is flipped: (0.5, 0) is the top edge.
                 fade.startPoint = CGPoint(x: 0.5, y: 0)
                 fade.endPoint = CGPoint(x: 0.5, y: 1)
                 layer.mask = fade
@@ -158,33 +142,25 @@ final class PaletteView: OverlayView, NSTextFieldDelegate {
         CATransaction.commit()
     }
 
-    // MARK: Results
-
     private func search() {
         let query = field.stringValue.trimmingCharacters(in: .whitespaces)
         let words = SearchText.fold(query)
         var found: [(entry: SearchEntry, host: HostModel)] = []
-        // The conversation already open is not offered: going to it would change nothing.
         let open = app.current.map { ($0.host.id, $0.id) }
         for host in app.hosts {
             found += host.search(words, limit: 9).filter { !(open?.0 == host.id && open?.1 == $0.id) }.map { ($0, host) }
         }
         found.sort { $0.entry.precedes($1.entry) }
         let shown = found.prefix(8).compactMap { entry, host in host.conversations[entry.id].map { (conversation: $0, host: host) } }
-        // Where each one is, only when they are not all in one place; the machine too when they
-        // are on more than one.
         func place(_ conversation: Conversation, _ host: HostModel) -> String {
             host.placeName(conversation.isProject ? conversation.projectPath : nil)
         }
         let machines = Set(shown.map(\.host.id)).count > 1
         let places = Set(shown.map { "\($0.host.id)|\(place($0.conversation, $0.host))" }).count > 1
-        // Where you are already goes without saying: the open conversation's place, or the one
-        // the new page is set to.
         let here: String? = app.current.map { current in current.conversation.map { "\(current.host.id)|\(place($0, current.host))" } ?? "" }
             ?? "\(app.draft.host)|\(app.host(app.draft.host)?.placeName(app.draft.cwd) ?? HostModel.placeName(app.draft.cwd))"
         conversations = shown.map { conversation, host in
             let elsewhere = "\(host.id)|\(place(conversation, host))" != here
-            // One found by its project's name says the name, to show what was found.
             let byPlace = !words.isEmpty && !SearchText.contains(SearchText.fold(conversation.title), words)
             let detail = !byPlace && (!places || !elsewhere) ? "" : machines ? "\(host.name) · \(place(conversation, host))" : place(conversation, host)
             let target = Selection.conversation(host: host.id, id: conversation.id)
@@ -192,7 +168,6 @@ final class PaletteView: OverlayView, NSTextFieldDelegate {
                                 detail: detail, time: TimeText.ago(conversation.activityAt, now: TimeText.minute()), glyph: SidebarModel.glyph(conversation),
                                 shortcut: nil, target: target, match: query) { [app] in app.selection = target }
         }
-        // Projects whose names have the words; with them on more than one machine, each says its own.
         let named = app.projects(matching: words, limit: 4)
         let spread = Set(named.map(\.host)).count > 1
         projects = named.compactMap { project in
@@ -219,14 +194,10 @@ final class PaletteView: OverlayView, NSTextFieldDelegate {
         [(String(localized: "项目"), projects), (String(localized: "对话"), conversations), (String(localized: "正文"), texts), (String(localized: "操作"), actions)]
     }
 
-    /// A row of the message-text group that does something, or only says something, and leaves
-    /// the palette open.
     private func note(_ title: String, run: @escaping () -> Void = {}) -> PaletteEntry {
         PaletteEntry(title: title, detail: "", glyph: nil, shortcut: nil, target: nil, keepsOpen: true, run: run)
     }
 
-    /// Message text on every connected machine that can search it, at once; `more` goes on from
-    /// where the last page stopped, keeping what it found.
     private func searchTexts(_ query: String, more: Bool) {
         let hosts = app.hosts.filter { $0.isConnected && $0.offers("library.searchPage") && (!more || cursors[$0.id] != nil) }
         let kept = more ? texts.filter { $0.target != nil } : []
@@ -242,7 +213,6 @@ final class PaletteView: OverlayView, NSTextFieldDelegate {
             }
         }
         textSearch?.cancel()
-        // Typing on stops the machines' pages still waiting, with the search.
         textSearch = Task { [weak self] in
             var found: [(entry: PaletteEntry, at: String)] = []
             var next: [String: Int] = [:]
@@ -279,7 +249,6 @@ final class PaletteView: OverlayView, NSTextFieldDelegate {
         }
     }
 
-    /// On one line, the words found near its start: the Host's snippet centers them in a longer one.
     private static func around(_ snippet: String, _ query: String) -> String {
         let flat = snippet.split(whereSeparator: \.isNewline).joined(separator: " ")
         guard let found = flat.range(of: query, options: [.caseInsensitive, .widthInsensitive]) else { return flat }
@@ -306,7 +275,6 @@ final class PaletteView: OverlayView, NSTextFieldDelegate {
         for (position, row) in rows.enumerated() {
             row.isHidden = position >= entries.count
             guard position < entries.count else { continue }
-            // A project's mark goes before its name, as in the sidebar.
             row.leading = entries[position].logo != nil || entries[position].icon != nil ? Self.markedLeading : 12
             row.iconCenter = Self.markCenter
             row.configure(entries[position], selected: position == index)
@@ -332,8 +300,6 @@ final class PaletteView: OverlayView, NSTextFieldDelegate {
         prefetchSoon()
     }
 
-    /// A highlight that stays is likely opened: its conversation is fetched, as resting on a
-    /// sidebar row does.
     private func prefetchSoon() {
         rest?.invalidate()
         let entries = self.entries
@@ -343,16 +309,13 @@ final class PaletteView: OverlayView, NSTextFieldDelegate {
         }
     }
 
-    /// What the menus can do, most used first: the window's, then the open conversation's.
     private var commands: [PaletteEntry] {
         func command(_ title: String, _ shortcut: String?, _ action: Selector) -> PaletteEntry {
-            // Sent once the palette has closed, so the window's own responders take it.
             PaletteEntry(title: title, detail: "", glyph: nil, shortcut: shortcut, target: nil) {
                 DispatchQueue.main.async { NSApp.sendAction(action, to: nil, from: nil) }
             }
         }
         var list: [PaletteEntry] = []
-        // On the new page already, a new conversation would change nothing.
         if app.current != nil {
             list.append(PaletteEntry(title: String(localized: "新对话"), detail: "", glyph: nil, shortcut: "⌘N", target: nil) { [app] in app.newConversation() })
         }
@@ -385,10 +348,7 @@ final class PaletteView: OverlayView, NSTextFieldDelegate {
         ui.paletteOpen = false
     }
 
-    // MARK: Keys and clicks
-
     func controlTextDidChange(_ notification: Notification) {
-        // Pinyin being composed is not the query yet.
         if (field.currentEditor() as? NSTextView)?.hasMarkedText() == true { return }
         search()
     }
@@ -405,31 +365,25 @@ final class PaletteView: OverlayView, NSTextFieldDelegate {
     }
 }
 
-/// One conversation or action in the palette.
 struct PaletteEntry {
     var title: String
     var detail: String
     /// A symbol before the title, as the folders of the new page have one.
     var icon: String? = nil
-    /// A project's own mark, drawn there in place of the symbol.
     var logo: LogoMark? = nil
     /// At the end, before the state, as a sidebar row has it.
     var time: String? = nil
     var glyph: Glyph?
     var shortcut: String?
-    /// The conversation it opens, fetched ahead while it is highlighted.
     var target: Selection?
-    /// What was searched for, marked where it was found: in the title, or in the place.
     var match: String?
     /// The mark before the detail: a folder for a conversation's place, a bubble for the
     /// conversation a message is in.
     var detailSymbol = "folder"
-    /// Searching message text, or saying it found nothing, keeps the palette open.
     var keepsOpen = false
     var run: () -> Void
 }
 
-/// A page of messages found by `library.searchPage`.
 private struct TextPage: Decodable, Sendable {
     struct Hit: Decodable, Sendable {
         var conversation: Conversation

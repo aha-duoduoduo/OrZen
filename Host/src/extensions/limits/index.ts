@@ -5,18 +5,11 @@ import { HostError } from '../../contracts/errors.ts';
 import { handleRules, limitRuleTool, onTurnEnded, ruleOf } from './on-limit.ts';
 import { LimitReads } from './reads.ts';
 
-/// Each agent's account limits (usage windows, how full they are, when they reset, extra usage,
-/// credits, balances and the resets it was given), for the agents whose adapters can read them:
-/// `limits.get({agent?, refresh?})`; `limits.queryResets({agent})` asks for the resets of an agent
-/// that gives them as last asked; `limits.reset({agent, reset})` uses one of the resets and
-/// answers with what it did and the limits read again. Agents read them with `usage_limits`, and
-/// set a conversation's rule for when it runs out with `usage_limit_rule` (`on-limit.ts`).
 export function limits({ now = Date.now }: { now?: () => number } = {}): Extension {
   return {
     name: 'limits',
     setup(host) {
       const reads = new LimitReads(host, now);
-      /// One reset at a time for each agent: two at once would spend two.
       const resetting = new Set<string>();
       const available = async () => (await host.agents()).filter(agent => agent.available).map(agent => agent.id);
       const readAll = async (agents: string[], fresh: boolean) =>
@@ -72,7 +65,6 @@ export function limits({ now = Date.now }: { now?: () => number } = {}): Extensi
   };
 }
 
-/// What an agent needs of the limits, without what only the apps use.
 function brief(agent: string, limits: UsageLimits) {
   return {
     agent, plan: limits.plan, checkedAt: limits.checkedAt,

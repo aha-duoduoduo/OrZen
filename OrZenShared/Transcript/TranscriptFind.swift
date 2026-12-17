@@ -1,19 +1,12 @@
 import OrZenKit
 import SwiftUI
 
-/// Searching the transcript, the same on the Mac and the phone: every place the words occur in the
-/// whole conversation, kept up to date as rows change. Sections that are not here and may hold the
-/// words, by the Host's own search, are read and their rows built as if they were, those nearest to
-/// what is shown first, and let go again; the one a match is in comes when it is gone to.
 extension TranscriptRows {
-    /// How many sections are read at once.
     private static var batch: Int { 4 }
 
-    /// `nil` when the find bar closes: the marks go, the place stays.
     func find(_ query: String?) {
         let query = query?.trimmingCharacters(in: .whitespaces)
         let next = query?.isEmpty == false ? query : nil
-        // From a Host that does not cut conversations, the whole is fetched to be searched.
         if found.query == nil, next != nil, let host, let model { Task { await host.loadAllHistory(model.id) } }
         found = FoundWords(query: next)
         seeking = nil
@@ -21,12 +14,10 @@ extension TranscriptRows {
         noteFound()
         if let next, let model, !rows.isEmpty {
             found.wait(for: ownTurnsOnly ? [] : model.records.outline.map(\.start).filter { !model.records.held.contains($0) })
-            // From where you are reading: the first match from the top of the screen down, else the last.
             let top = topRowIndex(), section = section(ofRow: top) ?? FoundWords.whole
             let built = rows, above = Set(rows[..<top].map(\.id))
             seeking = { [weak self] found in
                 guard let self else { return .none }
-                // The rows may have changed since: the same place among them.
                 let rows = self.rows
                 let from = built[top...].lazy.compactMap { self.index(of: $0.id) }.first ?? rows.firstIndex { !above.contains($0.id) } ?? 0
                 let down = found.first(from: from, in: rows, section: section)
@@ -38,17 +29,13 @@ extension TranscriptRows {
         markFound(nil)
     }
 
-    /// The next match, or the one before (`step` -1), round from the end to the start.
     func moveMatch(_ step: Int) {
         guard let current = found.current else { return }
-        // A step still waiting for what is read goes before this one.
         if seeking != nil { return }
         seeking = { $0.next(from: current, step: step) }
         goOn()
     }
 
-    /// A build came: where the words occur in its rows. The rows to mark again, when the match
-    /// shown left one for another.
     func noteFound() {
         guard found.query != nil else { return }
         found.note(rows, sections: rowSections, held: model?.records.held ?? [], outline: model?.records.outline.map(\.start) ?? [])
@@ -57,7 +44,6 @@ extension TranscriptRows {
 
     func tellFound() { onMatches?(found.count, found.index) }
 
-    /// Goes where the search is headed, once what lies on the way is known.
     func goOn() {
         defer { tellFound() }
         guard let step = seeking?(found) else { return }
@@ -82,13 +68,11 @@ extension TranscriptRows {
         guard let host else { return }
         Task { [weak self] in
             var starts = await host.sections(holding: query, in: model)
-            // An answer shown translated is searched as it shows.
             let translated = model.showingTranslation.filter { model.translations[$0]?.range(of: query, options: [.caseInsensitive, .widthInsensitive]) != nil }
             if !translated.isEmpty {
                 if let extra = await host.sections(of: Array(translated), in: model) { starts? += extra } else { starts = nil }
             }
             guard let self, self.found.query == query, self.model === model else { return }
-            // Not reached: what this device has of them is searched.
             if let starts { self.found.wait(for: Set(starts).filter { !model.records.held.contains($0) }) }
             self.searched = true
             self.goOn()
@@ -96,8 +80,6 @@ extension TranscriptRows {
         }
     }
 
-    /// Reads sections that may hold the words, the one the search is headed for first, then those
-    /// after what is shown, then those before it.
     private func readOn() {
         guard !readingFound, let query = found.query, let model, let host, !found.unread.isEmpty else { return }
         let here = found.current?.section ?? section(ofRow: topRowIndex()) ?? 0
@@ -122,7 +104,6 @@ extension TranscriptRows {
                     return count > 0 ? .init(id: row.id, count: count) : nil
                 })
             }
-            // Not reached: those are read in a while, not told as having none.
             self.readingFound = !complete
             self.goOn()
             if self.found.current == nil, self.seeking == nil, self.found.unread.isEmpty { self.noteFound() }
@@ -135,7 +116,6 @@ extension TranscriptRows {
         }
     }
 
-    /// The rows of sections that are not here, each as it has them once it is.
     func build(_ contents: [SectionContent], of model: ConversationModel) async -> [Int: [TranscriptRow]] {
         guard !contents.isEmpty, self.model === model, var input = input(of: model.records, items: []) else { return [:] }
         let base = model.records
@@ -156,10 +136,6 @@ extension TranscriptRows {
         }.value
     }
 
-    // MARK: Pictures
-
-    /// What the viewer goes through: all the conversation shows, what is here at once and what is in
-    /// the other sections as they are read, those nearest to it first.
     func gallery(opening item: MediaItem) -> MediaGallery {
         var gallery = MediaGallery.of(rows, host: host?.id, scope: imageScope, webAllowed: remoteAllowed, opening: item)
         guard let model, let host, !ownTurnsOnly, host.offers("conversation.media"), model.records.held.count < model.records.outline.count else { return gallery }
@@ -192,7 +168,6 @@ extension TranscriptRows {
                     }
                     return true
                 }
-                // Those named by what they say, and those with a step open, whose pictures only it tells.
                 let openIds = Array(model.openedSteps.filter { !$0.contains(":") && !$0.contains("#") })
                 var waiting: [Int]
                 var fetched: Set<Int> = []
@@ -247,13 +222,8 @@ extension TranscriptRows {
         return gallery
     }
 
-    // MARK: Quotes
-
-    /// The row a quote in your message quotes: the first, from the top, whose words hold its
-    /// opening; nothing when there is none. A section that is not here and holds it comes first.
     func quoted(_ words: String, then: @escaping (Int) -> Void) {
         func squeezed(_ text: String) -> String { text.filter { !$0.isWhitespace } }
-        // A list quoted as Markdown writes it, the row's drawn with bullets: both without them.
         let unlisted = words.split(separator: "\n", omittingEmptySubsequences: false).map { $0.replacing(/^\s*(?:[-*+]|\d+[.)])\s+/, with: "") }
         let opening = String(squeezed(unlisted.joined(separator: "\n")).prefix(24))
         guard !opening.isEmpty, let model else { return }

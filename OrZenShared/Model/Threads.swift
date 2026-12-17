@@ -1,6 +1,5 @@
 import Foundation
 
-/// A value read from any thread; the connection asks for its token off the main actor.
 final class LockedValue<Value: Sendable>: @unchecked Sendable {
     private let lock = NSLock()
     private var value: Value

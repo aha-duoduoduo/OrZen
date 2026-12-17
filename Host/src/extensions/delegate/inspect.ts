@@ -8,11 +8,8 @@ const OUTPUT_TAIL = 500;
 /// It reads what the Host records, so it says the same of every agent.
 export interface TaskState {
   status: Conversation['status'];
-  /// A command it left running after its turn ended; its final answer comes after that.
   background: boolean;
-  /// Seconds since the running turn began, null when none runs.
   runningFor: number | null;
-  /// Seconds since anything new was recorded.
   quietFor: number | null;
   /// Requests waiting for an answer, which hold it up without it being stuck.
   waitingForAnswers: number;
@@ -37,7 +34,6 @@ export function taskState(host: HostApi, conversation: Conversation, now = Date.
   };
 }
 
-/// One line of it, for an answer that says a task still runs.
 export function stateLine(state: TaskState): string {
   const parts = [
     state.background ? 'A command it left in the background is still running.' : '',
@@ -47,7 +43,6 @@ export function stateLine(state: TaskState): string {
   return parts.filter(Boolean).join(' ');
 }
 
-/// The task's latest entries, oldest first, without what carries nothing.
 export function recentSteps(host: HostApi, conversationId: string, limit: number): string[] {
   return host.read.recentItems(conversationId, 200).flatMap(item => {
     const line = !item.parentId && !item.deleted ? step(item) : null;

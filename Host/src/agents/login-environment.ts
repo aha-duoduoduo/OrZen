@@ -7,7 +7,6 @@ const MARKER = 'ORZEN_LOGIN_ENVIRONMENT';
 /// The environment of the user's login shell, the one a terminal window has, read once. Agents
 /// started from a LaunchAgent or a container would otherwise miss the PATH and variables the user
 /// set up. Only what follows the marker is read, so anything a profile prints is ignored.
-// A systemd service has no SHELL; the account's own login shell is what a terminal would run.
 export function loginEnvironment(shell = process.env.SHELL || userInfo().shell || '/bin/sh'): () => Promise<NodeJS.ProcessEnv> {
   let environment: Promise<NodeJS.ProcessEnv> | null = null;
   return () => {
@@ -37,7 +36,6 @@ function parseEnvironment(shellOutput: string): NodeJS.ProcessEnv {
   // A Host started from inside Claude Code must not make the agents it runs think they are nested:
   // a Claude Code that sees itself as a child session, for one, keeps no record of it.
   for (const name of NESTING_MARKERS) delete environment[name];
-  // The Host's own: an agent is no owner of the Host, and its conversation is set for each session.
   for (const name of HOST_PRIVATE) delete environment[name];
   return environment;
 }

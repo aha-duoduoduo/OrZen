@@ -2,9 +2,6 @@ import Foundation
 import Testing
 @testable import OrZenKit
 
-/// A conversation held in part shows, of what it holds, exactly the rows the whole conversation
-/// has: one missing, out of place or counted wrongly would look like what the agent did. The
-/// conversation and how it is cut come from the Host's tests (`Host/test/sections-fixture.test.ts`).
 struct SectionsTests {
     struct Sample: Decodable {
         struct Cut: Decodable { var start: Int; var seq: Int; var items: [String]; var inner: [String]; var turns: [String]; var around: [[String]] }
@@ -55,7 +52,6 @@ struct SectionsTests {
         return builder
     }
 
-    /// The rows of what is held, each stretch between blanks, against the same stretch of all rows.
     func compare(_ records: HeldRecords, all: [TranscriptRow], with builder: TranscriptBuilder, note: Comment) {
         let rows = builder.rows(items: records.shownItems, turns: records.turns, defaultAgent: "fake", layout: records.layout)
         #expect(Set(rows.map(\.id)).count == rows.count, note)
@@ -70,14 +66,12 @@ struct SectionsTests {
                 return
             }
             var whole = all[place], part = row
-            // The space above the first row after a blank, whose row before is not known.
             if afterBlank { whole.gap = .none; part.gap = .none }
             if whole != part { Issue.record("\(row.id) differs, \(note)\n\(whole)\n\(part)"); return }
             expected = place + 1
             afterBlank = false
         }
         if !afterBlank { #expect(expected == all.count, note) }
-        // A row is in a section held: every row of those held is here.
         #expect(rows.contains { if case .space = $0.content { false } else { true } }, note)
     }
 
@@ -92,7 +86,6 @@ struct SectionsTests {
             records.replace(items: [], turns: [])
             var sent = 0
             for step in sample.grown {
-                /// A section's items and turns so far; those of the final cut whose end it has reached.
                 func content(_ start: Int, through count: Int) -> SectionContent? {
                     guard let index = sample.sections.firstIndex(where: { $0.start == start }), let here = records.index(at: start),
                           records.end(of: here) == (index + 1 < sample.sections.count ? sample.sections[index + 1].start : .max) else { return nil }
@@ -104,7 +97,6 @@ struct SectionsTests {
                 }
                 while sent < step.items {
                     let next = min(step.items, sent + Int.random(in: 1...40, using: &random))
-                    // Asked for now, read before what comes next, here after it.
                     let asked = records.outline.map(\.start).filter { !records.held.contains($0) && Int.random(in: 0..<6, using: &random) == 0 }
                         .compactMap { sent > 0 ? content($0, through: sent) : nil }
                     let coming = Array(items[sent..<next])
@@ -158,7 +150,6 @@ struct SectionsTests {
             records.add(local: reworded(sending, "在路上", seq: 0))
             records.drop(records.held.filter { _ in Bool.random(using: &random) })
 
-            // Away: the rest is written, and an item far up is reworded.
             let seq = sample.outline.seq
             let old = try #require(records.held.sorted().first.flatMap { start in sample.sections.firstIndex { $0.start == start } })
             let word = try #require(Self.contents[old].items.first { $0.kind == "assistant" })
@@ -168,7 +159,6 @@ struct SectionsTests {
             outline.sections[old].seq = seq + 1
             contents[old].items = contents[old].items.map { $0.id == word.id ? changed : $0 }
 
-            // The answer is on its way as the last words go on.
             let last = try #require(Self.contents[end].items.last { $0.kind == "assistant" })
             let live = reworded(last, "回来后改的", seq: seq + 2)
             records.merge(items: [live], turns: last.turnId.flatMap { turns[$0] }.map { [$0] } ?? [])
@@ -206,8 +196,6 @@ struct SectionsTests {
         #expect(all.held.count == sample.sections.count)
     }
 
-    /// A section changed while it was held is not read again from the copy made before: the outline
-    /// is asked for first.
     @Test func changesOutliveTheSectionsTheyAreOf() throws {
         let sample = Self.sample, last = sample.sections.count - 1
         var records = HeldRecords()
@@ -219,7 +207,6 @@ struct SectionsTests {
         records.drop([sample.sections[2].start])
         #expect(records.isStale)
 
-        // So many changes elsewhere that not all are noted: what was read before them is not taken.
         records.update(sample.outline)
         var seq = sample.outline.seq + 1
         let far = Self.contents[0..<last].flatMap(\.items).filter { $0.parentId == nil }
@@ -229,8 +216,6 @@ struct SectionsTests {
         #expect(!records.held.contains(sample.sections[4].start) && records.isStale)
     }
 
-    /// A request in a section not held, answered, does not come back to be answered again as other
-    /// sections are read, or as the one it is in is read and let go.
     @Test func anAnsweredRequestStaysAnswered() throws {
         let sample = Self.sample, last = sample.sections.count - 1
         for readsItsOwn in [false, true] {
@@ -281,7 +266,6 @@ struct SectionsTests {
             var records = HeldRecords()
             let last = sample.sections.count - 1
             records.install(sample.outline, [contents[last]], since: 0)
-            // Some stretch, and at times a lone section elsewhere, then what their runs reach.
             let first = Int.random(in: 0...last, using: &random)
             var near = Set((first...min(last, first + Int.random(in: 0..<4, using: &random))).map { sample.sections[$0].start })
             if round % 2 == 0 { near.insert(sample.sections[Int.random(in: 0...last, using: &random)].start) }
@@ -296,7 +280,6 @@ struct SectionsTests {
                 records.take(inner: sample.items.filter { $0.parentId == item.id }, of: item.id)
             }
             compare(records, all: all, with: builder, note: "round \(round), held \(records.held.sorted())")
-            // The outline told again changes nothing of what is held.
             records.update(sample.outline)
             compare(records, all: all, with: builder, note: "round \(round), outline again")
             // Let go again, what stays is as if the rest had never been here.
@@ -305,7 +288,6 @@ struct SectionsTests {
             var fresh = HeldRecords()
             fresh.install(sample.outline, contents.filter { kept.contains($0.start) }, since: 0)
             let differ = Set(records.shownItems.map(\.id)).symmetricDifference(fresh.shownItems.map(\.id)).compactMap { records.items[$0] ?? fresh.items[$0] }
-                // The steps of one opened, which stays itself.
                 .filter { $0.parentId == nil }
             #expect(differ.isEmpty, "round \(round)")
             #expect(Set(records.turns.keys) == Set(fresh.turns.keys) && records.layout == fresh.layout && records.place == fresh.place)

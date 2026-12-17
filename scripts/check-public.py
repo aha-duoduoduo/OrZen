@@ -23,15 +23,12 @@ import urllib.parse
 MARKDOWN_LINK = re.compile(r"!?\[[^\]]*\]\(<?([^)\s>]+)>?(?:\s+\"[^\"]*\")?\)")
 DOCS_PATH = re.compile(r"(?<![\w/.-])docs/[\w./-]+\.md\b")
 SKIPPED_FOLDERS = {".git", "node_modules", "DerivedData.noindex", ".build", "参考"}
-# A worktree's .git is a file naming where its repository is.
 SKIPPED_FILES = {".git", ".DS_Store"}
 DEFAULT_PATTERNS = os.environ.get("ORZEN_PERSONAL_PATTERNS") or os.path.expanduser("~/.config/orzen/personal-patterns.txt")
 
-# Home folders that stand for anyone in examples and tests.
 EXAMPLE_USERS = {"me", "you", "user", "name", "Shared", "runner", "orzen"}
 EXAMPLE_MAIL = re.compile(r"@(example\.(com|org|net)|users\.noreply\.github\.com)$|^noreply@github\.com$", re.I)
 MAIL = re.compile(r"(?<![\w.+-])[\w.+-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}(?![\w.-])")
-# What looks like an address but is a file (icon@2x.png) or a one-letter example (a@b.com).
 NOT_MAIL = re.compile(r"\.(png|jpe?g|gif|svg|pdf|webp|heic|swift|ts|js|json|md|txt)$|@[a-z]\.com$", re.I)
 HOME = re.compile(r"(?:/Users/|/home/)([A-Za-z0-9._-]{2,})")
 IPV4 = re.compile(r"(?<![\w.])(\d{1,3}(?:\.\d{1,3}){3})(?![\w.])")
@@ -52,7 +49,6 @@ def public_ip(text):
         address = ipaddress.ip_address(text)
     except ValueError:
         return False
-    # 100.64/10 is the carriers' shared space, which Tailscale takes for its own: not reachable from outside.
     documentation = [ipaddress.ip_network(n) for n in ("192.0.2.0/24", "198.51.100.0/24", "203.0.113.0/24", "100.64.0.0/10")]
     if address.is_private or address.is_loopback or address.is_unspecified or address.is_link_local or address.is_multicast:
         return False

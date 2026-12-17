@@ -1,12 +1,3 @@
-// What the demo Host's stand-in agents share (scripts/demo-host.sh): the playbook they answer
-// from, the pace they answer at, the files they change and the Host tools they call. Each agent's
-// own program (claude.ts, codex.ts, acp.ts, pi.ts here) speaks its protocol and walks a turn's
-// steps with these. No model is ever called.
-//
-// DEMO_PLAYBOOK: a JSON file `{ "turns": { "<prompt>": { "steps": [...] } } }`. A prompt is
-// matched whole first, then by the key it contains nearest its end (a message another
-// conversation sent arrives with words around it). DEMO_PACE_FILE: a file holding `instant` while the demo world is
-// seeded; anything else, or none, is the live pace the recordings use, the same every time.
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, isAbsolute, join } from 'node:path';
 
@@ -17,12 +8,6 @@ export interface Question {
   options: { label: string; description?: string }[];
 }
 
-/// A tool call. `name` is the kind, which each agent writes as its own tool:
-/// command (`input.command`), read (`input.path`), search (`input.pattern`, `input.path`),
-/// edit (`input.path`, `input.edits: [old, new][]`), write (`input.path`, `input.content`),
-/// web_search (`input.query`), web_fetch (`input.url`), or any other name for an MCP-like tool.
-/// edit and write change the file in the conversation's folder for real, so the turn's changes
-/// show as they would. `output` is what the tool gives back; `seconds` how long it runs live.
 export interface ToolStep {
   name: string;
   input: Record<string, unknown>;
@@ -32,19 +17,12 @@ export interface ToolStep {
 }
 
 export type Step =
-  /// Thinking, shown folded.
   | { think: string }
-  /// Text of the answer. Several in a turn are the pieces said between tool calls.
   | { say: string }
   | { tool: ToolStep }
-  /// A question card; the steps after it run once it is answered.
   | { ask: Question[] }
-  /// Asks to run `tool` (a ToolStep, run once allowed); a refusal ends the turn.
   | { permission: ToolStep }
-  /// One of the Host's own tools (conversation_send, notify_user, delegate_task, team_task_add,
-  /// team_set_role, set_project_icon, …), through the MCP server the Host gave the session.
   | { host: string; args: Record<string, unknown> }
-  /// A to-do list, as the agents that keep one show it.
   | { todo: { title: string; status: 'pending' | 'in_progress' | 'completed' }[] }
   /// A pause, kept even when instant: a turn that waits for others, or with an hour or more, one
   /// left running for the recordings to find at work.
@@ -60,7 +38,6 @@ export interface Turn {
 }
 
 export interface Playbook {
-  /// A list plays its turns one after another, each time the prompt comes again (a schedule's).
   turns: Record<string, Turn | Turn[]>;
 }
 
@@ -72,21 +49,16 @@ export function playbook(): Playbook {
 
 let lastPrompt = '';
 
-/// The turn a prompt plays, or one that says it has no script for it.
 export function turnFor(prompt: string): Turn {
   const text = prompt.trim();
   lastPrompt = text;
   const turns = playbook().turns;
-  // The Host puts its context (other conversations at work in the folder, their words among it)
-  // ahead of what was typed: the key ending last is the one typed, the longest of those ending there.
   const end = (candidate: string) => text.lastIndexOf(candidate) + candidate.length;
   const key = turns[text] ? text : Object.keys(turns).filter(candidate => text.includes(candidate)).sort((a, b) => end(b) - end(a) || b.length - a.length)[0];
   if (key) return next(key, turns[key]!);
   return { steps: [{ say: process.env.DEMO_LANGUAGE === 'en' ? 'Done.' : '好的。' }] };
 }
 
-/// The next of a prompt's turns: how many times each came is kept beside the pace file, as each
-/// conversation runs in a process of its own.
 function next(key: string, turn: Turn | Turn[]): Turn {
   if (!Array.isArray(turn)) return turn;
   const file = `${process.env.DEMO_PACE_FILE ?? ''}.played.json`;
@@ -94,7 +66,6 @@ function next(key: string, turn: Turn | Turn[]): Turn {
   try {
     played = JSON.parse(readFileSync(file, 'utf8')) as Record<string, number>;
   } catch {
-    // None played yet.
   }
   const index = played[key] ?? 0;
   played[key] = index + 1;
@@ -113,12 +84,9 @@ export function instant(): boolean {
 /// A pause, skipped when instant unless `kept` (a `wait` step's).
 export const sleep = (seconds: number, kept = false) => ((instant() && !kept) || seconds <= 0 ? Promise.resolve() : new Promise<void>(resolve => setTimeout(resolve, seconds * 1000)));
 
-// The live pace, fixed so every recording is the same: pieces of a few characters (CJK) or a word
-// or two, at a steady rhythm a little uneven, as a model's are.
 const SIZES = [3, 5, 4, 6, 2, 5, 4, 3];
 const GAPS = [0.045, 0.06, 0.05, 0.07, 0.04, 0.055];
 
-/// The text in the pieces it is said in, each handed on after its pause; whole when instant.
 export async function stream(text: string, piece: (delta: string) => void | Promise<void>): Promise<void> {
   if (instant()) {
     await piece(text);
@@ -129,7 +97,6 @@ export async function stream(text: string, piece: (delta: string) => void | Prom
   for (let index = 0; at < text.length; index += 1) {
     let size = SIZES[index % SIZES.length]!;
     if (!wide) {
-      // Whole words, one or two of them.
       const words = size % 2 ? 2 : 1;
       let end = at;
       for (let word = 0; word < words && end < text.length; word += 1) {
@@ -144,8 +111,6 @@ export async function stream(text: string, piece: (delta: string) => void | Prom
   }
 }
 
-/// Applies an edit or write step to the file in `cwd`, as the tool would; the text it held before
-/// and holds after, for the agents that report a diff.
 export function applyFile(cwd: string, step: ToolStep): { path: string; before: string; after: string } | null {
   if (step.name !== 'edit' && step.name !== 'write') return null;
   const relative = String(step.input.path ?? '');
@@ -154,7 +119,6 @@ export function applyFile(cwd: string, step: ToolStep): { path: string; before: 
   try {
     before = readFileSync(path, 'utf8');
   } catch {
-    // A new file.
   }
   let after = before;
   if (step.name === 'write') after = String(step.input.content ?? '');
@@ -164,7 +128,6 @@ export function applyFile(cwd: string, step: ToolStep): { path: string; before: 
   return { path, before, after };
 }
 
-/// A unified diff of a change, short, for the agents whose tools report one.
 export function diff(path: string, before: string, after: string): string {
   const old = before ? before.split('\n') : [];
   const next = after.split('\n');

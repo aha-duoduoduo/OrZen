@@ -7,18 +7,14 @@ import { Attention } from './attention.ts';
 import { Live, requestDecisions } from './live.ts';
 import { translate } from '../../contracts/language.ts';
 
-/// `live`: the conversations the iPhone's Live Activity follows changed, and no other event said so.
 export type WebhookEventType = 'turn.ended' | 'request.opened' | 'notice' | 'attention' | 'live';
 
-/// What the push service gave this Host when it registered itself there: its ID and the secret
-/// it signs its events with.
 interface Registration {
   url: string;
   id: string;
   secret: string;
 }
 
-/// A phone's push key, as the push service keeps it: the digest of a secret it made for itself.
 const PHONE_KEY = /^[0-9a-f]{64}$/;
 
 /// Waits before each retry; after the last one the delivery is given up.
@@ -26,30 +22,20 @@ const RETRY_DELAYS_MS = [5_000, 30_000, 120_000, 600_000, 3_600_000];
 
 export interface WebhookOptions {
   retryDelaysMs?: number[];
-  /// How long a changed count waits before it is posted on its own, so a turn's end, which
-  /// carries it, goes alone.
   attentionDelayMs?: number;
-  /// Where events go: the push service (`identity.pushService`); tests give their own.
   service?: string;
 }
 
 const PREVIEW_LENGTH = 300;
 
-/// Posts conversation events to the push service, signed, for the phones paired with this Host.
-/// It registers itself there on the first, with no account, and each event names the phones it
-/// is for: each tells the Host its push key when it connects (`webhooks.follow`). With no phone
-/// nothing is sent. Every delivery is a task, so it survives a restart and retries until the
-/// service takes it.
 export function webhooks({ retryDelaysMs = RETRY_DELAYS_MS, attentionDelayMs = 2_000, service = identity.pushService }: WebhookOptions = {}): Extension {
   let timer: NodeJS.Timeout | undefined;
   return {
     name: 'webhooks',
     description: '把一轮结束、等待回答等事件签名后发到推送服务，通知你的手机',
     setup(host) {
-      // The paired phones' push keys, by device.
       const phones = () => host.state.get<Record<string, string>>('phones') ?? {};
       const keys = () => [...new Set(Object.values(phones()))];
-      // `gone`: the last phone was just removed, which the service is still to hear.
       let gone = false;
       let registering: Promise<Registration> | null = null;
       const registration = (url: string): Promise<Registration> => {
@@ -61,17 +47,11 @@ export function webhooks({ retryDelaysMs = RETRY_DELAYS_MS, attentionDelayMs = 2
         }).finally(() => { registering = null; });
         return registering;
       };
-      // Every event says how many conversations on this machine count on the badge, and which the
-      // Live Activity follows; a change no event has told is posted by itself.
       const attention = new Attention(host.read.conversations());
       const live = new Live(host.read, () => host.info.name);
       let told = attention.count;
       let toldLive = JSON.stringify(live.items());
-      // The machine's own requests still waiting, as the Host says on each change.
       const machinePending = new Set<string>();
-      // The requests the phones were told of and that still wait, with their conversation (null for
-      // the machine's own). Each event names those settled since the last, so that a phone whose app
-      // is not running takes their notifications back.
       const asked = new Map<string, string | null>();
       const closed = (): string[] => {
         const ids = [...asked].filter(([id, conversationId]) => conversationId ? host.read.item(id)?.status !== 'pending' : !machinePending.has(id)).map(([id]) => id);
@@ -123,8 +103,6 @@ export function webhooks({ retryDelaysMs = RETRY_DELAYS_MS, attentionDelayMs = 2
       host.on('machineRequests', requests => {
         machinePending.clear();
         for (const request of requests) machinePending.add(request.id);
-        // Shown on the Lock Screen as one item of the machine's; one opened is told with its
-        // notification (`machineRequestOpened`), one answered or gone by itself.
         live.machine(requests);
         if (JSON.stringify(live.items()) === toldLive || timer) return;
         timer = setTimeout(() => {
@@ -146,24 +124,17 @@ export function webhooks({ retryDelaysMs = RETRY_DELAYS_MS, attentionDelayMs = 2
         if ('attention' in event) event.attention = attention.count;
         if ('live' in event) event.live = live.items();
         event.devices = keys();
-        // The push service then sets the badge even where the count has not changed since the
-        // first try: that try may not have reached the device.
         event.retry = true;
         return true;
       };
       host.tasks.handle('deliver', task => deliver(task, service, registration, retryDelaysMs, host, current));
       host.on('turnEnded', (conversation, turn) => {
-        // It still waits for an answer, and the request has told so: this is no end to report.
         if (host.read.pendingRequests(conversation.id).length) return;
-        // `quiet`: another conversation's doing that tells the user nothing; `alert`: why its agent
-        // asked for the user to be told all the same.
         const ended = { id: turn.id, status: turn.status, failure: turn.failure, quiet: conversation.lastTurnQuiet === true, alert: turn.alert ?? null };
         if (turn.failure?.class !== 'usage_limit') {
           send('turn.ended', conversation, { turn: ended });
           return;
         }
-        // `resumes`: whether it goes on by itself once usage comes back, which another extension
-        // schedules as it hears of the end; told once every extension has.
         setImmediate(() => {
           const resumes = host.read.openTasks(conversation.id).some(task => task.kind.endsWith('.resume'));
           send('turn.ended', conversation, { turn: { ...ended, resumes } });
@@ -177,12 +148,10 @@ export function webhooks({ retryDelaysMs = RETRY_DELAYS_MS, attentionDelayMs = 2
             id: item.id, kind: item.data.request, summary: notificationSummary(item),
             from: (item.data.forwardedFrom as { title?: string } | undefined)?.title ?? null,
             decisions: requestDecisions(item),
-            // An extension's: its allowing and denying are its own buttons, with nothing more.
             ...item.data.request === 'permission' && item.data.choices ? { choices: true } : {}
           }
         });
       });
-      // The machine's own, in no conversation: a system dialog on the Mac no conversation asked.
       host.on('machineRequestOpened', request => {
         machinePending.add(request.id);
         asked.set(request.id, null);
@@ -219,10 +188,8 @@ function dispatch(
       conversation: {
         id: conversation.id, parentId: conversation.parentId, title: conversation.title, agent: conversation.agent,
         preview: conversation.preview.slice(0, PREVIEW_LENGTH), continues: conversation.continues ?? null,
-        /// Null for the default; `needs_you` or `off`.
         notifications: conversation.notifications ?? null
       },
-      /// Null for a chat.
       project: conversation.kind === 'project' ? { path: conversation.project ?? conversation.cwd, name: host.read.projectName(conversation.project ?? conversation.cwd) } : null
     } : {},
     ...extra,
@@ -258,7 +225,6 @@ async function deliver(
       signal: AbortSignal.timeout(10_000)
     });
     if (response.ok) return { status: 'done' };
-    // The target refused this delivery; sending it again would be refused the same way.
     if (response.status < 500) return { status: 'failed', error: `HTTP ${response.status}` };
     error = `HTTP ${response.status}`;
   } catch (cause) {
@@ -269,9 +235,6 @@ async function deliver(
   return delay === undefined ? { status: 'failed', error } : { status: 'retry', at: Date.now() + delay, error };
 }
 
-/// The English of what the Host wrote itself for the notification, by its Chinese: an extension's
-/// notice, a failure's reason, a request's title. The push service shows it on a phone set to
-/// English; what an agent asked goes as it is.
 function englishOf(extra: Record<string, unknown>): { english?: Record<string, string> } {
   const { notice, turn, request } = extra as {
     notice?: { title?: string; body?: string }; turn?: { failure?: { message?: string } | null }; request?: { kind?: string; summary?: string };
@@ -290,12 +253,10 @@ function notificationSummary(item: { data: Record<string, unknown> | RequestData
     const questions = Array.isArray(data.questions) ? data.questions as { question?: string }[] : [];
     return String(questions[0]?.question ?? '');
   }
-  // The push service already says a plan is waiting.
   if (data.request === 'plan') return '';
   return String(data.title ?? data.tool ?? '');
 }
 
-/// Asks the push service for an ID and the secret to sign with.
 async function register(url: string): Promise<Registration> {
   const response = await fetch(`${url}/v1/hosts`, { method: 'POST', signal: AbortSignal.timeout(10_000) });
   if (!response.ok) throw new Error(`注册推送服务：HTTP ${response.status}`);

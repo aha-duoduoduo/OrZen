@@ -18,20 +18,16 @@ test('a session record reads whole across compactions, with what the user sent w
     const lines = [
       { type: 'file-history-snapshot', snapshot: {} },
       user('u1', null, '第一个问题', { origin: { kind: 'human' } }),
-      // A subagent that goes to the background, and reports during the next turn.
       { type: 'assistant', uuid: 'g1', parentUuid: 'u1', sessionId: 's1', timestamp: '2026-10-01T00:00:30Z', message: { id: 'm-g1', content: [{ type: 'tool_use', id: 'toolu_bg', name: 'Agent', input: { description: '后台调查', prompt: '查一下' } }] } },
       user('g2', 'g1', [{ type: 'tool_result', tool_use_id: 'toolu_bg', content: [{ type: 'text', text: 'Async agent launched successfully.\nagentId: abc' }] }]),
       answer('a1', 'g2', '第一个回答'),
-      // An older compaction names the entry before it.
       { type: 'system', subtype: 'compact_boundary', uuid: 'b1', parentUuid: null, logicalParentUuid: 'a1', compactMetadata: { trigger: 'auto' } },
       user('sum1', 'b1', '前面的摘要', { isCompactSummary: true }),
       user('u2', 'sum1', [{ type: 'text', text: '第二个问题' }]),
       { type: 'attachment', uuid: 'q1', parentUuid: 'u2', attachment: { type: 'queued_command', prompt: '顺便看看测试', commandMode: 'prompt', origin: { kind: 'human' } } },
       { type: 'attachment', uuid: 'q2', parentUuid: 'q1', attachment: { type: 'queued_command', commandMode: 'task-notification', prompt: '<task-notification>\n<task-id>abc</task-id>\n<tool-use-id>toolu_bg</tool-use-id>\n<output-file>/tmp/abc.output</output-file>\n<status>completed</status>\n<summary>Agent "后台调查" completed</summary>\n<result>一切正常</result>\n<usage><subagent_tokens>1200</subagent_tokens><tool_uses>3</tool_uses><duration_ms>4500</duration_ms></usage>\n</task-notification>' } },
       answer('a2', 'q2', '第二个回答'),
-      // A rewound branch: left out.
       user('x1', 'a2', '放弃的问题'),
-      // A newer compaction names an entry after it, among the messages it keeps.
       { type: 'system', subtype: 'compact_boundary', uuid: 'b2', parentUuid: null, logicalParentUuid: 'k1', compactMetadata: { trigger: 'manual', preservedSegment: {} } },
       user('sum2', 'b2', '又一次摘要', { isCompactSummary: true }),
       { type: 'attachment', uuid: 'k1', parentUuid: 'sum2', attachment: { type: 'skill_listing' } },

@@ -2,8 +2,6 @@ import AppKit
 import OrZenKit
 import SwiftUI
 
-/// A new host, by a command that installs its Host (`InstallMachineView`), or a host that has one,
-/// by its address and its token: tried first, saved only when it answers, by its own name.
 struct AddMachineSheet: View {
     var model: SettingsModel
     @Environment(\.dismiss) private var dismiss
@@ -18,7 +16,6 @@ struct AddMachineSheet: View {
             Text("添加主机").font(.orzenSheetTitle).foregroundStyle(Color(Theme.t1))
             CapsuleChoice(options: [.init(id: true, title: String(localized: "新服务器")), .init(id: false, title: String(localized: "已装好的主机"))],
                           chosen: installing) { installing = $0 }
-            // Kept while the other tab shows: the command made and the wait for the machine go on.
             ZStack(alignment: .top) {
                 InstallMachineView(model: model, shown: installing) { dismiss() }
                     .frame(maxHeight: installing ? nil : 0).clipped().opacity(installing ? 1 : 0)
@@ -31,8 +28,6 @@ struct AddMachineSheet: View {
     }
 
     @ViewBuilder private var existing: some View {
-        // Where each comes from in the line under it: in the box, an example read as one already
-        // there.
         field(String(localized: "地址"), hint: String(localized: "那台主机的 IP 或域名加端口，例如 192.168.1.20:8765。有几个就写几行。")) {
             TextEditor(text: $addresses).frame(height: 40)
                 .scrollContentBackground(.hidden).padding(.horizontal, -5)
@@ -74,8 +69,6 @@ struct AddMachineSheet: View {
     }
 }
 
-/// The machine's own name, as its Host keeps it: every device, notification and other machine
-/// shows the new one.
 struct RenameMachineSheet: View {
     var model: SettingsModel
     var host: HostModel

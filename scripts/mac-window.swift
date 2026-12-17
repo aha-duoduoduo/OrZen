@@ -34,7 +34,6 @@ func configuration(for window: SCWindow, scale: CGFloat) -> SCStreamConfiguratio
     return configuration
 }
 
-// The filter and its settings: the window alone, or the screen under it with the backdrop.
 func source(_ number: CGWindowID, over backdrop: CGWindowID?) async throws -> (SCContentFilter, SCStreamConfiguration) {
     let target = try await window(number)
     guard let backdrop else {
@@ -44,7 +43,6 @@ func source(_ number: CGWindowID, over backdrop: CGWindowID?) async throws -> (S
     let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
     guard let under = content.windows.first(where: { $0.windowID == backdrop }) else { fail("没有垫底窗口 \(backdrop)") }
     guard let display = content.displays.first(where: { $0.frame.contains(CGPoint(x: target.frame.midX, y: target.frame.midY)) }) else { fail("窗口不在任何屏幕上") }
-    // All of the app's windows (Settings sits over the main window), over the backdrop.
     let own = content.windows.filter { $0.owningApplication?.processID == target.owningApplication?.processID }
     let filter = SCContentFilter(display: display, including: [under] + own)
     let settings = configuration(for: target, scale: CGFloat(filter.pointPixelScale))
@@ -92,7 +90,6 @@ final class Recorder: NSObject, SCStreamOutput {
 
 func record(_ number: CGWindowID, seconds: Double, to path: String, rate: Int, over backdrop: CGWindowID?) async throws {
     let (filter, settings) = try await source(number, over: backdrop)
-    // H.264 wants even sizes.
     settings.width -= settings.width % 2
     settings.height -= settings.height % 2
     settings.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(rate))
@@ -109,7 +106,6 @@ func record(_ number: CGWindowID, seconds: Double, to path: String, rate: Int, o
     if recorder.writer.status != .completed { fail("录像没写完：\(recorder.writer.error?.localizedDescription ?? "")") }
 }
 
-// ScreenCaptureKit needs the connection to the window server an app has.
 _ = NSApplication.shared
 var arguments = CommandLine.arguments.dropFirst().map { $0 }
 var backdrop: CGWindowID?

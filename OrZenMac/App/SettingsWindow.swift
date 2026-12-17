@@ -55,7 +55,6 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         (window as? SettingsWindow)?.moved()
     }
 
-    /// Closed, it no longer goes where the main window goes.
     func windowWillClose(_ notification: Notification) {
         if let window { window.parent?.removeChildWindow(window) }
     }

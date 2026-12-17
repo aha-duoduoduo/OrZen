@@ -28,7 +28,6 @@ final class SidebarTop: NSView {
         }
     }
     static let box: CGFloat = 28
-    /// From one symbol's middle to the next.
     static let pitch: CGFloat = 30
     /// The mark's middle, measured from the top of the sidebar panel in full screen.
     static let markMiddle: CGFloat = 36
@@ -41,24 +40,16 @@ final class SidebarTop: NSView {
     /// 2026-11-30: under it they took a row of their own). The symbols' ink, 14.5 tall, sits half
     /// a point low in their boxes (measured on macOS 27).
     static let buttonsMiddle: CGFloat = markMiddle + MarkButton.markSize / 2 - 8
-    /// The machine's symbol and name end 1.5 points higher in their box than the symbols do.
     static let deviceDrop: CGFloat = 1.5
-    /// The top's height in full screen: the buttons and 4 points under them, where the list starts
-    /// and fades out.
     static let height: CGFloat = buttonsMiddle + box / 2 + 4
-    /// Tall enough to hold the row in a window too, without resizing during the transition.
     static let frameHeight: CGFloat = height + windowedDrop
-    /// Between the mark's drawing and the name beside it.
     static let markGap: CGFloat = 8
     /// How wide the drawings are, measured on macOS 27 (2026-12-07): the mark 19 of its 20, the gear
     /// and the magnifying glass 14.5, the plus 14.
     static let markInk: CGFloat = 19
     static let symbolInk: CGFloat = 14.5
     static let composeInk: CGFloat = 14
-    /// The machine's symbol over the rows' marks.
     static let edge = SidebarCell.inset + 8 + Theme.iconSize / 2 - box / 2
-    /// Down from the full-screen place while the window's buttons show; animated with the
-    /// full-screen transition, as `TopBar.leading` is.
     @objc dynamic var rowDrop = SidebarTop.rowDrop(windowButtons: true) {
         didSet { if rowDrop != oldValue { needsLayout = true } }
     }
@@ -75,8 +66,6 @@ final class SidebarTop: NSView {
         key == "rowDrop" ? CABasicAnimation() : super.defaultAnimation(forKey: key)
     }
 
-    /// Only the mark and the buttons take clicks; the rest lets them through to the title bar and
-    /// the list under the lower edge.
     override func hitTest(_ point: NSPoint) -> NSView? {
         let hit = super.hitTest(point)
         return hit === self ? nil : hit
@@ -88,10 +77,8 @@ final class SidebarTop: NSView {
         let box = Self.box, size = MarkButton.size
         mark.frame = CGRect(x: ((bounds.width - size) / 2).rounded(), y: markMiddle - size / 2, width: size, height: size)
         let markLeft = mark.frame.midX - MarkButton.markSize / 2
-        // The new conversation's symbol over the rows' state column, the others before it.
         compose.frame = CGRect(x: bounds.width - SidebarCell.inset - 8 - Theme.iconSize / 2 - box / 2, y: buttonsMiddle - box / 2, width: box, height: box)
         placeSymbols(after: mark.frame.midX + Self.markInk / 2)
-        // The machine's name up to the mark, its end fading out there.
         device.room = markLeft - Self.markGap - Self.edge
         device.frame = CGRect(x: Self.edge, y: buttonsMiddle - box / 2 + Self.deviceDrop, width: device.width, height: box)
         // In a window the row is 8.5 lower: on a screen at 1x, half a pixel, and the name and the
@@ -119,9 +106,6 @@ final class SidebarTop: NSView {
         search.frame = settings.frame.offsetBy(dx: ink + even, dy: 0)
     }
 
-    /// Whether the buttons show: while the pointer is over the sidebar, or the machines' menu is
-    /// open or the wheel goes through them. The machine's stays while another machine waits for you,
-    /// and settings while an update does, their dots saying so.
     func showButtons(_ show: Bool, animated: Bool) {
         for view in [device, settings, search, compose] as [NSView] {
             let alpha: CGFloat = show || (view === device && device.isFlagged) || (view === settings && settings.badged) ? 1 : 0
@@ -139,13 +123,9 @@ final class SidebarTop: NSView {
     }
 }
 
-/// The mark as a button: quieter at rest, bright under the pointer; a click turns the list's
-/// order, the mark turning half a turn with it.
 @MainActor
 final class MarkButton: PressView {
-    /// The box the pointer finds it in.
     static let size: CGFloat = 36
-    /// The mark itself, a little over the bar's symbols: a filled drawing weighs more.
     static let markSize: CGFloat = 20
     let mark = SidebarMark()
 
@@ -158,7 +138,6 @@ final class MarkButton: PressView {
 
     override var isFlipped: Bool { true }
 
-    /// The order shown, as its name under the pointer.
     var order = ListOrder.projects {
         didSet {
             let name = order == .projects ? String(localized: "sort.projects", defaultValue: "项目") : String(localized: "sort.conversations", defaultValue: "对话")
@@ -176,24 +155,14 @@ final class MarkButton: PressView {
     override func hoverChanged() { mark.lit = hovering }
 }
 
-/// The machine the list shows, as the phone's menu names it: its symbol (all of them stacked, or the
-/// machine's own) and its name. A click (`action`) opens the machines as a menu; the wheel or a sideways
-/// swipe over it goes from one to the next, the name rolling or sliding with it, and the list
-/// follows once it rests.
 @MainActor
 final class DeviceButton: PressView {
-    /// A machine chosen, or all of them (nil).
     var onPick: ((String?) -> Void)?
-    /// Another machine than the one shown waits for you: its dot shows.
     var isFlagged: Bool { !dot.isHidden }
     var onFlag: (() -> Void)?
-    /// The wheel or a swipe going from one machine to the next, not yet resting.
     var isStepping: Bool { applyTimer != nil }
-    /// The wheel has rested on a machine.
     var onRest: (() -> Void)?
-    /// How wide it may grow, up to the symbols beside it.
     var room: CGFloat = 0 { didSet { if room != oldValue { fit() } } }
-    /// Its width: the symbol's box and the name's.
     private(set) var width: CGFloat = SidebarTop.box
 
     private struct Place: Equatable {
@@ -203,7 +172,6 @@ final class DeviceButton: PressView {
         var away: Bool
     }
     private var places: [Place] = []
-    /// The place shown: ahead of the list while the wheel turns.
     private var index = 0
     private var scope: String?
     private let names = FlippedView()
@@ -213,9 +181,7 @@ final class DeviceButton: PressView {
     private var travel: CGFloat = 0
     private var travelAxis: Axis = .y
     private enum Axis { case x, y }
-    /// A swipe goes one machine over for this many points.
     private static let stride: CGFloat = 36
-    /// The name starts a few points past the symbol, as a title follows its symbol.
     private static let nameX: CGFloat = 26
 
     override init(frame: NSRect) {
@@ -232,7 +198,6 @@ final class DeviceButton: PressView {
     }
     required init?(coder: NSCoder) { fatalError() }
 
-    /// The name is made again, at the size now.
     @objc private func fontScaleChanged() {
         guard places.indices.contains(index) else { return }
         setName(axis: nil, direction: 0)
@@ -240,7 +205,6 @@ final class DeviceButton: PressView {
 
     override var isFlipped: Bool { true }
 
-    /// The machines, the one the list shows, and whether one it leaves out waits for you.
     func update(hosts: [HostModel], scope: String?) {
         isHidden = hosts.isEmpty
         let all = hosts.count > 1 ? [Place(id: nil, name: String(localized: "全部"), symbol: StepSymbols.allMachines, away: false)] : []
@@ -270,8 +234,6 @@ final class DeviceButton: PressView {
         if let image = Self.image(place.symbol, color: color) { Symbol.draw(image, centeredIn: box) }
     }
 
-    /// A machine's symbol about 14 points across; this Mac as the line drawing the rows have
-    /// (`Glyph.laptop`), the system's laptop filling its screen.
     private static func image(_ symbol: String, color: NSColor) -> NSImage? {
         guard symbol == "laptopcomputer" else { return Symbol.image(symbol, size: 13, color: color) }
         return laptop(color)
@@ -288,7 +250,6 @@ final class DeviceButton: PressView {
         }
     }
 
-    /// The same symbol in the machines' menu, which colors it as its titles.
     static func menuImage(_ symbol: String) -> NSImage? {
         let image = symbol == "laptopcomputer" ? laptop(.black)
             : NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?.withSymbolConfiguration(.init(pointSize: 13, weight: .regular))
@@ -309,7 +270,6 @@ final class DeviceButton: PressView {
         super.layout()
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        // On the symbol's corner, as a badge.
         dot.frame = CGRect(x: SidebarTop.box - 9, y: 4, width: 5, height: 5)
         effectiveAppearance.performAsCurrentDrawingAppearance { dot.backgroundColor = Theme.warm.cgColor }
         CATransaction.commit()
@@ -317,7 +277,6 @@ final class DeviceButton: PressView {
         for name in names.subviews { name.frame.origin.y = ((bounds.height - name.frame.height) / 2).rounded() }
     }
 
-    /// As wide as the name it shows, up to its room, the end fading out when it is cut.
     private func fit() {
         let nameWidth = ceil(label?.fittingSize.width ?? 0)
         let next = min(room, Self.nameX + nameWidth + 8)
@@ -348,8 +307,6 @@ final class DeviceButton: PressView {
         return label
     }
 
-    /// The name of the place at `index`: in at once, or rolled up and down by the wheel and slid
-    /// sideways by a swipe, the next one coming from below or the right.
     private func setName(axis: Axis?, direction: CGFloat) {
         let old = label
         let next = makeLabel(places[index])
@@ -380,11 +337,6 @@ final class DeviceButton: PressView {
         }
     }
 
-    // MARK: Going from one machine to the next
-
-    /// A wheel's notch goes one machine over; a trackpad's or the mouse's surface, one for each
-    /// stretch of the swipe, along the way it mostly moves. What the fingers fling after they lift
-    /// goes nowhere. Content moving up or left brings the next machine, as a list would.
     override func scrollWheel(with event: NSEvent) {
         guard places.count > 1, event.momentumPhase.isEmpty else { return }
         let axis: Axis = abs(event.scrollingDeltaX) > abs(event.scrollingDeltaY) ? .x : .y

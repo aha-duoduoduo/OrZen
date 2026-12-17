@@ -13,10 +13,6 @@ export function sessionSummary(info: SDKSessionInfo): NativeSessionSummary {
   };
 }
 
-/// A session record turned back into turns, through the same mapping live messages take. A turn
-/// starts at each message the user typed and runs to the next; tool results, messages sent while
-/// Claude worked and compactions belong to the turn, which takes its times from the record. A
-/// subagent that worked in the background reports later, to the turn that started it.
 export async function claudeTurns(entries: AsyncIterable<RecordedEntry> | Iterable<RecordedEntry>): Promise<{ turns: HistoryTurn[]; model: string | null }> {
   const mapper = new ClaudeMessageMapper();
   const turns: { turn: HistoryTurn; items: Map<string, AgentItemEvent> }[] = [];

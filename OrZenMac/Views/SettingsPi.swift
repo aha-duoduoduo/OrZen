@@ -1,7 +1,6 @@
 import OrZenKit
 import SwiftUI
 
-/// What one machine's Pi has (`pi-config.list`).
 private struct PiConfigList: Decodable, Sendable {
     struct Item: Decodable, Sendable {
         var kind: String
@@ -17,9 +16,6 @@ private struct PiConfigValue: Decodable, Sendable {
     var value: JSONValue
 }
 
-/// What Pi has, machine by machine: each row an item, each column a machine. A tick puts an item on
-/// a machine from the first machine that has it, or takes it off; a mark says a machine's differs.
-/// The app reaches every machine, so copying is reading from one and writing to the other.
 @MainActor @Observable
 final class PiMatrix {
     struct Row: Identifiable, Equatable {
@@ -56,7 +52,6 @@ final class PiMatrix {
         }
         var rows: [String: Row] = [:]
         hashes = [:]
-        // In the machines' order, this Mac first, whichever answered first.
         for host in hosts {
             guard let answer = found[host.id] else { continue }
             var mine: [String: String] = [:]
@@ -75,7 +70,6 @@ final class PiMatrix {
         hosts.first { hashes[$0.id]?[row.id] != nil }
     }
 
-    /// The machines a change made from the source goes to: those with the same copy, the source among them.
     func targets(_ row: Row, _ hosts: [HostModel]) -> [HostModel] {
         hosts.filter { cell(row, $0, hosts) == .same }
     }
@@ -98,7 +92,6 @@ final class PiMatrix {
         }
     }
 
-    /// Goes ahead with what was confirmed: over the machine's own from the source, or off it.
     func confirm(_ pending: Pending, _ hosts: [HostModel]) {
         run(pending.row, pending.host, hosts) {
             if let source = pending.source {
@@ -119,7 +112,6 @@ final class PiMatrix {
             } catch {
                 self.error = String(localized: "\(host.name)：\(error.localizedDescription)")
             }
-            // What Pi lists changes with its providers and extensions.
             host.refreshAgents()
             await load(hosts)
             busy.remove(key)
@@ -137,18 +129,13 @@ final class PiMatrix {
     }
 }
 
-/// Pi's model providers and extensions across the machines, under Pi's card on the Harness page:
-/// each a row, each machine a column. Its prompt templates are the prompts page's, the same on
-/// every machine.
 struct PiTables: View {
     var model: SettingsModel
     @State private var matrix = PiMatrix()
     @State private var editing: PiMatrix.Row?
 
-    /// Room for a row's way into its details, the provider's models.
     private static let openWidth: CGFloat = 22
 
-    /// Wide enough for the longest machine's name, all alike, within reason.
     private var columnWidth: CGFloat {
         min(max(54, CGFloat(hosts.map(\.name.count).max() ?? 0) * 7.5), 96)
     }
@@ -195,7 +182,6 @@ struct PiTables: View {
         }
     }
 
-    /// A provider's name opens its models, as the arrow after its machines does.
     @ViewBuilder private func opener(_ row: PiMatrix.Row) -> some View {
         if row.kind == "provider", matrix.source(row, hosts) != nil {
             Button { editing = row } label: { Color.clear.contentShape(Rectangle()) }

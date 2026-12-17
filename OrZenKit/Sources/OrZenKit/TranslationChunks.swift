@@ -16,7 +16,6 @@ public enum TranslationChunks {
     public static let batchCount = 2
     public static let batchCharacters = 600
 
-    /// The text's paragraphs, in order, with whether each is to be put into Chinese.
     public static func split(_ text: String) -> [Chunk] {
         var chunks: [Chunk] = []
         var paragraph: [Substring] = []
@@ -52,7 +51,6 @@ public enum TranslationChunks {
         return chunks
     }
 
-    /// The paragraphs to send, by their place in `chunks`, a few to a request.
     public static func batches(_ chunks: [Chunk]) -> [[Int]] {
         var batches: [[Int]] = []
         var current: [Int] = [], size = 0
@@ -69,12 +67,10 @@ public enum TranslationChunks {
         return batches
     }
 
-    /// The text again, each paragraph by its translation where it has one.
     public static func join(_ chunks: [Chunk], _ translated: [Int: String]) -> String {
         chunks.enumerated().map { translated[$0.offset] ?? $0.element.text }.joined(separator: "\n\n")
     }
 
-    /// A paragraph with English words in it outside code, and not mostly Chinese.
     static func worthTranslating(_ text: String) -> Bool {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         if (trimmed.hasPrefix("$$") && trimmed.hasSuffix("$$") && trimmed.count > 4)

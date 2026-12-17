@@ -4,9 +4,6 @@ import AppKit
 import UIKit
 #endif
 
-// The code in OrZenShared is built into the Mac app and the iPhone and iPad app. What AppKit and
-// UIKit name differently has one name here; everything else is the same on both.
-
 #if os(macOS)
 typealias PlatformFont = NSFont
 typealias PlatformColor = NSColor
@@ -20,7 +17,6 @@ typealias PlatformInsets = UIEdgeInsets
 #endif
 
 extension PlatformColor {
-    /// One color for the dark appearance and one for the light, taken as the view drawing it is.
     static func dynamic(_ dark: PlatformColor, _ light: PlatformColor) -> PlatformColor {
         #if os(macOS)
         NSColor(name: nil) { appearance in
@@ -42,7 +38,6 @@ extension PlatformColor {
 }
 
 extension PlatformFont {
-    /// The same font slanted.
     var italic: PlatformFont {
         #if os(macOS)
         NSFontManager.shared.convert(self, toHaveTrait: .italicFontMask)
@@ -53,8 +48,6 @@ extension PlatformFont {
 }
 
 extension PlatformImage {
-    /// A picture drawn by `draw` into a box of `size` points whose origin is its top left, as the
-    /// app's views are.
     static func drawn(_ size: CGSize, _ draw: @escaping (CGRect) -> Void) -> PlatformImage {
         #if os(macOS)
         NSImage(size: size, flipped: true) { rect in
@@ -68,7 +61,6 @@ extension PlatformImage {
 }
 
 enum Device {
-    /// What this device tells a Host it is, which the Host notes on what is sent from it.
     @MainActor static var clientName: String {
         #if os(macOS)
         "Mac"
@@ -77,7 +69,6 @@ enum Device {
         #endif
     }
 
-    /// This device's own name, which a machine lists it by once paired.
     @MainActor static var name: String {
         #if os(macOS)
         Host.current().localizedName ?? "Mac"
@@ -86,7 +77,6 @@ enum Device {
         #endif
     }
 
-    /// What a machine notes a device paired with it runs.
     static var platform: String {
         #if os(macOS)
         "macOS"
@@ -95,7 +85,6 @@ enum Device {
         #endif
     }
 
-    /// The app is in front, so what is on screen is being looked at.
     @MainActor static var isActive: Bool {
         #if os(macOS)
         NSApp?.isActive ?? true
@@ -104,8 +93,6 @@ enum Device {
         #endif
     }
 
-    /// Posted, with the center that posts each, when the app comes back to be used: the Mac
-    /// waking or the app coming to the front; the phone's app coming back to the screen.
     @MainActor static var returningNotifications: [(NotificationCenter, Notification.Name)] {
         #if os(macOS)
         [(NSWorkspace.shared.notificationCenter, NSWorkspace.didWakeNotification), (.default, NSApplication.didBecomeActiveNotification)]
@@ -114,8 +101,6 @@ enum Device {
         #endif
     }
 
-    /// Posted when the app is about to stop running, or, on the phone, leaves the screen, after
-    /// which the system may end it without another word.
     static var leavingNotification: Notification.Name {
         #if os(macOS)
         NSApplication.willTerminateNotification
@@ -126,7 +111,6 @@ enum Device {
 }
 
 enum Drawing {
-    /// The context a view's drawing, or a picture being drawn, goes into now.
     static var context: CGContext? {
         #if os(macOS)
         NSGraphicsContext.current?.cgContext
@@ -135,7 +119,6 @@ enum Drawing {
         #endif
     }
 
-    /// Fills a rounded box in the context drawn into now.
     static func fill(_ rect: CGRect, radius: CGFloat, color: PlatformColor) {
         guard let context else { return }
         context.saveGState()

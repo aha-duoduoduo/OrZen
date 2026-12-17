@@ -1,8 +1,5 @@
 import Foundation
 
-// What the settings window reads from a Host: its extensions and their settings, the devices
-// paired with it, and how much was used.
-
 public struct ExtensionInfo: Codable, Sendable, Equatable, Identifiable {
     public var name: String
     public var description: String?
@@ -43,17 +40,13 @@ public struct DeviceInfo: Codable, Sendable, Equatable, Identifiable {
 
 public struct DevicesList: Codable, Sendable { public var devices: [DeviceInfo] }
 
-/// Usage on one machine (`usage.summary`), from the ledger each ended turn adds to: totals, each day, each model and agent.
 public struct UsageSummary: Codable, Sendable, Equatable {
     public struct Row: Codable, Sendable, Equatable {
         public var model: String?
-        /// For a model: its name in the agent's list when last used, for when the list no longer has it.
         public var name: String? = nil
-        /// For a model: the agents that ran it.
         public var agents: [String]?
         public var agent: String?
         public var tokens: Double
-        /// Not cached.
         public var inputTokens: Double?
         public var outputTokens: Double?
         public var cacheReadTokens: Double?
@@ -63,7 +56,6 @@ public struct UsageSummary: Codable, Sendable, Equatable {
         public var turns: Int
         public var share: Double?
 
-        /// The part of what the model read that came from its cache.
         public var cacheHit: Double? {
             let read = cacheReadTokens ?? 0
             let all = (inputTokens ?? 0) + read + (cacheWriteTokens ?? 0)
@@ -87,13 +79,11 @@ public struct UsageSummary: Codable, Sendable, Equatable {
     public var activeDays: Int
     public var streak: Int
     public var peakDay: Peak?
-    /// Days with usage, oldest first.
     public var days: [Day]?
     public var models: [Row]
     public var agents: [Row]
 }
 
-/// A conversation's part of a model's usage (`usage.conversations`).
 public struct UsageConversation: Codable, Sendable, Equatable {
     public var conversationId: String
     public var title: String
@@ -108,8 +98,6 @@ public struct UsageConversations: Codable, Sendable, Equatable {
 }
 
 extension UsageSummary {
-    /// Several machines' usage as one: each Host knows only its own, and an app reaches them all.
-    /// `calendar` tells the days in a row, in the time zone the summaries were asked for.
     public static func merged(_ summaries: [UsageSummary], today: Date = .now, calendar: Calendar = .current) -> UsageSummary? {
         guard var totals = summaries.first?.totals else { return nil }
         for summary in summaries.dropFirst() { totals = totals.adding(summary.totals) }

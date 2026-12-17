@@ -4,16 +4,9 @@ import { promisify } from 'node:util';
 
 const git = promisify(execFile);
 
-/// Worktrees the agents' apps keep inside the repository: Claude's (`.claude/worktrees/<name>`)
-/// and OrZen's own (`.orzen/worktrees/<name>`).
 const KEPT_INSIDE = /^(.+?)\/\.(?:claude|orzen)\/worktrees\/[^/]+(?:\/|$)/;
 
-/// The repository whose git worktree `cwd` is in: the folder of its main worktree, where its
-/// project is. Null in the repository's own folder, outside git, and for a bare repository. A
-/// worktree already removed is known by where the agents keep theirs.
 export function worktreeRepository(cwd: string): Promise<string | null> {
-  // Importing hundreds of sessions asks again and again for the same few folders; a git call each
-  // took most of the time on a busy machine.
   const known = recent.get(cwd);
   if (known && Date.now() - known.at < REMEMBERED_MS) return known.found;
   const found = lookUp(cwd);

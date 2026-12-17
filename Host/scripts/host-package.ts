@@ -1,7 +1,3 @@
-// The Host for a Linux server, as a file for a release: what a Mac hands a new server through
-// "Add Host" (`sourceBundle`), for one kind of machine. Unpacked, `scripts/install-systemd.sh`
-// installs it as the user's service (docs/connection.md).
-//   node Host/scripts/host-package.ts <staged Host> <linux> <x64|arm64> <file>
 import { createWriteStream } from 'node:fs';
 import { pipeline } from 'node:stream/promises';
 import { sourceBundle } from '../src/server/updates.ts';

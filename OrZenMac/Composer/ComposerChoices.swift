@@ -1,14 +1,10 @@
 import AppKit
 import OrZenKit
 
-/// The composer's choices: where the conversation runs (at the window's top right), the agent and
-/// model, the permission mode, the reasoning effort and fast mode (from the composer).
 extension ComposerView {
-    // MARK: Location
 
     var folder: String? { isNew ? app.draft.cwd : (conversation?.isProject == true ? conversation?.projectPath : nil) }
 
-    /// The project, or the chats; the machine is said under the pointer.
     var locationText: String { host?.placeName(folder) ?? HostModel.placeName(folder) }
 
     func locationMenu() -> NSMenu {
@@ -40,12 +36,9 @@ extension ComposerView {
         return menu
     }
 
-    /// This Mac's own panel here; another machine's folders over the window, as the palette opens.
     func chooseFolder() {
         FolderChoice.ask(ui, host: app.draft.host, start: app.draft.cwd) { [app] path in app.choosePlace(path) }
     }
-
-    // MARK: Agent, model, effort and permission (`ComposerSettings`, shared with the phone)
 
     var settings: ComposerSettings { ComposerSettings(app: app, host: host, conversation: isNew ? nil : conversation) }
 
@@ -62,19 +55,13 @@ extension ComposerView {
     func choose(agent: String, model: String?) { settings.choose(agent: agent, model: model) }
     func choose(effort: String?) { settings.choose(effort: effort) }
 
-    // MARK: At the top right
-
-    /// Fills the controls at the window's top right: where, and the agent's notes.
     func refreshTopControls() {
         let controls = topControls
         let location = controls.location
         location.text = locationText
-        // In the title's gray and a little heavier, so the row's two ends weigh alike.
         location.strong = true
         location.icon = folder == nil ? "bubble.left" : "folder"
-        // A project's own mark, as the sidebar shows it, once it is found.
         location.mark = folder.flatMap { folder in host.flatMap { ProjectIcons.shared.mark(host: $0, cwd: folder) } }
-        // On the new-conversation page it chooses where the conversation starts.
         location.opensMenu = isNew
         let place = isNew ? app.draft.cwd : conversation?.cwd
         set(\.toolTip, of: location, [app.hosts.count > 1 ? host?.name : nil, place].compactMap { $0 }.joined(separator: " · "))

@@ -26,12 +26,10 @@ node_check() {
         shift ;;
     esac
   done
-  # All of them: the folder's own, and those the caller adds (the Host's plugins' tests).
   [ ${#files[@]} -gt 0 ] || files=("test/**/*.test.ts" ${also_all:+"$also_all"})
   new_log "$name"
   local types_log="$log.types" status=0 types_status=0
   cd "$root/$folder"
-  # The type check runs beside the tests.
   [ -z "$types" ] || { npx tsc --noEmit > "$types_log" 2>&1 & }
   local checking=$!
   [ -z "$tests" ] || node --disable-warning=ExperimentalWarning --test \

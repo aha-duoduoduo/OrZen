@@ -1,7 +1,6 @@
 import AppKit
 import OrZenKit
 
-/// The source of a text file to type in: code in its language's colors, in a fixed width.
 final class SourceEditor: NSScrollView, NSTextViewDelegate, SourceEditing {
     var onChange: (() -> Void)?
     var onSave: (() -> Void)?
@@ -21,7 +20,6 @@ final class SourceEditor: NSScrollView, NSTextViewDelegate, SourceEditing {
     var focusTarget: NSView { textView }
     var isComposing: Bool { textView.hasMarkedText() }
 
-    /// Shows that far down, the caret on the first line in view, so typing starts where you look.
     func open(at fraction: CGFloat) {
         guard fraction > 0 else { return textView.setSelectedRange(NSRange(location: 0, length: 0)) }
         readFraction = fraction
@@ -115,7 +113,6 @@ private final class SourceTextView: NSTextView {
 }
 
 extension NSScrollView {
-    /// How far down it is read, from 0 to 1, as a position that survives another layout.
     var readFraction: CGFloat {
         get {
             layOutWholeText()
@@ -131,7 +128,6 @@ extension NSScrollView {
         }
     }
 
-    /// Long text lays out as far as it is read: the whole of it says how far that is.
     private func layOutWholeText() {
         guard let text = documentView as? NSTextView, let container = text.textContainer else { return }
         text.layoutManager?.ensureLayout(for: container)

@@ -23,7 +23,6 @@ const login = loginEnvironment();
 const LIMITS = { moveAfterMs: 5_000, firstCheckMs: 15_000, stopSilentMs: 600_000, pollMs: 1_000 };
 const environment = async () => ({ ...await login(), ORZEN_PI_BASH_LIMITS: JSON.stringify(LIMITS) });
 
-/// The processes of this run's scripts, one ID a line.
 const leftover = () => {
   try {
     return execFileSync('pgrep', ['-f', MARK], { encoding: 'utf8' }).trim();
@@ -46,7 +45,6 @@ await runE2E('background', {
     return host;
   },
   steps: async ({ host, client, project }) => {
-    /// A script named for this run, so what is left of it can be found.
     const script = (name: string, body: string) => {
       const path = join(project, `${MARK}_${name}.py`);
       writeFileSync(path, body);
@@ -60,7 +58,6 @@ await runE2E('background', {
       return { conversationId: sent.conversationId as string, turnId: sent.turnId as string };
     };
     const answers = (conversationId: string) => host.store.recentItems(conversationId, 200).filter(item => item.kind === 'assistant').map(item => String(item.data.text ?? ''));
-    /// Told its background command ended, and done with what that started.
     const ended = (conversationId: string) => host.store.conversation(conversationId)!.status === 'idle'
       && host.store.recentItems(conversationId, 200).some(item => item.kind === 'notice' && /后台命令已结束/.test(String(item.data.text)));
     const allOutput = (conversationId: string) => host.store.recentItems(conversationId, 200).map(item => JSON.stringify(item.data)).join('\n');

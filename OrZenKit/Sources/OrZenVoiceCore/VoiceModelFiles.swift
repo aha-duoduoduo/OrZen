@@ -129,7 +129,6 @@ public final class VoiceModelSandbox: @unchecked Sendable {
         }
     }
 
-    /// Streams a byte slice directly between two files in the sandbox without loading into JS heap.
     public func copySlice(srcRel: String, offset: Int64, length: Int64, dstRel: String, append: Bool) throws -> Int64 {
         try ensureActiveForWrite()
         guard offset >= 0, length >= 0 else { throw VoiceServiceError("无效的文件拷贝偏移或长度") }
@@ -164,7 +163,6 @@ public final class VoiceModelSandbox: @unchecked Sendable {
         return Int64(writeOffset)
     }
 
-    /// Native 2D int8 matrix transpose `[rows, cols] -> [cols, rows]` directly from `srcRel` into `dstRel`.
     public func transposeInt8(srcRel: String, offset: Int64, rows: Int, cols: Int, dstRel: String, append: Bool) throws -> Int64 {
         try ensureActiveForWrite()
         guard offset >= 0, rows > 0, cols > 0 else { throw VoiceServiceError("无效的矩阵转置参数") }
@@ -187,7 +185,6 @@ public final class VoiceModelSandbox: @unchecked Sendable {
             transposed.withUnsafeMutableBytes { rawDst in
                 let s = rawSrc.bindMemory(to: UInt8.self).baseAddress!
                 let d = rawDst.bindMemory(to: UInt8.self).baseAddress!
-                // Blocked 32x32 cache-friendly transpose
                 let block = 32
                 var r0 = 0
                 while r0 < rows {

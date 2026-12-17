@@ -8,9 +8,7 @@ import { LOOPBACK } from './server/devices.ts';
 export interface Config {
   bindAddress: string;
   port: number;
-  /// The owner's token: for pairing devices and managing them. Devices get their own.
   token: string;
-  /// Addresses devices can reach this Host at, in the order to try; detected when empty.
   routes: string[];
   hostName: string;
   dataDirectory: string;
@@ -20,18 +18,11 @@ export interface Config {
   codexPath: string | null;
   piPath: string | null;
   acpAgents: AcpAgentConfig[];
-  /// The only agents this Host offers, by id; empty for all. The UI tests' Host has the stand-in Pi alone.
   onlyAgents: string[];
-  /// Write each agent's raw protocol traffic to the data directory's `traces/`.
   trace: boolean;
-  /// Extensions this machine turns off, whatever the apps set.
   disabledExtensions: string[];
   parentPid: number | null;
-  /// The machine, by name or Host id, whose Claude Code this one uses until one is chosen, when it
-  /// is not signed in to its own.
   claudeMachine: string | null;
-  /// The Host source folder `host.update` stages new versions from, such as the repository's `Host/`;
-  /// null when the folder named has no Host source, as a server's left from its first install.
   updateSource: string | null;
 }
 
@@ -77,13 +68,10 @@ function defaultDataDirectory(home: string, environment: NodeJS.ProcessEnv): str
   return join(environment.XDG_DATA_HOME ?? join(home, '.local', 'share'), 'orzen-host');
 }
 
-/// Chats without a project get folders where the user can find what the agent made.
 function defaultChatRoot(home: string, dataDirectory: string): string {
   return platform() === 'darwin' ? join(home, 'Documents', 'OrZen Chats') : join(dataDirectory, 'chats');
 }
 
-/// A JSON array from the variable `name`, or from the file named by `name_FILE`, which keeps
-/// secrets out of the process list.
 function jsonList(environment: NodeJS.ProcessEnv, name: string): unknown[] {
   const file = environment[`${name}_FILE`];
   const raw = file ? readFileSync(file, 'utf8') : environment[name];
@@ -93,7 +81,6 @@ function jsonList(environment: NodeJS.ProcessEnv, name: string): unknown[] {
   return parsed;
 }
 
-/// `ORZEN_ACP_AGENTS`: `[{"id": "opencode", "name": "OpenCode", "command": "opencode", "args": ["acp"], "env": {}}]`.
 function acpAgents(environment: NodeJS.ProcessEnv): AcpAgentConfig[] {
   return jsonList(environment, 'ORZEN_ACP_AGENTS').map(entry => {
     const agent = entry as Partial<AcpAgentConfig>;

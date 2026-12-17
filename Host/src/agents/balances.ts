@@ -2,12 +2,9 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { UsageBalance } from '../contracts/agents.ts';
 
-/// new-api and One API count quota in units of 1/500,000 US dollar by default.
 const QUOTA_PER_USD = 500_000;
 const REQUEST_MS = 10_000;
 
-/// The balance of each provider in Pi's `models.json` whose gateway reports one. Providers without
-/// it are left out.
 export async function piBalances(agentDirectory: string, environment: NodeJS.ProcessEnv): Promise<UsageBalance[]> {
   const config = JSON.parse(await readFile(join(agentDirectory, 'models.json'), 'utf8').catch(() => '{}')) as { providers?: Record<string, Record<string, any>> };
   const balances = await Promise.all(Object.entries(config.providers ?? {}).map(async ([id, provider]) => {
@@ -18,8 +15,6 @@ export async function piBalances(agentDirectory: string, environment: NodeJS.Pro
   return balances.filter(balance => balance !== null);
 }
 
-/// A key's balance on a gateway, through the `/api/usage/token` endpoint new-api and One API have;
-/// null when the gateway has none.
 export async function gatewayBalance(id: string, baseUrl: string, key: string): Promise<UsageBalance | null> {
   const origin = baseUrl.replace(/\/+$/, '').replace(/\/v1$/, '');
   try {

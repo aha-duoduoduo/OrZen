@@ -24,7 +24,6 @@ final class TextMeasurer {
         storage.setAttributedString(text)
         layout.ensureLayout(for: container)
         let used = layout.usedRect(for: container)
-        // To the right edge: lines indented throughout, as a quote's are, start past zero.
         return CGSize(width: ceil(used.maxX), height: ceil(used.height))
     }
 
@@ -53,7 +52,6 @@ final class TextMeasurer {
         while !CFStringTokenizerAdvanceToNextToken(pieces).isEmpty {
             let piece = CFStringTokenizerGetCurrentTokenRange(pieces)
             var range = NSRange(location: piece.location, length: piece.length)
-            // The space a line ends on takes no room.
             while range.length > 0, let end = Unicode.Scalar(string.character(at: NSMaxRange(range) - 1)), CharacterSet.whitespacesAndNewlines.contains(end) { range.length -= 1 }
             guard range.length > 0 else { continue }
             let glyphs = layout.glyphRange(forCharacterRange: range, actualCharacterRange: nil)
@@ -77,8 +75,6 @@ final class LaidOutText: @unchecked Sendable {
         let layout = ChosenTextLayout()
         container = NSTextContainer(size: CGSize(width: max(1, width), height: .greatestFiniteMagnitude))
         container.lineFragmentPadding = 0
-        // The view shows it at the width it was laid out to; following the view's frame, the
-        // container would be laid out again.
         container.widthTracksTextView = false
         layout.addTextContainer(container)
         storage.addLayoutManager(layout)
@@ -89,14 +85,8 @@ final class LaidOutText: @unchecked Sendable {
 }
 
 #if os(macOS)
-/// Lays out a transcript text on the Mac: chosen words always on the system's chosen-text color,
-/// which lets the glass under the transcript show through, not the opaque gray AppKit gives a
-/// text that is not the window's focus. Words chosen across rows lie in several texts, only one of
-/// them the focus: without this the passage came in two colors, all gray while the window was
-/// behind.
 final class ChosenTextLayout: NSLayoutManager {
     override func fillBackgroundRectArray(_ rectArray: UnsafePointer<NSRect>, count rectCount: Int, forCharacterRange charRange: NSRange, color: NSColor) {
-        // The gray AppKit passes for a text not the focus, under either of its names.
         guard color == .unemphasizedSelectedContentBackgroundColor || color == .unemphasizedSelectedTextBackgroundColor else {
             return super.fillBackgroundRectArray(rectArray, count: rectCount, forCharacterRange: charRange, color: color)
         }
@@ -109,8 +99,6 @@ final class ChosenTextLayout: NSLayoutManager {
 typealias ChosenTextLayout = NSLayoutManager
 #endif
 
-/// What a transcript text draws behind its letters, on the Mac and the phone alike: the fills of
-/// words of code, each link's line, the tints of a change's lines, and the bars beside quotes.
 enum TextDecorations {
     static func draw(_ storage: NSTextStorage, layout: NSLayoutManager, container: NSTextContainer, origin: CGPoint, width: CGFloat,
                      scale: CGFloat, upTo end: Int? = nil, in rect: CGRect) {
@@ -138,13 +126,9 @@ enum TextDecorations {
         }
     }
 
-    /// Each link's line, 3 under its baseline: below the strokes of Chinese characters, which reach
-    /// down to where the font puts an underline, and the line is what sets a link apart.
     private static func underlineLinks(_ storage: NSTextStorage, layout: NSLayoutManager, container: NSTextContainer, origin: CGPoint,
                                        scale: CGFloat, in whole: NSRange, _ rect: CGRect) {
         storage.enumerateAttribute(TextStyles.linkKey, in: whole) { value, range, _ in
-            // A changed file's line is a link without the line: its look says what it is.
-            // A quote in your message too: its bar says what it is.
             let link = (value as? URL)?.absoluteString ?? (value as? String) ?? ""
             guard value != nil, !link.hasPrefix(DiffLink.prefix), !link.hasPrefix(QuoteLink.prefix) else { return }
             let glyphs = layout.glyphRange(forCharacterRange: range, actualCharacterRange: nil)
@@ -161,10 +145,7 @@ enum TextDecorations {
     }
 }
 
-/// The rounded fill behind words of code inside a sentence (`TextStyles.codeKey`).
 enum InlineCode {
-    /// Fills each code run's box on every line it spans: as tall as its letters and a little more,
-    /// centered where the line's glyphs sit, kept inside the text's width.
     static func fill(_ storage: NSTextStorage, layout: NSLayoutManager, container: NSTextContainer, origin: CGPoint, in whole: NSRange, _ rect: CGRect) {
         let padding = TextStyles.codePadding
         storage.enumerateAttribute(TextStyles.codeKey, in: whole) { value, range, _ in
@@ -177,8 +158,6 @@ enum InlineCode {
                 let part = NSIntersectionRange(lineGlyphs, glyphs)
                 guard part.length > 0 else { return }
                 let line = layout.boundingRect(forGlyphRange: part, in: container)
-                // The last character's kerning, room for what comes after, is part of the glyphs'
-                // box: the fill stops `padding` past the letters whatever that room is.
                 let kern = (storage.attribute(.kern, at: NSMaxRange(range) - 1, effectiveRange: nil) as? CGFloat) ?? 0
                 let trailing = NSMaxRange(part) == NSMaxRange(glyphs) ? kern : 0
                 let left = max(line.minX - padding, 0)
@@ -211,7 +190,6 @@ final class TextDrawer {
         storage.setAttributedString(text)
     }
 
-    /// The place between two characters of `text` laid out in `rect` nearest a point.
     func index(at point: CGPoint, in text: NSAttributedString, rect: CGRect) -> Int {
         guard text.length > 0 else { return 0 }
         lay(text, in: rect)
@@ -222,7 +200,6 @@ final class TextDrawer {
         return past > 0.5 ? NSMaxRange(whole) : whole.location
     }
 
-    /// Where words of `text` laid out in `rect` are marked as chosen, a rectangle a line.
     func marks(of range: NSRange, in text: NSAttributedString, rect: CGRect) -> [CGRect] {
         guard range.length > 0 else { return [] }
         lay(text, in: rect)
@@ -234,7 +211,6 @@ final class TextDrawer {
         return found
     }
 
-    /// The caret before a character of `text` laid out in `rect`.
     func caret(at index: Int, in text: NSAttributedString, rect: CGRect) -> CGRect {
         guard text.length > 0 else { return CGRect(x: rect.minX, y: rect.minY, width: 0, height: Theme.tableLine) }
         lay(text, in: rect)
@@ -245,8 +221,6 @@ final class TextDrawer {
         return CGRect(x: rect.minX + x, y: rect.minY + line.minY, width: 0, height: line.height)
     }
 
-    /// As the answers' text is drawn: words of code on their fills, a link in the text's color
-    /// with its quiet line; not in the system's blue, which a bare layout manager gives `.link`.
     func draw(_ text: NSAttributedString, in rect: CGRect, scale: CGFloat) {
         guard text.length > 0 else { return }
         lay(text, in: rect)
@@ -257,8 +231,6 @@ final class TextDrawer {
         layout.drawGlyphs(forGlyphRange: glyphs, at: rect.origin)
     }
 
-    /// Where the links of `text` laid out in `rect` are, a rectangle for each line of each, with
-    /// their words.
     func links(in text: NSAttributedString, rect: CGRect) -> [TextLink] {
         // Most text has no link: laying it out to find none was nearly all a table's layout while
         // scrolling a long conversation on the phone (2026-12-04).
@@ -281,7 +253,6 @@ final class TextDrawer {
     }
 }
 
-/// A link where it was drawn: its place, where it goes, and what it says.
 struct TextLink {
     var frame: CGRect
     var link: String

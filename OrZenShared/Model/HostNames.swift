@@ -1,21 +1,12 @@
 import Foundation
 import OrZenKit
 
-/// What a machine's projects are called, and the conversations others' messages came from, answers
-/// went to or lines open.
 extension HostModel {
-    /// A project's name: the one given to it, else its folder's; the chats have their own.
     func placeName(_ cwd: String?) -> String { Self.placeName(cwd, names: projectNames) }
 
-    /// Conversations that sent messages to this one on their own account, or that its answers went
-    /// to, with the names to show them by; one on another of `others`' machines with that machine's
-    /// name. A subagent says it is one, and so does the conversation above it: none of their
-    /// messages reads as typed.
     func senders(to model: ConversationModel, others: [HostModel] = []) -> [String: String] {
         let own = conversations[model.id]
         var found: [String: String] = [:]
-        // Started messages', those still queued, which have only their turn's, and whom answers went
-        // to: one that took over another's role may have sent none.
         let froms = model.items.values.filter { $0.kind == "user" }.map { $0.data["from"] } + model.turns.values.filter(\.isQueued).map(\.from)
             + model.turns.values.flatMap { $0.answeredTo?.array ?? [] }
         for from in froms {
@@ -39,8 +30,6 @@ extension HostModel {
         return found
     }
 
-    /// The conversations the lines of extensions in this one open (“已发给”, “已通知”), as they are
-    /// called now; one on another of `others`' machines with that machine's name.
     func linkedNames(in model: ConversationModel, others: [HostModel] = []) -> [String: String] {
         var found: [String: String] = [:]
         for item in model.items.values where item.kind.hasPrefix("x.") {

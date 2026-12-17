@@ -3,16 +3,12 @@ import { resetLabel } from '../resets.ts';
 import { reported } from '../windows.ts';
 import type { CodexAppServer } from './client.ts';
 
-/// The account's usage limits as Codex reports them. The latest snapshot of each limit, kept from
-/// `account/rateLimits/updated`, says when a turn that ran into one can go on.
 export class CodexLimits {
   #snapshots = new Map<string, Record<string, unknown>>();
   /// One idempotency key for each reset until Codex answers, so a retry redeems the same one.
   #claims = new Map<string, string>();
-  /// The limits last read, with what the replies told since.
   #known: UsageLimits | null = null;
 
-  /// Rolling updates are sparse: present fields replace the previous ones.
   remember(snapshot: Record<string, unknown>): void {
     const key = String(snapshot.limitId ?? 'codex');
     const previous = this.#snapshots.get(key) ?? {};
@@ -20,8 +16,6 @@ export class CodexLimits {
     this.#snapshots.set(key, { ...previous, ...present });
   }
 
-  /// An update that came with a model's reply, into what was read: the limits as they are now, or
-  /// null when it changes nothing of them.
   report(snapshot: Record<string, any>): UsageLimits | null {
     this.remember(snapshot);
     const next = this.#known && withUpdate(this.#known, snapshot);
@@ -29,7 +23,6 @@ export class CodexLimits {
     return next;
   }
 
-  /// The plan's windows, read now, and whose they are.
   async read(server: CodexAppServer): Promise<UsageLimits | null> {
     const response = await server.request('account/rateLimits/read', {});
     const snapshot = response.rateLimitsByLimitId?.codex ?? response.rateLimits;
@@ -55,7 +48,6 @@ export class CodexLimits {
     return response.outcome as ResetOutcome;
   }
 
-  /// When the limit a turn ran into lifts, from the snapshots kept, or read now when none came yet.
   async resetAt(server: CodexAppServer): Promise<string | null> {
     if (!this.#snapshots.size) {
       const response = await server.request('account/rateLimits/read', {});
@@ -76,9 +68,6 @@ function usageWindow(id: string, window: Record<string, any>): UsageWindow {
   };
 }
 
-/// The limits with what an update has of them (`account/rateLimits/updated`: the main limit's
-/// windows, in percent, and credits), the rest as they were; null when it changes nothing. What it
-/// leaves null it does not know.
 export function withUpdate(limits: UsageLimits, snapshot: Record<string, any>, now = new Date()): UsageLimits | null {
   if (snapshot.limitId && snapshot.limitId !== 'codex') return null;
   const windows = WINDOW_IDS.flatMap(id => {
@@ -104,10 +93,8 @@ export function resetTime(snapshots: Record<string, any>[]): string | null {
   return new Date(Math.max(...windows.map(window => window.resetsAt as number)) * 1000).toISOString();
 }
 
-/// What `consume` takes for a credit Codex picks itself.
 const NEXT = 'next';
 
-/// Credits to go on with once the windows are used up, when the account has them.
 export function credits(snapshot: Record<string, any> | null | undefined): UsageLimits['credits'] {
   if (!snapshot || !(snapshot.hasCredits || snapshot.unlimited)) return null;
   const balance = Number(snapshot.balance);

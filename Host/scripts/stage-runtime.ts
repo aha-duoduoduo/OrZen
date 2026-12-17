@@ -15,16 +15,13 @@ import { sourceCommit } from '../src/server/version.ts';
 
 const REQUIRED = ['src', 'bin', 'package.json', 'package-lock.json'];
 const OPTIONAL = ['scripts', 'launcher', '.npmrc', 'tunnel', 'skills'];
-/// A staging folder this old was left by a run that did not finish.
 const ABANDONED_MS = 6 * 60 * 60_000;
-/// npm and the scripts it runs find this Node first, also under launchd's short PATH.
 const NODE_DIRECTORY = dirname(process.execPath);
 const ENVIRONMENT = { ...process.env, PATH: [NODE_DIRECTORY, process.env.PATH].filter(Boolean).join(delimiter) };
 
 function run(command: string, args: string[], cwd: string, timeout = 120_000): Promise<string> {
   return new Promise((done, fail) => execFile(command, args, { cwd, env: ENVIRONMENT, timeout, maxBuffer: 32 * 1024 * 1024 }, (error, stdout, stderr) => {
     if (!error) return done(stdout);
-    // All of it for the log; the error says why in one line.
     const said = String(stderr || stdout).trim();
     if (said) process.stderr.write(`${said}\n`);
     fail(new Error(cause(said) ?? error.message));
@@ -63,8 +60,6 @@ async function removeAbandoned(root: string): Promise<void> {
   }
 }
 
-/// Imports what the Host would load: the kernel, each adapter and each built-in extension. It
-/// prints the schema's version, so that comes from the staged code itself.
 const PREFLIGHT = `
 import { existsSync, readdirSync } from 'node:fs';
 import { join, relative } from 'node:path';
@@ -107,26 +102,18 @@ async function stage(source: string, root: string): Promise<string> {
     step('复制源码');
     for (const entry of [...REQUIRED, ...OPTIONAL]) {
       if (!existsSync(join(source, entry))) continue;
-      // A linked entry (a worktree's tunnel/, the main checkout's) is copied as what it links to.
       await cp(join(source, entry), join(staging, entry), { recursive: true, dereference: true, filter: path => basename(path) !== '.DS_Store' });
     }
-    // The app's identity, from the repository's Config/ when the source is the repository's Host/.
     await cp(identityFile(source), join(staging, IDENTITY_FILE));
     await chmod(join(staging, 'bin', 'orzen-host'), 0o755);
-    // The commit the source is at; source fetched from another Host comes with it written down.
-    // `hello` reports it; the Host reads it from here (see src/server/version.ts).
     const built = sourceCommit(source);
     if (built) await writeFile(join(staging, 'build.json'), `${JSON.stringify(built)}\n`);
 
     if (prebuilt(source)) {
-      // A staged runtime, as the Mac app carries one: its dependencies come with it, and its Node
-      // has no npm.
       step('复制依赖');
       await cp(join(source, 'node_modules'), join(staging, 'node_modules'), { recursive: true, verbatimSymlinks: true });
     } else {
       step('安装依赖');
-      // Optional dependencies hold the Agent SDK's own Claude Code build; the Host runs the user's
-      // installed `claude` instead.
       const npm = existsSync(join(NODE_DIRECTORY, 'npm')) ? join(NODE_DIRECTORY, 'npm') : 'npm';
       await run(npm, ['ci', '--omit=dev', '--omit=optional', '--no-audit', '--no-fund'], staging, 600_000);
     }

@@ -1,16 +1,12 @@
 import OrZenKit
 import SwiftUI
 
-/// Answers and thoughts put into Chinese in place, the same on the Mac and the phone.
 extension TranscriptRows {
-    /// The machine that translates: the conversation's own when it has the plugin, else any
-    /// connected one that has.
     var translator: HostModel? {
         if let host, host.isConnected, host.offers("translate.text") { return host }
         return app?.hosts.first { $0.isConnected && $0.offers("translate.text") }
     }
 
-    /// An answer or a thought in Chinese or back: fetched the first time, shown at once after.
     func toggleTranslation(_ itemId: String) {
         guard let model, !model.translating.contains(itemId), let item = model.items[itemId] else { return }
         if model.translations[itemId] != nil {
@@ -20,8 +16,6 @@ extension TranscriptRows {
         }
         guard let translator else { return }
         let conversationId = translator === host ? model.id : nil
-        // A paragraph at a time, a few to a request, every request at once; each shown as it
-        // comes back, the rest still in English until theirs does.
         let text = item.text
         let chunks = TranslationChunks.split(text)
         let kept = partial.removeValue(forKey: itemId).flatMap { $0.text == text ? $0.translated : nil } ?? [:]
@@ -56,7 +50,6 @@ extension TranscriptRows {
                         failure = failure ?? NSError(domain: "translate", code: 0, userInfo: [NSLocalizedDescriptionKey: result.error ?? ""])
                         continue
                     }
-                    // Without the plugin's batches, one text for them all, in the first's place.
                     if texts.count == result.indices.count {
                         for (index, text) in zip(result.indices, texts) { arrivals.translated[index] = text }
                     } else if let first = result.indices.first, let text = texts.first {

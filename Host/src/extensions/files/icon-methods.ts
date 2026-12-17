@@ -10,17 +10,12 @@ const ICONS_KEPT_MS = 10 * 60_000;
 /// How long an app has to say how it draws a picture.
 const CHECK_MS = 10_000;
 
-/// What an app said of a picture: the mark it drew (a PNG), or why it draws none.
 type Verdict = { drawn: true; mark: Buffer | null } | { drawn: false; reason: string };
 
-/// A project's own mark: the pictures that may be it (`files.icon`), and the one an agent sets
-/// (`set_project_icon`). Making one is the project-icon skill's (`Host/skills/project-icon`).
 export function iconMethods(host: HostApi, reachable: () => Promise<string[]>, root: string, checkMs = CHECK_MS): void {
   const icons = new Map<string, { at: number; candidates: IconCandidate[] }>();
   const checks = new Map<string, (verdict: Verdict) => void>();
 
-  /// The apps draw the marks, so one of them says how this picture draws: the first to answer;
-  /// null when none does in time.
   const check = (svg: string) => new Promise<Verdict | null>(resolve => {
     const id = randomUUID();
     const timer = setTimeout(() => { checks.delete(id); resolve(null); }, checkMs);
@@ -28,7 +23,6 @@ export function iconMethods(host: HostApi, reachable: () => Promise<string[]>, r
     host.push({ all: true }, 'checkIcon', { id, svg: Buffer.from(svg).toString('base64') });
   });
 
-  /// An app's answer to `checkIcon`: `drawn`, with the mark as a base64 PNG, or the reason it is not.
   host.method('iconChecked', params => {
     const answer = checks.get(String(params.id ?? ''));
     if (!answer) return null;
@@ -38,9 +32,6 @@ export function iconMethods(host: HostApi, reachable: () => Promise<string[]>, r
     return null;
   });
 
-  /// The pictures in a project folder that may be its own mark, best first, for the apps to
-  /// draw in one color (`icons.ts`); read with `files.read`. `name`: the one the apps gave
-  /// the project, when it has another than its folder's. Kept 10 minutes.
   host.method('icon', async params => {
     if (typeof params.cwd !== 'string' || !params.cwd) throw new HostError('invalid', '缺少参数 cwd');
     const name = typeof params.name === 'string' ? params.name.trim() : '';
@@ -51,7 +42,6 @@ export function iconMethods(host: HostApi, reachable: () => Promise<string[]>, r
     if (kept && Date.now() - kept.at < ICONS_KEPT_MS) return { candidates: kept.candidates };
     const candidates = await projectIcons(path, folders[0] ?? root, name || undefined);
     const now = Date.now();
-    // What is past its time goes as something new comes, so every project ever asked for does not stay.
     for (const [asked, entry] of icons) if (now - entry.at >= ICONS_KEPT_MS) icons.delete(asked);
     icons.set(key, { at: now, candidates });
     return { candidates };

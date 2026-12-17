@@ -3,8 +3,6 @@ import OrZenVoiceCore
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// Voice input settings on Mac: recognition mode (Built-in / OpenAI format / Custom), multiple
-/// imported custom services with isolated fields and on-device model downloads, and send-on-release.
 struct VoiceSettingsRows: View {
     private enum PendingConfirm {
         case removeService(VoiceCustomServiceRecord)

@@ -23,38 +23,28 @@ import type { ClientSideConnection, InitializeResponse } from '@agentclientproto
 
 /// Opening a session took OpenCode 1 second on 2026-12-03; Antigravity's loads from Google's servers.
 const LEARN_TIMEOUT_MS = 60_000;
-/// As long as the other agents' single answers may take.
 const GENERATE_TIMEOUT_MS = 90_000;
 
 
 interface AcpDriverOptions {
   environment: () => Promise<NodeJS.ProcessEnv>;
-  /// Where what the last session reported is kept, so the models and modes are there after a
-  /// restart before any session runs; nowhere when not given.
   dataDirectory?: string;
   hostVersion: string;
   log: Log;
   trace?: AgentTrace;
-  /// Given each process it starts for conversations, as it starts.
   onProcess?: (child: ChildProcess) => void;
 }
 
-/// Any agent that speaks the Agent Client Protocol, such as DeepSeek Harness, OpenCode and the
-/// agents of the ACP Registry, configured by the command that starts them.
 export class AcpDriver implements AgentDriver {
   readonly id: string;
   readonly name: string;
   #config: AcpAgentConfig;
   #options: AcpDriverOptions;
   #info: AcpSessionInfo = { configOptions: [], modes: null, commands: [] };
-  /// Each model's efforts as a session reported them while it was the current one: an agent that
-  /// reports the current model's alone, as Antigravity does, gives each its own.
   #efforts = new Map<string, string[]>();
   #probe = new ProbeCache(() => this.#initialize(), probe => probe.available);
   #history: AcpHistorySource;
   #branches: AcpBranches | null = null;
-  /// Whether this Host has opened its session to learn the models, which it does once a process
-  /// while none are known, and again for a new version.
   #learned = false;
 
   readonly capabilities: AgentCapabilities = {};
@@ -114,8 +104,6 @@ export class AcpDriver implements AgentDriver {
     this.#load();
   }
 
-  /// Whether the agent starts and answers `initialize`. Models, modes and commands are what the
-  /// last session reported; until one has, the probe opens one to learn them (see `#learn`).
   async status(): Promise<AgentStatus> {
     const { canImport, ...probe } = await this.#probe.get();
     return withSignIn({
@@ -140,8 +128,6 @@ export class AcpDriver implements AgentDriver {
     return full ? [defaultPermissionOption(this.#permissionModes(), full.mode.id)] : undefined;
   }
 
-  /// The agent's modes as the last session reported them, in the user's words where OrZen knows
-  /// them, and OrZen's own that asks nothing after them.
   #permissionModes(): PermissionMode[] {
     const flavor = this.#config.flavor;
     const own: PermissionMode[] = (this.#info.modes?.availableModes.map(mode => ({ id: mode.id, name: mode.name, description: mode.description ?? null }))
@@ -151,14 +137,12 @@ export class AcpDriver implements AgentDriver {
     return full && (!own.length || own.some(mode => mode.id === full.native)) ? [...own, full.mode] : own;
   }
 
-  /// A new version is probed again; sessions running keep the process they have.
   updated(): void {
     this.#probe.forget();
     this.#learned = false;
     void this.#history.stop();
   }
 
-  /// The agent's sessions, without the ones the probe or summary forks opened.
   async listSessions(options: SessionListing): Promise<NativeSessionSummary[]> {
     const sessions = await this.#history.list(options);
     return this.#config.history && this.#ownFolder ? excludeFolders(sessions, [this.#ownFolder]) : sessions;
@@ -202,16 +186,10 @@ export class AcpDriver implements AgentDriver {
     this.#save();
   }
 
-  /// The folder of the Host's where it opens sessions of its own (to learn the models, for a single
-  /// answer), left out of the session lists.
   get #ownFolder(): string | null {
     return this.#options.dataDirectory ? join(this.#options.dataDirectory, 'acp', `${this.id}-models`) : null;
   }
 
-  /// An agent reports its models and modes only for a session: on a Host that knows none of its
-  /// models yet, one is opened, once a process, with no MCP servers of OrZen's, in a folder of the Host's, then
-  /// closed, then deleted where the agent can delete it (the protocol's `session/delete`, or its own
-  /// command), so its own list keeps no empty session; else one is left in that folder.
   async #learn(connection: ClientSideConnection, initialized: InitializeResponse): Promise<void> {
     const folder = this.#ownFolder;
     const known = selectEntries(this.#info.configOptions, 'model').length && (!this.capabilities.modelChoice || this.#info.ownModel !== undefined);
@@ -227,8 +205,6 @@ export class AcpDriver implements AgentDriver {
     }
   }
 
-  /// One answer, in a session of the Host's own opened for it in its folder with no MCP servers,
-  /// then deleted as the probe's is. Its tools' permission requests are refused.
   async generate(input: GenerateInput): Promise<string> {
     const folder = this.#ownFolder ?? tmpdir();
     mkdirSync(folder, { recursive: true });
@@ -247,7 +223,6 @@ export class AcpDriver implements AgentDriver {
       if (input.model && model) await connection.setSessionConfigOption({ sessionId, configId: model.id, value: input.model });
       said.length = 0;
       const response = await withTimeout(connection.prompt({ sessionId, prompt: [{ type: 'text', text: input.prompt }] }), GENERATE_TIMEOUT_MS, `${this.name} 没有给出回答`);
-      // An agent may say a failure as its answer, as Antigravity does an account to verify.
       const failure = this.#config.flavor?.failure?.(said);
       if (failure) throw new Error(failure.message);
       const answer = said.join('').trim();
@@ -262,9 +237,6 @@ export class AcpDriver implements AgentDriver {
     }
   }
 
-  /// Closes a session of the Host's own and deletes it where the agent can delete it (the
-  /// protocol's `session/delete`, or its own command), so its own list keeps none of them; else it
-  /// stays in the Host's folder.
   async #discard(connection: ClientSideConnection, initialized: InitializeResponse, sessionId: string): Promise<void> {
     const capabilities = initialized.agentCapabilities?.sessionCapabilities;
     if (capabilities?.close) await withTimeout(connection.closeSession({ sessionId }), 3_000).catch(() => undefined);
@@ -272,7 +244,6 @@ export class AcpDriver implements AgentDriver {
     else await this.#config.deleteSession?.(sessionId);
   }
 
-  /// The file of what sessions reported: models and their efforts, modes, commands.
   get #file(): string | null {
     return this.#options.dataDirectory ? join(this.#options.dataDirectory, 'acp', `${this.id}.json`) : null;
   }
@@ -284,7 +255,6 @@ export class AcpDriver implements AgentDriver {
       if (kept.info) this.#info = { ...this.#info, ...kept.info };
       for (const [model, efforts] of Object.entries(kept.efforts ?? {})) this.#efforts.set(model, efforts);
     } catch {
-      // None kept yet: the first session reports them.
     }
   }
 
@@ -316,15 +286,12 @@ export class AcpDriver implements AgentDriver {
   }
 }
 
-/// The choices of a select option in `category`, with groups flattened.
 function selectEntries(options: SessionConfigOption[], category: string) {
   const option = options.find(candidate => candidate.category === category && candidate.type === 'select');
   if (!option || option.type !== 'select') return [];
   return option.options.flatMap(entry => ('value' in entry ? [entry] : entry.options));
 }
 
-/// The models, each with its own efforts once a session has run on it, else the current model's.
-/// The light one is what the agent's own settings give small jobs, when it is among them.
 function models(options: SessionConfigOption[], known: Map<string, string[]>, own: string | null): AgentModel[] {
   const efforts = selectEntries(options, 'thought_level').map(entry => entry.value);
   const entries = selectEntries(options, 'model').map(entry => ({ id: entry.value, name: entry.name }));

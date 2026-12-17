@@ -15,7 +15,6 @@ const READ_TIMEOUT_MS = 90_000;
 const QUOTA_FOLDER = 'antigravity-quota';
 const QUOTA_MARK = '.orzen-antigravity-quota';
 
-/// Recognize both marked folders and the layout used by an older Host on this machine.
 export async function isAntigravityQuotaFolder(folder: string): Promise<boolean> {
   const acp = dirname(folder);
   if (basename(folder) !== QUOTA_FOLDER || basename(acp) !== 'acp') return false;
@@ -35,14 +34,11 @@ export class AntigravityQuota {
   #file: string;
   #environment: () => Promise<NodeJS.ProcessEnv>;
   #log: Log;
-  /// The last limits read, null before any.
   #kept: UsageLimits | null = null;
-  /// When a read last began, and the one going on.
   #tried = 0;
   #reading: Promise<UsageLimits | null> | null = null;
   #reader: () => Promise<UsageLimits | null>;
 
-  /// `read` stands in for the CLI in tests.
   constructor(options: { command: string; dataDirectory: string; environment: () => Promise<NodeJS.ProcessEnv>; log: Log; read?: () => Promise<UsageLimits | null> }) {
     this.#command = options.command;
     this.#folder = join(options.dataDirectory, 'acp', QUOTA_FOLDER);
@@ -53,7 +49,6 @@ export class AntigravityQuota {
     try {
       this.#kept = JSON.parse(readFileSync(this.#file, 'utf8')) as UsageLimits;
     } catch {
-      // None read yet.
     }
   }
 
@@ -107,9 +102,6 @@ export class AntigravityQuota {
 interface UsageBucket { window?: string; remaining_fraction?: number; reset_time?: string }
 interface UsageGroup { name?: string; buckets?: UsageBucket[] }
 
-/// Its `/usage` as JSON: groups of models, each with its weekly and five-hour windows, what is left
-/// of each and when it refreshes. Gemini's are the account's windows; every other group is labelled
-/// Claude 与 GPT. A window that has not been used refreshes at no time it says (`1970-01-01T00:00:00Z`).
 export function parseUsage(output: unknown, now: Date): UsageLimits | null {
   const command = (output as { command?: { name?: string; data?: { groups?: UsageGroup[] } } } | null)?.command;
   if (command?.name !== 'usage') return null;
@@ -132,8 +124,6 @@ export function parseUsage(output: unknown, now: Date): UsageLimits | null {
       });
     }
   }
-  // As many windows as the account has (a Starter one's Gemini group has a weekly one alone); the
-  // Gemini ones first, then the others, the shorter window first in each.
   if (!windows.length) return null;
   windows.sort((left, right) => Number(Boolean(left.model)) - Number(Boolean(right.model)) || (left.windowMinutes ?? 0) - (right.windowMinutes ?? 0));
   return { account: null, plan: null, windows, checkedAt: now.toISOString() };

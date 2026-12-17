@@ -30,7 +30,6 @@ fi
 app_libraries
 new_log mac
 one_build_at_a_time
-# Apple silicon only: the app is (project.yml), and its packages need not be built for Intel too.
 settings=(ONLY_ACTIVE_ARCH=YES "${cache_settings[@]}")
 if [ -n "$install" ]; then
   derived=DerivedData.noindex/mac settings+=(ORZEN_TEST_HOOKS=NO)
@@ -42,11 +41,9 @@ else
 fi
 app="$root/$derived/Build/Products/Release/OrZen.app"
 status=0
-# The Host the app carries (scripts/embed-host.sh puts it in); built again only when it changed.
 (cd "$root" && scripts/build-host-bundle.sh && xcodegen generate && xcodebuild -project OrZen.xcodeproj -scheme OrZenMac -configuration Release \
   -destination 'platform=macOS' -derivedDataPath "$derived" -allowProvisioningUpdates "${settings[@]}" "$@" build) > "$log" 2>&1 || status=$?
 summarize build "$log"
-# Xcode put this build on the system's list of apps; scripts/dev-app.sh puts back the copy it opens.
 if [ -z "$install" ] && ! ps -axo comm= | grep -Fx "$app/Contents/MacOS/OrZen" >/dev/null; then
   "$lsregister" -u "$app" >/dev/null 2>&1 || true
 fi
@@ -55,7 +52,6 @@ if [ "$status" -eq 0 ] && [ -n "$install" ]; then
     echo "签名校验：失败"; tail -3 "$log"; finish "$log"; exit 1
   fi
   osascript -e "tell application id \"$app_id\" to quit" >> "$log" 2>&1 || true
-  # Its own process, found by the path it runs from: the test copy's has the same name.
   running() { ps -axo pid=,comm= | awk -v path="$app/Contents/MacOS/OrZen" '{ pid = $1; sub(/^ *[0-9]+ /, "") } $0 == path { print pid }'; }
   for _ in $(seq 1 80); do [ -n "$(running)" ] || break; sleep 0.25; done
   if [ -n "$(running)" ]; then echo "安装：旧的 OrZen 没有退出，没有打开新的"; finish "$log"; exit 1; fi

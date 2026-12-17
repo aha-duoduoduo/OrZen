@@ -8,7 +8,6 @@ import Testing
 struct FileLengthTests {
     static let limit = 700
     static let longLimit = 1_500
-    /// Path from the repository's folder: why it stays whole.
     static let longFiles: [String: String] = [:]
 
     @Test func noFileGrowsLongEnoughToHoldSeveralJobs() throws {

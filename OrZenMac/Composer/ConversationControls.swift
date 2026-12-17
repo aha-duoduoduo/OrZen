@@ -1,8 +1,5 @@
 import AppKit
 
-/// The conversation's settings at the window's top right, beside the folder and panel buttons:
-/// where it runs, and what the agent's extensions show (as Pi's footer does) as an icon. The
-/// composer fills them and builds their menus; the top bar places them.
 @MainActor
 final class ConversationControls: NSView {
     let location = MenuButton()
@@ -22,7 +19,6 @@ final class ConversationControls: NSView {
 
     private var shown: [MenuButton] { [location, status].filter { !$0.isHidden } }
 
-    /// A symbol alone takes the row's box, so symbols stand 30 points apart, as the sidebar's do.
     private func width(of view: MenuButton) -> CGFloat {
         max(Theme.control, view.fittingWidth)
     }
@@ -43,7 +39,6 @@ final class ConversationControls: NSView {
         }
     }
 
-    /// A change of what shows moves the controls, and the title beside them.
     func changed() {
         needsLayout = true
         superview?.needsLayout = true

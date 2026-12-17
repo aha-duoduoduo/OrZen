@@ -25,30 +25,22 @@ import { errorText } from '../../contracts/errors.ts';
 interface ClaudeSessionDependencies {
   query: (input: { prompt: AsyncIterable<SDKUserMessage>; options: Options }) => Query;
   claudePath: string;
-  /// Whether Claude Code writes now and then what each subagent is doing.
   progressSummaries: boolean;
   environment: () => Promise<NodeJS.ProcessEnv>;
   log: Log;
   trace?: AgentTrace;
   onProcess?: (child: ChildProcess) => void;
-  /// Each plan limit Claude Code reports as the session runs: how full a window is now.
   rateLimit?: (info: SDKRateLimitInfo) => void;
 }
 
-/// What the adapter keeps with a native session: the usage totals at the end of its last turn,
-/// so a resumed session's first turn is counted from there.
 interface SavedState {
   usage?: UsageTotals;
 }
 
-/// One Claude Code conversation run by the user's own `claude` through the Agent SDK. The process
-/// stays up between turns; messages go in through one open input stream.
 export class ClaudeSession implements AgentSession {
   readonly nativeId: string;
   readonly canSteer = true;
   readonly model: string | null;
-  /// Work that goes on without the user, waking the session when done or due: its background
-  /// tasks, and the wake-ups it set for itself (CronCreate, /loop), which only its Stop hook names.
   get backgroundWork(): boolean { return this.#tasks || this.#wakeups; }
   get wakeupsOnly(): boolean { return this.#wakeups && !this.#tasks; }
   #tasks = false;
@@ -59,20 +51,15 @@ export class ClaudeSession implements AgentSession {
   #mapper: ClaudeMessageMapper;
   #log: Log;
   #usage: UsageTotals;
-  /// The open turn's model calls.
   #calls = new RunningUsage();
-  /// Tool name prefixes of trusted MCP servers, whose tools run without asking.
   #trusted: string[];
   #trace: AgentTrace | null;
   #rateLimit: ((info: SDKRateLimitInfo) => void) | null;
-  /// The mode the session runs in now: as opened, changed by the user, or by Claude Code itself.
   #permissionMode: string;
-  /// Working on another machine: a file there is not one this machine could read by its path.
   #remote: boolean;
   #turnOpen = false;
   #steered = false;
   #interrupted = false;
-  /// The open turn is the Host's /compact.
   #compactTurn = false;
   /// Messages that joined the open turn and Claude Code has not begun on. One that comes as the
   /// turn's last answer is written is taken after its result, as a run of its own; the turn goes on
@@ -85,8 +72,6 @@ export class ClaudeSession implements AgentSession {
   /// task notification, is not the turn's end (2026-12-12: two senders got "no answer", and the work
   /// went on in a turn nobody waited for).
   #opening: string | null = null;
-  /// Claude Code's own folder, for a session opened new here whose first turn has not ended: the
-  /// name Claude Code gives it is read from its record then.
   #unnamed: string | null;
   #finished: Promise<void>;
   #exited: Promise<unknown>;
@@ -138,12 +123,9 @@ export class ClaudeSession implements AgentSession {
       pathToClaudeCodeExecutable: dependencies.claudePath,
       env: {
         ...(await dependencies.environment()), [CONVERSATION_VARIABLE]: options.conversationId,
-        // That machine's tools are all it has for files, so they are not kept behind a search.
         ...(options.remote ? { ENABLE_TOOL_SEARCH: 'false' } : {})
       },
       ...(options.remote ? {
-        // The file and shell tools would touch this machine: those of the machine it works on stand in.
-        // Only the servers that machine hands over: this one's own stay out of its reach.
         tools: REMOTE_OWN_TOOLS, settingSources: ['user' as const], strictMcpConfig: true
       } : {
         additionalDirectories: [options.attachmentDirectory], settingSources: ['user' as const, 'project' as const, 'local' as const]
@@ -155,13 +137,11 @@ export class ClaudeSession implements AgentSession {
       extraArgs: { 'thinking-display': 'summarized' },
       // The SDK would otherwise approve tool calls by itself; Claude Code's own interface asks the user.
       permissionMode,
-      // Without it, a session started in another mode refuses to be switched to bypassing them.
       allowDangerouslySkipPermissions: true,
       canUseTool,
       hooks: {
         Stop: [{
           hooks: [async input => {
-            // Forks Claude Code runs for itself (suggestions, compaction) stop with an agent's ID.
             if (session && input.hook_event_name === 'Stop' && !input.agent_id) session.#noteWakeups(input.session_crons?.length ?? 0);
             return {};
           }]
@@ -172,19 +152,14 @@ export class ClaudeSession implements AgentSession {
       stderr: line => dependencies.log('claude.stderr', { nativeId, line: line.slice(0, 2000) }),
       ...(model ? { model } : {}),
       ...(options.effort ? { effort: options.effort as EffortLevel } : {}),
-      // For this session alone: the user's own settings stay as they are.
       ...(options.compactAt || options.remote ? {
         settings: {
           ...(options.compactAt ? { autoCompactWindow: claudeCompactWindow(options.compactAt) } : {}),
-          // Its memory for another machine's project is kept there, and it is told of it: one here
-          // would be another.
           ...(options.remote ? { autoMemoryEnabled: false } : {})
         }
       } : {}),
       ...(options.nativeId ? { resume: options.nativeId } : { sessionId: nativeId })
     };
-    // A session it did not save totals for (imported) is counted from
-    // what Claude Code recorded when it last exited.
     const saved = (options.state as SavedState | null)?.usage;
     const usage = saved ?? (options.nativeId ? (await recordedUsage(claudeHome(sdkOptions.env ?? {}), options.nativeId)) as UsageTotals | null : null) ?? {};
     // Its record, where Claude Code notes which call started each subagent: one started before
@@ -232,7 +207,6 @@ export class ClaudeSession implements AgentSession {
     this.#interrupted = true;
     const opening = this.#opening;
     this.#opening = null;
-    // It would outlive the stop in the queue and run by itself.
     const [dropped] = await Promise.all([opening ? this.#cancel(opening).catch(() => false) : false, this.#joined.stop()]);
     if (opening && dropped) this.#emit({ type: 'messageRead', messageId: opening, read: false });
     await this.#query.interrupt();
@@ -242,8 +216,6 @@ export class ClaudeSession implements AgentSession {
     if (settings.model !== undefined) {
       await this.#query.setModel(namedModel(settings.model) ?? undefined);
     }
-    // Cleared, Claude Code would go to the model's own default and pass over the user's settings,
-    // which a new process takes as it starts.
     if (settings.effort === null) return 'restart';
     if (settings.effort !== undefined) await this.#query.applyFlagSettings({ effortLevel: settings.effort as EffortLevel });
     if (settings.permissionMode !== undefined) {
@@ -253,7 +225,6 @@ export class ClaudeSession implements AgentSession {
     return 'applied';
   }
 
-  /// Claude Code changes its mode mid-turn as its own terminal does: the turn's next tool asks or not by it.
   permissionNow(permissionMode: string | null): void {
     void this.update({ permissionMode }).catch(error => this.#log('claude.permission.mode.failed', { nativeId: this.nativeId, error: errorText(error) }));
   }
@@ -276,14 +247,12 @@ export class ClaudeSession implements AgentSession {
     this.#noteBackground(() => { this.#wakeups = count > 0; });
   }
 
-  /// Applies a change to what goes on in the background, telling the Host when that ends or starts.
   #noteBackground(change: () => void): void {
     const before = [this.backgroundWork, this.wakeupsOnly].join();
     change();
     if ([this.backgroundWork, this.wakeupsOnly].join() !== before) this.#emit({ type: 'info', background: this.backgroundWork, wakeupsOnly: this.wakeupsOnly });
   }
 
-  /// The mode it reports, only when it changed: Claude Code says it with each status.
   #modeChange<T extends { type: string; permissionMode?: string }>(event: T): T {
     if (event.type !== 'info' || !event.permissionMode) return event;
     if (event.permissionMode === this.#permissionMode) {
@@ -294,8 +263,6 @@ export class ClaudeSession implements AgentSession {
     return event;
   }
 
-  /// Claude Code says when it begins on a message it was sent (`command_lifecycle`, not in the
-  /// SDK's types), and names the messages each run took.
   #noteTaken(message: unknown): void {
     const { type, command_uuid: id, state, user_message_uuids: taken } = message as { type: string; command_uuid?: string; state?: string; user_message_uuids?: string[] };
     for (const uuid of [...(type === 'command_lifecycle' && id && state !== 'queued' ? [id] : []), ...(taken ?? [])]) {
@@ -318,8 +285,6 @@ export class ClaudeSession implements AgentSession {
         if (message.type === 'system' && message.subtype === 'background_tasks_changed') {
           this.#noteBackground(() => { this.#tasks = message.tasks.some(task => !task.ambient); });
         }
-        // Claude Code answering with no turn open is a turn it began itself, after a background
-        // task finished; the Host records it as one.
         if (!this.#turnOpen && (message.type === 'assistant' || message.type === 'stream_event') && !message.parent_tool_use_id) {
           this.#turnOpen = true;
           this.#steered = false;
@@ -337,7 +302,6 @@ export class ClaudeSession implements AgentSession {
           const event = this.#modeChange(mapped);
           if (event.type !== 'result') {
             this.#emit(event);
-            // A compaction within a turn leaves the session smaller now, not when the turn ends.
             if (compacted(event)) void this.#reportContext();
             continue;
           }
@@ -359,7 +323,6 @@ export class ClaudeSession implements AgentSession {
             continue;
           }
           this.#turnOpen = false;
-          // A turn that did not complete: Claude Code takes them as a turn of its own.
           this.#joined.follow();
           this.#joined.clear();
           const totals = event.result.modelUsage ?? {};
@@ -374,7 +337,6 @@ export class ClaudeSession implements AgentSession {
           });
           void this.#reportContext();
         }
-        // Compaction within the turn is done, and the turn goes on from it.
         if (this.#turnOpen && !this.#compactTurn && !this.#mapper.compacting) this.#joined.release();
       }
     } catch (error) {
@@ -452,14 +414,11 @@ export class ClaudeSession implements AgentSession {
         data: request,
         respond: answer => settle(permissionResult(request, input, context, answer))
       });
-      // A subagent that asks holds up nothing: the turn's own goes to the background.
       if (!context.agentID) this.#joined.asks(context.requestId, cancel);
     });
   }
 }
 
-/// The model to name to Claude Code: none for its own default (`default` in its list), which it
-/// picks by itself.
 export function namedModel(model: string | null | undefined): string | null {
   return model && model !== 'default' ? model : null;
 }
@@ -499,7 +458,6 @@ async function messageContent(input: AgentTurnInput, remote: boolean): Promise<S
   ];
 }
 
-/// The SDK reads user messages from one async iterable that stays open for the whole session.
 class InputQueue implements AsyncIterable<SDKUserMessage> {
   #items: SDKUserMessage[] = [];
   #waiters: ((result: IteratorResult<SDKUserMessage>) => void)[] = [];

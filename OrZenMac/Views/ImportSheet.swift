@@ -11,21 +11,16 @@ struct ImportSheet: View {
     @State private var query = ""
     @State private var sessions: [ImportCandidate] = []
     @State private var chosen: Set<String> = []
-    /// New folders for sessions whose own is gone, by session.
     @State private var directories: [String: String] = [:]
     @State private var loading = false
     @State private var importing = false
     @State private var error: String?
     @State private var result: SelectedProgress?
-    /// The list asked for last: an answer to an earlier one, or for another agent, is let go.
     @State private var asking = 0
-    /// A folder chosen on another machine, for this session.
     @State private var relocating: String?
 
-    /// Each agent once: its ways of running it share its sessions.
     private var agents: [AgentInfo] { host.agents.filter { $0.available && $0.capabilities?.importable == true } }
 
-    /// Matching what is typed, in the title or the folder.
     private var shown: [ImportCandidate] {
         let words = query.trimmingCharacters(in: .whitespaces).lowercased()
         guard !words.isEmpty else { return sessions }
@@ -66,8 +61,6 @@ struct ImportSheet: View {
             await followRunning()
         }
         .onChange(of: agent) { _, _ in
-            // Another agent's sessions are not this one's: cleared at once, not left under the
-            // spinner while the list loads.
             sessions = []
             chosen = []
             directories = [:]
@@ -135,7 +128,6 @@ struct ImportSheet: View {
         }
     }
 
-    /// Every session the agent keeps: the Host lists them all, searching is done here.
     private func load() async {
         guard !agent.isEmpty else { return }
         asking += 1
@@ -155,8 +147,6 @@ struct ImportSheet: View {
         loading = false
     }
 
-    /// The Host imports the choice in the background, the sheet following it: closing it or a
-    /// slow session does not cut the choice short.
     private func run() async {
         let ids = sessions.map(\.nativeId).filter(chosen.contains)
         let repairs = sessions.filter { $0.imported && chosen.contains($0.nativeId) }.map { JSONValue.string($0.nativeId) }
@@ -192,7 +182,6 @@ struct ImportSheet: View {
             guard let reply: SelectedReply = try? await host.request("import.selectedProgress", ["id": .string(id)]), let now = reply.progress else { continue }
             result = now
             guard !now.running else { continue }
-            // Those that came in are done with; the rest stay chosen, to try again.
             chosen.subtract(now.succeeded)
             for done in now.succeeded { directories[done] = nil }
             break
@@ -201,8 +190,6 @@ struct ImportSheet: View {
         await load()
     }
 
-    /// A new place for a session whose folder is gone: this Mac's own panel, another machine's
-    /// folders read through its Host.
     private func relocate(_ session: ImportCandidate) {
         guard host.id == LocalHost.key else { return relocating = session.nativeId }
         let panel = NSOpenPanel()
@@ -219,7 +206,6 @@ struct ImportSheet: View {
 
 private struct Relocating: Identifiable { var id: String }
 
-/// Another machine's folders, to choose one.
 private struct RemoteFolderSheet: View {
     @State private var browser: FolderBrowsing
     var close: () -> Void
@@ -242,7 +228,6 @@ private struct ImportRow: View {
     var session: ImportCandidate
     var chosen: Bool
     var first: Bool
-    /// The folder chosen for a session whose own is gone.
     var newFolder: String?
     var relocate: () -> Void
     var toggle: () -> Void
@@ -296,7 +281,6 @@ struct ImportCandidate: Decodable, Sendable, Identifiable {
     var updatedAt: String?
     var imported: Bool
     var folderExists: Bool
-    /// Imported before images and files were kept: choosing it again adds them.
     var repairable: Bool?
     var id: String { nativeId }
     var choosable: Bool { !imported || repairable == true }

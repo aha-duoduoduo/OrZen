@@ -2,18 +2,13 @@ import CryptoKit
 import Foundation
 import OrZenKit
 
-/// One of the owner's machines as the synced list keeps it: what a new device needs to reach it.
 struct OwnedMachine: Codable, Equatable, Sendable {
     var hostId: String
     var name: String
     var routes: [String]
-    /// The newest of what devices and Hosts say wins.
     var updatedAt: String
 }
 
-/// A machine's place among the owner's machines, as its Host tells the owner (`machines.state`):
-/// its own key, whether it is enrolled and by which owner's key, where it answers, and the machines
-/// it knows, connected or not.
 struct MachineState: Decodable, Sendable, Equatable {
     struct Peer: Decodable, Sendable, Equatable {
         var id: String
@@ -34,8 +29,6 @@ struct MachineState: Decodable, Sendable, Equatable {
 }
 
 extension MachineState {
-    /// The machines it tells of, for the synced list: its own routes as of now, the others' only to
-    /// fill in machines the list does not have yet.
     var owned: [OwnedMachine] {
         let now = ISO8601DateFormatter().string(from: .now)
         return [OwnedMachine(hostId: hostId, name: name, routes: routes, updatedAt: now)]
@@ -52,30 +45,23 @@ extension MachineState {
 enum Owner {
     private static let ownerPrefix = "owner."
     private static let machinesPrefix = "machines."
-    /// Earlier local memberships stored the owner and routes in separate entries.
     private static let localOwnerPrefix = "local-owner."
     private static let localMachinesPrefix = "local-machines."
-
-    // MARK: The owner's, synced
 
     /// One owner's key, kept under its own ID: two made on two devices never take each other's place
     /// as they sync, and a device with both makes them one (`AppModel.mergeOwners`).
     struct Key: Sendable {
         let id: String
         let key: Curve25519.Signing.PrivateKey
-        /// Kept on this device alone (`localOwnerPrefix`).
         var local = false
         var publicKey: String { Owner.publicKey(of: key) }
     }
 
     nonisolated static func id(of key: Curve25519.Signing.PrivateKey) -> String { String(publicKey(of: key).prefix(16)) }
 
-    /// Every owner's key this device has, but those it left. Read again on `reload()`: iCloud
-    /// Keychain may bring one.
     static var keys: [Key] {
         if let joined { return [joined.owner] }
         if let cached { return cached }
-        renameOld()
         let left = self.left
         let synced = accounts(synced: true).compactMap { account -> Key? in
             guard account.hasPrefix(ownerPrefix), let key = privateKey(read(account, synced: true)) else { return nil }
@@ -95,23 +81,17 @@ enum Owner {
 
     static func reload() { cached = nil }
 
-    /// The one in use: of several, the one with the most machines, which the others are handed over
-    /// to; of as many, the same one on every device.
     static var current: Key? {
         keys.max { a, b in (machines(of: a.id).count, b.id) < (machines(of: b.id).count, a.id) }
     }
 
-    /// The owner's key, when this device has one.
     static var key: Curve25519.Signing.PrivateKey? { current?.key }
 
-    /// The owner's key, made when this device is the owner's first, or when one is needed and there is none.
     static func makeKey() -> Curve25519.Signing.PrivateKey {
         if let key { return key }
         return store(Curve25519.Signing.PrivateKey()).key
     }
 
-    /// A key that came by an invitation: kept with this device's, the machines it brought with it.
-    /// `local`: kept on this device alone, as when it left the owner's devices for another's.
     @discardableResult
     static func adopt(_ raw: Data, machines: [OwnedMachine]) throws -> Key {
         let key = try Curve25519.Signing.PrivateKey(rawRepresentation: raw)
@@ -137,7 +117,6 @@ enum Owner {
         return kept
     }
 
-    /// The keys this device left that iCloud Keychain still brings.
     private static var left: Set<String> {
         get { Set(read("left", synced: false).flatMap { try? JSONDecoder().decode([String].self, from: Data($0.utf8)) } ?? []) }
         set {
@@ -154,10 +133,8 @@ enum Owner {
         return kept
     }
 
-    /// The owner's public key as the Hosts write it.
     nonisolated static func publicKey(of key: Curve25519.Signing.PrivateKey) -> String { base64url(key.publicKey.rawRepresentation) }
 
-    /// The machines of the key in use.
     static var machines: [OwnedMachine] { current.map { machines(of: $0.id) } ?? [] }
 
     static func machines(of id: String) -> [OwnedMachine] {
@@ -168,14 +145,11 @@ enum Owner {
         return joined.flatMap { $0.owner.id == id ? $0.record.machines : nil } ?? []
     }
 
-    /// Where a key's machines are kept: with it, synced or on this device alone.
     private static func machinesPlace(_ id: String) -> (account: String, synced: Bool) {
         if let joined, joined.owner.id == id { return ("joined-machines." + joined.id, false) }
         return keys.contains { $0.id == id && $0.local } ? (localMachinesPrefix + id, false) : (machinesPrefix + id, true)
     }
 
-    /// Takes what is newer than the list of `owner`'s key (the public key a machine says it is
-    /// enrolled by), or of the key in use; whether anything changed.
     @discardableResult
     static func learn(_ entries: [OwnedMachine], owner: String? = nil) -> Bool {
         guard let into = keys.first(where: { $0.publicKey == owner }) ?? current else { return false }
@@ -234,7 +208,6 @@ enum Owner {
         write(String(decoding: data, as: UTF8.self), account, synced: synced)
     }
 
-    /// What tells the machines `other` is handed over to `kept` (`machines.handover`): both sign it.
     static func handover(of other: Key, to kept: Key) throws -> JSONValue {
         let body = ["from": other.publicKey, "to": kept.publicKey, "at": ISO8601DateFormatter().string(from: .now)]
         let payload = String(decoding: try JSONSerialization.data(withJSONObject: body, options: [.sortedKeys]), as: UTF8.self)
@@ -245,8 +218,6 @@ enum Owner {
         ])
     }
 
-    /// `other`, handed over: its machines join the list of the key in use, it goes from every device
-    /// of the owner's Apple ID, and this device's certificate is signed again with the key in use.
     static func retire(_ other: Key) {
         guard let current, current.id != other.id else { return }
         learn(machines(of: other.id), into: current.id)
@@ -261,23 +232,10 @@ enum Owner {
         certifyHere()
     }
 
-    /// The key kept before keys had IDs, and its machines: under its ID from now on.
-    private static func renameOld() {
-        guard let text = read("owner", synced: true), let key = privateKey(text) else { return }
-        let id = id(of: key)
-        write(text, ownerPrefix + id, synced: true)
-        if let list = read("machines", synced: true) { write(list, machinesPrefix + id, synced: true) }
-        remove("owner", synced: true)
-        remove("machines", synced: true)
-    }
-
     private static func privateKey(_ text: String?) -> Curve25519.Signing.PrivateKey? {
         text.flatMap { Data(base64Encoded: $0) }.flatMap { try? Curve25519.Signing.PrivateKey(rawRepresentation: $0) }
     }
 
-    // MARK: This device's own
-
-    /// This device's ID among the owner's devices.
     static var deviceId: String {
         if let joined { return joined.id }
         if let id = read("id", synced: false) { return id }
@@ -294,15 +252,11 @@ enum Owner {
         return key
     }
 
-    /// The certificate this device comes in with, which it signed itself with the owner's key.
     static var certificate: JSONValue? {
         if let joined { return joined.record.certificate }
         return read("certificate", synced: false).flatMap { try? JSONDecoder().decode(JSONValue.self, from: Data($0.utf8)) }
     }
 
-    /// Signs this device's certificate with the key in use when it has none by that key: first, or
-    /// once another owner's key came and was made one with it; and again when it says another
-    /// platform (an iPad signed as a phone before iPads said so).
     static func certifyHere() {
         guard joined == nil, let current, certificate == nil || read("certificate.owner", synced: false) != current.id || certifiedPlatform != Device.platform,
               let signed = try? deviceCertificate(key: base64url(deviceKey.publicKey.rawRepresentation), deviceId: deviceId, name: Device.name, platform: Device.platform, with: current.key),
@@ -317,23 +271,19 @@ enum Owner {
         return body["platform"] as? String
     }
 
-    /// A device's certificate: its key is the owner's device's.
     static func deviceCertificate(key: String, deviceId: String, name: String, platform: String, with owner: Curve25519.Signing.PrivateKey) throws -> JSONValue {
         try signed(["kind": "device", "deviceId": deviceId, "name": name, "platform": platform, "key": key, "issuedAt": ISO8601DateFormatter().string(from: .now)], with: owner)
     }
 
-    /// Takes a machine or a device out: what the Hosts pass on (`machines.revoke`).
     static func revocation(of id: String) throws -> JSONValue? {
         guard let key else { return nil }
         return try signed(["revoked": id, "at": ISO8601DateFormatter().string(from: .now)], with: key)
     }
 
-    /// That this device holds its key, for the Host `hostId` that sent `nonce`.
     static func prove(nonce: String, hostId: String) throws -> String {
         base64url(try deviceKey.signature(for: Data("orzen-machines/1:\(nonce):\(hostId)".utf8)))
     }
 
-    /// `{payload, signature}` for what the key says, the payload kept as it was signed.
     static func signed(_ body: [String: String], with key: Curve25519.Signing.PrivateKey) throws -> JSONValue {
         let payload = String(decoding: try JSONSerialization.data(withJSONObject: body, options: [.sortedKeys]), as: UTF8.self)
         let signature = try key.signature(for: Data(payload.utf8))
@@ -344,8 +294,6 @@ enum Owner {
         Data(data).base64EncodedString().replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "=", with: "")
     }
 
-
-    // MARK: Where it is kept
 
     /// The Mac's test copy, and the temporary Hosts of `-OrZenTestMachines`, keep all of it in the
     /// app's settings: a rebuilt copy reading its keychain items would ask on the user's screen, a
@@ -389,8 +337,6 @@ enum Owner {
         (synced ? Keychain.owner : Keychain.device).remove(account)
     }
 
-    /// The synced items' accounts, or this device's own. In tests both are in the settings, told
-    /// apart by their names.
     private static func accounts(synced: Bool) -> [String] {
         if testing { return UserDefaults.standard.dictionaryRepresentation().keys.filter { $0.hasPrefix(testPrefix) }.map { String($0.dropFirst(testPrefix.count)) }.sorted() }
         return (synced ? Keychain.owner : Keychain.device).accounts()
@@ -434,8 +380,6 @@ extension Owner {
 
     static var joinedDeviceID: String? { joined?.id }
 
-    /// A claim stays the same for this invitation after a restart. The platform's signatures use
-    /// fresh randomness, so use a separate local key for a stable proof of the same recipient.
     static func invitationClaim(for id: String) throws -> String {
         let account = "invite.claim"
         let secret: Data
@@ -488,8 +432,6 @@ extension Owner {
 }
 
 extension DeviceInfo {
-    /// Its icon, by the platform it said: a Mac, an iPad, else a phone. An iPad paired before it
-    /// said so is known by its name, which the system gives as the model's.
     var symbol: String {
         let platform = (platform ?? "").lowercased()
         return platform.contains("mac") ? "laptopcomputer" : platform.contains("ipad") || name.hasPrefix("iPad") ? "ipad" : "iphone"

@@ -10,8 +10,6 @@ import { fileNote, isImage } from '../attachments.ts';
 import { exitEvents } from '../process.ts';
 import { errorText } from '../../contracts/errors.ts';
 
-/// Permission modes the Host offers for Codex, as approval policy and sandbox. `default` passes
-/// neither, so `~/.codex/config.toml` decides, as in a terminal.
 export const PERMISSION_MODE_NAMES: PermissionMode[] = [
   { id: 'default', name: '按 Codex 设置', description: '使用这台主机上 Codex 自己的设置' },
   { id: 'read-only', name: '只读', description: '只能读取文件，修改和运行命令前先问你' },
@@ -30,25 +28,19 @@ export const PERMISSION_MODES: Record<string, { approvalPolicy: string; sandbox:
 export interface CodexSessionState {
   threadId: string;
   cwd: string;
-  /// The model the thread runs by default, and the one the conversation asks for instead.
   threadModel: string | null;
   model: string | null;
   effort: string | null;
   fast: boolean;
-  /// The model's faster service tier, when it has one.
   fastTier: (model: string | null) => Promise<string | null>;
   server: CodexAppServer;
   emit: (event: AgentEvent) => void;
   log: Log;
-  /// MCP servers whose tool calls need no approval.
   trustedServers: Set<string>;
-  /// When the used-up usage limit resets, asked when a turn hits it.
   usageLimitReset: () => Promise<string | null>;
   onClose: () => void;
 }
 
-/// One conversation as a Codex thread. The shared App Server routes this thread's notifications
-/// and requests here.
 export class CodexSession implements AgentSession {
   readonly nativeId: string;
   readonly canSteer = true;
@@ -58,13 +50,10 @@ export class CodexSession implements AgentSession {
   #effort: string | null;
   #fast: boolean;
   #pending = new Map<number | string, string>();
-  /// MCP tool calls running now, by item, to name the approval Codex asks for one.
   #calls = new Map<string, McpCall>();
   #usage = new TurnUsageCounter();
   #summaryParts = new Map<string, number>();
-  /// The task names of the subagent threads spawned under this one, by thread.
   #taskNames = new Map<string, string>();
-  /// Spawn items whose thread had no name yet, by that thread.
   #unnamed = new Map<string, AgentItemEvent>();
   /// Messages being sent into the running turn, and those Codex refused because its turn had just
   /// ended: those go on in a turn of Codex's own, the Host's turn going on with it, so they are
@@ -94,7 +83,6 @@ export class CodexSession implements AgentSession {
   async send(input: AgentTurnInput): Promise<void> {
     this.#usage.reset();
     const { server } = this.#state;
-    // Compaction and review run as turns of their own; their notifications name the turn.
     const command = parseCommand(input.text);
     if (command?.name === 'compact') {
       await server.request('thread/compact/start', { threadId: this.nativeId });
@@ -165,8 +153,6 @@ export class CodexSession implements AgentSession {
     await this.#state.server.request('turn/interrupt', { threadId: this.nativeId, turnId: this.#turnId });
   }
 
-  /// Model, effort and speed ride along with the next `turn/start`. The approval policy and sandbox
-  /// are set when the thread is started or resumed, so a new permission mode needs a new session.
   async update(settings: AgentSettings): Promise<'applied' | 'restart'> {
     if (settings.model !== undefined) this.#model = settings.model;
     if (settings.effort !== undefined) this.#effort = settings.effort;
@@ -205,7 +191,6 @@ export class CodexSession implements AgentSession {
         const event = itemEvent(this.nativeId, item, method === 'item/started' ? 'started' : 'completed');
         if (event) emit(item.type === 'collabAgentToolCall' && item.tool === 'spawnAgent' ? this.#named(event, item.receiverThreadIds?.[0]) : event);
         const questions = method === 'item/completed' && item.type === 'agentMessage' ? asyncQuestions(item) : [];
-        // Codex goes on without the answer; the Host sends it as the user's next message.
         if (questions.length) {
           emit({ type: 'request', nativeId: `${this.nativeId}:${item.id}:ask`, data: { request: 'question', questions, asMessage: true }, respond: () => undefined });
         }
@@ -251,8 +236,6 @@ export class CodexSession implements AgentSession {
     }
   }
 
-  /// Codex started a subagent thread under this one, named by its task: the spawn item that made
-  /// it shows the name, also when the item came first.
   subagentNamed(threadId: string, taskName: string): void {
     this.#taskNames.set(threadId, taskName);
     const waiting = this.#unnamed.get(threadId);
@@ -261,7 +244,6 @@ export class CodexSession implements AgentSession {
     this.#state.emit({ type: 'item', nativeId: waiting.nativeId, kind: waiting.kind, status: waiting.status, data: { taskName } });
   }
 
-  /// A spawn item with its thread's task name, or kept for the name to follow.
   #named(event: AgentItemEvent, threadId: unknown): AgentItemEvent {
     if (typeof threadId !== 'string') return event;
     const taskName = this.#taskNames.get(threadId);
@@ -323,14 +305,10 @@ export class CodexSession implements AgentSession {
         return;
       }
       case 'mcpServer/elicitation/request':
-        // The Host's own MCP server asks nothing itself; a request naming it is Codex asking to
-        // approve one of its tools, which the Host trusts.
         if (this.#state.trustedServers.has(String(params.serverName))) {
           server.respond(request.id, { action: 'accept', content: {}, _meta: null });
           return;
         }
-        // Codex asking to run another server's tool is a permission, as for a command; the server
-        // asking for input is a question.
         this.#pending.set(request.id, nativeId);
         emit({
           type: 'request', nativeId, respond,
@@ -344,7 +322,6 @@ export class CodexSession implements AgentSession {
     }
   }
 
-  /// The App Server process ended; nothing of this session survives it.
   serverExited(code: number | null): void {
     const running = Boolean(this.#turnId);
     this.#turnId = null;
@@ -354,7 +331,6 @@ export class CodexSession implements AgentSession {
   async #turnCompleted(turn: Record<string, any>): Promise<void> {
     for (const [id] of this.#pending) this.#resolved(id);
     this.#summaryParts.clear();
-    // A message sent as the turn ended is refused for it only after it ended.
     await Promise.all(this.#steering);
     const late = this.#late;
     this.#late = [];

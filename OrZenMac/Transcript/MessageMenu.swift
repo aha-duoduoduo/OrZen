@@ -1,13 +1,8 @@
 import AppKit
 import OrZenKit
 
-/// What can be done with one of your messages: copy it, send it again from there, edit it and send
-/// that instead, or branch a new conversation that ends with this turn (`AppModel.startOver`).
-/// Going back asks first only when the Host keeps snapshots of the folder and would put files
-/// back: the review shows the turns that fold away and the files.
 @MainActor
 enum MessageMenu {
-    /// `joined`: sent into a turn already running, which going back would undo whole: only copied.
     static func make(app: AppModel, target: MessageTarget, faded: Bool, joined: Bool = false, window: NSWindow?) -> NSMenu? {
         guard let host = app.host(target.host) else { return nil }
         let menu = NSMenu()
@@ -26,7 +21,6 @@ enum MessageMenu {
             item.isEnabled = actions.startOver
             if !item.isEnabled { item.toolTip = faded ? String(localized: "已回退的轮次不能接着做") : String(localized: "先停止这个对话") }
         }
-        // The Host branches only from a turn that has finished.
         fork.isEnabled = actions.branch
         for item in [edit, again, fork] { menu.addItem(item) }
         return menu

@@ -30,7 +30,6 @@ final class ConnectionWatch {
         monitor.start(queue: DispatchQueue(label: Identity.bundleID + ".network", qos: .utility))
     }
 
-    /// The first update is the network as it is now, not a change.
     private func pathChanged() {
         if sawPath { recheck() }
         sawPath = true

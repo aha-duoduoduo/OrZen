@@ -1,8 +1,6 @@
 import AppKit
 import OrZenKit
 
-/// How the Mac's transcript takes a build: the first one at once, later ones changing only the
-/// rows that differ.
 extension TranscriptController {
     /// Opening a conversation builds right away, so its first frame already shows the text. With
     /// much history loaded, only the newest turns are built here, enough for the screen at the
@@ -37,10 +35,6 @@ extension TranscriptController {
         early = EarlyBuild(input)
     }
 
-    /// Changes only the rows that differ: history arriving above, new rows below, a turn opening
-    /// in between. Rows on screen that did not change keep their views. `rising`: rows the agent
-    /// added between others in a short conversation take their room from above; rows the person
-    /// opened unfold below. The table's rows start with the spacer: a row's own index plus one.
     func update(from previous: [TranscriptRow], heights previousHeights: [CGFloat], indexes: [String: Int], rising: Bool, easing: Bool = false) {
         for view in appearing { view.alphaValue = 1 }
         appearing = []
@@ -48,7 +42,6 @@ extension TranscriptController {
         var removed = changes.removed, inserted = changes.inserted
         removed.shift(startingAt: 0, by: 1)
         inserted.shift(startingAt: 0, by: 1)
-        // A row changes when what it shows does, or its height does (a picture that arrived).
         let changed = IndexSet(changes.changed(heights: rowHeights, blanks: rowPlaces.blanks).map { $0 + 1 })
         // Rows opening between others in a short conversation (a turn's steps, a step's output):
         // their room comes out of the space above, so what is above moves up over a moment and what
@@ -74,7 +67,6 @@ extension TranscriptController {
                 shownSpacer.set(next, quietly: true)
                 table.noteHeightOfRows(withIndexesChanged: [0])
             }
-            // From when most of the room is there, as the rows above settle.
             let fading = appearing
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.16) { [weak self] in
                 guard let self else { return }
@@ -87,7 +79,6 @@ extension TranscriptController {
             }
             return
         }
-        // Words rewritten in another language: the rows take their new heights over the rewrite.
         let change = { (body: () -> Void) in
             if easing {
                 NSAnimationContext.runAnimationGroup { context in
@@ -113,9 +104,6 @@ extension TranscriptController {
         }
     }
 
-    /// The table slides the rows that stay to their new places when rows come and go or change
-    /// height; the place on screen is put back right after, so a slide would show as the text
-    /// jumping, as history arrives above.
     func withoutSliding(_ change: () -> Void) {
         NSAnimationContext.beginGrouping()
         NSAnimationContext.current.duration = 0
@@ -152,15 +140,11 @@ final class EarlyBuild: @unchecked Sendable {
         }
     }
 
-    /// Built for the same rows at the same width. Whether the build is quiet only goes through
-    /// to what it gives, which `openNow` sets.
     func fits(_ other: LayoutInput) -> Bool {
         input.width == other.width && input.fontScale == other.fontScale && input.revision == other.revision && input.items.count == other.items.count
             && input.cwd == other.cwd && input.defaultAgent == other.defaultAgent
     }
 
-    /// Waits for the build if it is still on its way: begun earlier, it has less left to do than a
-    /// build begun now.
     func wait() -> PreparedLayout {
         done.wait()
         return result!

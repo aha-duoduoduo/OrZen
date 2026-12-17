@@ -31,7 +31,6 @@ await runE2E('continues', {
       const first = host.store.conversation(conversationId)!;
       console.log(`  第一轮 ${status(sent.turnId)}，continues = ${first.continues}`);
       assert.equal(first.continues, going);
-      // How the list sees it until Claude starts its own turn: status and what it goes on with.
       const seen: string[] = [];
       const look = () => {
         const now = host.store.conversation(conversationId)!;
@@ -44,7 +43,6 @@ await runE2E('continues', {
         .finally(() => { clearInterval(sample); look(); });
       console.log(`  到它自己开始的一轮之前：${seen.join(' → ')}`);
       assert.deepEqual(seen, [`idle/${going}`, 'running/-']);
-      // The wake-up firing is marked as one, so the Live Activity leaves it out; work done in the background is not.
       assert.equal(woken.wakeup, going === 'wakeup' ? true : undefined);
       await client.until(() => finished(status(woken.id)), '自己开始的一轮结束', 180_000);
       const last = host.store.conversation(conversationId)!;
@@ -53,7 +51,6 @@ await runE2E('continues', {
     };
     await goesOn('等后台命令的一轮', 'background',
       'Use the Bash tool with run_in_background set to true to run `sleep 15 && echo finished`. Do not wait for it. Reply with only STARTED.', 180_000);
-    // Two minutes on, in local time: a one-shot wake-up fires on its minute, not early.
     const due = new Date(Date.now() + 2 * 60_000);
     const cron = `${due.getMinutes()} ${due.getHours()} ${due.getDate()} ${due.getMonth() + 1} *`;
     await goesOn('给自己约了唤醒的一轮', 'wakeup',

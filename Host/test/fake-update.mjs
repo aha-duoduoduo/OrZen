@@ -23,7 +23,6 @@ import { WebSocket, WebSocketServer } from 'ws';
 const [listen, target, name, mode, stagingSeconds = '3'] = process.argv.slice(2);
 const LATEST = { commit: 'feedbee1', date: '2026-12-04' };
 const OLD = { commit: '01dc0de1', date: '2026-12-01' };
-/// Where the Host says its own source is; null for a Host that does not say.
 const source = mode === 'same' ? null : mode === 'carried' ? OLD : LATEST;
 const after = mode === 'same' ? OLD : LATEST;
 const id = `update-${name}`;
@@ -33,8 +32,6 @@ let updated = mode === 'updated';
 let away = false;
 const sockets = new Set();
 
-// The app asks /healthz which Host an address reaches before it connects again; away, nothing
-// answers, as with no network.
 const server = createServer((req, res) => {
   if (away) return req.socket.destroy();
   const upstream = request({ host: '127.0.0.1', port: Number(target), path: req.url, method: req.method, headers: req.headers }, reply => {

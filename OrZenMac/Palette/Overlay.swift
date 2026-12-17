@@ -1,22 +1,15 @@
 import AppKit
 
-/// A panel over the whole window: under the top row, centered on the conversation's column, the
-/// window dimmed around it; a click outside closes it. The palette and the folder picker.
 @MainActor
 class OverlayView: NSView {
     /// In the settings window's material, as the user asked (2026-11-12; it was opaque, in its
     /// own color), what it holds on it.
     private let surface = MaterialView(.settings, corners: 16)
-    /// What the panel holds, placed by `layoutContent`.
     let box = FlippedView()
-    /// The panel's shadow: it floats over the conversation, not on it.
     private let cast = NSView()
     private let edge = Outline()
     let panelWidth: CGFloat
-    /// The column it opens over, so it lines up with the conversation, and fits in it; the
-    /// whole window until the window says.
     var column: ClosedRange<CGFloat>? { didSet { if column != oldValue { needsLayout = true } } }
-    /// Set while it first appears: it settles from a little higher.
     private var rise: CGFloat = 0
     static let below: CGFloat = 120
 
@@ -38,13 +31,9 @@ class OverlayView: NSView {
 
     override var isFlipped: Bool { true }
 
-    /// Its height, given the room under its top that keeps a margin at the window's foot.
     func panelHeight(room: CGFloat) -> CGFloat { 0 }
-    /// The most it grows to: on a short window it opens nearer the top row, for this much room.
     var tallest: CGFloat { 0 }
-    /// Places what the box holds, once the box has its frame.
     func layoutContent() {}
-    /// Asks to be closed; whoever showed it takes it away.
     func close() {}
 
     private func panelFrame() -> CGRect {
@@ -69,7 +58,6 @@ class OverlayView: NSView {
         layoutContent()
     }
 
-    /// Settles into place from 8 higher as it fades in.
     func appear() {
         rise = 8
         layoutSubtreeIfNeeded()
@@ -84,13 +72,10 @@ class OverlayView: NSView {
         }
     }
 
-    /// The dimmed window around the panel closes it.
     override func mouseDown(with event: NSEvent) {
         if !surface.frame.contains(convert(event.locationInWindow, from: nil)) { close() }
     }
 
-    /// How much black the window darkens by around it: enough that the text behind stays out of
-    /// the way.
     static let shade: CGFloat = 0.42
 
     override func draw(_ dirtyRect: NSRect) {
@@ -99,8 +84,6 @@ class OverlayView: NSView {
     }
 }
 
-/// A line drawn over what is under it, which takes no clicks.
-/// A fine edge says where the panel ends over the dimmed window.
 private final class Outline: NSView {
     override init(frame: NSRect) {
         super.init(frame: frame)

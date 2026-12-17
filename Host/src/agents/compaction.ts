@@ -6,9 +6,6 @@ const COMPACT_CHOICES = [
   ...[150_000, 200_000, 250_000, 300_000, 400_000, 500_000, 600_000, 800_000].map(tokens => ({ value: String(tokens), label: `${tokens / 10_000} 万` }))
 ];
 
-/// The options of each agent that can be told where to compact: regular conversations (members,
-/// chats and other non-coordinators) and a project's coordinator, which runs for days
-/// (docs/compaction.md).
 export function compactionOptions(): SettingSpec[] {
   return [
     {

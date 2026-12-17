@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { createHash, generateKeyPairSync, randomBytes, sign } from 'node:crypto';
+import { generateKeyPairSync } from 'node:crypto';
 import { join } from 'node:path';
 import { afterEach, beforeEach, test } from 'node:test';
 import type { Host } from '../src/app.ts';
@@ -81,63 +81,14 @@ test('a device taken out on one machine is refused by the others it is passed on
   }
 });
 
-/// A device paired with this Host before certificates, as Hosts kept it then: its token.
-function paired(on: Host, fields: Record<string, unknown> = {}): { id: string; token: string } {
-  const id = randomBytes(8).toString('hex');
-  const token = randomBytes(32).toString('base64url');
-  on.store.write(tx => tx.setState('host', 'devices', id, {
-    id, name: 'iPhone', platform: 'ios', createdAt: '2026-10-28T00:00:00.000Z', lastSeenAt: null,
-    tokenHash: createHash('sha256').update(token).digest('hex'), ...fields
-  }));
-  return { id, token };
-}
-
-/// The certificate traded as the apps do, with the token the device had from pairing.
-async function trade(port: number, device: ReturnType<typeof deviceCertificate>, previous: string): Promise<string> {
-  const post = (body: unknown) => fetch(`http://127.0.0.1:${port}/v2/session`, { method: 'POST', body: JSON.stringify(body) });
-  const { nonce, hostId } = await (await post({})).json() as { nonce: string; hostId: string };
-  const proof = sign(null, Buffer.from(`orzen-machines/1:${nonce}:${hostId}`), device.privateKey).toString('base64url');
-  const response = await post({ certificate: device.certificate, nonce, proof, previous });
-  assert.equal(response.status, 201);
-  return ((await response.json()) as { token: string }).token;
-}
-
-test('a device paired before certificates trades its token for its certificate\'s; the paired record goes once the new token is used', async () => {
-  const owner = enrollMachines([host]);
-  const old = paired(host);
-  const device = deviceCertificate(owner, { name: 'iPhone' });
-
-  const before = await connect(host.port, old.token);
-  assert.equal((await before.call('hello')).device, old.id, '电脑说出这个令牌是哪台设备的');
-  before.socket.close();
-
-  // Lost before the app kept it: the paired token still answers, and trading again works.
-  await trade(host.port, device, old.token);
-  const again = await connect(host.port, old.token);
-  assert.equal((await again.call('hello')).device, old.id);
-  again.socket.close();
-  const token = await trade(host.port, device, old.token);
-
-  const after = await connect(host.port, token);
-  assert.equal((await after.call('hello')).device, device.deviceId);
-  const ids = (await after.call('devices.list')).devices.map((entry: { id: string }) => entry.id);
-  assert.deepEqual(ids, [device.deviceId], '配对的那条在新令牌用上以后删掉');
-  after.socket.close();
-  await assert.rejects(connect(host.port, old.token), /401/);
-});
-
-test('a device taken out goes from the list, and ones a Host kept marked as taken out are dropped as it starts', async () => {
-  const kept = paired(host, { revokedAt: '2026-11-01T00:00:00.000Z' });
+test('a device taken out goes from the list', async () => {
   const owner = enrollMachines([host]);
   const device = deviceCertificate(owner);
   await openSession(host.port, device);
   const other = await connect(host.port);
   await other.call('machines.revoke', { revocation: revocation(host, device.deviceId) });
-  assert.deepEqual((await other.call('devices.list')).devices.map((entry: { id: string }) => entry.id), [kept.id], '作废的那台删掉');
+  assert.deepEqual((await other.call('devices.list')).devices.map((entry: { id: string }) => entry.id), [], '作废的那台删掉');
   other.socket.close();
-  await host.close();
-  host = await testHost(directory.path, [driver]);
-  assert.ok(!host.store.states('host', 'devices').some((entry: any) => entry.id === kept.id), '以前标为作废的记录启动时删掉');
 });
 
 test('a Host tells only its addresses on the network it is on, not those of proxies, VPNs, its own links or virtual machines', async () => {

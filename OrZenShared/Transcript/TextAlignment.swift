@@ -16,7 +16,6 @@ extension TableAlignment {
 }
 
 extension NSMutableAttributedString {
-    /// Sets its paragraphs to a side, the rest of their style kept.
     func align(_ alignment: TableAlignment) {
         guard alignment != .leading else { return }
         enumerateAttribute(.paragraphStyle, in: NSRange(location: 0, length: length)) { value, range, _ in

@@ -5,11 +5,8 @@ import type { Failure, ModelUsage, TurnStatus } from '../../contracts/records.ts
 // failure, and what it used, from the session's running totals.
 
 export interface ResultContext {
-  /// The user stopped the turn.
   interrupted: boolean;
-  /// A message joined the running turn; the segment before it ends with an aborted result.
   steered: boolean;
-  /// The last top-level assistant message's API error, and what it said.
   assistantError: string | null;
   assistantErrorText?: string | null;
   usageLimit: { resetAt: string | null } | null;
@@ -22,8 +19,6 @@ export interface TurnEnd {
   failure: Failure | null;
 }
 
-/// What a result message means for the running turn. `null`: it ends a segment that a steering
-/// message replaced, and the turn goes on.
 export function turnEnd(result: SDKResultMessage, context: ResultContext): TurnEnd | null {
   const aborted = result.terminal_reason === 'aborted_streaming' || result.terminal_reason === 'aborted_tools';
   if (aborted && context.steered && !context.interrupted) return null;
@@ -34,7 +29,6 @@ export function turnEnd(result: SDKResultMessage, context: ResultContext): TurnE
     return { status: 'completed', failure: null };
   }
   if (/interrupt/i.test(errors)) return { status: 'interrupted', failure: null };
-  // Claude Code's own words about an API error say more than the general reason.
   const message = context.assistantErrorText
     ?? terminalReasonText(result.terminal_reason)
     ?? (result.subtype === 'success' ? result.result : errors)
@@ -61,8 +55,6 @@ export function sessionGone(message: string): boolean {
   return /No conversation found with session ID/.test(message);
 }
 
-/// A turn an API error ended, from the error Claude Code names (`rate_limit`, `server_error`) and
-/// what it said about it.
 export function apiFailure(error: string, message: string, usageLimit: { resetAt: string | null } | null = null): Failure {
   if (usageLimit || error === 'rate_limit') return { class: 'usage_limit', message, code: error, resetAt: usageLimit?.resetAt ?? null };
   if (AUTH_ERRORS.has(error)) return { class: 'auth', message, code: error };
@@ -75,10 +67,6 @@ const AUTH_ERRORS = new Set(['authentication_failed', 'oauth_org_not_allowed', '
 
 export type UsageTotals = Record<string, SdkModelUsage>;
 
-/// One turn's usage from the session's running totals: `modelUsage` counts every model call of
-/// the session (main loop, subagents, compaction), so the turn's part is the change since the
-/// last turn. A total that went down was reset (`/clear`), so it counts from zero. `requests` are
-/// the turn's model calls by model, as its messages showed them.
 export function turnUsage(totals: UsageTotals, baseline: UsageTotals, requests: ReadonlyMap<string, number> = new Map()): ModelUsage[] {
   const usage: ModelUsage[] = [];
   for (const [model, current] of Object.entries(totals)) {

@@ -1,11 +1,8 @@
 #!/bin/bash
-# Downloads and verifies prebuilt static ONNX Runtime frameworks for Apple platforms and combines
-# them into OrZenKit/Vendor/onnxruntime.xcframework (ignored by git).
 set -euo pipefail
 
 root="${1:-$(cd "$(dirname "$0")/.." && pwd)}"
 version="1.30.0"
-# Bump layout suffix when fixing framework packaging so existing checkouts auto-repair without manual deletion.
 layout_stamp="${version}-3"
 base_url="https://github.com/csukuangfj/onnxruntime-libs/releases/download/v${version}"
 macos_zip="onnxruntime-macos-static-xcframework-${version}.xcframework.zip"

@@ -34,7 +34,6 @@ def read(path):
     total = frames[-1][3]
     came = next(frame[0] for frame in frames if frame[3] >= total)
     full = next(frame[0] for frame in frames if frame[2] >= frames[-1][2] - 0.5)
-    # From when it has begun to move until the last words come: how the end settles is told apart.
     top = frames[0][1]
     begun = next((frame[0] for frame in frames if abs(frame[1] - top) > 30), frames[0][0]) + 0.5
     found = {"fps": 1 / usual, "longest": max(gaps) * 1000, "late": sum(gap > usual * 1.5 for gap in gaps), "of": len(gaps), "after": full - came}
@@ -42,12 +41,10 @@ def read(path):
         values = speeds(points, begun, came)
         mean = sum(values) / len(values)
         found[name] = mean
-        # How far the speed is from its mean, how much it changes from a tenth of a second to the next, and how long it stands.
         found[name + "Spread"] = (sum((value - mean) ** 2 for value in values) / len(values)) ** 0.5 / mean * 100
         found[name + "Change"] = sum(abs(b - a) for a, b in zip(values, values[1:])) / (len(values) - 1) / mean * 100
         found[name + "Still"] = sum(value < mean * 0.1 for value in values) / len(values) * 100
         found[name + "Most"] = max(values) / mean * 100
-    # How long after a character came it showed, on average.
     behind, index = [], 0
     shown = [(frame[0], frame[2]) for frame in frames]
     for step in range(1, 100):

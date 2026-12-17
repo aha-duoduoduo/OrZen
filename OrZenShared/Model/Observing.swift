@@ -10,7 +10,6 @@ import Observation
 final class Observing {
     private let body: @MainActor () -> Void
     private var cancelled = false
-    /// The run whose reads are followed; a change to what an earlier one read is let go.
     private var generation = 0
 
     init(_ body: @escaping @MainActor () -> Void) {
@@ -20,7 +19,6 @@ final class Observing {
 
     func cancel() { cancelled = true }
 
-    /// Runs the body now, following what it reads this time.
     func again() {
         generation += 1
         run()

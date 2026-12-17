@@ -22,8 +22,6 @@ import { e2eConfig, runE2E, step, turn } from './e2e-client.ts';
 
 const environment = loginEnvironment();
 const wanted = process.argv.slice(2).length ? process.argv.slice(2) : ['claude-code', 'codex', 'antigravity', 'opencode'];
-/// The model each conversation runs; its light one when not given. E2E_AGY_MODEL for an account
-/// whose usage of Antigravity's default model is used up.
 const models: Record<string, string | undefined> = { 'claude-code': 'haiku', antigravity: process.env.E2E_AGY_MODEL };
 
 async function drivers(root: string, log: Log): Promise<AgentDriver[]> {
@@ -79,7 +77,6 @@ await runE2E('titles', {
       return conversationId;
     };
 
-    // Deleted at the end, Claude Code's and Codex's records of their sessions with them.
     const made: string[] = [];
     try {
       for (const agent of wanted) await check(agent);

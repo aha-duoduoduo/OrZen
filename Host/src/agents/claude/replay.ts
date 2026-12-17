@@ -7,18 +7,14 @@ import { apiName, failedOutput, objectInput } from '../replay.ts';
 import { textParts } from '../tools.ts';
 import { projectFolder, sessionFile, settled } from './session-files.ts';
 
-/// What the entries of a record name as their writer when no Claude Code wrote them.
 const REPLAYED_MODEL = 'orzen-history';
 const FALLBACK_VERSION = '2.1.0';
 
-/// Appends history to a session's record, or starts a record with it, before Claude Code opens the
-/// session: Claude Code reads the record when it resumes. Returns the session's ID.
 export async function appendToRecord(home: string, nativeId: string | null, cwd: string, entries: HistoryEntry[]): Promise<string> {
   const sessionId = nativeId ?? randomUUID();
   const existing = nativeId ? await sessionFile(home, nativeId) : null;
   if (nativeId && !existing) throw new Error('找不到这个 Claude Code 会话');
   if (nativeId) await settled(nativeId);
-  // Claude Code names the folder for the path it runs in, symbolic links resolved.
   const folder = projectFolder(home, await realpath(cwd).catch(() => cwd));
   const file = existing ?? join(folder, `${sessionId}.jsonl`);
   const end = existing ? await recordEnd(existing) : { leaf: null, version: FALLBACK_VERSION };
@@ -70,8 +66,6 @@ function recordLines(sessionId: string, cwd: string, end: { leaf: string | null;
   });
 }
 
-/// The summary of the session's last compaction, as another agent can read it: Claude Code wraps it
-/// in what it tells itself to go on without asking and where its record is, which is no one else's.
 export async function lastCompactionSummary(home: string, nativeId: string): Promise<string | null> {
   const file = await sessionFile(home, nativeId);
   if (!file) return null;

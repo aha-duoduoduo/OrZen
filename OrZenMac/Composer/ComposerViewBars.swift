@@ -3,16 +3,13 @@ import OrZenKit
 import SwiftUI
 
 extension ComposerView {
-    // MARK: The bars
 
-    /// The whole composer becomes the effort's bar, the text kept under it.
     func openEffort() {
         guard let efforts, bar == nil else { return }
         effortBar.open(levels: efforts, current: shownEffort)
         openBar(effortBar)
     }
 
-    /// The whole composer becomes the harness's strip, out of its button.
     func openStrip() {
         guard bar == nil, host != nil else { return }
         strip.open(stripContent, width: bounds.width - 8)
@@ -28,7 +25,6 @@ extension ComposerView {
         bar = view
         view.isHidden = false
         window?.makeFirstResponder(view)
-        // A click anywhere else puts the composer back.
         outsideClicks = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] event in
             guard let self, let bar = self.bar, event.window == self.window else { return event }
             if !bar.bounds.contains(bar.convert(event.locationInWindow, from: nil)) { self.closeBar() }
@@ -45,8 +41,6 @@ extension ComposerView {
         }
     }
 
-    /// The bar folds back into its word or button whole, fading only at the end, while the
-    /// composer comes back in the room it leaves.
     func closeBar() {
         guard let closing = bar else { return }
         bar = nil
@@ -60,7 +54,6 @@ extension ComposerView {
         reportHeight()
         field.isHidden = false
         field.focus()
-        // Out of the way once it has faded.
         DispatchQueue.main.asyncAfter(deadline: .now() + fold) { [weak self] in
             guard let self else { return }
             if self.foldingBack === closing { self.foldingBack = nil }
@@ -76,7 +69,6 @@ extension ComposerView {
         onResize?()
     }
 
-    // Dropping files or a picture onto the composer adds them.
     override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
         surface.highlighted = true
         return .copy

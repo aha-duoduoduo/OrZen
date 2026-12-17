@@ -7,12 +7,8 @@ import OrZenKit
 /// window to have before the Host answers. Another device's changes come by `keep`.
 @MainActor @Observable
 final class HostPreferences {
-    /// Names given to project folders on any device.
     private(set) var projectNames: [String: String]
-    /// What a new conversation here starts with, set in the settings.
     private(set) var newConversationDefaults: NewConversationDefaults
-    /// Which agents' usage rings show and in what order, as this Host keeps it; the app takes the
-    /// newest of its machines' (`AppModel.limitsDisplay`).
     private(set) var limitsDisplay: LimitsDisplay?
     /// Which harnesses show in the composer's picker on this machine (at most four); nil uses the default.
     private(set) var composerHarnesses: [String]?
@@ -33,8 +29,6 @@ final class HostPreferences {
 
     private func offers(_ method: String) -> Bool { connection.hello?.methods.contains(method) ?? false }
 
-    /// Names a project for every device that reaches this machine; an empty name, or the folder's
-    /// own, gives it back the folder's.
     func renameProject(_ cwd: String, to next: String) {
         let trimmed = next.trimmingCharacters(in: .whitespacesAndNewlines)
         let name = trimmed.isEmpty || trimmed == URL(fileURLWithPath: cwd).lastPathComponent ? nil : trimmed
@@ -42,14 +36,12 @@ final class HostPreferences {
         changePreferences([.set(["projectNames", cwd], name)]) { $0.projectNames[cwd] = name }
     }
 
-    /// Changes what a new conversation here starts with, for every device.
     func changeNewConversationDefaults(_ change: (inout NewConversationDefaults) -> Void) {
         var next = newConversationDefaults
         change(&next)
         changePreferences(next.changes(from: newConversationDefaults)) { $0.newConversation = next }
     }
 
-    /// Changes which harnesses show in this machine's composer picker, for every device.
     func setComposerHarnesses(_ ids: [String]?) {
         guard ids != composerHarnesses else { return }
         changePreferences([.set(["composerHarnesses"], list: ids)]) { $0.composerHarnesses = ids }
@@ -85,7 +77,6 @@ final class HostPreferences {
         UserDefaults.standard.set(try? JSONEncoder().encode(defaults), forKey: "newConversationDefaults|\(hostKey)")
     }
 
-    /// Which usage rings show, here at once and on the Host, for every device.
     func shareLimitsDisplay(_ display: LimitsDisplay) {
         keepLimitsDisplay(display)
         guard offers("preferences.set"), let data = try? JSONEncoder().encode(display), let value = try? JSONDecoder().decode(JSONValue.self, from: data) else { return }
@@ -108,7 +99,6 @@ final class HostPreferences {
         }
     }
 
-    /// The settings the apps share, as the Host keeps them.
     func refresh() {
         guard offers("preferences.get") else { return }
         Task {

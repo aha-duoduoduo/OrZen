@@ -26,7 +26,6 @@ import { answeredRegistration, connect, FakeDriver, followingPhone, PROGRAMS_MS,
 // a webhook's delivery writes its task as it goes, and the badge count it posts by itself after a
 // delay comes whenever the machine gets to it, so the webhooks go to a Host of their own.
 
-/// An extension that pushes and notifies when asked, as any extension may.
 const probe: Extension = {
   name: 'probe',
   setup(host) {
@@ -61,11 +60,9 @@ test('what apps read from extensions match the shared fixtures', async () => {
     check('push.extension', keep(await waitFor(() => owner.pushed.find(message => message.type === 'extension' && message.event === 'progress'))));
     check('push.notification', keep(await waitFor(() => owner.pushed.find(message => message.type === 'extension' && message.event === 'notification'))));
 
-    // A chat whose turn writes a file, asks for permission, and ends: its snapshot.
     const { id } = await reportTurn(host, owner, claude);
     const snapshot = await waitFor(() => host.store.recentItems(id, 50).find(item => item.kind === 'x.checkpoints.turn'), PROGRAMS_MS);
 
-    // A subagent, leaving an item in the tree of tasks; a role and a task on the project's board.
     await owner.call('delegate.start', { parentId: id, agent: 'claude', prompt: '检查报告里的错别字', title: '检查错别字' });
     await owner.call('relay.setRole', { conversationId: id, role: '写报告', coordinator: true });
     await owner.call('relay.addTask', { cwd: host.store.conversation(id)!.cwd, title: '审一下报告', release: '1.0' });
@@ -122,7 +119,6 @@ test('what the Host posts to webhooks matches the shared fixtures', async () => 
   }
 });
 
-/// Makes a record the same on every run: ids in the order they appear, times, commits.
 function keeper(dataDirectory: string): (value: unknown) => unknown {
   const ids = new Map<string, string>();
   return value => JSON.parse(JSON.stringify(stable(value, dataDirectory, ids))
@@ -132,11 +128,9 @@ function keeper(dataDirectory: string): (value: unknown) => unknown {
     .replace(/"id":"[0-9a-f]{8}"/g, '"id":"task-1"'));
 }
 
-/// A chat whose turn writes a file, asks for permission, is allowed, answers and ends.
 async function reportTurn(host: Awaited<ReturnType<typeof testHost>>, owner: Awaited<ReturnType<typeof connect>>, claude: FakeDriver): Promise<{ id: string }> {
   const sent = await owner.call('message.send', { requestId: 'r1', create: { agent: 'claude', kind: 'chat' }, text: '写一份报告' });
   const id = sent.conversationId as string;
-  // A new conversation is answered before its agent has started, which waits for the snapshot.
   await waitFor(() => claude.sessions[0]?.sent.length === 1, PROGRAMS_MS);
   await owner.call('conversation.watch', { id });
   const cwd = host.store.conversation(id)!.cwd;

@@ -4,8 +4,6 @@ import AppKit
 import UIKit
 #endif
 
-/// How a row's words show while an answer comes in at it: those not in full yet, and how much of each
-/// does (`WordFade`); what has not come at all is last, as one.
 typealias ArrivingWords = [(range: NSRange, shown: CGFloat)]
 
 /// The last lines of a row an answer comes in at, from the first with a word not in full to the last
@@ -13,10 +11,8 @@ typealias ArrivingWords = [(range: NSRange, shown: CGFloat)]
 /// lines before them staying drawn: drawn again each frame, a paragraph took most of the Mac's main
 /// thread (2026-12-14).
 struct ArrivingText {
-    /// Where they start in the text, and where they are in the row.
     let start: Int
     let frame: CGRect
-    /// Where what has not come yet begins.
     let end: Int
     private let words: ArrivingWords
 
@@ -31,8 +27,6 @@ struct ArrivingText {
         frame = CGRect(x: 0, y: top, width: width, height: max(1, foot - top))
     }
 
-    /// Draws them, in the row's own coordinates: the words in full, then each of the others as bright
-    /// as it has come.
     func draw(_ container: NSTextContainer, scale: CGFloat, in rect: CGRect, context: CGContext) {
         guard let layout = container.layoutManager, let storage = layout.textStorage, end <= storage.length else { return }
         TextDecorations.draw(storage, layout: layout, container: container, origin: .zero, width: frame.width, scale: scale, upTo: end, in: rect)
@@ -55,7 +49,6 @@ struct ArrivingText {
     }
 }
 
-/// The view those lines are drawn in, over the row's text.
 final class ArrivingLines: GlideView {
     private var text: ArrivingText?
     private var container: NSTextContainer?

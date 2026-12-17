@@ -9,7 +9,6 @@ rows = [row for row in rows if "id" in row]
 if not rows:
     sys.exit("没有结果")
 
-# One run opens them one after another, and the app keeps the last few open: what each adds tells.
 for row in rows:
     if "memoryEndMB" in row:
         row["memoryGrewMB"] = max(0, row["memoryEndMB"] - row["memoryMB"])
@@ -28,7 +27,7 @@ measures = [
     ("fling.frames.p95", "快速滚动每帧，慢的 5%", 3), ("fling.late", "快速滚动掉帧", 10), ("fling.blank", "快速滚动空白的帧", None), ("fling.jumps", "快速滚动跳动", 0),
     ("bar.frames.p95", "拖进度条每帧，慢的 5%", 12), ("bar.late", "拖进度条掉帧", 15), ("bar.frames.max", "拖进度条最长一帧（毫秒）", 60), ("bar.held", "拖进度条时最多持有的条目", None),
     ("bar.again", "拖进度条时放掉后又读过一次的段", None), ("scroll.rounds", "滚动时反复放掉又读回的段", None), ("fling.rounds", "快速滚动时反复放掉又读回的段", None), ("bar.rounds", "拖进度条时反复放掉又读回的段", None),
-    ("middleMs", "跳到中间（毫秒）", 60), ("topMs", "跳到最上面（毫秒）", 60), ("footMs", "回到底部（毫秒）", 60),
+    ("middleMs", "跳到中间（毫秒）", 60), ("topMs", "跳到最上面（毫秒）", 60), ("topHeld", "跳前最上面的段已在手上", None), ("footMs", "回到底部（毫秒）", 60),
     ("find.firstMs", "查找第一处（毫秒）", None), ("find.allMs", "查找全部（毫秒）", None), ("find.count", "查找处数", None), ("find.nextMs", "下一处（毫秒）", 60),
     ("sentMs", "发送上屏（毫秒）", 10), ("stepsMs", "五千步用时（毫秒）", None),
     ("answer.gap.p50", "出字间隔，中位", 15), ("answer.gap.p95", "出字间隔，慢的 5%", 25), ("answer.gap.max", "出字间隔，最长", None),
@@ -49,7 +48,6 @@ print("\t".join(["", *(row["title"] for row in rows)]))
 for path, name, _ in measures:
     print("\t".join([name, *(show(at(row, path)) for row in rows)]))
 plain = [row for row in rows if "openTurnMs" in row or "scroll" in row]
-# The shortest is all on the device: going somewhere in it fetches nothing, so the next one tells.
 fetched = {"middleMs", "topMs", "find.nextMs"}
 grown = []
 for path, name, room in measures:
@@ -57,6 +55,10 @@ for path, name, room in measures:
         continue
     short, long = at(plain[1 if path in fetched else 0], path), at(plain[-1], path)
     if long is None or short is None:
+        continue
+    # The top section still held from dragging the bar is shown in a millisecond, one to read takes
+    # some 70 at any length: 10,000 items had theirs held and 100,000 not on some runs (2026-12-17).
+    if path == "topMs" and at(plain[1], "topHeld") != at(plain[-1], "topHeld"):
         continue
     if long < 0 or long > short * 1.25 + room:
         grown.append(f"{name}：{show(short)} → {show(long)}")

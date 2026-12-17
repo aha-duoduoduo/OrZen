@@ -2,9 +2,6 @@ import type { SQLInputValue } from 'node:sqlite';
 import type { ChangeSet, Conversation, Item, Task, Thread, Turn } from '../contracts/records.ts';
 import type { Store } from './store.ts';
 
-// The writes of one transaction: each table's columns, records stamped with the transaction's
-// sequence number, and what changed, for publishing. Reads are the store's (`store.ts`).
-
 type Columns = Record<string, SQLInputValue>;
 
 interface Table<T> {
@@ -46,9 +43,6 @@ const TASKS: Table<Task> = {
 
 const now = (): string => new Date().toISOString();
 
-/// Writes inside one `Store.write` transaction. Every record it saves is stamped with the
-/// transaction's sequence number and collected for publishing. Reads through `read` see the
-/// transaction's own writes.
 export class Writer {
   readonly read: Store;
   #bumpSeq: () => number;
@@ -80,8 +74,6 @@ export class Writer {
     return saved;
   }
 
-  /// The permission mode the conversation is in: its parent's where it follows it, so whoever reads
-  /// the record has that one. Modes are an agent's own: under a parent on another agent, the one that asks.
   #modeOf({ followsPermission, parentId, agent, permissionMode }: Conversation): string | null {
     const parent = followsPermission && parentId ? this.read.conversation(parentId) : null;
     if (!parent) return permissionMode;
@@ -110,8 +102,6 @@ export class Writer {
     return saved;
   }
 
-  /// Everything a conversation holds except its own record: turns, items, native sessions, tasks,
-  /// and what extensions keep under its ID.
   removeConversationContent(conversationId: string): void {
     for (const table of ['threads', 'turns', 'items', 'tasks']) this.#run(`DELETE FROM ${table} WHERE conversation_id = ?`, [conversationId]);
     this.#run('DELETE FROM state WHERE owner = ?', [conversationId]);

@@ -1,9 +1,6 @@
 import Foundation
 
-/// What a change of a conversation is worth telling you while you are not looking at OrZen: a
-/// request waiting for your answer, or a turn that ended. The same rules on every device.
 public enum Attention: Equatable, Sendable {
-    /// A permission, a question or a plan waits for you.
     case waiting
     /// A turn ended, done or failed. One you stopped yourself tells nothing.
     case ended(failed: Bool)
@@ -19,13 +16,9 @@ public enum Attention: Equatable, Sendable {
         guard new.parentId == nil, old.status != new.status, new.notifications != "off" else { return nil }
         if new.status == .waiting { return .waiting }
         guard new.status == .idle else { return nil }
-        // Back to idle from a request with no turn ended since (one end moves `activityAt`): asked by
-        // work left in the background, or still open as the turn ended. The last answer is not news.
         if old.status == .waiting, old.activityAt == new.activityAt { return nil }
         switch new.lastTurnStatus {
         case "completed":
-            // Waiting for another conversation's answer, the turn has said what it has for you; the
-            // turn that answer starts is quiet. Other work it goes on with is told when it ends.
             guard new.continues == nil || new.continues == "reply", !new.lastTurnQuiet else { return nil }
             return new.notifications == "needs_you" && new.lastTurnAlert == nil ? nil : .ended(failed: false)
         case "failed": return new.lastTurnQuiet ? nil : .ended(failed: true)
@@ -33,7 +26,6 @@ public enum Attention: Equatable, Sendable {
         }
     }
 
-    /// The event this is, in the push service's words, which a notification's route carries.
     public var kind: String {
         switch self {
         case .waiting: "request.opened"
@@ -55,8 +47,6 @@ public enum Attention: Equatable, Sendable {
             guard let request else { return AttentionNotice(title: title, body: String(localized: "等你处理", bundle: .module)) }
             return AttentionNotice(title: title, body: Self.waiting(request))
         case .ended(failed: false):
-            // What the agent wrote for you is the whole of it: the turn's answer went to another
-            // conversation.
             let told = if let alert = conversation.lastTurnAlert, !alert.isEmpty { Self.plain(alert) } else {
                 Self.plain(conversation.preview, cut: conversation.preview.utf16.count >= Self.previewLength)
             }
@@ -101,33 +91,23 @@ public enum Attention: Equatable, Sendable {
         return summary.isEmpty ? asked : "\(asked)\n\(summary)"
     }
 
-    /// The first lines of what an agent wrote without its markdown marks, for a notification's few
-    /// lines.
     private static func plain(_ markdown: String, cut: Bool = false) -> String {
         AttentionText.plain(markdown, cut: cut).split(separator: "\n").prefix(3).joined(separator: " ")
     }
 
-    /// The Host keeps this much of an answer (`previewOf`): one as long was cut there.
     private static let previewLength = 200
 }
 
-/// A notification's title and body. Where it came from (the machine, the project) is the
-/// platform's to add.
 public struct AttentionNotice: Equatable, Sendable {
     public var title: String
     public var body: String
 }
 
-/// Where a notification leads: the Host, by its own ID, the conversation, what happened, and the
-/// request waiting. Notifications this app posts and those the push service sends carry the same
-/// keys, so opening either goes the same way.
 public struct NotificationRoute: Equatable, Sendable {
-    /// The kind of a request's, which goes once the request is settled.
     public static let requestKind = "request.opened"
 
     public var hostId: String
     public var conversationId: String
-    /// `request.opened` or `turn.ended`.
     public var kind: String
     public var requestId: String?
 
@@ -138,14 +118,11 @@ public struct NotificationRoute: Equatable, Sendable {
         self.requestId = requestId
     }
 
-    /// Read from a notification's user info; nil for one that is not OrZen's.
     public init?(userInfo: [AnyHashable: Any]) {
         guard let hostId = userInfo["hostId"] as? String, let conversationId = userInfo["conversationId"] as? String else { return nil }
         self.init(hostId: hostId, conversationId: conversationId, kind: userInfo["kind"] as? String ?? "", requestId: userInfo["requestId"] as? String)
     }
 
-    /// A machine's own request, in no conversation (a system dialog no conversation asked): its
-    /// notification's buttons answer it; there is no conversation to open.
     public init?(machine userInfo: [AnyHashable: Any]) {
         guard let hostId = userInfo["hostId"] as? String, let requestId = userInfo["requestId"] as? String else { return nil }
         self.init(hostId: hostId, conversationId: "", kind: userInfo["kind"] as? String ?? "", requestId: requestId)
@@ -157,10 +134,7 @@ public struct NotificationRoute: Equatable, Sendable {
         return info
     }
 
-    /// The name the Mac posts it by. A request's has its own: taken back as the turn ends, it would
-    /// take the notice of the end with it.
     public var identifier: String { kind == Self.requestKind ? "\(hostId):\(conversationId):request" : "\(hostId):\(conversationId)" }
 
-    /// Both names of a conversation's: it shows one at a time, the newest.
     public var identifiers: [String] { ["\(hostId):\(conversationId)", "\(hostId):\(conversationId):request"] }
 }

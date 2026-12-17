@@ -5,11 +5,8 @@ import { conversation, now } from './common.ts';
 import { refreshStatus } from './conversations.ts';
 import { appendItem } from './items.ts';
 
-// Requests to the user, and their copies in the conversation at the top.
-
 export function openRequest(tx: Writer, conversationId: string, turnId: string | null, data: RequestData): Item {
   let request = data;
-  // Agents name the tool call a permission is for by their own ID; clients know the Host's.
   if (request.request === 'permission' && request.toolItemId) {
     const tool = tx.read.itemByNativeId(conversationId, request.toolItemId);
     const { toolItemId: _native, ...rest } = request;
@@ -18,8 +15,6 @@ export function openRequest(tx: Writer, conversationId: string, turnId: string |
   let item = appendItem(tx, { conversationId, turnId, kind: 'request', status: 'pending', data: { ...request } });
   const owner = tx.putConversation({ ...conversation(tx, conversationId), activityAt: now() });
   refreshStatus(tx, conversationId);
-  // A child conversation (a subagent, a team member) is not where the user looks: its request also
-  // shows in the conversation at the top, where answering it answers the original.
   const root = tx.read.ancestors(conversationId).at(-1);
   if (root) {
     const copy = appendItem(tx, {
@@ -33,7 +28,6 @@ export function openRequest(tx: Writer, conversationId: string, turnId: string |
   return item;
 }
 
-/// What the user says next answers the questions an agent asked without waiting.
 export function answerWithMessage(tx: Writer, conversationId: string, text: string, by: Sender): void {
   for (const request of tx.read.pendingRequests(conversationId)) {
     const data = request.data as RequestData;
@@ -41,7 +35,6 @@ export function answerWithMessage(tx: Writer, conversationId: string, text: stri
   }
 }
 
-/// A message written in place of a question's choices, recorded as the answer to its first.
 export function messageAnswer(questions: Question[], text: string): RequestAnswer {
   return { answers: { [questions[0]?.id ?? 'q1']: [text] } };
 }
@@ -57,7 +50,6 @@ export function resolveRequest(
     data: { ...current.data, ...(answer ? { answer } : {}), ...(by ? { answeredBy: by } : {}) }
   });
   refreshStatus(tx, current.conversationId);
-  // The original and its copy in the top conversation settle together.
   const counterpart = (current.data.forwardedTo ?? current.data.forwardedFrom) as { itemId?: string } | undefined;
   if (counterpart?.itemId && tx.read.item(counterpart.itemId)) resolveRequest(tx, counterpart.itemId, status, answer, by);
   return item;

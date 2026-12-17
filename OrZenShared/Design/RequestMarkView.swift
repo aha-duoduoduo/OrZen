@@ -1,6 +1,5 @@
 import SwiftUI
 
-/// The request card's mark as the card shows it.
 extension RequestMark: View {
     var body: some View {
         Image(systemName: symbol)

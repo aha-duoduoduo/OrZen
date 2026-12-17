@@ -19,7 +19,6 @@ test('a project\'s memory stays on its machine whichever machine runs Claude Cod
   const directory = temporaryDirectory();
   const cwd = join(realpathSync(directory.path), 'project');
   mkdirSync(cwd);
-  // The Mac runs Claude Code for HK; until now it kept its own memory in the folder kept for HK's.
   const mac = new FakeDriver('claude-code');
   mac.memoryFolder = async folder => join(folder, 'memory');
   const runner = await startHost({ config: await machineConfig(join(directory.path, 'mac'), 'Mac'), agents: [mac], remote: { runs: mac }, log: () => undefined, version: packageVersion() });
@@ -28,7 +27,6 @@ test('a project\'s memory stays on its machine whichever machine runs Claude Cod
   writeFileSync(join(left, 'MEMORY.md'), '- [甲乙](ab.md) — 丙丁\n- [戊己](same.md) — 庚辛\n');
   writeFileSync(join(left, 'ab.md'), '壬癸\n');
   writeFileSync(join(left, 'same.md'), '子丑\n');
-  // HK's memory for the project, where its own Claude Code keeps it, not installed or not.
   const here = new FakeDriver('claude-code');
   const kept = join(directory.path, 'hk-claude', 'memory');
   here.memoryFolder = async folder => (folder === cwd ? kept : null);
@@ -60,7 +58,6 @@ test('a project\'s memory stays on its machine whichever machine runs Claude Cod
     assert.match(told(pi), new RegExp(`Fake claude-code's memory for it, in ${kept}`));
     assert.match(told(pi), /甲乙/);
 
-    // Its own Claude Code from now on: the same memory, read by itself.
     const client = await connect(user.port);
     await client.call('agents.configure', { agent: 'claude-code', values: { machine: THIS_MACHINE } });
     client.socket.close();
@@ -81,7 +78,6 @@ test('with Claude Code not installed, the other agents share its memory where it
   const home = join(directory.path, 'claude-home');
   const cwd = join(realpathSync(directory.path), 'project');
   mkdirSync(cwd);
-  // Its folder is where Claude Code would keep it, whether its program is there or not.
   const claude = new ClaudeDriver({ executablePath: join(directory.path, 'none'), dataDirectory: directory.path, environment: async () => ({ ...process.env, CLAUDE_CONFIG_DIR: home }), log: () => {} });
   const codex = new FakeDriver('codex');
   const host = await testHost(directory.path, [claude, codex], [memory()]);

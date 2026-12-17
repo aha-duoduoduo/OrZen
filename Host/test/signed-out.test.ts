@@ -24,7 +24,6 @@ test('a Claude Code that is not signed in is shown so, and its error does not be
     config: testConfig(directory.path), log: event => logged.push(event), version: packageVersion(), extensions: [titles()], agents: [new FakeDriver(), driver]
   });
   try {
-    // Out of usage or given a model it lacks, it answers the same way, signed in.
     await assert.rejects(driver.generate({ prompt: '甲乙', model: null }), /Not logged in/);
 
     const client = await connect(host.port);
@@ -33,7 +32,6 @@ test('a Claude Code that is not signed in is shown so, and its error does not be
     assert.equal(listed.available, false);
     assert.equal(listed.reason, 'Claude Code 没有登录');
 
-    // Set for the conversation's Harness by hand, it is asked all the same.
     await client.call('extensions.configure', { name: 'titles', values: { generators: { fake: { agent: 'claude-code', model: null } } } });
     const sent = await host.service.send({ requestId: 't', from: user, create: { agent: 'fake', kind: 'chat' }, text: '甲乙丙丁的标题' });
     await waitFor(() => logged.some(event => event.endsWith('titles.failed')) || host.store.conversation(sent.conversationId)?.titleSource === 'generated', 30_000);

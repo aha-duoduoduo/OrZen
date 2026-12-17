@@ -9,7 +9,6 @@ import { NoteQueue } from '../src/agents/pi/extension/notes.ts';
 import { waitFor } from './helpers.ts';
 
 const SHELL = { shell: '/bin/sh', args: ['-c'] };
-/// How long a check may wait on a busy machine: it returns as soon as what it waits for is there.
 const LOADED_MS = 30_000;
 let open: BackgroundCommands[] = [];
 
@@ -44,7 +43,6 @@ afterEach(() => {
 });
 
 test('a command that ends in time returns as it would, and leaves nothing behind', async () => {
-  // Time enough for a shell to start and end on a busy machine: 150 milliseconds moved it.
   const { created, notes, counts } = commands({ moveAfterMs: 30_000 });
   const { output, result } = run(created, 'echo hello; exit 3');
   assert.deepEqual(await result, { exitCode: 3 });
@@ -53,7 +51,6 @@ test('a command that ends in time returns as it would, and leaves nothing behind
 });
 
 test('a long command moves to the background, keeps writing its log, and the agent is told when it ends', async () => {
-  // A second for the shell to say its first line, and it ends only when let go, however busy the machine.
   const { created, notes, counts } = commands({ moveAfterMs: 1_000 });
   const gate = join(mkdtempSync(join(tmpdir(), 'orzen-gate-')), 'go');
   const command = `echo before; while [ ! -e '${gate}' ]; do sleep 0.02; done; echo after; exit 4`;
@@ -116,15 +113,12 @@ test('a sleep does not go on in the background: it is how an agent waits', async
 
 test('a message that comes moves a command that has run a while to the background at once, and stops a sleep', async () => {
   const { created, notes } = commands({ moveAfterMs: 60_000 });
-  // It runs until let go, however long a busy machine takes to get to the message.
   const gate = join(mkdtempSync(join(tmpdir(), 'orzen-gate-')), 'go');
   const long = run(created, `echo started; while [ ! -e '${gate}' ]; do sleep 0.02; done; echo done`);
   const waiting = run(created, 'sleep 30');
-  // Both are counted from when they start, which a busy machine may put off past a fixed wait.
   await waitFor(() => long.output.join('').includes('started'), LOADED_MS);
   await delay(100);
   const fresh = run(created, 'sleep 0.3; echo quick');
-  // Only what has run long enough goes; the quick one is left to end.
   assert.equal(created.moveForMessage(80), 2);
   writeFileSync(gate, '');
   const { moved } = await long.result;

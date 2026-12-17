@@ -8,10 +8,8 @@ import { find, standing, type Names } from './directory.ts';
 // What a project's conversations run on: the coordinator changes a member's agent, model or effort
 // (2026-11-26 user's request), and a role handed to a new conversation may go on with others.
 
-/// The line a conversation shows when the coordinator changed what it runs on.
 export const SETTINGS_ITEM = 'x.relay.settings';
 
-/// What a conversation runs on: its agent, model and effort, null for the agent's default.
 export interface Run {
   agent: string;
   model: string | null;
@@ -22,10 +20,6 @@ export function runOf(conversation: Conversation): Run {
   return { agent: conversation.agent, model: conversation.model ?? null, effort: conversation.effort ?? null };
 }
 
-/// The run asked for, checked against the agents of this machine as `agents.list` gives them: an
-/// agent by its id or name, one of its models, an effort that model takes. What is left out stays,
-/// the model and effort only on the same agent; an effort the model does not take goes back to its
-/// default. Each refusal names what may be chosen.
 export async function chosenRun(host: HostApi, current: Run, asked: { agent?: unknown; model?: unknown; effort?: unknown }): Promise<Run | { error: string }> {
   const agents = (await host.agents()).filter(entry => entry.available);
   const choices = () => agents.map(entry => `${entry.id} (${entry.name})`).join(', ');
@@ -64,7 +58,6 @@ export function sameRun(one: Run, other: Run): boolean {
   return one.agent === other.agent && one.model === other.model && one.effort === other.effort;
 }
 
-/// A run as people read it: the agent, the model it runs, the effort when the model has one.
 export function runName(agents: AgentStatus[], run: Run, words = false): string {
   const agent = agents.find(entry => entry.id === run.agent);
   const effort = effortOf(agent, run);
@@ -133,8 +126,6 @@ export function registerSettings(host: HostApi, names: Names): void {
   });
 }
 
-/// Whether the run takes another model, which has none of the context cached. A default chosen by
-/// name is the model it ran already.
 function rereads(agents: AgentStatus[], before: Run, after: Run): boolean {
   const runs = (run: Run) => {
     const entry = modelOf(agents.find(agent => agent.id === run.agent), run.model);
@@ -151,20 +142,17 @@ function rereadText(target: Conversation, switching: boolean): string {
     : `The new model reads the whole context anew on its first turn, nothing of it cached. ${size}.`;
 }
 
-/// The model a conversation runs: the one named, else the agent's default.
 export function modelOf(agent: AgentStatus | undefined, model: string | null): AgentModel | null {
   if (!agent) return null;
   return model ? allModels(agent).find(entry => entry.id === model) ?? null : agent.models.find(entry => entry.default) ?? agent.models[0] ?? null;
 }
 
-/// A model by the name of the one it runs, as Claude Code's default runs Opus.
 function modelName(agent: AgentStatus | undefined, model: string | null): string {
   const entry = modelOf(agent, model);
   if (!entry) return model ?? '默认';
   return (entry.runs ? allModels(agent!).find(other => other.id === entry.runs)?.name : null) ?? entry.name;
 }
 
-/// The effort a run has, its model's default when none is chosen; none for a model without efforts.
 function effortOf(agent: AgentStatus | undefined, run: Run): string | null {
   const entry = modelOf(agent, run.model);
   if (entry && !entry.efforts.length) return null;
@@ -175,7 +163,6 @@ export function modelChoices(agent: AgentStatus): string {
   return agent.models.map(entry => (entry.efforts.length ? `${entry.id} (efforts ${entry.efforts.join(', ')})` : entry.id)).join(', ');
 }
 
-/// Efforts as the apps name them.
 const EFFORT_WORDS: Record<string, string> = {
   minimal: '最低', low: '低', medium: '中', high: '高', xhigh: '超高', max: '最高', ultra: '极高', none: '不思考', off: '不思考'
 };

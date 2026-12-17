@@ -13,11 +13,9 @@ final class ModelStrip: NSView {
         var current: String?
         /// The harness in use, even when hidden from the strip, so its models still show.
         var currentAgent: AgentInfo? = nil
-        /// The model chosen; nil or `default` is the agent's own.
         var chosen: String?
         var modes: [PermissionMode]
         var mode: String?
-        /// Folders can be added too: the agent runs on this Mac.
         var folders: Bool
     }
 
@@ -25,7 +23,6 @@ final class ModelStrip: NSView {
     var onModel: ((_ agent: String, _ model: String?) -> Void)?
     var onMode: ((String) -> Void)?
     var onAttach: (() -> Void)?
-    /// Done with the strip: the composer comes back.
     var onDone: (() -> Void)?
 
     private enum Part: Equatable { case agent(Int), pill(Int), attach, shield }
@@ -46,28 +43,22 @@ final class ModelStrip: NSView {
     private var picked: Int?
     private var hovered: Part? { didSet { if hovered != oldValue { hoverMoved() } } }
     private var scroll: CGFloat = 0
-    /// How far the strip has come out of the harness button, 0 to 1.
     private var reveal: CGFloat = 1
     private var link: CADisplayLink?
     private var revealStart: CFTimeInterval = 0
     private var hovering = false
     private var closeWhenLeft = false
-    /// Going back into the composer a moment after a choice: called off when the strip closes or
-    /// opens again first.
     private var doneSoon: DispatchWorkItem?
 
     private static let control = Theme.control
     private static let pillHeight: CGFloat = 28
     private static let pillPadding: CGFloat = 12
     private static let gap: CGFloat = 2
-    /// The marks start where the harness button is, so it stays in place as the strip opens.
     private static let inset: CGFloat = 4
 
     override var isFlipped: Bool { true }
     override var acceptsFirstResponder: Bool { true }
 
-    /// The width it opens to: the parts are placed for it from the start, and show as the strip
-    /// grows out of the harness button.
     var width: CGFloat = 0 {
         didSet {
             guard width != oldValue else { return }
@@ -76,7 +67,6 @@ final class ModelStrip: NSView {
         }
     }
 
-    /// Shows `content`, coming out of the harness button, to `width`.
     func open(_ content: Content, width: CGFloat) {
         self.width = width
         showsModes = false
@@ -94,7 +84,6 @@ final class ModelStrip: NSView {
         setAccessibilityLabel(String(localized: "Harness 与模型"))
     }
 
-    /// The same strip with what changed (a harness switched, a model taken).
     func update(_ content: Content) {
         fill(content)
         needsDisplay = true
@@ -119,7 +108,6 @@ final class ModelStrip: NSView {
         } else {
             let (listed, chosen) = Self.modelPills(agent, chosen: content.chosen, showsOlder: showsOlder)
             pills = listed
-            // One in use but left out of the list has no pill: none is shown as taken.
             let unlisted = content.currentAgent?.hiddenModels?.contains { $0.id == chosen } == true
             picked = pills.firstIndex { $0.model == chosen } ?? (pills.isEmpty || unlisted ? nil : 0)
         }
@@ -129,7 +117,6 @@ final class ModelStrip: NSView {
         makeElements()
     }
 
-    /// The newest of each family, the rest behind “更早…”; the default named by the model it runs.
     private static func modelPills(_ agent: AgentInfo?, chosen: String?, showsOlder: Bool) -> (pills: [Pill], picked: String?) {
         guard let agent, !agent.models.isEmpty else { return ([], nil) }
         let (recent, older, picked) = ComposerSettings.modelChoices(agent, chosen: chosen)
@@ -140,8 +127,6 @@ final class ModelStrip: NSView {
         }
         return (pills, picked)
     }
-
-    // MARK: Geometry
 
     private var agents: [AgentInfo] { content?.agents ?? [] }
 
@@ -157,7 +142,6 @@ final class ModelStrip: NSView {
 
     private var attachFrame: CGRect { shieldFrame.offsetBy(dx: -(Self.control + Self.gap), dy: 0) }
 
-    /// Where the pills scroll.
     private var track: CGRect {
         CGRect(x: divider + 6, y: 0, width: max(0, attachFrame.minX - 8 - divider - 6), height: bounds.height)
     }
@@ -173,7 +157,6 @@ final class ModelStrip: NSView {
         scroll = max(0, min(scroll, pillsWidth - track.width))
     }
 
-    /// The taken pill in view.
     private func revealPicked() {
         guard let picked, pills.indices.contains(picked) else { return clampScroll() }
         let frame = pillFrame(picked)
@@ -190,8 +173,6 @@ final class ModelStrip: NSView {
         for index in pills.indices where pillFrame(index).contains(point) { return .pill(index) }
         return nil
     }
-
-    // MARK: Drawing
 
     override func draw(_ dirtyRect: NSRect) {
         guard let context = NSGraphicsContext.current?.cgContext, let content else { return }
@@ -232,7 +213,6 @@ final class ModelStrip: NSView {
         shown { drawIcon("paperclip", in: attachFrame, lit: hovered == .attach, color: nil) }
     }
 
-    /// The pills, faded at an edge where more of them scroll.
     private func drawPills(_ context: CGContext, after order: inout CGFloat) {
         let track = self.track
         context.saveGState()
@@ -258,7 +238,6 @@ final class ModelStrip: NSView {
                           in: frame.insetBy(dx: Self.pillPadding, dy: 0))
             context.restoreGState()
         }
-        // More past an edge: the pills fade into it.
         context.setBlendMode(.destinationOut)
         let fade: CGFloat = 28
         let space = CGColorSpaceCreateDeviceGray()
@@ -282,8 +261,6 @@ final class ModelStrip: NSView {
         guard let image = Symbol.image(name, size: 13, weight: .medium, color: color ?? (lit ? Theme.t1 : Theme.t2)) else { return }
         Symbol.draw(image, centeredIn: frame)
     }
-
-    // MARK: Choosing
 
     private func take(_ part: Part) {
         guard let content else { return }
@@ -323,7 +300,6 @@ final class ModelStrip: NSView {
         }
     }
 
-    /// A moment to see it taken, then the composer comes back; not while the pointer stays on it.
     private func closeSoon() {
         needsDisplay = true
         doneSoon?.cancel()
@@ -383,13 +359,10 @@ final class ModelStrip: NSView {
         }
     }
 
-    // MARK: Pointer
-
     private var pointerArea: NSTrackingArea?
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
-        // Added once, following the visible rect by itself; the tooltip's own area is left in place.
         if pointerArea == nil {
             let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .mouseMoved, .activeAlways, .inVisibleRect], owner: self)
             addTrackingArea(area)
@@ -432,8 +405,6 @@ final class ModelStrip: NSView {
     /// (the user, 2026-11-26).
     override func resetCursorRects() { addCursorRect(bounds, cursor: .arrow) }
 
-    // MARK: Accessibility
-
     /// Each mark, model or permission, the paperclip and the shield as buttons of their own,
     /// made again when the parts change so that they stay the same objects meanwhile.
     override func accessibilityChildren() -> [Any]? { elements }
@@ -452,7 +423,6 @@ final class ModelStrip: NSView {
         }
     }
 
-    /// Where a part is, on the screen.
     private func frame(of part: Part) -> CGRect {
         let local: CGRect
         switch part {
@@ -466,8 +436,6 @@ final class ModelStrip: NSView {
     }
 
     private var elements: [StripElement] = []
-
-    // MARK: Motion
 
     private func startLink() {
         needsDisplay = true
@@ -494,7 +462,6 @@ final class ModelStrip: NSView {
     }
 }
 
-/// One part of the strip, pressed as a click on it.
 private final class StripElement: NSAccessibilityElement {
     private let press: () -> Void
     var frame: () -> CGRect = { .zero }

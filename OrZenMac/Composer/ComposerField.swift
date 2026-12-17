@@ -1,12 +1,7 @@
 import AppKit
 import OrZenKit
 
-/// The message field: Return sends, Shift-Return starts a new line, and it grows to eight lines
-/// before it scrolls. Return while an input method is composing goes to the input method; what it
-/// composes (pinyin letters not yet chosen) counts as text for the field's size.
 final class ComposerField: NSScrollView, NSTextViewDelegate {
-    /// The words as they show, and where, in the window's coordinates: what flies into the
-    /// conversation as they are sent.
     func picture() -> (image: NSImage, frame: CGRect)? {
         guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
               let layout = textView.layoutManager, let container = textView.textContainer else { return nil }
@@ -22,7 +17,6 @@ final class ComposerField: NSScrollView, NSTextViewDelegate {
     static var line: CGFloat { (20 * Theme.fontScale).rounded() }
     static let maxLines: CGFloat = 8
 
-    /// The text or the height changed.
     var onChange: (() -> Void)?
     var onSubmit: (() -> Void)? {
         get { textView.onSubmit }
@@ -33,7 +27,6 @@ final class ComposerField: NSScrollView, NSTextViewDelegate {
         get { textView.onQueue }
         set { textView.onQueue = newValue }
     }
-    /// ⇧⇥: the next permission mode, as in Claude Code.
     var onNextMode: (() -> Void)? {
         get { textView.onNextMode }
         set { textView.onNextMode = newValue }
@@ -43,9 +36,7 @@ final class ComposerField: NSScrollView, NSTextViewDelegate {
         get { textView.onKey }
         set { textView.onKey = newValue }
     }
-    /// The caret moved, by typing too.
     var onCaretMove: (() -> Void)?
-    /// Pasted files or a picture; returns whether they were taken, else the paste goes in as text.
     var onPasteFiles: (([URL], NSImage?) -> Bool)? {
         get { textView.onPasteFiles }
         set { textView.onPasteFiles = newValue }
@@ -55,13 +46,11 @@ final class ComposerField: NSScrollView, NSTextViewDelegate {
         get { textView.onDragFiles }
         set { textView.onDragFiles = newValue }
     }
-    /// Text too long for the field, pasted: true when it was taken as a tile.
     var onPasteText: ((String) -> Bool)? {
         get { textView.onPasteText }
         set { textView.onPasteText = newValue }
     }
     private(set) var height = ComposerField.line
-    /// The text's own height, which past the most lines is more than `height`.
     private var textHeight = ComposerField.line
     private let textView = ComposerTextView(usingTextLayoutManager: false)
 
@@ -107,7 +96,6 @@ final class ComposerField: NSScrollView, NSTextViewDelegate {
         applyFontScale()
         documentView = textView
         NotificationCenter.default.addObserver(self, selector: #selector(fontScaleChanged), name: FontScale.didChangeNotification, object: nil)
-        // Composing text changes the text without telling the delegate.
         textView.onMarkedChange = { [weak self] in
             self?.measure()
             self?.onChange?()
@@ -148,8 +136,6 @@ final class ComposerField: NSScrollView, NSTextViewDelegate {
 
     func focus() { window?.makeFirstResponder(textView) }
 
-    /// Whether the caret, with nothing selected, is on the field's first line, or its last;
-    /// wrapped lines count.
     func caretOn(firstLine: Bool) -> Bool {
         guard let layout = textView.layoutManager, layout.numberOfGlyphs > 0 else { return true }
         let caret = textView.selectedRange()
@@ -161,10 +147,8 @@ final class ComposerField: NSScrollView, NSTextViewDelegate {
         return line.minY == layout.lineFragmentRect(forGlyphAt: firstLine ? 0 : last, effectiveRange: nil).minY
     }
 
-    /// How far the text, with what an input method is composing, runs on one line.
     var oneLineWidth: CGFloat { textView.textStorage.map { ceil($0.size().width) } ?? 0 }
 
-    /// Whether the text, with what an input method is composing, fits one line `width` wide.
     func fitsOneLine(width: CGFloat) -> Bool {
         guard let storage = textView.textStorage, storage.length > 0 else { return true }
         guard !storage.string.contains("\n") else { return false }
@@ -186,22 +170,15 @@ final class ComposerField: NSScrollView, NSTextViewDelegate {
         return (string.substring(with: range), range)
     }
 
-    /// `text` where the caret is, as if typed.
     func insertAtCaret(_ text: String) { replace(textView.selectedRange(), with: text) }
 
-    /// The caret, or what is selected.
     var selection: NSRange { textView.selectedRange() }
-    /// The left button on the text: pressed, held still a moment (whether that started
-    /// something, such as voice input; if not, it goes on as a click), and let go after a hold.
-    /// Set, a press waits to see which it is, and the first click in a window not in front
-    /// reaches the text too.
     var onHold: ((ComposerTextView.Hold) -> Bool)? {
         get { textView.onHold }
         set { textView.onHold = newValue }
     }
     var hasFocus: Bool { window?.firstResponder === textView }
 
-    /// `text` in place of `range` without a step to undo: words still changing as they come.
     func replaceQuietly(_ range: NSRange, with text: String) {
         let undo = textView.undoManager
         undo?.disableUndoRegistration()
@@ -209,7 +186,6 @@ final class ComposerField: NSScrollView, NSTextViewDelegate {
         undo?.enableUndoRegistration()
     }
 
-    /// `text` in place of `range` as if typed: it can be undone, and the caret goes after it.
     func replace(_ range: NSRange, with text: String) {
         guard textView.shouldChangeText(in: range, replacementString: text) else { return }
         textView.replaceCharacters(in: range, with: text)
@@ -227,15 +203,11 @@ final class ComposerField: NSScrollView, NSTextViewDelegate {
         layFade()
     }
 
-    // Called as it scrolls and as the text's height changes.
     override func reflectScrolledClipView(_ clipView: NSClipView) {
         super.reflectScrolledClipView(clipView)
         layFade()
     }
 
-    /// Taller than the field can show, the text scrolls and fades out at the edges it goes on past
-    /// (`EdgeFade`). Shorter, it is all there: the text view itself may still be a point or two
-    /// taller than the field (an empty line is taller than its text), which is no scrolling.
     private func layFade() {
         let shown = contentView.bounds
         let scrolls = textHeight > height + 0.5
@@ -260,7 +232,6 @@ final class ComposerField: NSScrollView, NSTextViewDelegate {
         measure()
         textView.needsDisplay = true
         onChange?()
-        // Once AppKit has followed the caret and the field has its height.
         DispatchQueue.main.async { [weak self] in self?.showEnd() }
     }
 
@@ -328,9 +299,7 @@ final class ComposerField: NSScrollView, NSTextViewDelegate {
 
 final class ComposerTextView: NSTextView {
     var onSubmit: (() -> Void)?
-    /// What an input method composes changed.
     var onMarkedChange: (() -> Void)?
-    /// AppKit brought the caret, or what an input method composes, into view.
     var onScrolledToCaret: (() -> Void)?
     var onQueue: (() -> Void)?
     var onNextMode: (() -> Void)?
@@ -384,8 +353,6 @@ final class ComposerTextView: NSTextView {
         return !hit.isDescendant(of: enclosingScrollView ?? self)
     }
 
-    /// Copied files, or a picture copied without text (a screenshot), become attachments; so does
-    /// text too long to write around.
     override func paste(_ sender: Any?) {
         let (urls, image) = Self.copiedFiles()
         if (!urls.isEmpty || image != nil), onPasteFiles?(urls, image) == true { return }
@@ -393,7 +360,6 @@ final class ComposerTextView: NSTextView {
         super.paste(sender)
     }
 
-    /// A plain text view turns 粘贴 off when the clipboard holds no text; files and pictures paste here too.
     override func validateUserInterfaceItem(_ item: any NSValidatedUserInterfaceItem) -> Bool {
         if item.action == #selector(paste(_:)), onPasteFiles != nil {
             let (urls, image) = Self.copiedFiles()
@@ -441,11 +407,8 @@ final class ComposerTextView: NSTextView {
     }
     var placeholder = "" { didSet { if placeholder != oldValue { needsDisplay = true } } }
     var placeholderColor = Theme.t3 { didSet { needsDisplay = true } }
-    /// Whether the placeholder was last drawn.
     private var showedPlaceholder = true
 
-    /// The text view redraws only where the text changed, which would leave the rest of a longer
-    /// placeholder behind: once something is written, or all of it is gone, it redraws whole.
     private func placeholderMayChange() {
         guard string.isEmpty != showedPlaceholder else { return }
         showedPlaceholder = string.isEmpty
@@ -476,13 +439,11 @@ final class ComposerTextView: NSTextView {
 
     enum Hold { case pressed, held, released }
     var onHold: ((Hold) -> Bool)?
-    /// How long the button stays down, and how little it moves, to be a hold.
     private static let holdTime: TimeInterval = 0.35
     private static let holdSlack: CGFloat = 4
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { onHold != nil || super.acceptsFirstMouse(for: event) }
 
-    /// Held down, until the button is let go: what it does then is the hold's.
     private var holding = false
 
     /// A press is a hold once the button stays down and still for a moment; let go or moved

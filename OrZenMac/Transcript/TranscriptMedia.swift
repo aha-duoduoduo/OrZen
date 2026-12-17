@@ -1,8 +1,6 @@
 import AppKit
 import OrZenKit
 
-/// What a transcript does with media: the rows that show it (what they show is
-/// `TranscriptRowMedia`, shared with the phone), and opening the viewer from them.
 extension TranscriptController {
     func mediaCell(_ refs: [MediaRef], _ tableView: NSTableView, gap: CGFloat) -> TranscriptCell {
         let layout = MediaMetrics.layout(refs, column: columnWidth, scope: imageScope)
@@ -44,7 +42,6 @@ extension TranscriptController {
         return cell
     }
 
-    /// The picture of a step: what it read or made, or what its tool handed back.
     func stepImageCell(_ detail: StepDetail, _ tableView: NSTableView, gap: CGFloat) -> TranscriptCell {
         let cell = reuse(ImageCell.self, tableView)
         let (item, shown) = stepPicture(detail)
@@ -55,7 +52,6 @@ extension TranscriptController {
         return cell
     }
 
-    /// The sound of a step, as its tool handed it back.
     func stepAudioCell(_ detail: StepDetail, _ tableView: NSTableView, gap: CGFloat) -> TranscriptCell {
         let cell = reuse(AudioCell.self, tableView)
         cell.configure(MediaItem(detail, scope: imageScope), context: mediaContext, size: stepSoundSize(detail), indent: DetailMetrics.indent(detail))
@@ -63,10 +59,6 @@ extension TranscriptController {
         return cell
     }
 
-    // MARK: Opening
-
-    /// In the viewer what it shows; a page or Markdown on a card; any other file where the system
-    /// opens it.
     func openMedia(_ item: MediaItem) {
         switch item.kind {
         case .image, .video, .pdf:
@@ -92,7 +84,16 @@ extension TranscriptController {
         }
     }
 
-    /// What a row of media offers on a right click.
+    func diagramMenu(_ item: MediaItem, source: String) -> NSMenu {
+        let menu = NSMenu()
+        menu.addItem(ActionItem(String(localized: "查看")) { [weak self] in self?.openMedia(item) })
+        menu.addItem(ActionItem(String(localized: "拷贝代码")) {
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(source, forType: .string)
+        })
+        return menu
+    }
+
     func mediaMenu(_ item: MediaItem) -> NSMenu {
         let menu = NSMenu()
         let context = mediaContext

@@ -1,6 +1,5 @@
 import Foundation
 
-/// A file a turn changed, as a link in the list of its files: opens its changes on the right panel.
 enum DiffLink {
     static let prefix = "orzen-diff:"
 
@@ -17,7 +16,6 @@ enum DiffLink {
     }
 }
 
-/// A quote in your message, as a link back to the words it quotes.
 enum QuoteLink {
     static let prefix = "orzen-quote:"
 

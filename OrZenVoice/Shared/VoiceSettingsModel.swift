@@ -102,7 +102,6 @@ final class VoiceScriptSyncCoordinator {
     }
 }
 
-/// Shared settings state for voice recognition on both Mac and iPhone/iPad.
 @MainActor @Observable
 final class VoiceSettingsModel {
     private static var allowLoopbackHTTP: Bool {
@@ -182,7 +181,6 @@ final class VoiceSettingsModel {
         }
     }
 
-    /// Each address has its own key: the key field shows the one kept for the new address.
     func saveOpenAIBaseURL() {
         let before = VoicePreferences.openAIBaseURL
         VoicePreferences.openAIBaseURL = openAIBaseURL

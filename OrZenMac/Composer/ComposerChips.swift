@@ -1,14 +1,10 @@
 import AppKit
 import OrZenKit
 
-/// The harness at the composer's left: its mark in a round button that opens the harness panel.
-/// The model it runs shows as the field's placeholder; in two rows, faint beside the button.
 @MainActor
 final class HarnessChip: PressView {
-    /// The agent's ID, for its mark.
     var agent: String? { didSet { if agent != oldValue { changed() } } }
     var model = "" { didSet { if model != oldValue { changed() } } }
-    /// The model beside the button, when the text has a row of its own.
     var showsModel = false { didSet { if showsModel != oldValue { changed() } } }
     var onOpen: ((NSView) -> Void)?
 
@@ -58,14 +54,11 @@ final class HarnessChip: PressView {
     override func press() { onOpen?(self) }
 }
 
-/// The reasoning effort in dots, by the send button. It brightens on a soft fill under the
-/// pointer, as a button does; a click turns the composer into the effort's bar.
 @MainActor
 final class EffortWord: PressView {
     var word = "" { didSet { if word != oldValue { needsDisplay = true; setAccessibilityLabel(word) } } }
     var onOpen: (() -> Void)?
 
-    /// With the text's scale, as the words beside it.
     private static var padding: CGFloat { (8 * Theme.fontScale).rounded() }
     static var pitch: CGFloat { 1.5 * Theme.fontScale }
 
@@ -88,10 +81,8 @@ final class EffortWord: PressView {
 
     override func hoverChanged() { needsDisplay = true }
 
-    /// Gone under the text, it lets the clicks through.
     override func hitTest(_ point: NSPoint) -> NSView? { alphaValue < 0.05 ? nil : super.hitTest(point) }
 
-    /// Over the text's end, the arrow, as the text leaves it to what is laid over it.
     override func resetCursorRects() { addCursorRect(bounds, cursor: .arrow) }
 
     override func press() { onOpen?() }
@@ -102,8 +93,6 @@ final class EffortWord: PressView {
     }
 }
 
-/// Fast mode, for a model that has it: a bolt, outlined and faint when off, filled and bright
-/// when on. A click switches it, the bolt giving a small jolt as it comes on.
 @MainActor
 final class FastToggle: PressView {
     var isOn = false {
@@ -114,7 +103,6 @@ final class FastToggle: PressView {
             needsDisplay = true
         }
     }
-    /// What fast mode costs, in the agent's words, under the pointer.
     var note = "" { didSet { toolTip = String(localized: "快速模式：\(note)") } }
     var onToggle: (() -> Void)?
 
@@ -146,7 +134,6 @@ final class FastToggle: PressView {
     override func press() { onToggle?() }
     override func accessibilityRole() -> NSAccessibility.Role? { .checkBox }
 
-    /// Up past its size and back, over a fifth of a second.
     private func jolt() {
         let start = CACurrentMediaTime()
         let link = displayLink(target: JoltStep { [weak self] link in
@@ -160,7 +147,6 @@ final class FastToggle: PressView {
     }
 }
 
-/// A display link's target that runs a closure each frame.
 @MainActor
 private final class JoltStep: NSObject {
     let body: (CADisplayLink) -> Void

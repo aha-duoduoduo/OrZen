@@ -46,7 +46,6 @@ test('who waits for a turn a restart cut always hears: here, on another machine,
   enrollMachines([a.host, b.host]);
   await waitFor(() => a.host.machines.find('B')?.online, 10_000);
 
-  // Asked from another machine; archived before it goes on.
   const archived = await b.start('one', '第一个成员');
   b.agent.latest.end();
   const away = await a.start('away', '别处的协调');
@@ -54,7 +53,6 @@ test('who waits for a turn a restart cut always hears: here, on another machine,
   a.agent.latest.end();
   await waitFor(() => b.said('第一件事'));
 
-  // Waits for the user, beside work in the background that does go on.
   const waiting = await b.start('two', '第二个成员');
   const member = b.agent.latest;
   member.emit({ type: 'item', nativeId: 't', kind: 'subagent', status: 'running', data: { description: '后台测试', background: true } });
@@ -66,7 +64,6 @@ test('who waits for a turn a restart cut always hears: here, on another machine,
   await waitFor(() => member.sent.some(input => input.text === '第二件事'));
   member.emit({ type: 'request', nativeId: 'r', respond: () => {}, data: { request: 'permission', action: 'command', tool: 'Bash', input: {}, canAllowForSession: false } });
 
-  // A task the user asks something else of before it goes on.
   const parent = await b.start('four', '派任务的');
   assert.equal((await callTool(b.agent.latest, 'delegate_task', { prompt: '第三件事', title: '任务', wait: false })).isError, false);
   const child = b.host.store.children(parent.conversationId)[0]!;

@@ -2,8 +2,6 @@ import Foundation
 import Observation
 import OrZenVoiceCore
 
-/// Coordinates background on-device model downloads and preparation across all imported custom
-/// recognition services so downloads survive closing and reopening the settings window.
 @MainActor @Observable
 final class VoiceModelManager {
     static let shared = VoiceModelManager()
@@ -122,7 +120,6 @@ final class VoiceModelManager {
         tasks[serviceID]?.cancel()
     }
 
-    /// `interrupting` false (after an update): a hold in progress finishes with the models it loaded.
     func clearModels(for record: VoiceCustomServiceRecord, interrupting: Bool = true) {
         let serviceID = record.id
         let previousTask = tasks.removeValue(forKey: serviceID)

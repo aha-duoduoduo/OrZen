@@ -21,8 +21,6 @@ enum MathBlocks {
 
     static func token(_ index: Int) -> String { "\(tokenPrefix)\(index)\(tokenSuffix)" }
 
-    /// Replaces complete LaTeX formulas outside code with sentinel tokens. Unclosed delimiters
-    /// (such as half-streamed formulas) are left as plain text until their closing delimiter arrives.
     static func protect(_ input: String) -> Protected {
         guard input.contains("$") || input.contains("\\(") || input.contains("\\[") else {
             return Protected(text: input, spans: [])
@@ -56,7 +54,6 @@ enum MathBlocks {
                 continue
             }
             let next = input.index(after: i)
-            // Backslash: `\\`, `\$`, `\[...\]`, `\(...\)`.
             if ch == "\\", next < end {
                 let second = input[next]
                 if second == "[", let match = scanBracketDisplay(in: input, openStart: i) { take(match); continue }
@@ -68,7 +65,6 @@ enum MathBlocks {
                     continue
                 }
             }
-            // Dollar delimiters: `$$...$$` or `$...$`.
             if ch == "$" {
                 if next < end, input[next] == "$" {
                     if let match = scanDollarDisplay(in: input, openStart: i) { take(match); continue }
@@ -86,8 +82,6 @@ enum MathBlocks {
         return Protected(text: out, spans: spans)
     }
 
-    /// Restores any placeholder tokens back to their raw source, where a formula is not shown: code,
-    /// an image's address and caption, a link's address.
     static func restore(_ text: String, spans: [Span]) -> String {
         guard !spans.isEmpty, text.contains(tokenPrefix) else { return text }
         var out = ""
@@ -106,7 +100,6 @@ enum MathBlocks {
         case span(Span)
     }
 
-    /// Splits a string containing sentinel tokens into alternating plain text and math spans.
     static func splitTokens(_ text: String, spans: [Span]) -> [Piece] {
         guard !spans.isEmpty, text.contains(tokenPrefix) else {
             return text.isEmpty ? [] : [.text(text)]
@@ -133,8 +126,6 @@ enum MathBlocks {
         }
         return result
     }
-
-    // MARK: - Delimiter scanners
 
     private struct Match {
         var span: Span
@@ -248,7 +239,6 @@ enum MathBlocks {
             if ch == "`" { return nil }
             if ch == "$" {
                 let after = s.index(after: i)
-                // `$$` is not a single-dollar closer.
                 if after < end, s[after] == "$" { return nil }
                 // Closing `$` cannot follow whitespace (`$5 和 $10`).
                 let before = s[s.index(before: i)]
@@ -265,8 +255,6 @@ enum MathBlocks {
         return nil
     }
 
-    /// Distinguishes genuine single-dollar math from prose between two currency amounts
-    /// (e.g. `花了 $5 和 10$` or `costs $5 and 10$`).
     private static func isLikelyMath(_ body: String) -> Bool {
         let trimmed = body.trimmingCharacters(in: .whitespaces)
         guard !trimmed.isEmpty else { return false }
@@ -278,7 +266,6 @@ enum MathBlocks {
         if hasCJK { return trimmed.contains(/\\(?:text[a-z]*|mbox|hbox|mathrm|operatorname\*?)\s*\{/) }
         let syntax: Set<Character> = ["\\", "^", "_", "=", "<", ">", "+", "-", "*", "/", "{", "}", "|", "(", ")", "[", "]", "~", "!"]
         if trimmed.contains(where: { syntax.contains($0) }) { return true }
-        // No LaTeX commands, operators or grouping: reject prose phrases with spaces.
         if trimmed.contains(where: { $0 == " " || $0 == "\t" }) {
             let words = trimmed.split(whereSeparator: { $0 == " " || $0 == "\t" })
             if let first = words.first, first.first?.isNumber == true,

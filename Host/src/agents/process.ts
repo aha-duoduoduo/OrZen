@@ -12,7 +12,6 @@ export function exitEvents(agent: string, code: number | null, turn: { running: 
   }, ended];
 }
 
-/// A word for a POSIX shell, taken as it is.
 export function shellQuote(word: string): string {
   return `'${word.replaceAll("'", "'\\''")}'`;
 }

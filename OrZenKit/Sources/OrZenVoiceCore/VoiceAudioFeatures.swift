@@ -1,8 +1,6 @@
 import Accelerate
 import Foundation
 
-/// Streaming HTK-style Mel filterbank extractor (e.g. 39 log-mel bins + log energy with
-/// sliding cepstral mean subtraction), backed by Accelerate for fast on-device ASR.
 public final class VoiceHTKFbank: @unchecked Sendable {
     public let sampleRate: Int
     public let winSamples: Int
@@ -137,7 +135,6 @@ public final class VoiceHTKFbank: @unchecked Sendable {
         for i in 0..<histSum.count { histSum[i] = 0 }
     }
 
-    /// Pushes little-endian signed 16-bit PCM bytes and returns newly produced Float32 frames `[numFrames, featureDim]`.
     public func push(pcmBytes: Data) -> (frames: [Float], numFrames: Int) {
         let count = pcmBytes.count / 2
         if count > 0 {
@@ -193,7 +190,6 @@ public final class VoiceHTKFbank: @unchecked Sendable {
         return (out, produced)
     }
 
-    /// Digital silence frame normalized against the current sliding mean (used for chunk tail padding).
     public func silenceFrame() -> [Float] {
         let dim = featureDim
         var raw = [Double](repeating: 0, count: dim)
@@ -283,8 +279,6 @@ public final class VoiceHTKFbank: @unchecked Sendable {
     }
 }
 
-/// Centered STFT + Slaney Mel filterbank extractor matching Whisper / Qwen3-ASR preprocessing,
-/// accelerated via `vDSP_mmul` (tens of milliseconds faster than scalar DFT on mobile CPUs).
 public enum VoiceWhisperMel {
     private struct CacheKey: Hashable {
         let sampleRate: Int
@@ -297,10 +291,8 @@ public enum VoiceWhisperMel {
         let nBins: Int
         let numMelBins: Int
         let hann: [Float]
-        /// `[nFft, nBins]` real/imag DFT projection matrices for `vDSP_mmul`.
         let cosMatrix: [Float]
         let sinMatrix: [Float]
-        /// `[nBins, numMelBins]` Slaney mel filterbank matrix.
         let melMatrix: [Float]
 
         init(sampleRate: Int, nFft: Int, numMelBins: Int) {
@@ -383,8 +375,6 @@ public enum VoiceWhisperMel {
         }
     }
 
-    /// Extracts `[numFrames, numMelBins]` Whisper-normalized Float32 log-mel features from
-    /// little-endian Int16 PCM bytes.
     public static func extract(
         pcmBytes: Data,
         sampleRate: Int = 16_000,
@@ -457,7 +447,6 @@ public enum VoiceWhisperMel {
         let numFrames = (padded.count - nFft) / max(1, hopSamples)
         guard numFrames >= 2 else { return ([], 0) }
 
-        // Assemble windowed frames `[numFrames, nFft]`.
         var frames = [Float](repeating: 0, count: numFrames * nFft)
         padded.withUnsafeBufferPointer { padBuf in
             tbl.hann.withUnsafeBufferPointer { winBuf in
@@ -471,21 +460,18 @@ public enum VoiceWhisperMel {
             }
         }
 
-        // Batched DFT via BLAS-backed vDSP_mmul: `[numFrames, nFft] * [nFft, nBins] -> [numFrames, nBins]`.
         let nBins = tbl.nBins
         var re = [Float](repeating: 0, count: numFrames * nBins)
         var im = [Float](repeating: 0, count: numFrames * nBins)
         vDSP_mmul(frames, 1, tbl.cosMatrix, 1, &re, 1, vDSP_Length(numFrames), vDSP_Length(nBins), vDSP_Length(nFft))
         vDSP_mmul(frames, 1, tbl.sinMatrix, 1, &im, 1, vDSP_Length(numFrames), vDSP_Length(nBins), vDSP_Length(nFft))
 
-        // Power spectrum: `re^2 + im^2`.
         var power = [Float](repeating: 0, count: numFrames * nBins)
         var imSq = [Float](repeating: 0, count: numFrames * nBins)
         vDSP_vsq(re, 1, &power, 1, vDSP_Length(power.count))
         vDSP_vsq(im, 1, &imSq, 1, vDSP_Length(imSq.count))
         vDSP_vadd(power, 1, imSq, 1, &power, 1, vDSP_Length(power.count))
 
-        // Mel projection: `[numFrames, nBins] * [nBins, numMelBins] -> [numFrames, numMelBins]`.
         var mel = [Float](repeating: 0, count: numFrames * numMelBins)
         vDSP_mmul(power, 1, tbl.melMatrix, 1, &mel, 1, vDSP_Length(numFrames), vDSP_Length(numMelBins), vDSP_Length(nBins))
 

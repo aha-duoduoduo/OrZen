@@ -1,15 +1,12 @@
 import AppKit
 import OrZenKit
 
-/// Your messages in the stretches of a conversation that are not on this device, for the marks
-/// down the margin.
 struct FarPrompts {
     struct Prompt {
         var mark: PromptRail.Mark
         var position: Int
 
         init(_ prompt: PromptsResult.Prompt) {
-            // Its first words, as the rows' own give them.
             var answer = ""
             for block in MarkdownBlocks.parse(prompt.answer) where answer.count < 160 {
                 guard let words = PromptRail.words(of: block) else { continue }
@@ -20,26 +17,18 @@ struct FarPrompts {
         }
     }
 
-    /// The most marks shown: 3 points apart, as many as a tall window's margin has room for.
     static let most = 250
-    /// The most the Host gives at once.
     static let page = 400
 
     var epoch = ""
     var prompts: [Prompt] = []
-    /// The positions they are all of.
     var from = 0, to = 0
     var asking = false
 
     func covers(_ first: Int, _ end: Int) -> Bool { from <= first && end <= to }
 }
 
-/// The marks of your messages down the transcript's left margin (`PromptRail`): which there are,
-/// where they stand, which one is read, and going to one.
 extension TranscriptController {
-    /// The marks follow your messages among the rows built, each with the start of its answer, and
-    /// those the Host lists of the stretches that are not here; three or more, with room beside the
-    /// text, show them. Of very many, those nearest to what is read: no more stand apart down a margin.
     func updateRail() {
         var marks: [PromptRail.Mark] = [], places: [(row: Int, share: CGFloat)] = []
         let blanks = rowPlaces.blanks
@@ -65,8 +54,6 @@ extension TranscriptController {
                 places.append((index, 0))
                 continue
             }
-            // The answer's first words in the same turn, enough for the preview's three lines: held
-            // at that length, an answer streaming in stops changing the marks.
             guard case .block(let block) = row.content, let last = marks.indices.last,
                   rows[places[last].row].turnId == row.turnId, marks[last].answer.utf16.count < 160,
                   let words = PromptRail.words(of: block) else { continue }
@@ -88,13 +75,10 @@ extension TranscriptController {
         lightRail()
     }
 
-    /// Your messages in the stretches that are not here, asked of the Host: around what is read, and
-    /// again once that has moved on past them.
     func fetchFarPrompts() {
         guard let model, let host, host.isConnected, host.offers("conversation.prompts"), !far.asking,
               !model.records.layout.spaces.isEmpty, let here = section(ofRow: topRowIndex()), let at = model.records.index(at: here) else { return }
         let outline = model.records.outline
-        /// The section as many messages on from here, or back.
         func reach(_ count: Int, _ step: Int) -> Int {
             var index = at, left = count
             while left > 0, outline.indices.contains(index + step) { index += step; left -= outline[index].shape?.messages ?? 0 }
@@ -117,12 +101,10 @@ extension TranscriptController {
         }
     }
 
-    /// Down the left margin, between the fades, where Codex has them.
     func placeRail() {
         let bounds = scrollView.bounds
         let margin = (bounds.width - columnWidth) / 2
         let inset: CGFloat = 14
-        // All of it in sight, there is nowhere to go.
         let fits = table.frame.height <= clip.bounds.height - insets.top - insets.bottom
         rail.isHidden = rail.suppressed || rail.marks.isEmpty || margin < inset + PromptRail.column + 8 || fits
         guard !rail.isHidden else { return }
@@ -145,12 +127,10 @@ extension TranscriptController {
         }
         let height = clip.bounds.height - insets.top - insets.bottom
         let scrolled = clip.bounds.origin.y + insets.top
-        // How far the text scrolls in all, and how far along it is from either end.
         let range = max(1, table.frame.height - height)
         let fromTop = min(range, max(0, scrolled)), fromBottom = range - fromTop
         let reach = range < height ? height * fromTop / range : max(min(fromTop, height / 3), height - fromBottom)
         let line = scrolled + reach
-        // The rows are in order, so their tops are too: halve the range until one is left.
         let places = rail.places
         var low = 0, high = places.count - 1, lit = 0
         while low <= high {
@@ -161,7 +141,6 @@ extension TranscriptController {
         rail.light(lit)
     }
 
-    /// The words a quote in your message quotes, brought into view.
     func jump(toQuote words: String) {
         quoted(words) { [weak self] index in
             guard let self, self.rows.indices.contains(index) else { return }
@@ -169,7 +148,6 @@ extension TranscriptController {
         }
     }
 
-    /// Glides to one of your messages, its top just under the title's fade.
     func jump(to id: String) {
         guard let index = index(of: id) else {
             guard let prompt = far.prompts.first(where: { $0.mark.id == id }) else { return }

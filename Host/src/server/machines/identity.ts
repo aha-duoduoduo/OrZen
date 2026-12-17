@@ -6,8 +6,6 @@ import type { Store } from '../../store/store.ts';
 const SCOPE = 'machines';
 const PROOF = 'orzen-machines/1';
 
-/// A machine this Host knows: its name and the routes it was last said to answer on, as of
-/// `updatedAt`, which keeps the newest of what Hosts tell each other.
 export interface KnownMachine {
   hostId: string;
   name: string;
@@ -18,13 +16,9 @@ export interface KnownMachine {
   formerly?: string[];
 }
 
-/// This Host's place among the owner's machines: its own key, the owner's, the certificate the
-/// owner signed for it, the Hosts the owner took out, and the machines it knows, with their routes.
-/// Keys handed over to the owner's (`handover`) are trusted as the owner's: what they signed holds.
 export class MachineIdentity {
   readonly hostId: string;
   #store: Store;
-  /// Made the first time the owner asks for it.
   #private: KeyObject | null = null;
   #trusted: KeyObject[] | null = null;
 
@@ -33,7 +27,6 @@ export class MachineIdentity {
     this.hostId = hostId;
   }
 
-  /// This Host's public key, raw, base64url.
   get key(): string {
     return createPublicKey(this.#privateKey()).export({ format: 'jwk' }).x!;
   }
@@ -52,8 +45,6 @@ export class MachineIdentity {
     return certificate ? (JSON.parse(certificate.payload) as CertificateBody).name : null;
   }
 
-  /// Takes the owner's certificate for this Host. Another owner's starts over: the machines and
-  /// revocations of the old one are not this one's.
   enroll(owner: string, certificate: Signed): CertificateBody {
     const ownerKey = publicKey(owner);
     const body = signedBody<CertificateBody>(ownerKey, certificate);
@@ -67,22 +58,18 @@ export class MachineIdentity {
     return body;
   }
 
-  /// What another Host's certificate says, when the owner signed it and has not taken that Host out.
   certified(certificate: unknown): CertificateBody | null {
     const body = this.#verified<CertificateBody>(certificate);
     if (!body || typeof body.hostId !== 'string' || typeof body.key !== 'string' || typeof body.name !== 'string') return null;
     return body.hostId === this.hostId || this.revoked(body.hostId) ? null : body;
   }
 
-  /// What a device's certificate says, when the owner signed it and has not taken the device out.
   deviceCertified(certificate: unknown): DeviceCertificateBody | null {
     const body = this.#verified<DeviceCertificateBody>(certificate);
     if (!body || body.kind !== 'device' || typeof body.deviceId !== 'string' || typeof body.key !== 'string' || typeof body.name !== 'string') return null;
     return this.revoked(body.deviceId) ? null : body;
   }
 
-  /// Keeps a revocation the owner signed; the Host it names, when it is new. This Host taken out is
-  /// no longer enrolled, and knows no machines.
   revoke(revocation: unknown): string | null {
     const body = this.#verified<RevocationBody>(revocation);
     if (!body || typeof body.revoked !== 'string' || this.revoked(body.revoked)) return null;
@@ -96,8 +83,6 @@ export class MachineIdentity {
     return body.revoked;
   }
 
-  /// Takes a handover both keys signed (`HandoverBody`): this Host's owner handing over moves it
-  /// to the other key; one handed over to its owner is trusted from now on. Whether it was new here.
   handover(handover: unknown): boolean {
     const h = handover as Handover;
     if (!isSigned(h) || typeof h.countersignature !== 'string') return false;
@@ -124,7 +109,6 @@ export class MachineIdentity {
     return true;
   }
 
-  /// The keys handed over to the owner's.
   former(): string[] {
     return this.#get<string[]>('former') ?? [];
   }
@@ -137,7 +121,6 @@ export class MachineIdentity {
     return this.#get<Signed[]>('revoked') ?? [];
   }
 
-  /// Whether a revocation it can verify takes out one it has taken out already.
   has(revocation: unknown): boolean {
     const body = this.#verified<RevocationBody>(revocation);
     return !!body && typeof body.revoked === 'string' && this.revoked(body.revoked);
@@ -151,7 +134,6 @@ export class MachineIdentity {
     return this.#get<KnownMachine[]>('directory') ?? [];
   }
 
-  /// Takes what is newer than what this Host knows; returns the machines that changed.
   learn(entries: unknown): KnownMachine[] {
     if (!Array.isArray(entries)) return [];
     const known = new Map(this.machines().map(machine => [machine.hostId, machine]));
@@ -174,12 +156,10 @@ export class MachineIdentity {
     return changed;
   }
 
-  /// That this Host holds its key, for `to`, which sent `nonce`.
   prove(nonce: string, to: string): string {
     return sign(null, Buffer.from(`${PROOF}:${nonce}:${to}`), this.#privateKey()).toString('base64url');
   }
 
-  /// Whether `proof` was made with `key` for this Host and `nonce`.
   proven(key: string, nonce: string, proof: unknown): boolean {
     if (typeof proof !== 'string') return false;
     try {
@@ -200,7 +180,6 @@ export class MachineIdentity {
     return this.#private;
   }
 
-  /// What the owner's key, or one handed over to it, signed.
   #verified<T>(signed: unknown): T | null {
     const owner = this.owner;
     if (!owner || !isSigned(signed)) return null;

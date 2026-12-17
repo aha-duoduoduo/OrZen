@@ -1,17 +1,12 @@
 import AVFoundation
 import Foundation
 
-/// The microphone as mono float samples, with how loud it is. For tests, a sound file named by
-/// the launch argument `-OrZenVoiceFile <path>` stands in for it, played at its own pace and the
-/// rest given at once when stopped, so a short hold recognizes all of it.
 final class VoiceRecorder: @unchecked Sendable {
     typealias Samples = @Sendable (UnsafePointer<Float>, Int) -> Void
-    /// 0 for silence to 1 for loud speech.
     typealias Level = @Sendable (Float) -> Void
 
     private let engine = AVAudioEngine()
     private var file: FilePlayer?
-    /// The microphone's samples are being taken.
     private var tapped = false
 
     init() {
@@ -24,7 +19,6 @@ final class VoiceRecorder: @unchecked Sendable {
     private static let testFile: String? = nil
     #endif
 
-    /// The test's sound file needs no microphone.
     static var permission: AVAudioApplication.recordPermission {
         testFile != nil ? .granted : AVAudioApplication.shared.recordPermission
     }
@@ -44,7 +38,6 @@ final class VoiceRecorder: @unchecked Sendable {
         return engine.inputNode.outputFormat(forBus: 0).sampleRate
     }
 
-    /// After `prepare`.
     func start(samples: @escaping Samples, level: @escaping Level) throws {
         if let file {
             file.play(samples: samples, level: level)
@@ -87,7 +80,6 @@ final class VoiceRecorder: @unchecked Sendable {
         #endif
     }
 
-    /// Loudness from -50 dB (silence) to -10 dB, as 0 to 1.
     static func level(_ samples: UnsafePointer<Float>, _ count: Int) -> Float {
         guard count > 0 else { return 0 }
         var sum: Float = 0
@@ -97,7 +89,6 @@ final class VoiceRecorder: @unchecked Sendable {
     }
 }
 
-/// A sound file played as if spoken: 20 ms at a time, the rest at once when stopped.
 private final class FilePlayer: @unchecked Sendable {
     let rate: Double
     private let samples: [Float]

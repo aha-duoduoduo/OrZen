@@ -11,7 +11,6 @@ const HEAD_BYTES = 64 * 1024;
 
 type Entry = Record<string, any> & { type: string; id?: string; parentId?: string | null };
 
-/// Sessions newest first, each read only as far as its header and first message.
 export async function piSessions(directory: string, limit: number, cwd: string | null): Promise<NativeSessionSummary[]> {
   const files = (await Promise.all((await readdir(directory).catch(() => [] as string[])).map(async folder =>
     (await readdir(join(directory, folder)).catch(() => [] as string[])).filter(name => name.endsWith('.jsonl')).map(name => join(directory, folder, name))
@@ -74,8 +73,6 @@ export async function piHistory(directory: string, nativeId: string): Promise<Na
   };
 }
 
-/// A message of the session file as the events that bring it live: an answer ends, its tool calls
-/// start, a tool's result ends its call.
 function liveEvents(message: PiRecord): PiRecord[] {
   if (message.role === 'assistant') {
     const calls = (Array.isArray(message.content) ? message.content as PiRecord[] : []).filter(block => block.type === 'toolCall');

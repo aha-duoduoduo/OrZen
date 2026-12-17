@@ -1,7 +1,5 @@
 import Foundation
 
-/// Any JSON value. Item data differs by kind and extensions add their own, so it stays untyped
-/// and the transcript reads the fields it knows.
 public enum JSONValue: Sendable, Equatable, Hashable {
     case null
     case bool(Bool)
@@ -18,7 +16,6 @@ public enum JSONValue: Sendable, Equatable, Hashable {
     public var string: String? { if case .string(let value) = self { return value }; return nil }
     public var bool: Bool? { if case .bool(let value) = self { return value }; return nil }
     public var double: Double? { if case .number(let value) = self { return value }; return nil }
-    /// Whole numbers only as far as they fit: 1e300 is not one.
     public var int: Int? { double.flatMap { Int(exactly: $0.rounded(.towardZero)) } }
     public var array: [JSONValue]? { if case .array(let value) = self { return value }; return nil }
     public var object: [String: JSONValue]? { if case .object(let value) = self { return value }; return nil }

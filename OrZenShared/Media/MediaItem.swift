@@ -1,16 +1,13 @@
 import Foundation
 import OrZenKit
 
-/// Something the viewer and the transcript's rows show: where its bytes come from, and the key the
-/// store knows it by. Attachments keep their bytes for good, so their key is the machine's and
-/// their id; a path or address is what it held when the item that names it was written, in this
-/// conversation.
 struct MediaItem: Identifiable {
     enum Origin {
         case attachment(AttachmentRef)
         case source(String)
-        /// Waiting in the composer, not on the Host yet.
         case picture(PlatformImage)
+        /// A Mermaid diagram's picture (`Diagrams`), drawn here from its text.
+        case diagram(text: String, dark: Bool)
     }
     let id: String
     let kind: MediaKind
@@ -24,7 +21,6 @@ struct MediaItem: Identifiable {
         return scheme == "http" || scheme == "https"
     }
 
-    /// What the key of an image shown in a row is, given the machine and conversation (`scope`).
     static func key(_ ref: MediaRef, scope: String) -> String {
         if let attachment = ref.attachment { return ImageStore.attachmentKey(host: host(scope), id: attachment.id) }
         return ImageStore.imageKey(scope: scope, source: ref.source, shownBy: ref.shownBy)
@@ -58,6 +54,14 @@ struct MediaItem: Identifiable {
         origin = detail.attachment.map { .attachment($0) } ?? .source(detail.text)
     }
 
+    /// The viewer is dark whatever the app's appearance, so it shows a diagram's dark picture.
+    init(diagram text: String, dark: Bool = true) {
+        id = Diagrams.pictureKey(text, fontSize: DiagramMetrics.fontSize, dark: dark)
+        kind = .image
+        name = DiagramMetrics.language
+        origin = .diagram(text: text, dark: dark)
+    }
+
     init(pending picture: PlatformImage, id: String, name: String) {
         self.id = "pending|\(id)"
         kind = .image
@@ -65,17 +69,15 @@ struct MediaItem: Identifiable {
         origin = .picture(picture)
     }
 
-    /// What a copy of it is called, with its extension, which a name given in an answer may lack.
     var fileName: String {
         switch origin {
         case .attachment(let attachment): attachment.name
         case .source(let source):
             MediaItem.isWeb(source) ? (URL(string: source)?.lastPathComponent ?? name) : (MediaContext.path(source) as NSString).lastPathComponent
-        case .picture: (name as NSString).pathExtension.isEmpty ? name + ".png" : name
+        case .picture, .diagram: (name as NSString).pathExtension.isEmpty ? name + ".png" : name
         }
     }
 
-    /// Markdown, which reads set as a document wherever it is opened.
     var isMarkdown: Bool { ["md", "markdown"].contains((fileName as NSString).pathExtension.lowercased()) }
 
     /// A copy of a file named as it should be, for what leaves the app; `nil` when it cannot be made.
@@ -91,23 +93,17 @@ struct MediaItem: Identifiable {
         }
     }
 
-    /// The picture a video or a PDF shows before it opens, by the key of its row's image.
     var posterKey: String { "poster|\(id)" }
 }
 
-/// What the viewer goes through, and where it starts.
 struct MediaGallery {
     var items: [MediaItem]
     var start: Int
-    /// Takes one out of what waits to be sent, from the viewer of the composer's files.
     var remove: ((MediaItem) -> Void)?
-    /// Looks for what the conversation shows in the stretches that are not here; `found`, told of all
-    /// there is as more is read, says whether it is still wanted.
     var more: ((_ found: @escaping @MainActor ([MediaItem]) -> Bool) -> Void)?
 }
 
 extension MediaGallery {
-    /// Everything a conversation's rows show that the viewer shows, in their order, opened at `item`.
     static func of(_ rows: [TranscriptRow], host: String?, scope: String, webAllowed: Set<String>, opening item: MediaItem) -> MediaGallery {
         var items = Self.items(of: rows, host: host, scope: scope, webAllowed: webAllowed)
         if !items.contains(where: { $0.id == item.id }) { items.append(item) }
@@ -129,6 +125,8 @@ extension MediaGallery {
                 for ref in refs where !ref.isWeb || webAllowed.contains(MediaItem.key(ref, scope: scope)) { add(MediaItem(ref, scope: scope)) }
             case .detail(let detail) where detail.style == .image:
                 add(MediaItem(detail, scope: scope))
+            case .block(.diagram(let text, _)):
+                add(MediaItem(diagram: text))
             default:
                 break
             }
@@ -137,19 +135,19 @@ extension MediaGallery {
     }
 }
 
-/// How a conversation's media reach this device, from its machine.
 @MainActor
 struct MediaContext {
     let host: HostModel?
     let conversationId: String?
 
-    /// A picture's bytes: from the web, inline data, a copy on the Host, or a file on its machine.
     func bytes(_ item: MediaItem) -> @MainActor () async throws -> Data {
         let host = self.host, conversation = conversationId, origin = item.origin
         return {
             switch origin {
             case .picture(let picture):
                 return picture.encodedPNG ?? Data()
+            case .diagram(let text, let dark):
+                return try await Diagrams.picture(text, dark: dark)
             case .attachment(let attachment):
                 guard let host else { throw CancellationError() }
                 return try await host.attachment(attachment.id)
@@ -163,19 +161,16 @@ struct MediaContext {
         }
     }
 
-    /// A file named by a path, as a link or an image writes it.
     nonisolated static func path(_ source: String) -> String {
         var path = source
         if path.hasPrefix("file://"), let url = URL(string: path) { path = url.path }
         return path.removingPercentEncoding ?? path
     }
 
-    /// Where a player reads it: the web address, or the copy on the Host, made now for a path no
-    /// turn kept.
     func playable(_ item: MediaItem) async throws -> URL {
         guard let host else { throw CancellationError() }
         switch item.origin {
-        case .picture:
+        case .picture, .diagram:
             throw CocoaError(.fileReadUnknown)
         case .attachment(let attachment):
             guard let url = host.connection.playable(attachment: attachment.id) else { throw CocoaError(.fileReadUnknown) }
@@ -189,7 +184,6 @@ struct MediaContext {
         }
     }
 
-    /// The picture a video or PDF shows before it opens.
     func poster(_ item: MediaItem) -> @MainActor () async throws -> Data {
         let context = self, key = item.posterKey
         return {
@@ -198,13 +192,10 @@ struct MediaContext {
         }
     }
 
-    /// The file in the cache, fetched when it is not there yet: what shows it whole, and what is
-    /// shared or saved.
     func file(_ item: MediaItem) async throws -> URL {
         try await ImageStore.shared.file(item.id, fetch: bytes(item))
     }
 
-    /// A copy named as it should be, for what leaves the app: shared, saved, opened elsewhere.
     func copy(_ item: MediaItem) async -> URL? {
         guard let file = try? await file(item) else { return nil }
         return MediaItem.named(file, as: item.fileName)

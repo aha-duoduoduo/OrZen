@@ -9,11 +9,6 @@ import { createConversation, titleOf } from './conversations.ts';
 import { appendItem } from './items.ts';
 import { openThread } from './threads.ts';
 
-// Rewinding, forking and importing: conversations made from turns that already ran.
-
-/// A native session a rewind or fork made: a branch of an earlier one that has seen up to
-/// `seenPosition`, or, without `nativeId`, a fresh session the agent starts when next used, so
-/// the part it should know is handed over instead.
 export interface BranchedThread {
   agent: string;
   nativeId: string | null;
@@ -37,13 +32,10 @@ const SUMMARY_PAGE = 200;
 
 const FINISHED = new Set<TurnStatus>(['completed', 'interrupted', 'failed']);
 
-/// The turns an agent ran and that still count: finished and not reverted.
 export function effectiveTurns(turns: Turn[]): Turn[] {
   return turns.filter(entry => !entry.reverted && FINISHED.has(entry.status));
 }
 
-/// The conversation goes back to before `from`: that turn and the ones after it are reverted, and
-/// the agents' native sessions are replaced by `threads`. Queued messages stay queued.
 export function rewind(tx: Writer, conversationId: string, from: Turn, by: Sender, threads: BranchedThread[]): Turn[] {
   const time = now();
   const dropped = effectiveTurns(tx.read.conversationTurns(conversationId)).filter(entry => entry.position >= from.position);
@@ -53,9 +45,6 @@ export function rewind(tx: Writer, conversationId: string, from: Turn, by: Sende
   return dropped;
 }
 
-/// A new conversation with this one's turns up to and including `through`, copied; its native
-/// sessions are still to come (`attachBranches`). `child`: under it, started by an extension, and
-/// in its permission mode.
 export function forkConversation(tx: Writer, source: Conversation, through: Turn, title: string, child?: Origin): Conversation {
   const created = createConversation(tx, {
     title, kind: source.kind, cwd: source.cwd, ...(source.project ? { project: source.project } : {}), agent: source.agent, model: source.model, effort: source.effort,
@@ -66,7 +55,6 @@ export function forkConversation(tx: Writer, source: Conversation, through: Turn
   const turnIds = new Map(turns.map(entry => [entry.id, newId()]));
   const items = tx.read.conversationItems(source.id);
   const last = Math.max(-1, ...items.filter(item => item.turnId && turnIds.has(item.turnId)).map(item => item.position));
-  // Items outside turns (a forwarded request, an extension's note) come along when they are earlier.
   const copied = items.filter(item => (item.turnId ? turnIds.has(item.turnId) : item.position <= last && item.status !== 'pending'));
   const itemIds = new Map(copied.map(item => [item.id, newId()]));
   const time = now();
@@ -104,8 +92,6 @@ export function attachBranches(tx: Writer, forkId: string, threads: BranchedThre
   }
 }
 
-/// A native session read back becomes a conversation that continues it: its turns and items as
-/// they were, and the session as the conversation's, having seen all of it.
 interface ImportedInput extends TurnInput { original: string }
 
 export function importConversation(tx: Writer, agent: string, history: NativeHistory, kind: ConversationKind, project: string | null,
@@ -145,7 +131,6 @@ export function importConversation(tx: Writer, agent: string, history: NativeHis
   });
   tx.putThread({ ...tx.read.thread(thread.id)!, seenPosition: tx.read.nextItemPosition(created.id) - 1 });
   const summary = settleSummary(tx, created.id, history.updatedAt ?? now());
-  // Read where it ran: it does not come in as news.
   return tx.putConversation({
     ...summary, createdAt: history.createdAt ?? summary.createdAt, readAt: summary.activityAt, archivedAt: archived ? summary.activityAt : null,
     titleSource: history.named ? 'user' : summary.titleSource,
@@ -153,7 +138,6 @@ export function importConversation(tx: Writer, agent: string, history: NativeHis
   });
 }
 
-/// Refresh only the user entries saved by the old import. Later turns, branches and settings stay intact.
 export function repairImportedInputs(tx: Writer, id: string, inputs: ImportedInput[], metadata: NonNullable<Conversation['imported']>['metadata']): Conversation {
   const current = conversation(tx, id);
   if (!current.imported || current.imported.media) throw new HostError('invalid', '这个会话不需要补查附件');
@@ -178,8 +162,6 @@ function copiedData(item: Item): Record<string, unknown> {
   return { ...item.data, copiedFrom: item.id, ...(display ? { display: { ...display, actions: [] } } : {}) };
 }
 
-/// A copy still running or pending ends: what it stands for, such as a message's answer, a
-/// request's or a background command's, comes back to the original only.
 export function endedCopy(item: Item, time: string): Item {
   if (item.status !== 'running' && item.status !== 'pending') return item;
   const { awaiting: _awaiting, background: _background, ...data } = item.data;
@@ -190,12 +172,10 @@ export function endedCopy(item: Item, time: string): Item {
   };
 }
 
-/// The preview and context use of what still counts.
 function settleSummary(tx: Writer, conversationId: string, time: string): Conversation {
   const kept = effectiveTurns(tx.read.conversationTurns(conversationId));
   const reverted = new Set(tx.read.conversationTurns(conversationId).filter(entry => entry.reverted).map(entry => entry.id));
   const counts = (item: Item) => item.kind === 'assistant' && item.status === 'completed' && !item.parentId && !(item.turnId && reverted.has(item.turnId));
-  // Read back a page at a time: what went back may be longer than a page.
   let answer: Item | undefined;
   for (let page = tx.read.recentItems(conversationId, SUMMARY_PAGE); page.length && !answer;) {
     answer = [...page].reverse().find(counts);

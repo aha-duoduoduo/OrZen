@@ -9,14 +9,11 @@ import { cleanup, descendants, isTask, lastStarted, record, report, start, still
 import { delegateTools } from './tools.ts';
 import { mergeWorktree } from '../shared/worktree.ts';
 
-/// A tool call waiting for a task. It waits for one turn, or with no turn for the task's final
-/// answer, once that turn ended leaving a command in the background.
 interface Waiter {
   turnId: string | null;
   done(turn: Turn | null): void;
 }
 
-/// Longer than the Host gives an agent to stop before it closes it.
 const STOP_WAIT_SECONDS = 35;
 
 const SUBAGENT_INSTRUCTIONS = [
@@ -25,13 +22,8 @@ const SUBAGENT_INSTRUCTIONS = [
   'If a command goes on in the background, end your turn: you are told when it ends, and what you answer then is what is returned.'
 ].join(' ');
 
-/// Lets an agent hand a task to any agent and model on this machine, Claude to Codex or Codex to
-/// Pi alike. Each task is a child conversation: anyone can open it, steer it or stop it. The
-/// calling agent gets the child's final answer back as the tool result, or checks on it later.
-/// A task is done when its turn ended and nothing it ran goes on in the background.
 export function delegate(): Extension {
   const waiters = new Map<string, Set<Waiter>>();
-  /// Tasks a parent's agent sent work to, which may go quiet while they run.
   const watched = new Set<string>();
   let quietCheck: NodeJS.Timeout | null = null;
   return {
@@ -48,11 +40,8 @@ export function delegate(): Extension {
     },
     setup(host) {
       titleTasks(host);
-      /// How deep subagents may start subagents of their own.
       const maxDepth = () => Number(host.settings().maxDepth);
-      /// How long a tool call waits for a result before answering that the task still runs.
       const waitSeconds = () => Number(host.settings().waitMinutes) * 60;
-      /// How long a running task may record nothing new before its parent's agent is told.
       const quietSeconds = () => Number(host.settings().quietMinutes) * 60;
       const dataOf = (id: string) => taskData(host.read.conversation(id));
       const setHeld = (id: string, held: boolean) => {
@@ -60,7 +49,6 @@ export function delegate(): Extension {
         host.setConversationData(id, held ? { ...rest, held } : rest);
       };
 
-      /// Hands the turn to those waiting for it, and for the task's final answer.
       const release = (conversationId: string, turn: Turn): boolean => {
         const turns = new Set(withContinued(host, turn).map(entry => entry.id));
         const waiting = [...(waiters.get(conversationId) ?? [])].filter(waiter => waiter.turnId === null || turns.has(waiter.turnId));
@@ -68,7 +56,6 @@ export function delegate(): Extension {
         return waiting.length > 0;
       };
 
-      /// The task's work is over, and this turn holds its answer.
       const finish = (conversation: Conversation, turn: Turn, note = '') => {
         const heard = release(conversation.id, turn);
         if (!isTask(conversation) || !conversation.parentId) return;
@@ -91,7 +78,6 @@ export function delegate(): Extension {
       };
 
       host.on('turnEnded', (conversation, turn) => {
-        // The turn that goes on from it answers, or `turnAbandoned` says that none does.
         if (turn.failure?.class === 'host_restart' || aside(conversation, turn)) return;
         if (turn.status === 'completed' && conversation.continues === 'background') goesOn(conversation, turn);
         else finish(conversation, turn);
@@ -99,13 +85,9 @@ export function delegate(): Extension {
 
       host.on('turnAbandoned', finish);
 
-      /// Whether the parent's agent asked for the turn, or the task's own agent began it.
       const ofTask = (conversation: Conversation, turn: Turn) => turn.from.kind === 'agent' && !turn.from.machine
         && [conversation.parentId, conversation.id].includes(turn.from.conversationId);
 
-      /// Something else the user asked of a task a restart cut, or of one at work in the background:
-      /// not what the task came to. The turn its agent begins once that work is done is, or
-      /// `backgroundEnded` says that none does.
       const aside = (conversation: Conversation, turn: Turn): boolean => {
         if (!isTask(conversation) || ofTask(conversation, turn) || turn.continuesTurn) return false;
         if (dataOf(conversation.id).held && turn.status === 'completed' && conversation.continues !== 'background') return true;
@@ -113,7 +95,6 @@ export function delegate(): Extension {
         return last?.failure?.class === 'host_restart' || toGoOn(host, conversation.id);
       };
 
-      /// A command goes on in the background: the task wakes again when it ends, and only then answers.
       const goesOn = (conversation: Conversation, turn: Turn) => {
         if (!isTask(conversation)) return finish(conversation, turn);
         for (const waiter of waiters.get(conversation.id) ?? []) if (waiter.turnId === turn.id) waiter.turnId = null;
@@ -150,17 +131,13 @@ export function delegate(): Extension {
           }).catch(error => host.log('delegate.quiet.failed', { conversationId: id, error: String(error) }));
         }
       };
-      /// Watches a task the parent's agent sent work to; the check starts with the first one.
       const watch = (id: string) => {
         watched.add(id);
         if (quietCheck) return;
-        // A second at the least: set to nothing, it would go round without a pause.
         quietCheck = setInterval(checkQuiet, Math.max(1_000, Math.min(60_000, quietSeconds() * 250)));
         quietCheck.unref();
       };
 
-      /// Stops a task with everything it runs. It says nothing to the parent's agent, which asked
-      /// for this or sees it from the app; those waiting on the task get its last turn.
       const stopTask = async (id: string) => {
         const conversation = host.read.conversation(id);
         const turn = host.read.runningTurn(id) ?? host.read.latestTurn(id);
@@ -177,10 +154,8 @@ export function delegate(): Extension {
         }
       };
 
-      /// Everything under a conversation: subagents and team members, at every level.
       host.method('tree', params => tree(host, host.read.requireConversation(params.conversationId)));
 
-      /// The user hands a task to an agent from a conversation; the task is a child of it.
       host.method('start', async (params, context) => {
         const parent = host.read.requireConversation(params.parentId);
         const prompt = String(params.prompt ?? '').trim();
@@ -192,14 +167,12 @@ export function delegate(): Extension {
         return { conversationId: started.child.id, turnId: started.turnId };
       });
 
-      /// Stops every running conversation under this one.
       host.method('stop', async params => {
         const running = descendants(host, host.read.requireConversation(params.parentId)).filter(stillWorking);
         await Promise.all(running.map(child => stopTask(child.id)));
         return { stopped: running.map(child => child.id) };
       });
 
-      /// Merges a task's branch; see `mergeWorktree`.
       host.method('merge', async params => {
         const child = host.read.requireConversation(params.childId);
         const worktree = taskData(child).worktree;
@@ -235,7 +208,6 @@ export function delegate(): Extension {
         const over = turn && !['queued', 'running'].includes(turn.status);
         const cut = over && toGoOn(host, conversationId, turnId);
         if (over && !cut && !dataOf(conversationId).held) return Promise.resolve(turn);
-        // Cancelled already: its abort has come and goes by.
         if (signal.aborted) return Promise.resolve(null);
         return new Promise(resolve => {
           const waiter: Waiter = {

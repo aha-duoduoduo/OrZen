@@ -18,15 +18,9 @@ import {
   redirectNote, replyNote, sentDisplay, settled, stateName, withFiles, type Ask, type Party, type Relayed
 } from './parties.ts';
 
-// Messages between conversations, on this machine or another of the owner's: sending, answering at
-// once, and the answer a turn sends back when it ends.
-
 const READY_MS = 5_000;
-/// A machine that restarted is connected again a moment after this one learns of it.
 const BACK_MS = 30_000;
 
-/// What one machine asks another to deliver: as `conversation_send` takes it, with who sends it
-/// and the key of the sender's line about it.
 export interface Delivery {
   text: string;
   to?: string | null;
@@ -37,17 +31,13 @@ export interface Delivery {
   model?: string | null;
   effort?: string | null;
   key: string;
-  /// It only tells something: no answer goes back.
   notice?: true;
-  /// Files it carries, which the receiving machine fetches under `filesKey` before it delivers it.
   files?: OfferedFile[];
   filesKey?: string;
-  /// Receiver id (or null for a new conversation) the sender checked its message limit against.
   expectedReceiver?: string | null;
   from: Party & { agent: string; model?: string | null; effort?: string | null; permissionMode: string | null };
 }
 
-/// The answer for a sender on another machine, or only how the turn ended when it was stopped.
 export interface Reply {
   to: string;
   key: string;
@@ -55,9 +45,7 @@ export interface Reply {
   status: ItemStatus;
   state: string;
   from: Party;
-  /// Its agent had nothing to say to the message.
   nothing?: true;
-  /// Which answer it is, with the text: a turn can answer one sender at once and again when it ends.
   answer?: string;
   files?: OfferedFile[];
   filesKey?: string;
@@ -70,18 +58,12 @@ export type Delivered =
 export interface MessagingOptions {
   names: Names;
   limit(): number;
-  /// Gives a conversation started for a message its role, which names it.
   assignRole(conversationId: string, role: string): void;
-  /// The coordinator of the project in `cwd`, which takes the work another project sends it.
   coordinatorOf(cwd: string): Conversation | null;
-  /// What is said of a release whose tasks are all done; null while one is not.
   releaseDone(cwd: string, release: string): string | null;
 }
 
 
-/// A new conversation's settings: those asked for, checked against this machine's agents when
-/// known, else the sender's agent, and its model on the sender's own agent; the effort asked for,
-/// else `startingEffort`.
 export async function inherited(host: HostApi, from: { agent: string; model?: string | null; permissionMode: string | null }, asked: { agent?: unknown; model?: unknown; effort?: unknown }) {
   const agents = (await host.agents()).filter(entry => entry.available);
   const wantedAgent = optional(asked.agent);
@@ -128,7 +110,6 @@ export async function inherited(host: HostApi, from: { agent: string; model?: st
 /// How a sender's line ended, kept for it when the answer came before the line was written.
 interface Settled { status: ItemStatus; display: ReturnType<typeof sentDisplay> }
 const EARLY_MS = 60_000;
-/// Conversations that had nothing to say to what this one sent, until its next turn says so.
 const NOTHING = 'nothingFrom';
 /// Begins the key of a notice to another machine: a Host before 0.1.12 takes it as a message and
 /// sends its answer under that key, which wakes no one here.
@@ -140,7 +121,6 @@ export class Messaging {
   /// Lines settled before the sender wrote them: a turn the message joined can end before
   /// `host.send` returns to the sender.
   #early = new Map<string, Settled>();
-  /// Files offered to other machines while they fetch them.
   readonly offers = new Offers();
   #held: Held;
 
@@ -150,10 +130,6 @@ export class Messaging {
     this.#options = options;
   }
 
-  /// Sends from `self` to a conversation here, or to a new one in `create`'s folder; a `notice`
-  /// asks for no answer, and one an agent sent (`told`) counts as a message. `compact`: the target's context is compacted first, keeping what it says,
-  /// and the message goes after that. Returns the conversation reached, how the message went in,
-  /// and why the target was not compacted when it was asked to be and could not be.
   async send(self: Conversation, target: Conversation | null, text: string, options: { kind?: 'message' | 'notice'; create?: NewConversation; title?: string | null; role?: string | null; meant?: string; note?: string; told?: boolean; compact?: { keep: string | null }; attachmentIds?: string[] } = {}) {
     const host = this.#host;
     const kind = options.kind ?? 'message';
@@ -162,12 +138,9 @@ export class Messaging {
     if (counts && count > this.#options.limit()) {
       throw new Error(`These two conversations have used their ${this.#options.limit()} messages. Ask the user how to go on.`);
     }
-    // Compacting is a turn of its own; the message goes behind it, not into it or the turn it follows.
     const compacted = target && options.compact
       ? await host.compact(target.id, { instructions: options.compact.keep, asAgent: self.id }).then(() => true, (error: unknown) => errorText(error))
       : false;
-    // The key of the sender's line goes in with the message, so the turn it starts or joins knows
-    // who waits from the moment it is in (`asksOf`).
     const key = randomUUID();
     const sent = await host.send({
       ...(compacted === true ? { delivery: 'queue' as const } : {}),
@@ -187,14 +160,11 @@ export class Messaging {
     return { reached, delivery: compacted === true ? 'compacting' : sent.delivery, notCompacted: typeof compacted === 'string' ? compacted : null };
   }
 
-  /// Tells a conversation something that asks for no answer: while `self` has a turn running, when
-  /// that ends, with its answer if one goes there.
   async tell(self: Conversation, target: Conversation, word: Word): Promise<void> {
     this.#held.add(self.id, target.id, word);
     if (!this.#host.read.runningTurn(self.id)) this.#tellHeld(self);
   }
 
-  /// Sends what was kept for conversations no answer went to, one notice each.
   #tellHeld(conversation: Conversation): void {
     for (const to of this.#held.recipients(conversation.id)) {
       const target = this.#host.read.conversation(to);
@@ -204,26 +174,20 @@ export class Messaging {
     }
   }
 
-  /// After a start: what the Host closed on before it was sent. A turn still to go on sends it at its end.
   tellLeft(conversation: Conversation): void {
     if (!this.#host.read.runningTurn(conversation.id) && !toGoOn(this.#host, conversation.id)) this.#tellHeld(conversation);
   }
 
-  /// Whether `self` coordinates the project `target` is a conversation of, here.
   #leads(self: Conversation, target: Conversation | null): boolean {
     return Boolean(target && target.id !== self.id && target.cwd === self.cwd && standing(self)?.coordinator);
   }
 
-  /// Whether the conversation (or one to be made in `cwd`) is a member of a project whose
-  /// coordinator speaks to the user: its turns other conversations start answer them alone, and
-  /// what it has for the user goes to the coordinator.
   member(conversation: Conversation | null, cwd: string | null): boolean {
     if (!cwd || (conversation && (conversation.kind !== 'project' || standing(conversation)?.coordinator))) return false;
     const coordinator = this.#options.coordinatorOf(cwd);
     return Boolean(coordinator && coordinator.id !== conversation?.id);
   }
 
-  /// `conversation_send`.
   async sendTool(args: Record<string, unknown>, conversationId: string): Promise<{ text: string; isError?: boolean } | string> {
     const host = this.#host;
     const text = String(args.text ?? '').trim();
@@ -283,8 +247,6 @@ export class Messaging {
     }
   }
 
-  /// The coordinator a message for another project goes to instead, and what it was meant for: a
-  /// conversation of that project, or a new one there. None within the sender's own project.
   #meant(self: { id: string; cwd: string } | null, target: Conversation | null, args: { project?: unknown; title?: unknown; role?: unknown }) {
     const cwd = target?.cwd ?? (optional(args.project) ? folderPath(this.#host.paths.home, String(args.project).trim()) : null);
     if (!cwd || cwd === self?.cwd) return null;
@@ -294,7 +256,6 @@ export class Messaging {
     return { coordinator, what: target ? `conversation "${target.title}"` : `a new conversation${named ? ` "${named}"` : ''}` };
   }
 
-  /// `conversation_reply`: the answer to messages this turn received, to one sender or the only one.
   async replyTool(args: Record<string, unknown>, conversationId: string): Promise<{ text: string; isError?: boolean } | string> {
     const host = this.#host;
     const text = String(args.text ?? '').trim();
@@ -307,7 +268,6 @@ export class Messaging {
     const senders = bySender(asks);
     if (!senders.length) return { text: 'No message waits for an answer in this turn; conversation_send starts an exchange.', isError: true };
     const wanted = optional(args.to);
-    // Without `to`: the one not answered yet, else the only one.
     const unanswered = bySender(asks.filter(ask => !answered.has(ask.key)));
     const chosen = wanted
       ? senders.filter(ask => ask.from === wanted || asks.some(other => other.line === wanted && other.from === ask.from) || this.#senderName(ask)?.toLowerCase() === wanted.trim().toLowerCase())
@@ -338,7 +298,6 @@ export class Messaging {
       let attachmentIds: string[] = [];
       try {
         attachmentIds = await keepHere(host, files);
-        // Its role may have gone to another while the files were copied.
         const to = heirOf(host, sender.from);
         await this.#held.give(self.id, to, held => host.send({
           requestId: `relay:${randomUUID()}`, conversationId: to, asAgent: self.id, text: [limited(text), ...held].join('\n\n'), attachmentIds,
@@ -352,7 +311,6 @@ export class Messaging {
     } else if (files.length) {
       return { text: 'The conversation that asked is gone, so the answer and its files were not sent.', isError: true };
     }
-    // Where the conversation was when it answered: work after it means the final answer goes too.
     const at = host.read.recentItems(self.id, 1)[0]?.position ?? -1;
     recordAnswered(host, self.id, turn.id, keys, at);
     return `Answered ${this.#describeSender(sender)}${withFiles(files.length)}.${cutNote(text)} If this turn goes on with what it asked, it also gets the turn's final answer; if this answer is all it needs, end the turn.`;
@@ -367,20 +325,15 @@ export class Messaging {
     return `${ask.from}${name ? ` ("${name}")` : ''}${ask.machine ? ` on ${this.#host.machines.find(ask.machine)?.name ?? ask.machine}` : ''}`;
   }
 
-  /// When a turn ends, its senders are answered. Those of one a restart cut are by the turn that
-  /// goes on from it, or told when none will (`turnAbandoned`).
   turnEnded(conversation: Conversation, turn: Turn): void {
     if (turn.failure?.class !== 'host_restart') this.answer(conversation, turn);
   }
 
-  /// Each sender still waiting gets the turn's final answer once, and each of its lines its state.
   answer(conversation: Conversation, turn: Turn): void {
     const host = this.#host;
     const { asks, turnIds } = asksOf(host, conversation.id, turn);
     const answered = answeredIn(host, conversation.id, turnIds);
     forgetAnswered(host, conversation.id, turnIds);
-    // One answered at once hears again only when the turn went on working after that answer, as
-    // after a word that the message came: what it asked for is in the final answer.
     const worked = new Map<number, boolean>();
     const workedAfter = (at: number) => worked.get(at) ?? worked.set(at, workSince(host, conversation.id, new Set(turnIds), at)).get(at)!;
     // Why a turn failed goes also to those its agent had nothing for.
@@ -389,13 +342,10 @@ export class Messaging {
       const at = answered.get(ask.key);
       return !none(ask) && (at === undefined || (turn.status !== 'interrupted' && workedAfter(at)));
     });
-    // Work it goes on with in the background is what they asked for too, also of those it
-    // answered at once: the turn its agent begins by itself once that is done answers them again.
     const going = turn.status === 'completed' && conversation.continues === 'background';
     if (going) carry(host, conversation.id, [...carried(host, conversation.id), ...asks]);
     else if (takesCarried(host, conversation.id, turn)) carry(host, conversation.id, []);
     const here = party(conversation);
-    // What it goes on with in the background is still to come: their lines go on waiting.
     for (const ask of going ? [] : asks.filter(entry => none(entry) && !answered.has(entry.key))) {
       if (ask.machine) reply(host, ask.machine, { to: ask.from, key: ask.key, text: null, nothing: true, status: 'completed', state: NO_ANSWER, from: here });
       else if (host.read.conversation(ask.from)) this.#nothingFrom(here, ask.line ?? ask.from, ask.key);
@@ -415,7 +365,6 @@ export class Messaging {
       if (!senders.has(ask.from)) continue;
       this.#settle(ask.line ?? ask.from, ask.key, { status: settled(turn), display: sentDisplay(here, turn.status === 'completed' ? 'done' : 'failed', stateName(turn)) });
     }
-    // Stopped by the user, who knows and decides what comes next: no answer goes.
     const sent = (turn.status === 'interrupted' ? [] : [...senders]).map(sender =>
       this.#held.give(conversation.id, sender, held => host.send({
         requestId: `relay:${randomUUID()}`, conversationId: sender, asAgent: conversation.id, text: [turnAnswer(host, turn), ...held].join('\n\n'),
@@ -424,7 +373,6 @@ export class Messaging {
         host.log('reply.failed', { conversationId: conversation.id, error: String(error) });
         return [];
       }));
-    // What goes of a turn that did not complete is why, not its answer.
     if (turn.status === 'completed' && (asks.length || turn.ext.relay)) {
       const atOnce = asks.filter(ask => answered.has(ask.key)), away = open.filter(ask => ask.machine);
       void Promise.all(sent).then(local => host.answeredTo(turn.id, bySender([...atOnce, ...away, ...local.flat()])
@@ -448,7 +396,6 @@ export class Messaging {
     const here = party(conversation);
     const telling = new Set(bySender(asks));
     for (const ask of asks) {
-      // Each line ends; the words go to each sender once.
       const tells = telling.has(ask);
       if (ask.machine) {
         reply(host, ask.machine, { to: ask.from, key: ask.key, text: tells ? text : null, status: 'completed', state: '已收到回答', from: here, ...(tells ? { answer: randomUUID() } : {}) });
@@ -476,8 +423,6 @@ export class Messaging {
     }
   }
 
-  /// An answer with files for a sender on another machine, which fetches them before it delivers
-  /// it: why it did not go, or null once it is there.
   async #replyAway(machine: string, answer: Reply, files: File[]): Promise<string | null> {
     const host = this.#host;
     const name = host.machines.find(machine)?.name ?? machine;
@@ -493,8 +438,6 @@ export class Messaging {
     }
   }
 
-  /// Sends to a conversation on another machine, which delivers it as a message from this one,
-  /// once it has the files the message carries.
   async #sendAway(
     machine: MachineInfo, self: Conversation, args: Record<string, unknown>, text: string, files: File[],
     preResolved?: { to: string | null; receiver: string | null | undefined; former: string | null }
@@ -545,22 +488,18 @@ export class Messaging {
     return `Sent to conversation ${reached.id} ("${reached.title}") in ${reached.cwd} on ${machine.name}${withFiles(files.length)}.${renamed}${redirected} ${deliveryText(reached.delivery)} ${answerText(args.notice === true)}`;
   }
 
-  /// A message from a conversation on another machine, delivered here as one from its agent.
   async deliver(from: MachineInfo, params: Delivery): Promise<Delivered> {
     const host = this.#host;
     const route = () => {
       const found = params.to ? find(host, this.#options.names, '', params.to, { exact: true }) : null;
       if (found && 'error' in found) throw new Error(found.error.replace('project_conversations lists them.', `project_conversations lists them on ${host.info.name}.`));
-      // From another machine, always another project: one with a coordinator takes it through it.
       const meant = this.#meant(null, found?.conversation ?? null, params);
       return { found, meant, target: meant?.coordinator ?? found?.conversation ?? null };
     };
     let { found, meant, target } = route();
     if (params.expectedReceiver !== undefined && target && target.id !== params.expectedReceiver) return { recheck: target.id };
-    // Its files come first: a message whose files did not come whole is not delivered.
     const attachmentIds = params.files?.length ? await fetchFiles(host, from.id, params.filesKey ?? '', params.files) : [];
     try {
-      // The project may have another coordinator by now.
       if (attachmentIds.length) ({ found, meant, target } = route());
     } catch (error) {
       await discard(host, attachmentIds);
@@ -592,11 +531,9 @@ export class Messaging {
     return { ...party(reached), delivery: sent.delivery, turnId: sent.turnId, former: meant ? null : found?.former ?? null, meant: meant?.what ?? null };
   }
 
-  /// The answer of a conversation on another machine to one here.
   async received(from: MachineInfo, params: Reply): Promise<null> {
     const host = this.#host;
     if (params.key.startsWith(NOTICE_KEY)) return null;
-    // One with files tells its sender they did not come, as it would if they had not come whole.
     if (!host.read.conversation(params.to)) {
       if (params.files?.length) throw new Error(`The conversation that asked is gone from ${host.info.name}, so the answer and its files were not sent.`);
       return null;
@@ -612,7 +549,6 @@ export class Messaging {
       return null;
     }
     const attachmentIds = params.files?.length ? await fetchFiles(host, from.id, params.filesKey ?? '', params.files) : [];
-    // Read once the files are here: its role may have gone to another while they came.
     const to = heirOf(host, params.to);
     await host.send({
       requestId: `relay:reply:${params.answer ?? params.key}`, conversationId: to, asAgent: { machine: from.id, conversationId: params.from.id }, text: params.text, attachmentIds,
@@ -621,7 +557,6 @@ export class Messaging {
       await discard(host, attachmentIds);
       throw error;
     });
-    // Once it is in: the line of one that did not get in still waits for it.
     settle();
     return null;
   }
@@ -630,9 +565,6 @@ export class Messaging {
     flush(this.#host, machine);
   }
 
-  /// The sender's line about a message it sent, in its running turn: waiting for the answer (the
-  /// sender goes on after its turn ends, `continues: reply`), or `done` already, or as it ended
-  /// when its answer came before this.
   #writeLine(self: Conversation, key: string, data: Record<string, unknown>, done: Settled | null, reached: Party): void {
     const ended = this.#early.get(key) ?? done;
     this.#early.delete(key);
@@ -643,8 +575,6 @@ export class Messaging {
     });
   }
 
-  /// The sender's line ends, shown as no answer follows it, and its agent learns so as its next turn
-  /// starts: it is not woken for that.
   #nothingFrom(other: Party, conversationId: string, key: string): void {
     this.#settle(conversationId, key, { status: 'completed', display: sentDisplay(other, 'done', NO_ANSWER) });
     this.#host.putItem({ conversationId, key, kind: 'x.relay.sent', status: 'completed', data: { awaiting: false } });
@@ -652,7 +582,6 @@ export class Messaging {
     this.#host.state.set(NOTHING, [...new Set([...this.#host.state.get<string[]>(NOTHING, to) ?? [], other.title])], to);
   }
 
-  /// What the agent is told ahead of a turn of those that read its messages and had no answer.
   nothingNote(conversation: Conversation): string | null {
     const titles = this.#host.state.get<string[]>(NOTHING, conversation.id);
     if (!titles) return null;
@@ -660,7 +589,6 @@ export class Messaging {
     return `Read what you sent, and had nothing to say to it: ${titles.map(title => `"${title}"`).join(', ')}. No answer to that is still to come.`;
   }
 
-  /// How a sender's line ended; kept a while for a line not written yet.
   #settle(conversationId: string, key: string, ended: Settled): void {
     this.#early.set(key, ended);
     setTimeout(() => this.#early.delete(key), EARLY_MS).unref();
@@ -668,8 +596,6 @@ export class Messaging {
   }
 }
 
-/// A call that tells the other machine something under a key of its own: made again when that
-/// machine restarted before it answered, as it takes what it already has as it did the first time.
 async function askAgain<T>(host: HostApi, machine: string, method: string, params: unknown): Promise<T> {
   for (;;) {
     try {
@@ -684,7 +610,6 @@ export { projectFolder } from './directory.ts';
 
 export const COMPACT_REFUSED = 'Only the project\'s coordinator has one of its conversations compacted before a new question, and not itself.';
 
-/// `compact` as an agent gives it: what to keep, or yes; null when it is not asked for.
 export function compactAsked(value: unknown): { keep: string | null } | null {
   if (value === true) return { keep: null };
   if (typeof value !== 'string' || !value.trim() || /^(false|no)$/i.test(value.trim())) return null;

@@ -2,14 +2,9 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { Extension } from '../../contracts/extensions.ts';
 
-/// As much of the index as an agent is given, as Claude Code gives its own.
 const INDEX_LINES = 200;
 const INDEX_CHARS = 25_000;
 
-/// One memory for a project, whichever agent works in it: the one an agent here keeps for the
-/// folder (Claude Code's auto memory), which conversations on the other agents read and write the
-/// same way, its index given to them when their session opens. The agent that keeps it is told
-/// nothing when it reads its own here; when another machine runs it for this one, it is told too.
 export function memory(): Extension {
   return {
     name: 'memory',

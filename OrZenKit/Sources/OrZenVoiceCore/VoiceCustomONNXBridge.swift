@@ -40,8 +40,6 @@ final class VoiceNativeONNXRegistry: @unchecked Sendable {
         return id
     }
 
-    // MARK: Bridge Installation (`jsQueue` only)
-
     func install(in ctx: JSContext) {
         installModelFileBridges(in: ctx)
         installAudioFeatureBridges(in: ctx)
@@ -500,8 +498,6 @@ final class VoiceNativeONNXRegistry: @unchecked Sendable {
         ctx.setObject(disposeKV, forKeyedSubscript: "__nativeOnnxDisposeKV" as NSString)
         ctx.setObject(runSession, forKeyedSubscript: "__nativeOnnxRun" as NSString)
     }
-
-    // MARK: Conversion Helpers
 
     private static func makeFloat32Array(_ values: [Float], in ctx: JSContext) -> JSValue {
         let ctxRef = ctx.jsGlobalContextRef!

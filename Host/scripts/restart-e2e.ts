@@ -25,28 +25,23 @@ const asked = process.argv.slice(2);
 const AGENTS = asked.length ? asked : ['claude-code', 'codex', 'pi', 'antigravity'];
 const MODELS: Record<string, string | undefined> = { 'claude-code': 'haiku', pi: process.env.E2E_PI_MODEL ?? 'XAPI/deepseek-v4.1-flash', antigravity: process.env.E2E_AGY_MODEL };
 const MODES: Record<string, string> = { codex: 'full-access', pi: 'default' };
-/// What an agent's own process is called with, apart from the programs it runs in turn.
 const PROGRAMS: Record<string, RegExp> = { 'claude-code': /claude .*--output-format/, codex: /codex.* app-server/, pi: /^pi\s*$/, antigravity: /\bagy\b.* acp/ };
 /// A long command of one conversation's own. Claude Code refuses a bare `sleep` (2.1.345).
 const command = (word: string) => `node -e 'setTimeout(() => {}, 240000)' ${word}`;
 
 const launched = await startLauncher('restart', {
   environment: { ORZEN_DISABLED_EXTENSIONS: 'ucu,tunnel,keep-awake,titles', ORZEN_ONLY_AGENTS: [...new Set(['claude-code', ...AGENTS])].join(',') },
-  // An update waits ten minutes for the turns running here to end.
   edits: [['src/server/updates.ts', 'const QUIET_WAIT_MS = 10 * 60_000;', 'const QUIET_WAIT_MS = 2_000;']]
 });
 const project = join(launched.temporary, 'project');
 mkdirSync(project);
 
 interface Process { pid: number; parent: number; text: string }
-/// Every process of the user's, its command followed by its environment.
 const processes = (): Process[] => execFileSync('/bin/ps', ['eww', '-axo', 'pid=,ppid=,command='], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 })
   .split('\n').flatMap(line => { const match = /^\s*(\d+)\s+(\d+)\s+(.*)$/.exec(line); return match ? [{ pid: Number(match[1]), parent: Number(match[2]), text: match[3]! }] : []; });
 
 interface Watched { name: string; agent: string; word: string; marker: string; client: () => Client; id: string; most: number; seen: Set<number> }
 const watched: Watched[] = [];
-/// Its agent's processes now. Codex has one for all its conversations, known by the Host's data
-/// folder. Pi names its process `pi`, which hides its environment: it is known as a child of the Host.
 function running({ agent, marker, seen }: Watched, all = processes()): number[] {
   const hosts = events('launcher.child.started').map(entry => entry.pid);
   const own = all.filter(entry => PROGRAMS[agent]!.test(entry.text) && (agent === 'pi' ? hosts.includes(entry.parent) || seen.has(entry.pid) : entry.text.includes(marker)));
@@ -79,12 +74,9 @@ const until = async (check: () => boolean, label: string, timeoutMs = 180_000) =
     await new Promise(resolve => setTimeout(resolve, 250));
   }
 };
-/// Every conversation's agent runs its command.
 const working = async () => {
   for (const { name, word } of watched) await until(() => processes().some(entry => entry.text.startsWith('node -e') && entry.text.includes(word)), `${name} 在运行命令`);
 };
-/// Every conversation goes on by itself, in a process that was not there before; whether its agent
-/// runs the command again is its own affair.
 const resumed = async (before: Map<string, Set<number>>) => {
   for (const entry of watched) await until(() => running(entry).some(pid => !before.get(entry.name)!.has(pid)), `${entry.name} 接着做`);
   await new Promise(resolve => setTimeout(resolve, 5_000));
@@ -161,7 +153,6 @@ try {
 } finally {
   app.left = true;
   app.socket?.terminate();
-  // Their native sessions go with them.
   for (const entry of watched) {
     await entry.client().call('turn.interrupt', { conversationId: entry.id }).catch(() => undefined);
     await entry.client().call('conversation.delete', { id: entry.id }).catch(error => console.error(`  没有删掉 ${entry.name}：${error.message}`));

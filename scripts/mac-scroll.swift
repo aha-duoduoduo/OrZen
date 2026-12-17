@@ -22,8 +22,6 @@ guard arguments.count >= 4, let pid = pid_t(arguments[1]), let perFrame = Int32(
     exit(64)
 }
 
-// The process's largest window on screen; the events land in its middle, a little right of
-// center, where the transcript is.
 let windows = (CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? [])
     .filter { ($0[kCGWindowOwnerPID as String] as? pid_t) == pid && ($0[kCGWindowLayer as String] as? Int) == 0 }
     .compactMap { info -> (number: Int, bounds: CGRect)? in
@@ -54,8 +52,6 @@ guard let sky = dlopen("/System/Library/PrivateFrameworks/SkyLight.framework/Sky
 let slPost = unsafeBitCast(postSymbol, to: PostFn.self)
 let slSetInt = unsafeBitCast(setIntSymbol, to: SetIntFn.self)
 let slSetLocation = unsafeBitCast(setLocationSymbol, to: SetLocationFn.self)
-// Raw event fields: the process the event is for, its window, the window under the pointer
-// and the one that handles it.
 let targetPID: UInt32 = 40, windowField: UInt32 = 51, windowUnder: UInt32 = 91, windowHandling: UInt32 = 92
 
 func post(_ pixels: Int32, phase: Int64) {

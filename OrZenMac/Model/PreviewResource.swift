@@ -1,25 +1,17 @@
 import Foundation
 import OrZenKit
 
-/// A page or a file the right panel shows. A file is taken with the machine and conversation it
-/// was linked from, so it is read from there whatever is chosen afterwards.
 @MainActor
 struct PreviewResource {
     enum Content: Equatable {
         case web(URL)
         case file(path: String, line: Int?)
-        /// What a turn changed in a file, `path` as the turn's snapshot names it.
         case diff(turnId: String, path: String)
-        /// The copy the Host kept of what a conversation showed.
         case attachment(AttachmentRef)
     }
-    /// How it shows: a page in WebKit, Markdown set as a document, a picture, PDF, video or
-    /// sound in the viewer's own pages, a file's changes as lines added and removed, anything else
-    /// as text.
     enum Kind { case web, page, markdown, picture, document, video, text, diff }
 
     var content: Content
-    /// The machine a file is on; nil for a page.
     var host: HostModel?
     var conversationId: String?
 
@@ -42,7 +34,6 @@ struct PreviewResource {
         }
     }
 
-    /// As the viewer's pages take it.
     var mediaItem: MediaItem? {
         let scope = "\(host?.id ?? "")|\(conversationId ?? "")"
         switch content {
@@ -60,7 +51,6 @@ struct PreviewResource {
         }
     }
 
-    /// The whole address or path, shown under the pointer.
     var whole: String {
         switch content {
         case .web(let url): url.absoluteString
@@ -100,11 +90,8 @@ struct PreviewResource {
     }
 }
 
-/// A file made ready to show: where it is read from (a copy, for one on another machine) and,
-/// for text, what it says, set in its colors.
 struct LoadedPreview: @unchecked Sendable {
     var url: URL
-    /// The copy's own folder, removed with it.
     var copy: URL?
     var text: NSAttributedString?
     var document: DocumentText?
@@ -115,11 +102,7 @@ struct LoadedPreview: @unchecked Sendable {
 }
 
 enum PreviewLoader {
-    /// Where copies of other machines' files are kept while shown; emptied at launch, so one left
-    /// by a quit does not stay.
     static let copies = FileManager.default.temporaryDirectory.appendingPathComponent("OrZen Previews", isDirectory: true)
-    /// Text past this shows cut: set in colors and laid out as one view, more would hold up the
-    /// panel.
     private static let textLimit = 400_000
 
     @MainActor
@@ -163,8 +146,6 @@ enum PreviewLoader {
         }.value
     }
 
-    /// What a file of text shows: Markdown set as a document, the rest in its language's colors,
-    /// as code is in answers. A file that is not text says so, and its first part shows when it is long.
     private nonisolated static func set(_ ready: inout LoadedPreview, kind: PreviewResource.Kind, data: Data, path: String) throws {
         guard kind == .text || kind == .markdown else { return }
         guard !data.prefix(8_000).contains(0), var string = String(data: data, encoding: .utf8) ?? String(data: data, encoding: .isoLatin1) else {

@@ -59,7 +59,6 @@ struct LimitsSection: View {
         }
         if limits.resetCount > 0 || limits.resetsQuery != nil {
             let opened = actions.opened.contains(account.id)
-            // Opened, its resets fade in as one block below it, as a machine's details do.
             VStack(spacing: 0) {
                 Button {
                     withAnimation(.easeOut(duration: 0.18)) {

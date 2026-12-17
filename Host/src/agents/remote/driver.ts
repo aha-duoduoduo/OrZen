@@ -31,13 +31,11 @@ const SETTINGS_WAIT_MS = 5_000;
 const CLOSE_WAIT_MS = 10_000;
 
 interface RemoteDriverOptions {
-  /// The machine whose Claude Code this one uses, by name or Host id; `use` changes it.
   runner: string;
   environment: () => Promise<NodeJS.ProcessEnv>;
   log: Log;
 }
 
-/// How a session reaches the machine that runs it.
 interface Runner {
   call<T = any>(method: string, params?: unknown, signal?: AbortSignal): Promise<T>;
   note(method: string, params?: unknown): void;
@@ -47,13 +45,11 @@ interface Runner {
 interface Bridge {
   url: string;
   headers: Record<string, string>;
-  /// What the server gave as its session, for the next request.
   session: string | null;
 }
 
 interface OpenSession {
   ref: string;
-  /// The machine it runs on, by its Host's id.
   machine: string;
   listener: (event: AgentEvent) => void;
   tools: MachineTools;
@@ -61,10 +57,6 @@ interface OpenSession {
   session: RemoteSession | null;
 }
 
-/// Claude Code on another machine, for a machine that has none (docs/connection.md): the other
-/// machine's Host runs it, with its login and its records, and this one owns the conversation. Its
-/// file and shell tools run here, through MCP, so it works on this machine's files. The two talk
-/// over the machine connections: `claude.*` there, `claude-client.*` here.
 export class RemoteDriver implements AgentDriver {
   readonly id = AGENT;
   readonly options = [defaultPermissionOption(CLAUDE_PERMISSION_MODES, 'bypassPermissions'), ...compactionOptions()];
@@ -74,7 +66,6 @@ export class RemoteDriver implements AgentDriver {
   #options: RemoteDriverOptions;
   #machines: MachineNetwork | null = null;
   #sessions = new Map<string, OpenSession>();
-  /// Tool calls running here, by the other side's request, so one can be stopped.
   #running = new Map<string, { abort: AbortController; machine: string }>();
   #status = new ProbeCache(() => this.#check(), status => status.available);
   #release: (() => void)[] = [];
@@ -84,14 +75,12 @@ export class RemoteDriver implements AgentDriver {
     this.#options = { ...options };
   }
 
-  /// Uses another machine's Claude Code from now on; sessions open on the last one go on there.
   use(runner: string): void {
     if (runner === this.#options.runner) return;
     this.#options.runner = runner;
     this.#status.forget();
   }
 
-  /// The machine connections, once the Host has them.
   attach(machines: MachineNetwork): void {
     this.#machines = machines;
     this.#release.push(
@@ -107,7 +96,6 @@ export class RemoteDriver implements AgentDriver {
     return this.#status.get();
   }
 
-  /// The machine that runs Claude Code, connected within the wait; or why not.
   async #reach(): Promise<{ machine: MachineInfo; runner: Runner } | { reason: string }> {
     const machine = this.#machine();
     if (!this.#machines || !machine) return { reason: `还不认识运行 Claude Code 的主机（${this.#options.runner}），请在 Mac App 的设置里添加它` };
@@ -144,7 +132,6 @@ export class RemoteDriver implements AgentDriver {
     if ('reason' in reached) return { ...base, reason: reached.reason };
     try {
       const status = await reached.runner.call<AgentStatus>('status');
-      // The machine's own: its options and its sign-in, which only that machine makes again.
       const { options: _options, login: _login, ...rest } = status;
       return {
         ...rest,
@@ -167,7 +154,6 @@ export class RemoteDriver implements AgentDriver {
     const servers: { name: string; trusted: boolean; timeoutSeconds?: number }[] = [{ name: REMOTE_TOOLS_SERVER, trusted: false, timeoutSeconds: 3_600 }];
     for (const server of options.mcpServers) {
       if (server.type !== 'http') {
-        // A program here could be run, but not reached from there without more than this.
         this.#options.log('remote.mcp.skipped', { server: server.name });
         continue;
       }
@@ -183,7 +169,6 @@ export class RemoteDriver implements AgentDriver {
         ...(options.compactAt ? { compactAt: options.compactAt } : {}),
         instructions: await this.#instructions(options), servers, ...(options.history?.length ? { history: options.history } : {})
       }, options.signal);
-      // Given up once that machine had it, it opens there all the same, and is closed then.
       options.signal?.addEventListener('abort', () => void opening.then(() => reached.runner.note('closeLater', { ref }), () => undefined), { once: true });
       const opened = await unlessGivenUp(opening, options.signal);
       open.session = new RemoteSession(reached.runner, ref, opened.nativeId, opened.model, () => this.#sessions.delete(ref));
@@ -215,15 +200,12 @@ export class RemoteDriver implements AgentDriver {
     return this.#call('branch', input);
   }
 
-  /// The memory of `cwd` the machine running Claude Code kept there; null when it is not connected
-  /// now.
   async leftMemory(cwd: string): Promise<MemoryFile[] | null> {
     const machine = this.#machine();
     if (!machine || !this.#machines?.find(machine.id)?.online) return null;
     return this.#runner(machine.id).call<MemoryFile[]>('memoryLeft', { cwd });
   }
 
-  /// Tells it those files are kept here now.
   async memoryTaken(cwd: string, names: string[]): Promise<void> {
     await this.#call('memoryTaken', { cwd, names });
   }
@@ -265,8 +247,6 @@ export class RemoteDriver implements AgentDriver {
     this.#limitsListeners.push(listener);
   }
 
-  /// That machine's account, as a reply there changed it: ours only while it is the one used, as a
-  /// session goes on where it was opened after another machine is chosen.
   #limitsTold(machine: string, limits: UsageLimits): void {
     if (machine !== this.#machine()?.id) return;
     for (const listener of this.#limitsListeners) listener({ ...limits, elsewhere: true });
@@ -292,7 +272,6 @@ export class RemoteDriver implements AgentDriver {
     for (const release of this.#release.splice(0)) release();
   }
 
-  /// What the other side asks: one MCP request, for the tools here or a server this machine reaches.
   async #answer(method: string, params: any): Promise<unknown> {
     if (method !== 'mcp') throw new Error(`不支持 ${method}`);
     const open = this.#sessions.get(params.ref);
@@ -385,7 +364,6 @@ class RemoteSession implements AgentSession {
     return withTimeout(this.#update(settings), SETTINGS_WAIT_MS).catch(() => 'restart' as const);
   }
 
-  /// The other machine's session takes it at once, as one there does.
   permissionNow(permissionMode: string | null): void {
     void this.#update({ permissionMode }).catch(() => undefined);
   }
@@ -401,8 +379,6 @@ class RemoteSession implements AgentSession {
   }
 }
 
-/// A turn's input as it can travel: pictures with their bytes, as they are not on the other machine.
-/// Other files stay as paths here, which the tools here read.
 async function portable(input: AgentTurnInput): Promise<AgentTurnInput & { attachments: (AgentTurnInput['attachments'][number] & { data?: string })[] }> {
   return {
     ...input,
@@ -415,7 +391,6 @@ function serverEntry(server: McpServer): { name: string; trusted: boolean; timeo
   return { name: server.name, trusted: Boolean(server.trusted), ...(server.timeoutSeconds ? { timeoutSeconds: server.timeoutSeconds } : {}) };
 }
 
-/// One JSON-RPC message to an MCP server this machine reaches, and its answer.
 async function forward(bridge: Bridge, message: unknown, signal: AbortSignal): Promise<unknown> {
   const response = await fetch(bridge.url, {
     method: 'POST', signal,
@@ -430,7 +405,6 @@ async function forward(bridge: Bridge, message: unknown, signal: AbortSignal): P
   const text = await response.text();
   if (!response.ok) throw new Error(`MCP 服务返回 ${response.status}`);
   if (!(response.headers.get('content-type') ?? '').includes('text/event-stream')) return JSON.parse(text);
-  // The last message of the stream with an ID is the answer; before it, progress.
   const id = (message as { id?: unknown }).id;
   const answers = text.split('\n').filter(line => line.startsWith('data:')).map(line => JSON.parse(line.slice(5)) as { id?: unknown });
   return answers.findLast(answer => answer.id === id) ?? null;

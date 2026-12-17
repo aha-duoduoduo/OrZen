@@ -86,7 +86,6 @@ export function registerAgentSchedules(host: HostApi, plan: (schedule: Schedule,
   });
 }
 
-/// A schedule's calendar, when it repeats.
 export function calendarOf(schedule: Schedule): Calendar | null {
   if (!schedule.daily && !schedule.everyMinutes) return null;
   return { daily: schedule.daily ?? null, everyMinutes: schedule.everyMinutes, days: schedule.days ?? null, until: schedule.until };

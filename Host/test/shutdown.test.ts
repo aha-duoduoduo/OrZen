@@ -47,7 +47,6 @@ test('apps that connect again while the Host closes do not hold it open', { time
     enrollMachines([runner, user]);
     const sent = await client.call('message.send', { requestId: 'r1', create: { agent: 'claude-code', cwd: directory.path }, text: 'x' });
     const session = await waitFor(() => claude.sessions.find(entry => entry.sent.length));
-    // At work on it: a message it did not have yet goes to the next Claude Code instead.
     session.emit({ type: 'item', nativeId: 'a', kind: 'assistant', status: 'running', data: { text: '在做' } });
     await waitFor(() => user.store.turn(sent.turnId)?.firstOutputAt);
     session.close = () => new Promise(resolve => setTimeout(resolve, 500));
@@ -69,7 +68,6 @@ test('apps that connect again while the Host closes do not hold it open', { time
   }
 });
 
-/// The same night, the two conversations' old processes went on for minutes beside the new Host's.
 test('the next Host ends the processes a killed one left, and no other that has one of their numbers', { timeout: 20_000 }, async () => {
   const folder = join(directory.path, 'agent-processes');
   const left = spawn('/bin/sh', ['-c', 'trap "" TERM; while :; do sleep 0.1; done'], { stdio: 'ignore' });

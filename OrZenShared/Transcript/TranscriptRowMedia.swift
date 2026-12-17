@@ -5,8 +5,6 @@ import AppKit
 import UIKit
 #endif
 
-/// One picture of a row, where the row's layout puts it: drawn when it is here, a box while it
-/// loads, a line saying so when it could not be read.
 struct ShownPicture {
     var id: String
     var image: PlatformImage?
@@ -14,21 +12,17 @@ struct ShownPicture {
     var alt: String
     var frame: CGRect
 
-    /// The words under it: its own, or that it could not be read.
     var caption: String {
         guard failed else { return alt }
         return alt.isEmpty ? String(localized: "图片读取失败") : String(localized: "图片读取失败：\(alt)")
     }
 
-    /// What it is read out as: one that could not be read says so, as its box does.
     var spoken: String { failed ? caption : alt.isEmpty ? String(localized: "图片") : alt }
 }
 
-/// A file sent with a message, on its tile in the bubble: each app draws its own.
 @MainActor
 protocol AttachmentTileView: AnyObject {
     var onOpen: (() -> Void)? { get set }
-    /// What the viewer knows it by, which a video's picture is not.
     var mediaId: String { get set }
     func show(_ attachment: AttachmentRef, key: String, image: PlatformImage?)
     func arrived(_ image: PlatformImage?, for key: String)
@@ -40,7 +34,6 @@ protocol AttachmentTileView: AnyObject {
 extension TranscriptRows {
     var mediaContext: MediaContext { MediaContext(host: host, conversationId: model?.id) }
 
-    /// A row of pictures: each as it is now, those not here yet asked for.
     func pictures(_ refs: [MediaRef], frames: [CGRect]) -> [ShownPicture] {
         let store = ImageStore.shared
         return refs.enumerated().map { index, ref in
@@ -56,7 +49,6 @@ extension TranscriptRows {
         }
     }
 
-    /// A picture of a row tapped: one from the web loads first, then opens like any other.
     func picked(_ index: Int, of refs: [MediaRef], open: (MediaItem) -> Void) {
         guard refs.indices.contains(index) else { return }
         let item = MediaItem(refs[index], scope: imageScope)
@@ -68,7 +60,6 @@ extension TranscriptRows {
         }
     }
 
-    /// The picture of a step: what it read or made, or what its tool handed back.
     func stepPicture(_ detail: StepDetail) -> (item: MediaItem, shown: ShownPicture) {
         let store = ImageStore.shared
         let item = MediaItem(detail, scope: imageScope)
@@ -78,13 +69,10 @@ extension TranscriptRows {
         return (item, ShownPicture(id: item.id, image: store.image(item.id), failed: size == .zero, alt: item.name, frame: CGRect(origin: .zero, size: box)))
     }
 
-    /// The sound of a step, as its tool handed it back: as wide as a sound in an answer, or the
-    /// step's text.
     func stepSoundSize(_ detail: StepDetail) -> CGSize {
         CGSize(width: min(MediaMetrics.soundWidth, DetailMetrics.textWidth(detail, column: columnWidth)), height: MediaMetrics.soundHeight)
     }
 
-    /// Under a file's name: a PDF's pages, a file's size.
     func fileDetail(_ item: MediaItem, attachment: AttachmentRef?) -> String {
         var parts: [String] = []
         if item.kind == .pdf, let pages = ImageStore.shared.note(item.posterKey) { parts.append(String(localized: "\(Int(pages)) 页")) }
@@ -92,7 +80,6 @@ extension TranscriptRows {
         return parts.joined(separator: " · ")
     }
 
-    /// A video's or PDF's first picture, made on its machine; none for one on the web.
     func requestPoster(_ item: MediaItem, web: Bool) {
         guard !web else { return }
         awaitPicture(item.posterKey, fetch: mediaContext.poster(item))

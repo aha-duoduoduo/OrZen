@@ -32,11 +32,8 @@ if [[ "$("$NODE_BIN" -p 'const [a, b] = process.versions.node.split(".").map(Num
 fi
 NODE=("$NODE_BIN" --disable-warning=ExperimentalWarning)
 
-# Copies the Host, installs its dependencies in the copy and checks that it loads, while the
-# running Host goes on.
 /bin/mkdir -p "$ROOT"
 VERSION="$("${NODE[@]}" "$HOST_DIR/scripts/stage-runtime.ts" --source "$HOST_DIR" --root "$ROOT")"
-# Built aside and moved in once the old Host has stopped, as it may be running from the old one.
 NEW_APP="$(/usr/bin/mktemp -d)/OrZen Host.app"
 "$HOST_DIR/macos/build-app.sh" "$NEW_APP"
 
@@ -62,7 +59,6 @@ plist "Add :EnvironmentVariables:ORZEN_BIND_ADDRESS string 0.0.0.0"
 plist "Add :EnvironmentVariables:ORZEN_DATA_DIR string $RUNTIME_PARENT"
 plist "Add :EnvironmentVariables:ORZEN_PORT string $PORT"
 plist "Add :EnvironmentVariables:ORZEN_DEFAULT_CWD string $HOME/Documents"
-# Agent locations given to the installer are kept, e.g. ORZEN_CODEX_PATH=/usr/local/bin/codex.
 for name in ORZEN_CODEX_PATH ORZEN_CLAUDE_PATH ORZEN_PI_PATH ORZEN_TMUX_PATH; do
   if [[ -n "${!name:-}" ]]; then plist "Add :EnvironmentVariables:$name string ${!name}"; fi
 done
@@ -93,7 +89,6 @@ done
 /bin/rmdir "$(dirname "$NEW_APP")"
 /bin/mkdir -p "$ROOT/launcher"
 /bin/cp "$ROOT/versions/$VERSION/launcher/launcher.ts" "$ROOT/launcher/launcher.ts"
-# The version's own copy installs it: the one in $ROOT/launcher may not load yet (see launcher.ts).
 "${NODE[@]}" "$ROOT/versions/$VERSION/launcher/launcher.ts" --root "$ROOT" --install "$VERSION"
 
 /bin/launchctl bootstrap "gui/$(id -u)" "$PLIST_PATH"

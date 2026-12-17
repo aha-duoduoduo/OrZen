@@ -3,19 +3,12 @@ import Foundation
 import Observation
 import OrZenKit
 
-/// Projects' own marks, drawn in place of the folder in the sidebar. The Host finds the pictures
-/// that may be a project's logo (`files.icon`); the first that makes a clear one-color mark
-/// (`LogoMark`) is kept on this Mac with what it was made from, so a launch shows it at once and
-/// only a changed picture is read again. Each project the sidebar shows is asked about once a
-/// launch, again under a name given to it then, and when the Host says its icon was chosen.
 @MainActor @Observable
 final class ProjectIcons {
     static let shared = ProjectIcons()
 
     private(set) var marks: [String: LogoMark] = [:]
     @ObservationIgnored private var asked: Set<String> = []
-    /// Told of each project's mark as it is had, from what this device kept or anew: the phone
-    /// keeps a copy where its Live Activity can draw it.
     @ObservationIgnored var had: ((HostModel, String, LogoMark) -> Void)?
 
     func mark(host: HostModel, cwd: String) -> LogoMark? {
@@ -53,8 +46,6 @@ final class ProjectIcons {
         }
     }
 
-    /// An agent is about to make a picture a project's icon (`set_project_icon`): this device says
-    /// whether it draws a mark of it, with the mark, or why not, so the agent can tell the user.
     func check(_ request: JSONValue?, for host: HostModel) {
         guard let id = request?["id"]?.string, let svg = request?["svg"]?.string, let data = Data(base64Encoded: svg) else { return }
         Task {
@@ -68,11 +59,8 @@ final class ProjectIcons {
         }
     }
 
-    /// Kept with what a mark was made from: a reader that reads more (the phone's SVG) reads again
-    /// the pictures an older one made nothing of.
     private static let reader = "reader 3"
 
-    /// Beside the machine's cached conversations.
     private static func folder(_ host: String) -> URL {
         SnapshotStore.folder(host).appendingPathComponent("icons", isDirectory: true)
     }
@@ -82,7 +70,6 @@ final class ProjectIcons {
     }
 }
 
-/// A project's mark as kept, and the candidates it was made from; no mark when none made one.
 private struct Kept: Codable, Sendable {
     var source: String
     var png: Data?

@@ -1,8 +1,6 @@
 import Foundation
 
-/// Attachments, over HTTP on the same machine and port as the socket.
 extension HostConnection {
-    /// `/v2/attachments` on the same machine and port as the socket.
     private func attachmentsURL(_ id: String? = nil) -> URL? {
         guard var parts = URLComponents(url: address, resolvingAgainstBaseURL: false) else { return nil }
         parts.scheme = parts.scheme == "wss" ? "https" : "http"
@@ -11,13 +9,11 @@ extension HostConnection {
         return parts.url
     }
 
-    /// Uploads a file for a message; its id goes into `attachmentIds`.
     public func upload(_ data: Data, name: String, type: String, conversationId: String?) async throws -> AttachmentRef {
         let request = try uploadRequest(name: name, type: type, conversationId: conversationId)
         return try uploaded(try await session.upload(for: request, from: data))
     }
 
-    /// A file read from where it is as it goes, for one too large to hold, such as a video.
     public func upload(file: URL, name: String, type: String, conversationId: String?) async throws -> AttachmentRef {
         let request = try uploadRequest(name: name, type: type, conversationId: conversationId)
         return try uploaded(try await session.upload(for: request, fromFile: file))
@@ -46,8 +42,6 @@ extension HostConnection {
         return try JSONDecoder().decode(UploadResult.self, from: body).attachment
     }
 
-    /// An attachment's content, to show it.
-    /// Where a player reads an attachment by parts: it sets no headers, so the token is in it.
     public func playable(attachment id: String) -> URL? {
         guard let address = attachmentsURL(id), let token = token(), var parts = URLComponents(url: address, resolvingAgainstBaseURL: false) else { return nil }
         parts.queryItems = [URLQueryItem(name: "token", value: token)]

@@ -12,9 +12,6 @@ struct HostMethodsTests {
         #expect(!missing.contains("message.send"))
     }
 
-    /// Every method the apps call is in the list, so a Host without it is caught. A call names its
-    /// method whole where it is made, as a settings page's `change("prompts.setRules", …)` does, so
-    /// this finds it.
     @Test func theListHasEveryMethodTheAppCalls() throws {
         let root = RepositorySources.root
         let pattern = try NSRegularExpression(pattern: #"(?:request|send|call|change)\("([a-z-]+\.[a-zA-Z.]+)""#)

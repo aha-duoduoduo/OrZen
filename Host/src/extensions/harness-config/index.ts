@@ -15,14 +15,12 @@ interface ConfigItem {
   kind: 'mcp' | 'skill';
   name: string;
   agent: string;
-  /// Tells copies apart, across agents and machines, without what they hold going anywhere.
   hash: string;
   detail: string;
   /// `own` is the agent's folder or configuration; `shared` a folder other agents read too;
   /// `plugin` came with a plugin, and cannot be removed from here.
   origin: 'own' | 'shared' | 'plugin';
   plugin?: string;
-  /// A link to a folder that is gone.
   broken?: boolean;
   disabled?: boolean;
   size?: number;
@@ -36,10 +34,6 @@ interface Agent {
   config: NativeConfig;
 }
 
-/// The MCP servers and skills of every agent on this machine, in each agent's own configuration, so
-/// a terminal session has them too. An app reaches every machine: it reads an item from one agent
-/// and writes it to another, here or elsewhere, and nothing here knows of the others.
-/// How often it looks for an agent installed, or UCU, since the last time the Host's own were put in.
 const LOOK_MS = 60_000;
 
 /// `skills` is where the Host's own skills are, its `skills/` folder unless a test says otherwise.
@@ -50,7 +44,6 @@ export function harnessConfig({ skills = BUNDLED_SKILLS, ucu, lookMs = LOOK_MS }
     name: 'harness-config',
     description: '查看和修改这台主机上各 Harness 的 MCP 与 Skill',
     setup(host) {
-      /// Written as `~` in what travels between machines.
       const home = host.paths.home;
       const agent = async (id: unknown): Promise<Agent> => {
         const found = (await host.nativeConfigs()).find(entry => entry.agent === id);
@@ -61,11 +54,9 @@ export function harnessConfig({ skills = BUNDLED_SKILLS, ucu, lookMs = LOOK_MS }
         checkServerName(String(value ?? ''));
         return String(value);
       };
-      /// Other agents' folders, for an agent leaving the one they share.
       const othersFolders = async (id: string): Promise<NativeSkillFolders[]> =>
         Promise.all((await host.nativeConfigs()).filter(entry => entry.agent !== id).map(entry => entry.config.skillFolders()));
 
-      /// Where the agent reads this skill from, looking in its own folder first.
       const skillFolder = async (id: unknown, name: string): Promise<string> => {
         const { config } = await agent(id);
         const folders = await config.skillFolders();
@@ -77,14 +68,11 @@ export function harnessConfig({ skills = BUNDLED_SKILLS, ucu, lookMs = LOOK_MS }
         throw new HostError('not_found', `没有 ${name}`);
       };
 
-      /// A skill goes into the agent's own folder, so that the choice is for this agent alone.
       const place = async (id: string, name: string, incoming: string, folders: NativeSkillFolders) => {
         if (folders.shared) await leaveShared(folders.shared, name, await othersFolders(id));
         await install(incoming, folders.own, name);
       };
 
-      // One change at a time: moving a shared skill looks at what the others have, and `claude mcp`
-      // rewrites a whole file.
       let last: Promise<unknown> = Promise.resolve();
       const inTurn = <T>(work: () => Promise<T>): Promise<T> => {
         const next = last.then(work, work);
@@ -92,9 +80,6 @@ export function harnessConfig({ skills = BUNDLED_SKILLS, ucu, lookMs = LOOK_MS }
         return next;
       };
 
-      // The Host's own skills, and UCU, into every agent here: after each start and so after each
-      // update, when an agent or UCU is installed while it runs, and when the Mac's first start has
-      // installed UCU. What is listed comes after them.
       const findUcu = ucu ?? (() => inMachineHost(host.paths, 'harness-config') ? ucuProgram(host.paths.home) : null);
       let seen = '';
       let retry = new Set<string>();
@@ -153,7 +138,6 @@ export function harnessConfig({ skills = BUNDLED_SKILLS, ucu, lookMs = LOOK_MS }
       host.method('list', async () => {
         await bundled;
         const agents = await host.nativeConfigs();
-        // The same folder is read by several agents, and hashing it again would only take time.
         const summaries = new Map<string, Promise<SkillSummary>>();
         const summary = (path: string) => {
           let known = summaries.get(path);
@@ -216,7 +200,6 @@ export function harnessConfig({ skills = BUNDLED_SKILLS, ucu, lookMs = LOOK_MS }
         return null;
       }));
 
-      /// A new skill from a git repository, into one agent's folder.
       host.method('cloneSkill', params => inTurn(async () => {
         const { agent: id, config } = await agent(params.agent);
         if (typeof params.url !== 'string' || !params.url) throw new HostError('invalid', '需要 git 地址');

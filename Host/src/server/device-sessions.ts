@@ -7,10 +7,6 @@ import type { MachineIdentity } from './machines/identity.ts';
 const NONCE_MS = 2 * 60_000;
 const MAX_NONCES = 200;
 
-/// The owner's devices come in by their certificates (docs/connection.md): a device asks for a
-/// random value, signs it and this Host's id with its own key, and hands that in with its
-/// certificate; when the owner's key signed the certificate and has not taken the device out, the
-/// device gets a token, as a paired one did.
 export class DeviceSessions {
   #identity: MachineIdentity;
   #devices: Devices;
@@ -31,15 +27,14 @@ export class DeviceSessions {
     return { nonce, hostId: this.#identity.hostId };
   }
 
-  /// `previous`: the token the device had from pairing here before certificates (`Devices.admit`).
-  open(certificate: unknown, nonce: string, proof: unknown, previous?: string): { device: Device; token: string } {
+  open(certificate: unknown, nonce: string, proof: unknown): { device: Device; token: string } {
     this.#enrolled();
     const expires = this.#nonces.get(nonce);
     this.#nonces.delete(nonce);
     if (!expires || expires < Date.now()) throw new HostError('expired', '已过期，请重试');
     const body = this.#identity.deviceCertified(certificate);
     if (!body || !this.#identity.proven(body.key, nonce, proof)) throw new HostError('forbidden', '证书或签名不对，或这台设备已被移除');
-    return this.#devices.admit({ id: body.deviceId, name: body.name, platform: body.platform ?? null }, previous);
+    return this.#devices.admit({ id: body.deviceId, name: body.name, platform: body.platform ?? null });
   }
 
   #enrolled(): void {

@@ -1,7 +1,5 @@
 import Foundation
 
-/// How hot the device is and whether it saves power, as a line of the log says it: both slow the
-/// whole phone down, so a slow flight or answer is read with them.
 enum DeviceHeat {
     static var note: String {
         let heat = switch ProcessInfo.processInfo.thermalState {
@@ -15,9 +13,6 @@ enum DeviceHeat {
     }
 }
 
-/// How evenly an arriving answer was shown: the time between one step of its words and the next,
-/// while more had already arrived, and what each step took to build and to show. One line of the
-/// log an answer, as its last words show.
 @MainActor
 final class StreamGauge {
     private var answer: String?
@@ -26,7 +21,6 @@ final class StreamGauge {
     private var waited = false
     private var gaps: [Double] = [], builds: [Double] = [], mains: [Double] = []
 
-    /// A build is on screen: `out` of the answer shows, `waiting` units of it have arrived and not shown.
     func shown(_ id: String, out: Int, waiting: Int, build: Double, main: Double, rows: Int) {
         let now = ProcessInfo.processInfo.systemUptime
         if answer != id {

@@ -7,8 +7,6 @@ const KEEP_DAYS = 7;
 const MAX_FILE_BYTES = 200 * 1024 * 1024;
 const FIELD_LIMIT = 8 * 1024;
 
-/// Writes each agent's raw protocol traffic to `<directory>/<agent>-<date>.jsonl`, one record per
-/// line, with long strings (images, file contents) cut. Files older than a week are removed.
 export function traceWriter(directory: string): (agent: string) => AgentTrace {
   mkdirSync(directory, { recursive: true });
   const cutoff = Date.now() - KEEP_DAYS * 86_400_000;

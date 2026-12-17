@@ -37,7 +37,6 @@ test('Codex items become Host items of their kind, named by thread and item', ()
   assert.equal(shown?.data.output, '{"content":[{"type":"image","data":"…"}]}');
 });
 
-// Codex 0.174's TurnPlanStepStatus is camelCase; the apps know a todo in progress as in_progress.
 test('a step Codex has in progress is the todo list\'s current one', () => {
   const event = todoEvent('t1', { turnId: 'u1', plan: [{ step: '甲', status: 'completed' }, { step: '乙', status: 'inProgress' }, { step: '丙', status: 'pending' }] });
   assert.deepEqual((event.data as { entries: unknown }).entries, [
@@ -65,7 +64,6 @@ test('a used-up limit resets when its latest full window does', () => {
   assert.equal(resetTime([{ limitId: 'other', primary: { usedPercent: 100, resetsAt: now } }]), null);
 });
 
-/// An App Server double that records what the session asks of it.
 function fakeServer() {
   const requests: { method: string; params: Record<string, unknown> }[] = [];
   const responses: { id: number | string; result: unknown }[] = [];
@@ -168,7 +166,6 @@ test('a turn carries context first, a steering message names the running turn, a
   approval.respond({ decision: 'allowForSession' });
   assert.deepEqual(responses[0], { id: 7, result: { decision: 'acceptForSession' } });
 
-  // The Host's own server is trusted; another server's form becomes a question for the user.
   codex.handleRequest({ id: 8, method: 'mcpServer/elicitation/request', params: { threadId: 't1', serverName: 'orzen', mode: 'form' } });
   assert.deepEqual(responses[1], { id: 8, result: { action: 'accept', content: {}, _meta: null } });
   codex.handleRequest({
@@ -251,7 +248,6 @@ test('a turn adds up its model requests, and a usage limit asks when it resets',
   assert.equal(ended.failure?.resetAt, '2026-10-20T03:00:00.000Z');
   assert.deepEqual(events.find(event => event.type === 'info'), {
     type: 'info', context: { usedTokens: 110, maxTokens: 1000 },
-    // What the turn used so far, told as it runs.
     usage: [{ model: 'gpt-default', inputTokens: 20, outputTokens: 10, cacheReadTokens: 80, cacheWriteTokens: 0, reasoningTokens: 2, costUSD: null, requests: 1 }]
   });
 });
@@ -277,4 +273,22 @@ test('a subagent Codex spawns carries the task name its agent gave the thread, w
   codex.subagentNamed('t3', 'api_audit');
   assert.deepEqual(events.at(-1), { type: 'item', nativeId: 't1:s2', kind: 'subagent', status: 'completed', data: { taskName: 'api_audit' } });
   assert.equal(events.length, 3);
+});
+
+// A friend's UCU approvals under Codex stopped reaching the phone (2026-12-17): the servers Codex
+// starts had no conversation in their environment, so UCU's requests named none.
+test("every MCP server of a Codex conversation, Codex's own config's too, is told the conversation", async () => {
+  const { mcpConfig } = await import('../src/agents/codex/driver.ts');
+  const server = {
+    request: async (method: string) => {
+      assert.equal(method, 'config/read');
+      return { config: { mcp_servers: { ucu: { command: '/usr/local/bin/ucu', args: ['mcp'] }, docs: { url: 'https://example.invalid/mcp' }, mine: { command: 'old' } } } };
+    }
+  } as unknown as CodexAppServer;
+  const config = await mcpConfig(server, {
+    conversationId: 'c1', cwd: '/tmp', mcpServers: [{ name: 'mine', type: 'stdio', command: 'node', args: ['x.mjs'], env: { A: '1' } }]
+  } as never);
+  assert.equal(config['mcp_servers.ucu.env.ORZEN_CONVERSATION_ID'], 'c1');
+  assert.deepEqual(config['mcp_servers.mine.env'], { A: '1', ORZEN_CONVERSATION_ID: 'c1' });
+  assert.equal(Object.keys(config).some(key => key.startsWith('mcp_servers.docs')), false);
 });

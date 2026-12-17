@@ -1,6 +1,3 @@
-// The login extension as it is, over a stand-in agent whose sign-in ends in two days and is made
-// again by the code `good` from another device; for the apps' tests (scripts/ios-test-host.sh,
-// ORZEN_TEST_LOGIN). Loaded as a local extension of the test Host's.
 import type { AgentLogin, LoginFlow } from '../src/contracts/agents.ts';
 import type { Extension, HostApi } from '../src/contracts/extensions.ts';
 import { login } from '../src/extensions/login/index.ts';

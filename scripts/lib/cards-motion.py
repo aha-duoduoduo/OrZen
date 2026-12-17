@@ -15,7 +15,6 @@ for index, start in enumerate(starts):
     way = target - origin
     passes = [ms for began, ms in record["passes"] if began < start + 0.6 and began + ms / 1000 > start - 0.02]
     gone = [(t - start, (x - origin) / way if way else 0) for t, x in during]
-    # Frame by frame at 60 Hz: the newest place known at each refresh once the first is.
     steps, last = [], 0.0
     tick, at = gone[0][0], 0
     while tick < 1.2:

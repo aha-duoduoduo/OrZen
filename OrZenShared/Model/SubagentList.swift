@@ -1,8 +1,5 @@
 import OrZenKit
 
-/// A conversation's subagents (`Subagents`), followed while a deck of their cards shows: told when
-/// one comes, goes or changes, whichever card is in front. What the Host knows of the subagent
-/// conversations (`delegate.tree`) is asked again whenever the set or their states change.
 @MainActor
 final class SubagentList {
     let host: HostModel
@@ -50,14 +47,11 @@ final class SubagentList {
         Task { [weak self, host, conversationId] in
             let found = await host.subagents(of: conversationId)
             guard let self, self.observing != nil else { return }
-            // Asked again the next time anything changes.
             guard let tree = found else { return self.fetched = nil }
             self.nodes = Dictionary(tree.map { ($0.conversationId, $0) }, uniquingKeysWith: { first, _ in first })
             self.refresh()
         }
     }
-
-    // MARK: Acting on one
 
     func stopAll() { host.stopSubagents(of: conversationId) }
 

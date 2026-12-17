@@ -220,7 +220,6 @@ def go_text(lines):
 def main():
     kind, path = sys.argv[1], sys.argv[2]
     with open(path, encoding="utf-8", errors="replace") as log:
-        # Swift's build colours its messages even into a file.
         lines = re.sub(r"\x1b\[[0-9;]*m", "", log.read()).splitlines()
     {"tsc": tsc, "build": build, "xctest": xctest, "swift": swift, "go": go, "go-text": go_text}[kind](lines)
 

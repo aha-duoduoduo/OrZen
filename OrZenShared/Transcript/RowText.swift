@@ -5,8 +5,6 @@ import AppKit
 import UIKit
 #endif
 
-/// The words of the transcript's one-line rows, the same on the Mac and the phone: how a turn went,
-/// what a step did, a turn's summary, rewound turns; and a code block as its row shows it.
 enum RowText {
     static func line(_ text: String, _ color: PlatformColor, font: PlatformFont = Theme.meta()) -> NSAttributedString {
         TextStyles.plain(text, font: font, color: color, line: Theme.metaLine, paragraph: TextStyles.paragraph(line: Theme.metaLine, wrap: .byTruncatingTail))
@@ -25,8 +23,6 @@ enum RowText {
             if let model = header.model { text.append(line("  " + model, Theme.t3)) }
         }
         let state: String
-        // The steps' gray, as the line's mark and as the summary under the answer: at the quieter
-        // one the two lines round an answer were two grays, and this one's mark outshone its words.
         var color = Theme.t2
         let numbers = PlatformFont.monospacedDigitSystemFont(ofSize: Theme.metaSize, weight: .regular)
         var font = Theme.meta()
@@ -37,7 +33,6 @@ enum RowText {
             color = Theme.t2
             font = numbers
         case .waiting(let worked):
-            // The card under it asks; the line keeps to the work, its clock stopped.
             state = worked.map { TimeText.duration(milliseconds: $0) } ?? ""
         case .queued: state = String(localized: "排队中")
         case .failed:
@@ -85,7 +80,6 @@ enum RowText {
             if text.length > 0 { text.append(line("  ", Theme.t3)) }
             text.append(line(step.what, step.icon == .think ? Theme.t3 : Theme.t2, font: step.monospace ? Theme.mono : Theme.meta()))
         }
-        // What it is about, quieter: a tool's argument, a skill's request, a file's folder.
         if !step.note.isEmpty { text.append(line("  " + step.note, Theme.faint)) }
         counts(added: step.added, removed: step.removed, into: text)
         if !step.after.isEmpty {
@@ -95,12 +89,10 @@ enum RowText {
         return text
     }
 
-    /// After a turn: what it changed or what runs, and how many lines.
     static func summary(_ summary: Summary) -> NSAttributedString {
         let text = NSMutableAttributedString(attributedString: line(summary.text, Theme.t2))
         if !summary.detail.isEmpty { text.append(line("  " + summary.detail, Theme.t3)) }
         counts(added: summary.added, removed: summary.removed, into: text)
-        // One file: its lines alone, from the icon's side.
         if summary.text.isEmpty, text.string.hasPrefix("  ") { text.deleteCharacters(in: NSRange(location: 0, length: 2)) }
         return text
     }
@@ -122,7 +114,6 @@ enum RowText {
         return .symbol(StepSymbols.name(step.icon), tone)
     }
 
-    /// A summary's icon: its files, one or several, or the subagents at work.
     static func glyph(_ summary: Summary) -> Glyph {
         switch summary.icon {
         case .files: .symbol(StepSymbols.name(.files), .quiet)
@@ -144,8 +135,6 @@ enum RowText {
         }
     }
 
-    /// A code block as its row shows it: folded, its first lines; colored, and how much room the
-    /// lines take, each a line of code high.
     static func code(_ code: String, language: String?, folded: Bool, measurer: TextMeasurer) -> (text: NSAttributedString, size: CGSize, hiddenLines: Int) {
         let lines = code.split(separator: "\n", omittingEmptySubsequences: false)
         let shown = folded ? lines.prefix(Theme.codeFoldLines).joined(separator: "\n") : code

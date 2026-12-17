@@ -11,14 +11,10 @@ import OrZenKit
 /// layout.
 @MainActor
 enum DeckOrder {
-    /// What a card is to the order.
     enum Place: Equatable {
         case list
-        /// A side question or subagent in the list, by its entry's key (`AgentEntry.key`).
         case entry(String)
-        /// A side question not asked yet.
         case newAside
-        /// A page, a file.
         case other
     }
 
@@ -51,8 +47,6 @@ enum DeckOrder {
         return (cards, gone, added, listed)
     }
 
-    /// The cards laid out: the list's first, then a side question not asked yet, the listed ones
-    /// in the list's order, and pages and files newest first by `since`.
     static func tiles<Card: AnyObject>(_ cards: [Card], entries: [AgentEntry], place: (Card) -> Place, since: (Card) -> Date) -> [Card] {
         let order = Dictionary(entries.enumerated().map { ($0.element.key, $0.offset) }, uniquingKeysWith: { first, _ in first })
         func rank(_ card: Card) -> (group: Int, at: Int) {

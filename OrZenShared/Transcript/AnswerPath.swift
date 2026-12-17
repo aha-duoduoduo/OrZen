@@ -8,24 +8,20 @@ struct AnswerPath: Sendable {
     struct Line: Sendable {
         var start: Int
         var end: Int
-        /// How far its foot is above the last row's.
         var below: CGFloat
     }
 
     struct Block: Sendable {
         var row: String
         var start: Int
-        /// The row's words come in one by one; code, a table or a picture show as they are laid out.
         var words: String?
     }
 
     var answer: String
-    /// How much of the answer as written it was made from, in UTF-16 units.
     var out: Int
     private(set) var blocks: [Block] = []
     private(set) var lines: [Line] = []
     private(set) var length = 0
-    /// How high a further line of the last row would be, and how much of its last line is taken.
     private(set) var next: CGFloat = 0
     private(set) var fill: CGFloat = 0
 
@@ -35,7 +31,6 @@ struct AnswerPath: Sendable {
         var index = [Int](), block = 0
         while let found = indexes["\(answer)#\(block)"] { index.append(found); block += 1 }
         guard let last = index.last else { return }
-        // Rows between an answer's own are none of it, but stand between its lines all the same.
         var below = heights[(last + 1)...].reduce(0, +), feet: [CGFloat] = [], at = last
         for row in index.reversed() {
             while at > row { below += heights[at]; at -= 1 }
@@ -74,7 +69,6 @@ struct AnswerPath: Sendable {
         }
     }
 
-    /// Lines all as high, up to the `most`th.
     private mutating func evenly(_ lengths: [Int], foot: CGFloat, height: CGFloat, most: Int) {
         let shown = min(most, lengths.count)
         for (index, length) in lengths.enumerated() {
@@ -91,17 +85,10 @@ struct AnswerPath: Sendable {
         length = end
     }
 
-    /// A row of this height went in under it.
     mutating func raise(by height: CGFloat) {
         for index in lines.indices { lines[index].below += height }
     }
 
-    /// How much of what is laid out lies below the foot followed while the answer shows up to
-    /// `place`: the foot goes from a line's to the next one's as the line fills, so it moves as
-    /// evenly as the words come. More of the answer `coming`, or of its turn (`working`), what
-    /// stands under the answer stays in sight, and with nothing there room for a further line
-    /// opens as the last one fills: less than 0. Once the turn is over, what follows the answer
-    /// comes up with its last line.
     func lift(at place: Double, coming: Bool, working: Bool) -> CGFloat {
         guard let last = lines.last else { return 0 }
         let index = line(at: place), line = lines[index]
@@ -123,7 +110,6 @@ struct AnswerPath: Sendable {
     }
 }
 
-/// A line of a row's text as it is laid out: where it ends, its foot, its height and how wide it is.
 struct TextLine: Sendable {
     var end: Int
     var foot: CGFloat

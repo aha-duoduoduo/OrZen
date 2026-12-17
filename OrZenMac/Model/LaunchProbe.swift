@@ -2,8 +2,6 @@ import AppKit
 import Foundation
 
 extension Perf {
-    /// `-OrZenLaunchProbe <file>`: append the time to the first frame to the file and quit, so
-    /// `scripts/mac-launch-time.sh` can launch the app many times in a row.
     @MainActor
     static func firstFrame() {
         let milliseconds = sinceLaunch() * 1000
@@ -12,8 +10,6 @@ extension Perf {
         let arguments = ProcessInfo.processInfo.arguments
         guard let flag = arguments.firstIndex(of: "-OrZenLaunchProbe"), flag + 1 < arguments.count else { return }
         let url = URL(fileURLWithPath: arguments[flag + 1])
-        // The CPU time used so far, all threads: the work launching took, which a busy machine
-        // changes far less than the time on the clock.
         let cpu = Double(clock_gettime_nsec_np(CLOCK_PROCESS_CPUTIME_ID)) / 1_000_000
         let line = Data(String(format: "%.1f %.1f %.1f\n", milliseconds, cpu, mainThreadCPU()).utf8)
         if let handle = try? FileHandle(forWritingTo: url) {

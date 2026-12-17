@@ -1,20 +1,13 @@
 import Foundation
 
-/// Which recognition source this device uses for voice input.
 public enum VoiceServiceMode: String, CaseIterable, Sendable, Identifiable {
-    /// Apple's on-device speech recognition (default when nothing is configured).
     case builtIn = "builtin"
-    /// OpenAI-compatible audio transcription endpoint.
     case openAI = "openai"
-    /// User-imported custom recognition adapter running in a JavaScriptCore sandbox.
     case custom = "custom"
 
     public var id: String { rawValue }
 }
 
-/// What a recognition emits: an optional status notice (e.g. downloading an on-device model),
-/// interim words so far, the final utterance, or a user-facing error. `full`: the recording
-/// reached its length limit, and what is said after it is not recorded.
 public enum VoiceEvent: Sendable, Equatable {
     case status(String)
     case partial(String)
@@ -25,11 +18,8 @@ public enum VoiceEvent: Sendable, Equatable {
     public typealias Handler = @MainActor @Sendable (VoiceEvent) -> Void
 }
 
-/// One active speech recognition session: samples arrive on the capture queue.
 public protocol VoiceRecognition: AnyObject, Sendable {
-    /// Mono float samples at the microphone's sample rate.
     func push(_ samples: UnsafePointer<Float>, count: Int)
-    /// Done speaking: emit final text.
     func finish()
     /// Cancelled: stop work and drop any remaining words.
     func cancel()
@@ -39,14 +29,12 @@ public extension VoiceRecognition {
     func cancel() { finish() }
 }
 
-/// Audio encoding requested by a custom recognition service.
 public enum VoiceAudioFormat: String, Codable, Sendable, Equatable {
     case pcm
     case opus
     case wav
 }
 
-/// Audio stream shape requested by a custom recognition service.
 public struct VoiceAudioSpec: Codable, Sendable, Equatable {
     public var format: VoiceAudioFormat
     public var sampleRate: Int
@@ -71,11 +59,9 @@ public struct VoiceAudioSpec: Codable, Sendable, Equatable {
         self.bitrate = max(6_000, min(128_000, bitrate))
     }
 
-    /// Number of samples per frame at the configured sample rate.
     public var samplesPerFrame: Int { max(1, sampleRate * frameMs / 1_000) }
 }
 
-/// Input field type declared by a custom recognition service.
 public enum VoiceFieldType: String, Codable, Sendable, Equatable {
     case text
     case secret
@@ -83,7 +69,6 @@ public enum VoiceFieldType: String, Codable, Sendable, Equatable {
     case boolean
 }
 
-/// One selectable choice for a `choice` field.
 public struct VoiceFieldChoice: Codable, Sendable, Equatable, Identifiable {
     public var value: String
     public var label: String
@@ -95,7 +80,6 @@ public struct VoiceFieldChoice: Codable, Sendable, Equatable, Identifiable {
     }
 }
 
-/// A configurable setting declared by a custom recognition service.
 public struct VoiceFieldSpec: Codable, Sendable, Equatable, Identifiable {
     public var key: String
     public var label: String
@@ -126,7 +110,6 @@ public struct VoiceFieldSpec: Codable, Sendable, Equatable, Identifiable {
     }
 }
 
-/// Archive extraction method for a declared on-device model asset.
 public enum VoiceModelExtractFormat: String, Codable, Sendable, Equatable {
     case none
     case zip
@@ -134,7 +117,6 @@ public enum VoiceModelExtractFormat: String, Codable, Sendable, Equatable {
     case tarBz2 = "tar.bz2"
 }
 
-/// An on-device model file or archive declared by a custom recognition service script.
 public struct VoiceModelAssetSpec: Codable, Sendable, Equatable, Identifiable {
     public var id: String
     public var name: String
@@ -165,14 +147,12 @@ public struct VoiceModelAssetSpec: Codable, Sendable, Equatable, Identifiable {
         self.destination = destination
     }
 
-    /// Relative path inside the service's `models/` directory where this asset lands.
     public var resolvedDestination: String {
         let trimmed = (destination ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         return trimmed.isEmpty ? id : trimmed
     }
 }
 
-/// Metadata parsed from a custom recognition service script at import time.
 public struct VoiceCustomManifest: Codable, Sendable, Equatable {
     public var name: String
     public var fields: [VoiceFieldSpec]
@@ -180,8 +160,6 @@ public struct VoiceCustomManifest: Codable, Sendable, Equatable {
     public var keepAlive: Bool
     public var models: [VoiceModelAssetSpec]
     public var hasPrepare: Bool
-    /// SHA-256 of `prepare`'s source text. Not part of the ready marker's signature (so markers made
-    /// before it existed stay valid); an update compares it to know whether to prepare again.
     public var prepareDigest: String?
 
     public init(
@@ -218,7 +196,6 @@ public struct VoiceCustomManifest: Codable, Sendable, Equatable {
     }
 }
 
-/// Configuration for the built-in OpenAI-compatible transcription mode.
 public struct VoiceOpenAIConfig: Sendable, Equatable {
     public static let defaultBaseURL = "https://api.openai.com/v1"
     public static let defaultModel = "gpt-4o-mini-transcribe"
@@ -240,7 +217,6 @@ public struct VoiceOpenAIConfig: Sendable, Equatable {
         self.language = language
     }
 
-    /// Resolves the transcription endpoint URL from a base URL or full endpoint URL.
     public func transcriptionURL() -> URL? {
         let raw = baseURL.trimmingCharacters(in: .whitespacesAndNewlines)
         let effective = raw.isEmpty ? Self.defaultBaseURL : raw
@@ -274,7 +250,6 @@ public struct VoiceOpenAIConfig: Sendable, Equatable {
     }
 }
 
-/// Isolated persistent key-value store provided to a custom recognition service.
 public protocol VoiceStateStore: Sendable {
     func read(_ key: String) -> String?
     func write(_ value: String, for key: String)
@@ -282,7 +257,6 @@ public protocol VoiceStateStore: Sendable {
     func removeAll()
 }
 
-/// File-backed isolated key-value store (one JSON dictionary per service).
 public final class VoiceFileStateStore: VoiceStateStore, @unchecked Sendable {
     private let lock = NSLock()
     private let fileURL: URL
@@ -340,25 +314,10 @@ public final class VoiceFileStateStore: VoiceStateStore, @unchecked Sendable {
             let data = try JSONEncoder().encode(dict)
             try data.write(to: fileURL, options: .atomic)
         } catch {
-            // Non-fatal: the adapter still runs with its in-memory value.
         }
     }
 }
 
-/// In-memory state store for tests and ephemeral previews.
-public final class VoiceMemoryStateStore: VoiceStateStore, @unchecked Sendable {
-    private let lock = NSLock()
-    private var values: [String: String] = [:]
-
-    public init() {}
-
-    public func read(_ key: String) -> String? { lock.withLock { values[key] } }
-    public func write(_ value: String, for key: String) { lock.withLock { values[key] = value } }
-    public func remove(_ key: String) { lock.withLock { _ = values.removeValue(forKey: key) } }
-    public func removeAll() { lock.withLock { values.removeAll() } }
-}
-
-/// Errors thrown while inspecting or opening a recognition service.
 public struct VoiceServiceError: Error, LocalizedError, Sendable, Equatable {
     public var message: String
     public init(_ message: String) { self.message = message }

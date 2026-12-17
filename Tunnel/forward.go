@@ -16,7 +16,6 @@ import (
 	"github.com/tailscale/tailcat"
 )
 
-// Mode is how a device chooses its path.
 type Mode string
 
 const (
@@ -27,7 +26,6 @@ const (
 	Relay Mode = "relay"
 )
 
-// Status is what a forward can say about itself.
 type Status struct {
 	Port      int    `json:"port"`
 	State     string `json:"state"`           // connecting, connected
@@ -43,8 +41,6 @@ const (
 	dialTimeout  = 30 * time.Second
 )
 
-// Manager holds the forwards of one app. Whether UDP is usable belongs to the network the device
-// is on, so the decision to use the relay is one for all of them.
 type Manager struct {
 	mu       sync.Mutex
 	forwards map[string]*forward
@@ -52,15 +48,11 @@ type Manager struct {
 	relayed  bool // Auto found this network's direct paths bad
 	epoch    int  // counts network changes
 	logf     func(string, ...any)
-	// Where events are written, for reading off a device. Read without the lock: a client is
-	// replaced both with it held and without.
 	journal atomic.Pointer[string]
-	// measure and ping are replaced by tests.
 	measure func(context.Context, *tailcat.Client) (int, error)
 	ping    func(context.Context, *tailcat.Client) (path string, rttMs int, err error)
 }
 
-// NewManager starts with no forwards.
 func NewManager(mode Mode, logf func(string, ...any)) *Manager {
 	if mode != Relay {
 		mode = Auto
@@ -87,7 +79,6 @@ func (m *Manager) journalPath() string {
 	return ""
 }
 
-// writeJournal keeps the file small: past the limit it starts over.
 func writeJournal(path, format string, args ...any) {
 	if path == "" {
 		return
@@ -104,14 +95,11 @@ func writeJournal(path, format string, args ...any) {
 	fmt.Fprintf(file, "%s %s\n", time.Now().Format("01-02 15:04:05"), fmt.Sprintf(format, args...))
 }
 
-// label names a forward in the journal without saying its address.
 func label(address tailcat.Addr) string {
 	sum := sha256.Sum256([]byte(address))
 	return hex.EncodeToString(sum[:3])
 }
 
-// Open returns the local port for an address, starting a forward if there is none, and replacing
-// a listener the system took away while the app was in the background.
 func (m *Manager) Open(address string) (Status, error) {
 	if _, err := tailcat.ParseAddr(tailcat.Addr(address)); err != nil {
 		return Status{}, fmt.Errorf("not a Tailcat address: %w", err)
@@ -135,8 +123,6 @@ func (m *Manager) Open(address string) (Status, error) {
 		return f.statusNow(m), nil
 	}
 	m.mu.Unlock()
-	// The port is asked without the manager's lock: the dial takes up to 300 ms, and every other
-	// forward's status and the mode waited on it.
 	if err := f.ensureListening(m.journalPath()); err != nil {
 		return Status{}, err
 	}
@@ -145,7 +131,6 @@ func (m *Manager) Open(address string) (Status, error) {
 	return f.statusNow(m), nil
 }
 
-// Status reports on an address's forward.
 func (m *Manager) Status(address string) (Status, bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -156,7 +141,6 @@ func (m *Manager) Status(address string) (Status, bool) {
 	return f.statusNow(m), true
 }
 
-// CloseAll ends every forward.
 func (m *Manager) CloseAll() {
 	m.mu.Lock()
 	forwards := m.forwards
@@ -167,7 +151,6 @@ func (m *Manager) CloseAll() {
 	}
 }
 
-// SetMode changes how paths are chosen, now.
 func (m *Manager) SetMode(mode Mode) {
 	if mode != Relay {
 		mode = Auto
@@ -201,7 +184,6 @@ func (m *Manager) NetworkChanged() {
 
 func (m *Manager) relayOnlyLocked() bool { return m.mode == Relay || m.relayed }
 
-// applyLocked sets the switch and replaces each client, since a connection binds its sockets once.
 func (m *Manager) applyLocked() {
 	setRelayOnly(m.relayOnlyLocked())
 	for _, f := range m.forwards {
@@ -210,7 +192,6 @@ func (m *Manager) applyLocked() {
 	}
 }
 
-// useRelay is what a bad direct path leads to. An epoch that has passed says nothing about this one.
 func (m *Manager) useRelay(epoch int, why string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -229,8 +210,6 @@ type forward struct {
 	cancel  context.CancelFunc
 	wake    chan struct{}
 
-	// One asking of the port at a time: two that found it gone each listened again, and the first
-	// one's new port was left open with nobody using it.
 	relisten sync.Mutex
 
 	mu       sync.Mutex
@@ -241,12 +220,9 @@ type forward struct {
 	carried  map[net.Conn]bool // what runs through the client now
 	replaced int               // clients started over, for the journal
 	status   Status
-	// When data last came through the tunnel to a local connection, in Unix nanoseconds.
 	delivered atomic.Int64
 }
 
-// listen takes a local port, the same one if the forward had one, so a connection already told
-// the address can come back to it.
 func (f *forward) listen() error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -267,9 +243,6 @@ func (f *forward) listen() error {
 	return nil
 }
 
-// ensureListening asks the port itself. A phone takes listening sockets away from a suspended app,
-// and the app comes back and connects before Accept has said so. A connection made here says
-// nothing and closes, and carry starts nothing for it.
 func (f *forward) ensureListening(journal string) error {
 	f.relisten.Lock()
 	defer f.relisten.Unlock()
@@ -307,7 +280,6 @@ func (f *forward) accept(listener net.Listener) {
 
 func (f *forward) carry(c net.Conn) {
 	f.mu.Lock()
-	// Stopped as it came: nothing takes it, and nothing would close it.
 	if f.client == nil {
 		f.mu.Unlock()
 		c.Close()
@@ -349,8 +321,6 @@ func (f *forward) carry(c net.Conn) {
 	tailcat.ProxyConns(watched{Conn: c, delivered: &f.delivered}, up)
 }
 
-// watched notes when data from the tunnel reaches a local connection: a forward whose traffic
-// comes is alive, whatever its checks say.
 type watched struct {
 	net.Conn
 	delivered *atomic.Int64
@@ -364,7 +334,6 @@ func (w watched) Write(b []byte) (int, error) {
 	return n, err
 }
 
-// CloseWrite passes the half-close on, as the proxy does to a connection that has it.
 func (w watched) CloseWrite() error {
 	if half, ok := w.Conn.(interface{ CloseWrite() error }); ok {
 		return half.CloseWrite()
@@ -372,7 +341,6 @@ func (w watched) CloseWrite() error {
 	return w.Conn.Close()
 }
 
-// carrying says data came through the tunnel lately.
 func (f *forward) carrying() bool {
 	at := f.delivered.Load()
 	return at != 0 && time.Since(time.Unix(0, at)) < busyWindow
@@ -384,8 +352,6 @@ func (f *forward) currentClient() *tailcat.Client {
 	return f.client
 }
 
-// replaceClient starts over with a new connection. What ran through the old one is closed now, not
-// left to time out, so the app reconnects at once.
 func (f *forward) replaceClient() {
 	f.mu.Lock()
 	old := f.client
@@ -418,7 +384,6 @@ func (f *forward) poke() {
 	}
 }
 
-// statusNow needs the manager's lock held.
 func (f *forward) statusNow(m *Manager) Status {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -445,7 +410,6 @@ func (f *forward) stop() {
 	}
 }
 
-// StatusJSON is how the status crosses into another language.
 func StatusJSON(status Status) string {
 	data, _ := json.Marshal(status)
 	return string(data)

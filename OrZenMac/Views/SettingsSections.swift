@@ -1,20 +1,13 @@
 import OrZenKit
 import SwiftUI
 
-/// The Host's optional features, grouped by what they are for, each with what it does and a
-/// switch; one with settings opens, as rows do in the settings, to show them, drawn by their
-/// type. The ones other pages stand on (versions, sign-in, Pi's and the Harnesses' settings,
-/// limits, usage, the shared settings) have no switch here; the tunnel's settings are each
-/// machine's, on the machines page. A change is saved when it is made.
 struct ExtensionsSection: View {
     var model: SettingsModel
     @State private var open: Set<String> = []
     @State private var importing = false
 
-    /// What the other pages and the apps stand on: not listed, so not turned off by mistake.
     static let foundations: Set<String> = ["agent-updates", "login", "machine", "pi-config", "prompts", "harness-config", "limits", "usage", "preferences", "tunnel"]
 
-    /// The groups, in order; an extension in none of them, installed later, goes under 其他.
     static let groups: [(title: String, names: [String])] = [
         (String(localized: "对话"), ["aside", "titles", "translate", "delegate", "handoff", "automation", "idle-compaction", "memory", "media", "moves", "commands"]),
         (String(localized: "文件"), ["checkpoints", "files", "chats"]),
@@ -22,7 +15,6 @@ struct ExtensionsSection: View {
         (String(localized: "资料"), ["library", "import"])
     ]
 
-    /// What the built-in extensions are called here; one installed later goes by its own name.
     static let titles = [
         "aside": String(localized: "旁问"), "automation": String(localized: "自动继续与定时"), "chats": String(localized: "聊天文件夹"), "checkpoints": String(localized: "文件快照"),
         "commands": String(localized: "斜杠命令记录"), "delegate": String(localized: "子代理"), "files": String(localized: "文件"), "handoff": String(localized: "换 Agent 时交接"),
@@ -32,7 +24,6 @@ struct ExtensionsSection: View {
         "idle-compaction": String(localized: "空闲时压缩")
     ]
 
-    /// What the built-in extensions do, in the app's language; one installed later says it itself.
     static let descriptions = [
         "aside": String(localized: "在对话旁边问一句，可以带上对话的内容，权限和对话一样"),
         "automation": String(localized: "额度恢复后、Host 重启后自动继续；定时与循环发送消息"),
@@ -86,12 +77,10 @@ struct ExtensionsSection: View {
         let opened = opens && open.contains(item.name)
         return VStack(spacing: 0) {
             HStack(spacing: 12) {
-                // The row opens where it has settings: anywhere on its words, as a disclosure.
                 let words = HStack(spacing: 12) {
                     SettingsWords(title: Self.titles[item.name] ?? item.name, detail: item.error ?? Self.descriptions[item.name] ?? item.description,
                                   detailColor: item.error == nil ? Theme.t3 : Theme.fail)
                     Spacer(minLength: 12)
-                    // Well clear of the switch, so the two are not taken for one control.
                     if opens { SettingsChevron(open: opened).padding(.trailing, 14) }
                 }
                 .contentShape(Rectangle())
@@ -105,7 +94,6 @@ struct ExtensionsSection: View {
                 } else {
                     words
                 }
-                // Bringing old sessions in is something to do, not a setting.
                 if item.name == "import", item.enabled {
                     CardButton(title: String(localized: "导入…"), style: .soft, small: true) { importing = true }
                 }
@@ -134,13 +122,10 @@ struct ExtensionsSection: View {
     }
 }
 
-/// One setting, by its type: a switch, a number, a choice, text, a list one per line, or a secret
-/// that can be replaced but not read.
 struct SettingField: View {
     var setting: SettingSpec
     var save: (JSONValue) -> Void
     @State private var text = ""
-    /// What the box was filled with, so leaving it unchanged saves nothing.
     @State private var original = ""
     @State private var wrong = false
     @FocusState private var focused: Bool
@@ -171,7 +156,6 @@ struct SettingField: View {
                         text = shown(setting.value ?? setting.default)
                         original = text
                     }
-                    // Saved when it is left as well as on Return: clicking away, another page.
                     .onSubmit(commit)
                     .onChange(of: focused) { _, now in if !now { commit() } }
                     .onDisappear(perform: commit)
@@ -212,8 +196,6 @@ struct SettingField: View {
     }
 }
 
-/// A `models` setting: a row for each Harness the machine offers, its conversations' model chosen
-/// from all the machine's agents, or 自动.
 private struct HarnessModelRows: View {
     var setting: SettingSpec
     var host: HostModel
@@ -234,18 +216,14 @@ private struct HarnessModelRows: View {
     }
 }
 
-/// 自动, or a model of one of the machine's agents, under its agent's name. One set to an agent the
-/// machine no longer offers stays shown, by its IDs.
 private struct ModelPicker: View {
     var value: JSONValue?
     var agents: [AgentInfo]
-    /// `{agent, model}`, or nil for 自动.
     var choose: (JSONValue?) -> Void
 
     var body: some View {
         let chosen = value?["agent"]?.string.map { Self.tag($0, value?["model"]?.string) } ?? ""
         let known = agents.contains { agent in agent.models.isEmpty ? Self.tag(agent.id, nil) == chosen : agent.models.contains { Self.tag(agent.id, $0.id) == chosen } }
-        // One chosen before it was left out of its agent's list still shows by its name.
         let name = value.flatMap { value in agents.first { $0.id == value["agent"]?.string }?.modelName(value["model"]?.string) }
         Picker("", selection: Binding(get: { chosen }, set: { tag in
             let parts = tag.split(separator: "\n", maxSplits: 1, omittingEmptySubsequences: false).map(String.init)
@@ -268,6 +246,5 @@ private struct ModelPicker: View {
         .settingsMenu()
     }
 
-    /// The agent and the model in one tag; a model's ID may hold a slash, as Pi's do.
     private static func tag(_ agent: String, _ model: String?) -> String { "\(agent)\n\(model ?? "")" }
 }

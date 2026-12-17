@@ -4,17 +4,12 @@ import type { Log } from '../../contracts/extensions.ts';
 import { packageVersion } from '../program.ts';
 import type { AcpAgentConfig } from './session.ts';
 
-/// The apps show 160 characters of a failure, its first line.
 const SAID_LIMIT = 120;
 const KEPT_LINES = 60;
-/// After it is gone, how long what it still had to say may take: a process it started may hold
-/// its stderr open.
 const DRAIN_MS = 500;
 /// How long a process that closed its output has to end.
 const EXIT_MS = 3_000;
 
-/// Why an agent's process ended by itself: what it wrote to stderr, which the connection's own
-/// error ("ACP connection closed") says nothing of.
 export class AcpExit {
   #child: ChildProcessWithoutNullStreams;
   #config: AcpAgentConfig;
@@ -42,29 +37,24 @@ export class AcpExit {
     this.#drained = new Promise<void>(resolve => child.stderr.once('close', () => { take('\n'); resolve(); }));
   }
 
-  /// `closed` says whether the connection is gone.
   connected(closed: () => boolean): void {
     this.#closed = closed;
   }
 
-  /// The version it said as it connected.
   set version(version: string | null | undefined) {
     this.#version = version ?? null;
   }
 
   get gone(): boolean {
-    // Its stdin closes first when a message is what finds it gone.
     return this.#closed() || this.#child.stdin.destroyed || this.#child.exitCode !== null || this.#child.signalCode !== null;
   }
 
-  /// `error`, or why the process ended when that is what it comes from.
   async failure(error: unknown): Promise<unknown> {
     if (!this.gone) return error;
     const reason = await this.reason();
     return reason ? new Error(reason) : error;
   }
 
-  /// In a line for the user, why the process ended; null for one that did not.
   async reason(): Promise<string | null> {
     const ended = () => this.#child.exitCode !== null || this.#child.signalCode !== null;
     if (!ended()) await before(new Promise(resolve => this.#child.once('exit', resolve)), EXIT_MS);

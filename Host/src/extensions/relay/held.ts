@@ -8,8 +8,6 @@ import { heirOf } from './answers.ts';
 // context again; one task done was three of them (2026-12-12). Kept in the extension's state until
 // it is in the other conversation, so a restart or a send that fails loses nothing.
 
-/// Words as they are, or a release of the project in `cwd` with nothing left: said as the board is
-/// when they go, not at all when there is something left again.
 export type Word = string | { cwd: string; release: string };
 
 interface Entry { id: string; to: string; text: Word }
@@ -32,7 +30,6 @@ export class Held {
     this.#save(from, [...this.#all(from), { id: randomUUID(), to, text }]);
   }
 
-  /// The conversations something is kept for, not on its way.
   recipients(from: string): string[] {
     return [...new Set(this.#all(from).filter(entry => !this.#giving.has(entry.id)).map(entry => entry.to))];
   }

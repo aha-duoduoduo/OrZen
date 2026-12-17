@@ -7,14 +7,11 @@ const OUTPUT_LIMIT = 600;
 /// How many of the handed-over messages' attachments go with it at most, the newest.
 export const ATTACHMENT_LIMIT = 6;
 
-/// The files a message came with, marked when another conversation sent them.
 export function attachedTo(item: Item): AttachmentRef[] {
   const files = item.kind === 'user' && Array.isArray(item.data.attachments) ? item.data.attachments as AttachmentRef[] : [];
   return (item.data.from as Sender | undefined)?.kind === 'agent' ? files.map(file => ({ ...file, sent: true })) : files;
 }
 
-/// Top-level items after `seen` and before `before`, leaving out turns the conversation went back
-/// before.
 export function unseen(host: HostApi, conversationId: string, seen: number, before: number): Item[] {
   const items: Item[] = [];
   const reverted = new Map<string, boolean>();
@@ -43,13 +40,10 @@ export function missedBy(host: HostApi, conversationId: string, thread: Thread |
   return [...left, ...unseen(host, conversationId, seen, before)];
 }
 
-/// Nothing happened in what it missed but messages sent to it: a turn was stopped before they
-/// reached it. They go with its next message, not as history, which asks for nothing.
 export function onlyMessages(thread: Thread | null, missed: Item[]): boolean {
   return Boolean(thread?.unread?.length) && missed.some(item => item.kind === 'user') && missed.every(item => item.kind === 'user' || item.kind === 'notice' || item.kind.startsWith('x.'));
 }
 
-/// The agent of each item's turn, each turn read once.
 export function turnAgents(host: HostApi): (item: Item) => string | null {
   const agents = new Map<string, string | null>();
   return item => {
@@ -59,8 +53,6 @@ export function turnAgents(host: HostApi): (item: Item) => string | null {
   };
 }
 
-/// The newest of these as lines within `limit` characters, oldest first, with the items they tell
-/// of; `omitted` counts the lines that did not fit.
 export function newestLines(items: Item[], agentOf: (item: Item) => string | null, limit: number): { lines: string[]; told: Item[]; omitted: number } {
   const lines: string[] = [];
   const told: Item[] = [];
@@ -80,7 +72,6 @@ export function newestLines(items: Item[], agentOf: (item: Item) => string | nul
   return { lines, told, omitted };
 }
 
-/// One line of the handed-over history, or nothing for items that carry no conversation.
 export function describe(item: Item, agent: string | null, outputLimit = OUTPUT_LIMIT): string | null {
   const data = item.data;
   const who = agent ?? 'agent';

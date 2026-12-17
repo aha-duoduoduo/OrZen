@@ -19,7 +19,6 @@ extension TranscriptLayout {
         guard new.count >= 24, parts > 1 else { return ([:], [:]) }
         let found = Measured()
         DispatchQueue.concurrentPerform(iterations: parts) { part in
-            // Each has its own share of the rows, every `parts`th, so long texts fall to all of them.
             LayoutScale.$building.withValue(input.fontScale) {
                 let measurer = TextMeasurer()
                 var texts: [String: MeasuredText] = [:], tables: [String: MeasuredTable] = [:]

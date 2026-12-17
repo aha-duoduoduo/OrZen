@@ -5,8 +5,6 @@ import UIKit
 #endif
 import OrZenKit
 
-/// Files sent with a message, above its bubble: pictures and videos as square tiles, other files as chips
-/// naming them, in rows that end at the column's right edge.
 enum AttachmentMetrics {
     static let tile: CGFloat = 88
     #if os(macOS)
@@ -21,7 +19,6 @@ enum AttachmentMetrics {
         return min(240, max(128, ceil(name) + 12 + 20 + 10 + 12))
     }
 
-    /// Each attachment's frame from the right edge of `width`, and the rows' height.
     static func layout(_ attachments: [AttachmentRef], width: CGFloat) -> (frames: [CGRect], height: CGFloat) {
         guard !attachments.isEmpty else { return ([], 0) }
         var rows: [[(Int, CGSize)]] = [[]]
@@ -56,7 +53,6 @@ enum AttachmentMetrics {
 /// box of 120 while it loads, one line when it could not be read.
 enum ImageMetrics {
     static let maxHeight: CGFloat = 360
-    /// An image under a step: smaller, the step is not the answer.
     static let stepHeight: CGFloat = 200
     static let loading: CGFloat = 120
 
@@ -68,16 +64,12 @@ enum ImageMetrics {
     }
 }
 
-/// Your message past twelve lines: its first ten, fading out, and a line under them to open the
-/// rest. A pasted log or file no longer fills the screen.
 enum BubbleMetrics {
     static var shown: CGFloat { 10 * Theme.readLine }
     static var footer: CGFloat { max(22, Theme.metaLine + 4) }
     static func folds(_ height: CGFloat) -> Bool { height > 12 * Theme.readLine + 1 }
     static func hiddenLines(_ height: CGFloat) -> Int { max(1, Int(((height - shown) / Theme.readLine).rounded())) }
 
-    /// A message of two or three lines as narrow as it goes without another line, so its last line
-    /// is not a word or two under full ones.
     static func balancedWidth(_ text: NSAttributedString, maxWidth: CGFloat, measurer: TextMeasurer) -> CGFloat {
         let height = measurer.size(text, width: maxWidth).height
         guard height > Theme.readLine * 1.5, height < Theme.readLine * 3.5 else { return maxWidth }
@@ -90,29 +82,20 @@ enum BubbleMetrics {
     }
 }
 
-/// A message the user did not type, opened from the line that says where it came from: the whole
-/// of it in a quiet box under that line, both at the column's edge as the answers are, the mark
-/// that folds it after its last word.
 enum RelayMetrics {
     static let padding = PlatformInsets(top: 8, left: 12, bottom: 8, right: 12)
     static func textWidth(column: CGFloat) -> CGFloat { max(64, column - padding.left - padding.right) }
     static func height(text: CGFloat) -> CGFloat { padding.top + text + padding.bottom }
 }
 
-/// An opened step's box: under the step's text, padded 8 and 12, folded after 12 lines. The
-/// text is as wide as the box and carries the side padding itself.
 enum DetailMetrics {
     static let foldLines = 12
     static let padding = PlatformInsets(top: 8, left: 12, bottom: 8, right: 12)
     static var footer: CGFloat { max(22, Theme.metaLine + 4) }
-    /// A thought in English: a row under its words, the translate button at its right end.
     static let translateRow: CGFloat = 24
 
-    /// A subagent's task and report pad their text to where its steps' text starts.
     static func left(_ detail: StepDetail) -> CGFloat { detail.aroundSteps ? Theme.stepIcon + 8 : padding.left }
 
-    /// Where the box starts: under the step's text, which follows its glyph; under a line with
-    /// none, where the answers start.
     static func indent(_ detail: StepDetail) -> CGFloat { detail.underSource ? 0 : CGFloat(detail.depth) * 20 + Theme.stepIcon + 8 }
     static func textWidth(_ detail: StepDetail, column: CGFloat) -> CGFloat { max(64, column - indent(detail)) }
     static func height(text: CGFloat, folded: Bool) -> CGFloat { padding.top + text + padding.bottom + (folded ? footer : 0) }
@@ -123,10 +106,8 @@ enum DetailMetrics {
 }
 
 enum NoticeMetrics {
-    /// Above and below a line that ends with a button: the button (24) is taller than the line (18).
     static let buttonRoom: CGFloat = 3
     static let maxLines: CGFloat = 4
-    /// Room kept at the end of the first line for “Retry” or “Switch Model”.
     static let button: CGFloat = 76
 
     /// Where its text starts: after the failure's mark; a plain note, with nothing to mark, on the
@@ -144,8 +125,6 @@ enum CodeMetrics {
     static let copyTarget: CGFloat = 44
     static let padding: CGFloat = 16
 
-    /// A block that names its language has a line for the name; one that does not starts with
-    /// the same space it ends with.
     static func header(_ language: String?) -> CGFloat { language == nil ? bottom : max(copyTarget, ceil(Theme.capSize * 1.5) + 16) }
 
     static func textWidth(_ width: CGFloat, bare: Bool) -> CGFloat {
@@ -168,5 +147,43 @@ enum CodeMetrics {
         mask.colors = [x > 1 ? clear : shown, shown, shown, x < overflow - 1 ? clear : shown]
         mask.locations = [0, NSNumber(value: Double(edge)), NSNumber(value: Double(1 - edge)), 1]
         return true
+    }
+}
+
+/// A Mermaid diagram (`Diagrams`) in a box like a code block's, its name and copy button above. One
+/// narrower than the box is centred; a wider one is shrunk to fit, but no further than `smallest`,
+/// where its words are still read, and past that it scrolls sideways.
+enum DiagramMetrics {
+    static let language = "mermaid"
+    static let smallest: CGFloat = 0.7
+    static var fontSize: CGFloat { Theme.uiSize }
+    static var header: CGFloat { CodeMetrics.header(language) }
+
+    static func room(_ column: CGFloat) -> CGFloat { max(1, column - 2 * CodeMetrics.padding) }
+
+    /// The diagram's size as shown in a box `column` wide.
+    static func shown(_ size: CGSize, column: CGFloat) -> CGSize {
+        guard size.width > 0 else { return .zero }
+        let scale = min(1, max(smallest, room(column) / size.width))
+        return CGSize(width: ceil(size.width * scale), height: ceil(size.height * scale))
+    }
+
+    static func height(_ size: CGSize, column: CGFloat) -> CGFloat { header + shown(size, column: column).height + CodeMetrics.padding }
+
+    /// In a row a diagram is drawn in tiles this many points on a side, each as fine as the screen,
+    /// and only those near the screen are kept: one picture of a 1050 × 6395 point sequence diagram
+    /// came out at 0.64 pixels a point under the limits a single picture needs (2026-12-17).
+    static let tile: CGFloat = 512
+
+    /// The tiles of a diagram this size, row by row, in its points.
+    static func tiles(_ size: CGSize) -> [CGRect] {
+        guard size.width > 0, size.height > 0 else { return [] }
+        var rects: [CGRect] = []
+        for y in stride(from: 0, to: size.height, by: tile) {
+            for x in stride(from: 0, to: size.width, by: tile) {
+                rects.append(CGRect(x: x, y: y, width: min(tile, size.width - x), height: min(tile, size.height - y)))
+            }
+        }
+        return rects
     }
 }

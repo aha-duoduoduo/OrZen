@@ -1,4 +1,3 @@
-/// Runs operations on the same key one after another; different keys run independently.
 export class KeyedMutex {
   #tails = new Map<string, Promise<unknown>>();
 

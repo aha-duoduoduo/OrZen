@@ -4,7 +4,6 @@ import { errorText } from '../../contracts/errors.ts';
 
 /// Limits change little in a minute: each agent's are read at most this often…
 const SETTLED_MS = 60_000;
-/// …or this often once a window is nearly used up, when it can run out any moment.
 const NEAR_MS = 15_000;
 const NEAR_PERCENT = 90;
 
@@ -27,10 +26,8 @@ export class LimitReads {
     });
   }
 
-  /// `force`: read now whenever it was last, after something that changes them (a reset used).
   read(agent: string, how: { fresh?: boolean; force?: boolean } = {}): Promise<UsageLimits | null> {
     const going = this.#reading.get(agent);
-    // One begun before what changed them is not the read asked for.
     if (going) return how.force ? going.then(() => this.read(agent, how)) : going;
     const last = this.#last.get(agent);
     const gap = !how.fresh ? SETTLED_MS : nearlyUsedUp(last?.value) ? NEAR_MS : SETTLED_MS;

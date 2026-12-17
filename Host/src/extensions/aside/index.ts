@@ -38,7 +38,6 @@ export function aside(): Extension {
 
 const FINISHED = new Set(['completed', 'interrupted', 'failed']);
 
-/// The last turn that ended and was not undone: one running is still being written.
 function lastFinished(turns: Turn[]): Turn | null {
   return turns.filter(turn => !turn.reverted && FINISHED.has(turn.status)).sort((a, b) => a.position - b.position).at(-1) ?? null;
 }

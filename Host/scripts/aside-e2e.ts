@@ -20,14 +20,12 @@ import { aside } from '../src/extensions/aside/index.ts';
 import { handoff } from '../src/extensions/handoff/index.ts';
 import { assistantTexts, e2eConfig, ended, finished, runE2E, step, turn, turnOutcome } from './e2e-client.ts';
 
-/// Each agent's mode that asks nothing and the one that asks first, and a cheap model of its.
 const AGENTS: Record<string, { full: string; ask: string; model: RegExp | null }> = {
   antigravity: { full: 'bypassPermissions', ask: 'default', model: /low$/ },
   'claude-code': { full: 'bypassPermissions', ask: 'default', model: /^haiku$/ },
   codex: { full: 'full-access', ask: 'read-only', model: /mini/ },
   pi: { full: 'default', ask: 'ask', model: /deepseek/ }
 };
-/// The question shows once the Host has answered; more than this is waiting for something.
 const ANSWER_MS = 500;
 const LIST = 'Without any tools: list every code word you were told in this conversation, comma separated, and nothing else.';
 
@@ -79,7 +77,6 @@ await runE2E('aside', {
       const words = (answer: string) => ['ALPHA', 'BRAVO'].filter(word => answer.toUpperCase().includes(word));
       const create = (file: string) => `Create a file named ${file} in the current directory containing exactly hello. Then reply only DONE.`;
 
-      // While it runs: what it is doing is not in the side question.
       const going = await client.call('message.send', {
         requestId: randomUUID(), conversationId: id, text: 'Remember the code word BRAVO too. Then run exactly this shell command in the foreground: sleep 15 . Then reply only OK.'
       });

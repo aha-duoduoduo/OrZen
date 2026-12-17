@@ -1,9 +1,6 @@
 import Foundation
 import OrZenKit
 
-/// A project's conversations as its team (the Host's relay extension): who they are, grouped by
-/// whether they need you, run or rest, and what each is responsible for; the board and the release
-/// are read from the Host.
 @MainActor
 enum Team {
     enum Group: CaseIterable {
@@ -21,8 +18,6 @@ enum Team {
         }
     }
 
-    /// The project's top conversations that are not archived, the coordinator first, then the
-    /// latest active.
     static func members(of host: HostModel, cwd: String) -> [Conversation] {
         host.conversations.values
             .filter { $0.isProject && $0.cwd == cwd && $0.parentId == nil && $0.archivedAt == nil && $0.deletedAt == nil }
@@ -37,14 +32,12 @@ enum Team {
         }
     }
 
-    /// A conversation's Harness and model, in words.
     static func runsOn(_ conversation: Conversation, host: HostModel) -> String {
         let agent = host.agents.first { $0.id == conversation.agent }
         let model = agent?.modelName(conversation.model) ?? conversation.model
         return [agent?.name ?? conversation.agent, model].compactMap { $0 }.joined(separator: " · ")
     }
 
-    /// The board in the order it shows: by state, open first and done last, the latest first.
     static func ordered(_ tasks: [TeamTask]) -> [TeamTask] {
         tasks.sorted {
             let a = TeamTask.statuses.firstIndex(of: $0.status) ?? 0, b = TeamTask.statuses.firstIndex(of: $1.status) ?? 0
@@ -54,6 +47,5 @@ enum Team {
 }
 
 extension HostModel {
-    /// Whether this machine's Host keeps teams.
     var hasTeams: Bool { offers("relay.team") }
 }

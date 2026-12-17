@@ -11,9 +11,6 @@ import { outline, sectionMethods } from '../src/server/sections.ts';
 import { SCHEMA_VERSION } from '../src/store/database.ts';
 import { Store } from '../src/store/store.ts';
 
-// An app holds a conversation by its sections: one left out, given twice or out of date would be
-// missing from the screen, or wrong there, without anything saying so.
-
 const USER = { kind: 'user' } as const;
 
 function conversation(store: Store): string {
@@ -39,7 +36,6 @@ const add = (store: Store, id: string, turnId: string | null, kind: string, data
 
 const end = (store: Store, turnId: string) => store.write(tx => tx.putTurn({ ...tx.read.turn(turnId)!, status: 'completed', completedAt: new Date().toISOString() }));
 
-/// A turn of `steps` steps with words between, some with steps of their own.
 function turn(store: Store, id: string, steps: number, next: (below: number) => number): string {
   const turnId = begin(store, id, '第几个问题\n'.repeat(1 + next(3)));
   for (let step = 0; step < steps; step += 1) {
@@ -59,8 +55,6 @@ function turn(store: Store, id: string, steps: number, next: (below: number) => 
   return turnId;
 }
 
-/// Every item at the top, once, in the section of its turn; and the counts of a section as they
-/// are when it is counted afresh.
 async function check(store: Store, id: string, sections?: Section[]) {
   const { sections: cut } = await outline(store, id);
   if (sections) assert.deepEqual(sections, cut, 'what came bit by bit is what there is');
@@ -73,9 +67,7 @@ async function check(store: Store, id: string, sections?: Section[]) {
     assert.equal(content.items[0]!.position, section.start);
     assert.equal(content.items.length, section.items);
     assert.ok(section.seq >= Math.max(...content.items.map(item => item.seq), ...content.turns.map(entry => entry.seq)));
-    // What it shows of its turns' other parts is read again once that changed.
     assert.ok(section.seq >= Math.max(0, ...content.around.map(item => item.seq)), `around ${index}`);
-    // A turn in several sections has them one after another, and each says so.
     for (const turnId of new Set(content.items.flatMap(item => item.turnId ?? []))) {
       const all = whole.filter(item => item.turnId === turnId).map(item => at.get(item.id)!);
       assert.equal(section.parts.some(part => part.turnId === turnId), new Set(all).size > 1, `${turnId} in ${index}`);
@@ -86,7 +78,6 @@ async function check(store: Store, id: string, sections?: Section[]) {
       }
     }
   }
-  // One taken back is told of by the section it was in.
   for (const item of store.conversationItems(id).filter(item => item.deleted && !item.parentId)) {
     const start = store.sections.startOf(id, item.position, item.turnId);
     assert.ok(cut.find(section => section.start === start)!.seq >= item.seq);
@@ -122,8 +113,6 @@ test('sections hold every item once as a conversation grows, changes behind and 
   }
 });
 
-// An app searches, and pages through pictures, only in the sections these name: one left out hides
-// what it holds, and nothing says so.
 test('what is looked for in the sections not given is found in each that has it', async () => {
   const store = new Store(':memory:');
   const next = random(5), id = conversation(store), methods = sectionMethods(store);
@@ -142,7 +131,6 @@ test('what is looked for in the sections not given is found in each that has it'
   assert.deepEqual(words.starts, having((text, data) => `${text}${data.plan}`.includes('目标')));
   assert.equal(words.starts.length, 5);
   assert.deepEqual((await methods['conversation.media']({ id })).starts, having((text, data) => text.includes('.PNG') || Array.isArray(data.attachments) && data.attachments.length > 0));
-  // All that was sent, in pages, newest first.
   const sent = store.conversationItems(id).filter(item => item.kind === 'user' && !item.deleted).map(item => item.id).reverse(), listed: string[] = [];
   for (let before = Number.MAX_SAFE_INTEGER; ;) {
     const { prompts } = methods['conversation.prompts']({ id, before, limit: 50 });
@@ -195,7 +183,6 @@ test('a database from before sections keeps its conversations, also when its upg
     const db = new DatabaseSync(path);
     db.exec(`DROP TABLE sections; DROP INDEX items_parent; DROP INDEX items_turn_top; DROP INDEX items_subagents; PRAGMA user_version = ${SCHEMA_VERSION - 1}`);
     db.close();
-    // Killed within the upgrade, the table made and nothing committed.
     const child = spawn(process.execPath, ['--input-type=module', '-e', `import { DatabaseSync } from 'node:sqlite';
       const db = new DatabaseSync(${JSON.stringify(path)});
       db.exec('BEGIN IMMEDIATE; CREATE TABLE sections (conversation_id TEXT); CREATE INDEX items_parent ON items (parent_id)');

@@ -1,15 +1,7 @@
 import OrZenKit
 import SwiftUI
 
-/// Which sections of a long conversation the transcript has: those near the screen, with the last
-/// ones; the others are blanks as high as their rows (`SectionHeights`). Asked again as the text
-/// scrolls and after each build, one fetch on its way at a time, so a place dragged past is not
-/// fetched; a section is let go only well away from the screen. Nothing here grows with the
-/// conversation but the list of its sections, gone through when it is fetched or let go.
 extension TranscriptRows {
-    /// How far from the screen sections are fetched, and held, in screens: flung hard, the text goes
-    /// some ten screens a second, and one is here a fifth of a second after it is asked for. Not
-    /// more items than `most`, past the first screen: a long turn's steps are many to a line.
     private var ahead: CGFloat { isMoving && !pinned ? 5 : 2.5 }
     private static var away: CGFloat { 10 }
     private static var most: Int { 400 }
@@ -18,13 +10,11 @@ extension TranscriptRows {
         if case .space(let blank) = row.content { blank.start } else { nil }
     }
 
-    /// The section a row is of, or is the blank of.
     func section(ofRow index: Int) -> Int? {
         guard rowSections.indices.contains(index) else { return nil }
         return rowSections[index] ?? blank(rows[index])
     }
 
-    /// Where the top of the text is, `offset` above the top of row `index`, as a share of its section.
     func share(ofRow index: Int, offset: CGFloat) -> (start: Int, share: CGFloat)? {
         guard let start = section(ofRow: index), let span = spans[start] else { return nil }
         let heights = rowHeights
@@ -44,7 +34,6 @@ extension TranscriptRows {
         return (span.upperBound - 1, 0)
     }
 
-    /// The first row after a section whose own are all folded away.
     private func next(after start: Int) -> Int? {
         guard let records = model?.records, let index = records.index(at: start) else { return nil }
         return records.outline[(index + 1)...].lazy.compactMap { self.spans[$0.start]?.lowerBound }.first ?? (rows.isEmpty ? nil : rows.count - 1)
@@ -56,8 +45,6 @@ extension TranscriptRows {
         return spans[records.outline[index].start]
     }
 
-    /// The text moved, or its rows changed: `top` and `height` of what is on screen, in the rows'
-    /// own coordinates. Looked at once for however many moves a frame brings.
     func sectionsMoved() {
         guard let model, host?.offers("conversation.sections") == true, model.records.isSectioned, sectionsDue == nil else { return }
         let due = DispatchWorkItem { [weak self] in
@@ -73,7 +60,6 @@ extension TranscriptRows {
         if ownTurnsOnly { return fetchOwnTurns() }
         guard !model.records.layout.spaces.isEmpty || model.records.held.count > 6 else { return }
         let screen = max(200, visible.height), heights = rowHeights
-        /// Sections with rows within this many points of the screen, the nearest first.
         func sections(within reach: CGFloat, most: Int) -> [Int] {
             var found: [(start: Int, distance: CGFloat)] = []
             func walk(_ indexes: some Sequence<Int>, from distance: CGFloat) {
@@ -96,11 +82,9 @@ extension TranscriptRows {
         let near = sections(within: screen * ahead, most: Self.most)
         let folds = host.conversations[model.id]?.isCoordinator == true
         let wanted = model.records.reach(from: Set(near).union(needed), foldsExchanges: folds).union(heldByReader)
-        // Told before anything is read, so that no other transcript of it lets go of what comes.
         model.keep(wanted, for: listener, besides: true)
         let missing = wanted.subtracting(model.records.held).filter { model.canFetchSection($0) }
         if !missing.isEmpty {
-            // What is on screen first, alone when it is blank.
             let onScreen = Set(visible.rows.compactMap { section(ofRow: $0) }).intersection(missing)
             let next = onScreen.isEmpty
                 ? needed.intersection(missing) + near.filter { missing.contains($0) && !needed.contains($0) } + missing.subtracting(near).subtracting(needed).sorted()
@@ -132,13 +116,11 @@ extension TranscriptRows {
         return kept
     }
 
-    /// Chosen words: what the reader has hold of stays, and comes, wherever the text goes.
     private var heldByReader: Set<Int> {
         guard let model, let chosen = chosenRows, let first = section(ofRow: chosen.lowerBound), let last = section(ofRow: chosen.upperBound) else { return needed }
         return needed.union(model.records.outline.lazy.map(\.start).filter { first <= $0 && $0 <= last })
     }
 
-    /// Only the turns of its own are shown: all of those are fetched, back to the first copied one.
     private func fetchOwnTurns() {
         guard let model, let host, let first = model.records.held.min() else { return }
         model.keep(model.records.held.union(model.records.outline.prefix { $0.start < first }.suffix(1).map(\.start)), for: listener)
@@ -149,19 +131,16 @@ extension TranscriptRows {
         host.fetchSections([prev], of: model) { [weak self] in self?.sectionsMoved() }
     }
 
-    /// Runs `then` once the rows of the section at `position` are here, fetched when they are not.
     func reveal(_ position: Int, then: @escaping () -> Void) {
         guard let records = model?.records, let index = records.index(at: position) else { return then() }
         let start = records.outline[index].start
         revealing = nil
-        // Held with no row at all once it is laid out, it is folded away into another's line.
         if records.held.contains(start), spans[start].map({ blank(rows[$0.lowerBound]) == nil }) ?? (shownRevision == model?.revision) { return then() }
         needed = [start]
         revealing = (start, then)
         sectionsMoved()
     }
 
-    /// After a build: what waited for rows that are here now.
     func sectionsBuilt() {
         if let waiting = revealing, model?.records.held.contains(waiting.start) == true, spans[waiting.start].map({ rows[$0.lowerBound] }).flatMap(blank) == nil {
             revealing = nil
@@ -173,7 +152,6 @@ extension TranscriptRows {
     }
 }
 
-/// The rows on screen and how high it is.
 struct VisibleRows {
     var rows: Range<Int>
     var height: CGFloat

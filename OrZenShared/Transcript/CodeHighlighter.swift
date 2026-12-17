@@ -4,9 +4,6 @@ import AppKit
 import UIKit
 #endif
 
-/// Quiet colors for code blocks: keywords, strings, numbers and comments, in one pass over the
-/// text with no regular expressions, so a block of a few hundred lines takes well under a
-/// millisecond. Languages it does not know get strings, numbers and comments only.
 enum CodeHighlighter {
     private struct Language {
         var keywords: Set<String>
@@ -89,11 +86,9 @@ enum CodeHighlighter {
 
     private enum Kind { case keyword, string, number, comment }
 
-    /// Colors `text` in place; it already carries the code's font and its base color.
     static func color(_ text: NSMutableAttributedString, language: String?) {
         let name = (language ?? "").lowercased()
         let known = languages[name]
-        // Unknown languages: comments in both common styles, strings, numbers.
         let rules = known ?? Language(keywords: [], lineComments: ["//", "#"], blockComment: cLike)
         let source = Array(text.string.utf16)
         let count = source.count
@@ -113,7 +108,6 @@ enum CodeHighlighter {
         let newline: UInt16 = 10
         while index < count {
             let unit = source[index]
-            // Comments to the end of the line.
             if let marker = rules.lineComments.first(where: { starts($0, at: index) }),
                marker != "#" || index == 0 || source[index - 1] == 32 || source[index - 1] == 9 || source[index - 1] == newline {
                 var end = index
@@ -130,7 +124,6 @@ enum CodeHighlighter {
                 index = end
                 continue
             }
-            // Strings: quotes, triple quotes, template strings.
             if unit == 34 || unit == 39 || (unit == 96 && rules.backticks) {
                 let triple = rules.tripleQuotes && index + 2 < count && source[index + 1] == unit && source[index + 2] == unit
                 var end = index + (triple ? 3 : 1)
@@ -151,10 +144,8 @@ enum CodeHighlighter {
                 index = end
                 continue
             }
-            // Numbers not inside a word.
             if (48...57).contains(unit), index == 0 || !isWord(source[index - 1]) {
                 var end = index + 1
-                // A point belongs to the number only when a digit follows: `0...5` is a range.
                 while end < count, isWord(source[end]) || (source[end] == 46 && end + 1 < count && (48...57).contains(source[end + 1])) { end += 1 }
                 mark(.number, index, end)
                 index = end

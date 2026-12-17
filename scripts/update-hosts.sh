@@ -13,7 +13,6 @@ set -euo pipefail
 source "$(dirname "$0")/lib/checks.sh"
 cd "$root"
 state="${TMPDIR:-/tmp}/orzen-update-hosts"
-# Hosts on 27101 and 27102, their stand-ins on 27111 and 27112, where the test copy connects.
 host_ports=(27101 27102); standin_ports=(27111 27112); names=(本机测试 远端测试); sides=(local remote)
 
 standin() { # side mode seconds

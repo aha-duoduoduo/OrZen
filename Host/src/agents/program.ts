@@ -8,12 +8,9 @@ const INSTALL_TIMEOUT_MS = 10 * 60_000;
 
 export interface ProgramOptions {
   environment: () => Promise<NodeJS.ProcessEnv>;
-  /// The program's location as configured, looked at first.
   executablePath?: string | null;
 }
 
-/// The program `name`: where it is configured, then in the usual `places`, then on the PATH of the
-/// environment it runs in.
 export async function findProgram(name: string, places: string[], options: ProgramOptions): Promise<string | null> {
   const path = String((await options.environment()).PATH ?? '').split(':').filter(Boolean);
   for (const candidate of [options.executablePath, ...[...places, ...path].map(place => join(place, name))]) {
@@ -22,14 +19,11 @@ export async function findProgram(name: string, places: string[], options: Progr
       await access(candidate, constants.X_OK);
       return candidate;
     } catch {
-      // Try the next location.
     }
   }
   return null;
 }
 
-/// The version of the npm package a program is in, for one that does not start to say it; null for
-/// one from elsewhere.
 export async function packageVersion(command: string): Promise<string | null> {
   try {
     const { bin, version } = JSON.parse(await readFile(join(dirname(await realpath(command)), '..', 'package.json'), 'utf8')) as { bin?: unknown; version?: unknown };
@@ -47,12 +41,9 @@ export function atLeast(version: string | null | undefined, wanted: number[]): b
   return true;
 }
 
-/// What bringing a program up to date comes down to, whichever agent's it is. npm, and what it
-/// installs, run on the Node this Host runs on.
 export function programTools({ environment }: ProgramOptions) {
   const node = process.execPath;
   const npmPath = join(dirname(node), 'npm');
-  // npm's own script, and Pi's, look for `node` on the PATH.
   const env = async (): Promise<NodeJS.ProcessEnv> => {
     const values = await environment();
     return { ...values, PATH: [dirname(node), values.PATH].filter(Boolean).join(delimiter) };
@@ -61,7 +52,6 @@ export function programTools({ environment }: ProgramOptions) {
     node,
     npm: npmPath,
     env,
-    /// The version a program says it is; null when it does not start.
     version: async (path: string | null): Promise<string | null> => {
       if (!path) return null;
       try {
@@ -71,7 +61,6 @@ export function programTools({ environment }: ProgramOptions) {
         return null;
       }
     },
-    /// The newest version of an npm package and what Node it wants.
     view: async (name: string): Promise<{ version: string | null; engines: string | null }> => {
       const { stdout } = await promisify(execFile)(npmPath, ['view', name, 'version', 'engines.node', '--json'], { env: await env(), timeout: CHECK_TIMEOUT_MS });
       const data = JSON.parse(stdout) as { version?: string; 'engines.node'?: string };

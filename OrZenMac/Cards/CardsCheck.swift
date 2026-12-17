@@ -1,10 +1,6 @@
 import AppKit
 import OrZenKit
 
-/// `-OrZenCardsCheck <folder>`: the app goes through its cards by itself, as `scripts/mac-cards-check.sh`
-/// asks: shown on each of the conversations, put away and shown again, laid out and stacked. At each
-/// step it writes what shows (`steps.json`: the cards, the front one first, the size each is drawn at
-/// and whether it has a shadow) and waits for the script to take its picture, then quits.
 @MainActor
 enum CardsCheck {
     static func startIfRequested(app: AppModel, cards: CardStackController) {
@@ -17,7 +13,6 @@ enum CardsCheck {
     private static func run(app: AppModel, cards: CardStackController, folder: URL) async {
         func pause(_ seconds: Double) async { try? await Task.sleep(for: .seconds(seconds)) }
         func step(_ name: String) async {
-            // Until the cards lie still.
             var shown: [[String: Any]] = []
             for _ in 0..<40 {
                 await pause(0.7)
@@ -26,7 +21,6 @@ enum CardsCheck {
                 if !shown.isEmpty, (now as NSArray).isEqual(to: shown) { break }
             }
             steps.append(["name": name, "tiled": cards.tiled, "size": [cards.slot(0).width, cards.slot(0).height], "cards": shown])
-            // The script takes its picture and removes the file.
             let waiting = folder.appendingPathComponent("at")
             try? name.write(to: waiting, atomically: true, encoding: .utf8)
             for _ in 0..<600 where FileManager.default.fileExists(atPath: waiting.path) { await pause(0.1) }
@@ -37,7 +31,6 @@ enum CardsCheck {
                     guard let found = host.conversations.values.first(where: { $0.title == title }) else { continue }
                     app.selection = .conversation(host: host.id, id: found.id)
                     await pause(1.5)
-                    // As it starts, the app may still be putting back what it had open.
                     if app.current?.id == found.id, cards.deck != nil { return true }
                 }
                 await pause(0.2)
@@ -60,7 +53,6 @@ enum CardsCheck {
                 cards.toggle()
                 await step("收起再打开 \(round)")
             }
-            // The side question in front as they are put away, another card in front as they come back.
             cards.toggle()
             await pause(0.8)
             cards.showAgents()
@@ -69,7 +61,6 @@ enum CardsCheck {
             await pause(0.8)
             cards.toggle()
             await step("再打开回到上次的旁问")
-            // Shown again before they are gone.
             cards.toggle()
             await pause(0.1)
             cards.showAgents()
@@ -104,7 +95,6 @@ enum CardsCheck {
         NSApp.terminate(nil)
     }
 
-    /// A card as it is drawn now: the size its layer shows at, shrunk or grown by what moves it.
     private static func describe(_ card: Card) -> [String: Any] {
         let layer = card.view?.layer.map { $0.presentation() ?? $0 }
         let aside = (card.content as? AsideController)?.question

@@ -5,11 +5,7 @@ import UIKit
 #endif
 import OrZenKit
 
-// What `DocumentText` puts in the text for its pictures and, on the phone, its tables. AppKit
-// draws a picture through its attachment's cell, UIKit through the attachment itself.
-
 #if os(macOS)
-/// A picture in a line of the text (`DocumentPicture`).
 final class PictureCell: NSTextAttachmentCell, @unchecked Sendable {
     let picture: DocumentPicture
 
@@ -38,7 +34,6 @@ final class PictureCell: NSTextAttachmentCell, @unchecked Sendable {
     }
 }
 #else
-/// A picture in a line of the text (`DocumentPicture`).
 final class PictureAttachment: NSTextAttachment {
     let picture: DocumentPicture
     private var drawn: (size: CGSize, source: UIImage?, image: UIImage)?
@@ -53,7 +48,6 @@ final class PictureAttachment: NSTextAttachment {
         picture.frame(room: container?.size.width ?? fragment.width)
     }
 
-    /// Rounded, or the words it was to show, once for each size it takes.
     override func image(forBounds bounds: CGRect, textContainer: NSTextContainer?, characterIndex: Int) -> UIImage? {
         if let drawn, drawn.size == bounds.size, drawn.source === picture.shown { return drawn.image }
         let shown = picture.shown, failed = picture.failed, words = picture.words, corner = picture.corner
@@ -68,7 +62,6 @@ final class PictureAttachment: NSTextAttachment {
     }
 }
 
-/// A table of a document, under its words in the text (`DocumentText.tableKey`).
 final class PreviewedTable {
     let words: TableWords
     private let alignments: [TableAlignment]

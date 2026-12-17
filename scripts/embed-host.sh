@@ -19,7 +19,6 @@ fi
 identity="${EXPANDED_CODE_SIGN_IDENTITY:-}"
 [ -n "$identity" ] && [ "${CODE_SIGNING_ALLOWED:-YES}" = YES ] || identity=-
 flags=(--force --options runtime)
-# Notarization wants a secure timestamp; a development build does without the round trip.
 if [[ "${EXPANDED_CODE_SIGN_IDENTITY_NAME:-}" == "Developer ID Application"* ]]; then flags+=(--timestamp); else flags+=(--timestamp=none); fi
 
 # Only what changed is put in again: Xcode signs the app only when it has built something of its
@@ -67,7 +66,6 @@ add ":EnvironmentVariables:ORZEN_BIND_ADDRESS string 0.0.0.0"
 add ":EnvironmentVariables:ORZEN_DEFAULT_CWD string ~/Documents"
 add ":RunAtLoad bool true"
 add ":KeepAlive bool true"
-# As Host/scripts/install-launch-agent.sh says why.
 add ":ProcessType string Interactive"
 add ":ThrottleInterval integer 5"
 add ":ExitTimeOut integer 90"

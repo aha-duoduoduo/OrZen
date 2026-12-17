@@ -1,13 +1,8 @@
 import AppKit
 
-/// The text's size for a moment, as ⌘+, ⌘- and ⌘0 or the 显示 menu change it: a capsule in the
-/// composer's material (`MaterialView(.composer)`) with a magnifying glass, the percentage and, away from 100%, a button back to it. It stands in
-/// the top row over the middle of the conversation's column (`TopBar`), where neither the row's
-/// words nor the conversation's are; it stays while the pointer is on it.
 @MainActor
 final class ZoomHUD: NSView {
     var onReset: (() -> Void)?
-    /// It came or went: the title beside it makes room or takes it back.
     var onShown: (() -> Void)?
 
     static let height: CGFloat = 36
@@ -24,7 +19,6 @@ final class ZoomHUD: NSView {
     private var showId = 0
     private var pointerArea: NSTrackingArea?
 
-    /// Shown, or on its way out.
     var isShown: Bool { !isHidden }
 
     override init(frame: NSRect) {
@@ -139,7 +133,6 @@ final class ZoomHUD: NSView {
     }
 }
 
-/// The capsule's way back to 100%.
 @MainActor
 private final class ZoomResetButton: PressView {
     var onPress: (() -> Void)?
@@ -157,9 +150,7 @@ private final class ZoomResetButton: PressView {
 
     override func draw(_ dirtyRect: NSRect) {
         (hovering ? Theme.sel.blended(withFraction: 0.35, of: Theme.t2) ?? Theme.sel : Theme.sel).setFill()
-        // A capsule inside the capsule, 5 in from its edge all round.
         NSBezierPath(roundedRect: bounds, xRadius: bounds.height / 2, yRadius: bounds.height / 2).fill()
-        // Drawn now, for the appearance it is drawn in.
         let text = LineText.string(title, font: Self.font, color: Theme.t1)
         let width = LineText.width(text)
         LineText.draw(text, width: width, in: CGRect(x: floor((bounds.width - width) / 2), y: 0, width: width + 2, height: bounds.height))

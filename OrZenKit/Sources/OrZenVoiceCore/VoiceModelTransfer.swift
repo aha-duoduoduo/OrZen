@@ -13,10 +13,8 @@ struct VoiceModelDownloadMeta: Codable {
     }
 }
 
-/// Thrown when a server returns 206/416 for a resource whose ETag/Last-Modified/size changed since `.part`.
 struct VoiceModelResourceChangedError: Error {}
 
-/// Single resumable HTTP download transfer writing directly into `<id>.part` with immediate cancellation.
 final class VoiceModelTransfer: NSObject, URLSessionDataDelegate, @unchecked Sendable {
     let partURL: URL
     let metaURL: URL

@@ -10,9 +10,6 @@ import { importer } from '../src/extensions/import/index.ts';
 import { importConversation } from '../src/core/transitions/branches.ts';
 import { connect, temporaryDirectory, testHost, waitFor } from './helpers.ts';
 
-// Reading an ACP agent's own history (session/list, session/load) on the stand-in agy
-// (test/fake-agy.ts), with made-up sessions only.
-
 let directory: ReturnType<typeof temporaryDirectory>;
 const hosts: Host[] = [];
 
@@ -45,7 +42,6 @@ test('every page of the list is read, newest first, beyond the hundredth and the
   assert.equal(all.sessions.length, 303);
   assert.equal(all.sessions[0].nativeId, 'agy-302', 'the newest, on the last page');
   assert.equal((await client.call('import.candidates', { agent: 'antigravity' })).sessions.length, 50);
-  // The oldest is found by its title, though 200 newer ones come before it.
   assert.deepEqual(ids((await client.call('import.candidates', { agent: 'antigravity', query: 'lorem 0' })).sessions).at(-1), 'agy-0');
   client.socket.close();
 });
@@ -72,7 +68,6 @@ test('an image alone in a message comes in as an attachment, a link as its name,
   assert.equal(image?.mimeType, 'image/png');
   assert.equal(readFileSync(host.store.attachment(image!.id)!.path, 'utf8'), 'png');
   assert.deepEqual(host.store.item(turns[0]!.userItemId!)?.data.attachments, turns[0]!.input.attachments);
-  // No time of its own: none is made up from the day of the import.
   assert.deepEqual([turns[0]!.startedAt, turns[0]!.completedAt], [null, null]);
   client.socket.close();
 });
@@ -112,7 +107,6 @@ test('an earlier import without its images gets them back, its later turns untou
   const project = join(directory.path, 'project');
   mkdirSync(project);
   const { host, client, driver } = await start({ FAKE_AGY_MEDIA: project });
-  // As an import before images were kept left it: the messages run together, and no attachments.
   const history = await driver.readSession('agy-media', { legacyGrouping: true });
   const id = host.store.write(tx => importConversation(tx, 'antigravity', history, 'project', null, false,
     history.turns.map(turn => ({ original: turn.text, text: turn.text, attachments: [] })), null)).id;

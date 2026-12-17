@@ -6,9 +6,6 @@ import { HostError } from '../contracts/errors.ts';
 import type { Store } from '../store/store.ts';
 import { changedSettings, describeSettings, settingValues } from './settings.ts';
 
-/// The options adapters declare for how they run their agent on this machine, such as the name
-/// Claude Code gives its requests: saved values over the declared defaults, handed to the adapter
-/// when the Host starts and whenever they change. The apps show them as they show extensions'.
 export class AgentOptions {
   #store: Store;
   #agents: Map<string, AgentDriver>;
@@ -18,17 +15,14 @@ export class AgentOptions {
     this.#agents = agents;
   }
 
-  /// Gives every adapter with options its values.
   apply(): void {
     for (const driver of this.#agents.values()) if (driver.options?.length) driver.configure?.(this.#values(driver));
   }
 
-  /// The declared options with their values, for the apps; a secret only says whether it is set.
   describe(agent: string): (SettingSpec & { value: unknown })[] {
     return describeSettings(this.#agents.get(agent)?.options ?? [], this.#saved(agent));
   }
 
-  /// Saves values after checking them against the declared options; null resets one.
   configure(agent: string, values: Record<string, unknown>): void {
     const driver = this.#agents.get(agent);
     if (!driver?.options?.length) throw new HostError('not_found', `${agent} 没有选项`);
@@ -37,21 +31,16 @@ export class AgentOptions {
     driver.configure?.(this.#values(driver));
   }
 
-  /// The permission mode the agent's conversations start in, when it has that option.
   defaultPermission(agent: string): string | null {
     const driver = this.#agents.get(agent);
     const value = driver?.options?.some(spec => spec.key === DEFAULT_PERMISSION_OPTION) ? this.#values(driver)[DEFAULT_PERMISSION_OPTION] : null;
     return typeof value === 'string' ? value : null;
   }
 
-  /// Where regular conversations on the agent compact, when it has that option; null for where
-  /// its own settings put it.
   compactAt(agent: string): number | null {
     return this.#compactOption(agent, COMPACT_AT_OPTION);
   }
 
-  /// Where a project's coordinator on the agent compacts, when it has that option; null for
-  /// where its own settings put it.
   coordinatorCompactAt(agent: string): number | null {
     return this.#compactOption(agent, COORDINATOR_COMPACT_OPTION);
   }
@@ -80,7 +69,6 @@ export function agentStatuses(agents: Map<string, AgentDriver>): Promise<AgentSt
       models: [], permissionModes: [], capabilities: agent.capabilities, commands: []
     }));
     const installed = status.available || status.version !== null || await programHere(agent);
-    // Not available while installed: signed out, or failing.
     const signedIn = installed && !status.available ? await agent.signedIn?.().catch(() => null) ?? null : null;
     return {
       ...status,

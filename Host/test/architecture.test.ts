@@ -3,11 +3,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
 import { test } from 'node:test';
 
-// The rules in docs/host.md that keep the kernel thin, checked on the source.
-
 const SOURCE = resolve(import.meta.dirname, '../src');
-/// A file past this many lines holds more than one job and is split by job. Up to 1,500 lines is
-/// allowed only for a file listed in LONG_FILES with the reason it stays whole.
 const FILE_LIMIT = 700;
 const LONG_FILE_LIMIT = 1_500;
 const LONG_FILES: Record<string, string> = {};
@@ -29,7 +25,6 @@ const area = (path: string) => path.split('/').slice(0, path.startsWith('agents/
 test('dependencies point one way: agents and extensions see only contracts (and the identity), and none of them each other but the code extensions share', () => {
   const allowed = (from: string, to: string): boolean => {
     if (to.startsWith('contracts/')) return true;
-    // The app's identity: read once from Config/identity.xcconfig, it imports nothing of the Host.
     if (to === 'identity.ts') return true;
     if (from.startsWith('contracts/')) return false;
     if (from.startsWith('agents/')) {

@@ -11,8 +11,6 @@ struct HostUpdate: Equatable {
         case switching
         case done(UpdateOutcome)
         case failed(String)
-        /// Nothing heard of it for `HostModel.updateSilence`: away, or back without it. The Host
-        /// that answers later with its outcome still says how it ended.
         case unconfirmed
     }
 
@@ -33,10 +31,8 @@ extension HostModel {
     /// means it lost its network, was shut down, or came back with no word of this update.
     static let updateSilence: Duration = .seconds(180)
 
-    /// Connected to a Host older than the app: some of what the app asks of it is not there.
     var needsUpdate: Bool { isConnected && !HostMethods.missing(from: connection.hello?.methods ?? []).isEmpty }
 
-    /// The Host runs under its launcher with a source to update from.
     var canUpdate: Bool { isConnected && connection.hello?.updates == true }
 
     /// The commit the running Host was built from, as its version names it:
@@ -76,13 +72,11 @@ extension HostModel {
         return connection.hello?.update?.broughtNothing ?? false
     }
 
-    /// Asks the Host again where its source is, as someone checks for updates.
     func refreshLatest() async {
         guard isConnected, offers("host.latest"), let result: LatestResult = try? await connection.request("host.latest") else { return }
         if latestSource != result.latest { latestSource = result.latest }
     }
 
-    /// Starts the update; the task ends with it.
     @discardableResult func updateHost() -> Task<Void, Never>? {
         guard canUpdate, update.map(\.isOver) ?? true else { return nil }
         return Task {
@@ -96,13 +90,11 @@ extension HostModel {
         }
     }
 
-    /// The Host that answers after a restart says how the update ended.
     func noteUpdate(_ hello: HelloResult) {
         guard let update, !update.isOver || update.phase == .unconfirmed, let outcome = hello.update, outcome.id == update.id else { return }
         self.update?.phase = .done(outcome)
     }
 
-    /// Asks the Host where the update stands until it ends; while the Host is away it is switching.
     private func follow(_ id: String) async {
         let clock = ContinuousClock()
         var heard = clock.now

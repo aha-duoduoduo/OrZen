@@ -12,11 +12,8 @@ enum UCUInstall {
     private static let teamID = "29596WB83U"
     private static let selfUpdating = "0.2.0"
 
-    /// Where the system has it, if it has it.
     static var installed: URL? { NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) }
 
-    /// Downloads and puts it in place; where it went, nil when it did not. Without an address
-    /// nothing is downloaded.
     static func install() async -> URL? {
         guard let zip = await download() else { return nil }
         defer { try? FileManager.default.removeItem(at: zip) }
@@ -56,18 +53,14 @@ enum UCUInstall {
             if wasOpen { open(placed: app, resident: true) }
         } catch {
             Perf.log.error("ucu replace failed: \(error.localizedDescription, privacy: .public)")
-            // Stopped for the exchange that did not happen: the old one goes on.
             if !isRunning(app), wasOpen { open(placed: app, resident: true) }
         }
     }
 
-    /// Opens it, by its bundle id; just installed, the system may not know it by that yet.
     static func open(placed: URL?, resident: Bool = false) {
         guard let app = (resident ? placed : nil) ?? installed ?? placed else { return }
         let configuration = NSWorkspace.OpenConfiguration()
         if resident {
-            // As the system starts it for a UCU kept in the menu bar, by path: a second UCU.app
-            // with the same id (a test's) would be found by id as well.
             configuration.arguments = ["daemon"]
             configuration.environment = ["UCU_RESIDENT": "1"].merging(testEnvironment) { $1 }
             configuration.createsNewApplicationInstance = true
@@ -97,8 +90,6 @@ enum UCUInstall {
         }
     }
 
-    /// Unpacks `zip` beside where UCU.app goes (a swap needs the same volume), checks it, and puts
-    /// it in the first of `folders` that can be written, replacing the one there; where it went.
     nonisolated static func place(zip: URL, in folders: [URL]) throws -> URL {
         let files = FileManager.default
         for folder in folders {
@@ -143,8 +134,6 @@ enum UCUInstall {
         return version
     }
 
-    /// The zip's UCU.app, unpacked keeping its signature into `folder`, and only if it is UCU,
-    /// signed by UCU's team and notarized.
     nonisolated private static func unpack(_ zip: URL, into folder: URL) throws -> URL {
         let (status, output) = run("/usr/bin/ditto", ["-x", "-k", zip.path, folder.path])
         let app = folder.appendingPathComponent("UCU.app")
@@ -179,15 +168,12 @@ enum UCUInstall {
         return (process.terminationStatus, String(decoding: output, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines))
     }
 
-    /// An app's Info.plist value, read from the file each time: `Bundle` keeps what it read of a
-    /// path, and one app put where another was would still be taken for it.
     nonisolated private static func plistValue(_ app: URL, _ key: String) -> String? {
         guard let data = try? Data(contentsOf: app.appendingPathComponent("Contents/Info.plist")),
               let plist = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any] else { return nil }
         return plist[key] as? String
     }
 
-    /// Dotted version numbers compared by number: -1, 0 or 1.
     nonisolated static func compare(_ a: String, _ b: String) -> Int {
         let x = a.split(separator: ".").map { Int($0) ?? 0 }, y = b.split(separator: ".").map { Int($0) ?? 0 }
         for i in 0..<max(x.count, y.count) {
@@ -212,7 +198,6 @@ enum UCUInstall {
         return output.contains("Stays in the menu bar: yes")
     }
 
-    /// Whether this very UCU.app is running: by path, since a test's UCU has the same id.
     private static func isRunning(_ app: URL) -> Bool {
         NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).contains {
             $0.bundleURL?.resolvingSymlinksInPath() == app.resolvingSymlinksInPath()

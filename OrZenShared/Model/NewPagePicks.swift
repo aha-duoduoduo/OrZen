@@ -1,8 +1,6 @@
 import Foundation
 import OrZenKit
 
-/// What the new-conversation page offers, on the Mac and the iPad alike: the conversations that
-/// need a look, to open in a touch, and the places the new one can start in.
 @MainActor
 enum NewPagePicks {
     struct Active: Identifiable {
@@ -10,16 +8,12 @@ enum NewPagePicks {
         var id: String
         var title: String
         var place: String
-        /// Named when it is not the machine chosen below.
         var machine: String?
-        /// The project's folder; nil for a chat.
         var cwd: String?
         var glyph: Glyph
         var activityAt: String
     }
 
-    /// How far back the page looks: what needs a look is recent, and twenty thousand conversations
-    /// are not read on every change.
     static let lookBack = 200
 
     /// Waiting for you first, then failed and not yet seen, running, finished and unread; the
@@ -39,8 +33,6 @@ enum NewPagePicks {
         }
         let rank: [Glyph: Int] = [.needs: 0, .failedUnread: 1, .running: 2, .awaiting: 2, .unread: 3]
         var shown = Array(found.sorted { (rank[$0.glyph] ?? 3, $1.activityAt) < (rank[$1.glyph] ?? 3, $0.activityAt) }.prefix(4))
-        // What differs goes on each row. The machine is named when it is not the one chosen below
-        // (a project's name can be on two), as the places under it are its own.
         let machines = Set(shown.map(\.host))
         let onePlace = Set(shown.map { "\($0.host)|\($0.place)" }).count == 1
         func machine(_ host: String) -> String? {
@@ -58,7 +50,6 @@ enum NewPagePicks {
         return (shown, shared)
     }
 
-    /// The chosen project and the most recent others on the draft's machine, then the chats.
     static func places(_ app: AppModel) -> [String?] {
         guard let host = app.host(app.draft.host) else { return [nil] }
         var seen = Set<String>()

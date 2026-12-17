@@ -6,9 +6,7 @@ import { errorText } from '../../contracts/errors.ts';
 /// Below this much context, writing it into the cache again costs less than a compaction (Claude
 /// Code's own rule, 2.1.318).
 const MIN_TOKENS = 200_000;
-/// Fired this much later than planned, the Mac slept and the cache has likely gone with it.
 const LATE_MS = 60_000;
-/// A usage window this full is not spent on a compaction that may not pay off.
 const NEAR_LIMIT_PERCENT = 90;
 /// The wait is nine tenths of the cache's life (`CLAUDE_IDLE_COMPACTION`): a compaction that failed
 /// is tried once more while the rest of it lasts.
@@ -21,7 +19,6 @@ const CACHE_LIFE = 10 / 9;
 /// when the API cannot be reached, is tried once more before the cache lapses.
 export function idleCompaction(): Extension {
   const timers = new Map<string, NodeJS.Timeout>();
-  /// The compaction each conversation was given, and when its cache was last used.
   const attempts = new Map<string, Attempt>();
   const clear = (conversationId: string) => {
     clearTimeout(timers.get(conversationId));
@@ -65,7 +62,6 @@ export function idleCompaction(): Extension {
         }
       });
     },
-    // Turned off, or replaced by an update: no wait it set goes off any more.
     async stop() {
       for (const conversationId of [...timers.keys()]) clear(conversationId);
       attempts.clear();
@@ -83,7 +79,6 @@ async function fire(host: HostApi, attempts: Map<string, Attempt>, conversationI
   const latest = host.read.latestTurn(conversationId);
   const tokens = conversation?.context?.usedTokens ?? 0;
   if (!conversation || conversation.archivedAt || latest?.id !== turnId) return;
-  // Work it left going in the background still uses the context.
   if (conversation.status !== 'idle' || conversation.continues) return;
   if (Date.now() - due > LATE_MS || host.idleCompactAfter(conversationId) !== after || tokens < MIN_TOKENS) return;
   if (host.read.awaitingItems(conversationId).length > 0) return;
@@ -94,7 +89,6 @@ async function fire(host: HostApi, attempts: Map<string, Attempt>, conversationI
       host.log('skipped.nearLimit', { conversationId, window: full.id, usedPercent: full.usedPercent });
       return;
     }
-    // Asked while the limits were read, a turn goes first.
     if (host.read.latestTurn(conversationId)?.id !== turnId) return;
     const idleMinutes = Math.round((Date.now() - since) / 60_000);
     const sent = await host.compact(conversationId, { meta: { idleMinutes, contextTokens: tokens, ...(retried ? { retried } : {}) } });

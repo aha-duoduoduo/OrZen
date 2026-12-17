@@ -1,11 +1,6 @@
-// A rules file or a prompt as the user writes them in Markdown: sections under headings, each a
-// list of items (a list entry or a line of prose). Items are compared by what they say, with the
-// list marks, spaces and punctuation left out, so "默认简体中文……" and "- 默认简体中文……。" are one.
-
 export interface RuleItem {
   /// The heading it is under, without its #; empty before the first.
   section: string;
-  /// The line as written.
   line: string;
 }
 

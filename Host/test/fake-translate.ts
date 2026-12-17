@@ -1,7 +1,3 @@
-// Stands in for the translation plugin's OpenAI-compatible service in the phone's UI tests
-// (`scripts/ios-ui-test.sh … test41Translate`): Chat Completions only, each paragraph of a request
-// answered with Chinese of about its height, a request a while after it came, some later than
-// others, as a model's are. Prints the port it listens on.
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 

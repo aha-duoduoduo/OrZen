@@ -6,19 +6,13 @@ import {
   cleanup, depth, descendants, isTask, lastStatus, ownChild, start, stillWorking, taskData, taskStatus, taskTitle
 } from './tasks.ts';
 
-/// What the tools use of the extension's running part.
 export interface Delegation {
   maxDepth(): number;
-  /// Watches a task its parent's agent sent work to, which may go quiet while it runs.
   watch(id: string): void;
-  /// The task's answer to the turn, when it comes within the wait; else where it stands.
   answer(child: string, turnId: string, args: Record<string, unknown>, context: ToolContext): Promise<string>;
-  /// Stops a task with what it runs.
   stopTask(id: string): Promise<void>;
 }
 
-/// The tools agents delegate with: hand out a task, wait for or send to it, look at it, stop it,
-/// and clean up its worktree.
 export function delegateTools(host: HostApi, delegation: Delegation): void {
   host.tool({
     name: 'delegate_agents',

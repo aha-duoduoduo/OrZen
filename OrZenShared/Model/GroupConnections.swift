@@ -3,8 +3,6 @@ import OrZenKit
 extension AppModel {
     var canLeaveGroup: Bool { !machines.isEmpty || Owner.key != nil }
 
-    /// Takes a client or host out of the owner's devices at each of `hosts` connected, in order;
-    /// they pass it on. The hosts that took it; throws why when none did.
     @discardableResult
     func revoke(_ id: String, at hosts: [HostModel]) async throws -> [HostModel] {
         guard let revocation = try Owner.revocation(of: id) else { return [] }
@@ -22,8 +20,6 @@ extension AppModel {
         return taken
     }
 
-    /// A host removed here while no other took it: the host that connected takes it now, or
-    /// already has (`state`, what it said of itself).
     func passOnRevokedHosts(to host: HostModel, _ state: MachineState) {
         for hostId in Owner.revokingHosts where hostId != state.hostId {
             if state.revoked?.contains(hostId) == true {

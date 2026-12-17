@@ -1,10 +1,6 @@
 import Foundation
 import JavaScriptCore
 
-/// Runtime that inspects, prewarms, and runs user-imported custom voice recognition services inside
-/// Apple's native `JavaScriptCore` sandbox on a dedicated serial background queue.
-/// Keeps a warm context across utterances (auto-released after `idleTimeoutSeconds`) so adapters
-/// that reuse persistent connections skip handshake latency on subsequent turns.
 public final class VoiceCustomRuntime: @unchecked Sendable {
     public static let shared = VoiceCustomRuntime()
 
@@ -90,7 +86,6 @@ public final class VoiceCustomRuntime: @unchecked Sendable {
         self.idleTimeoutSeconds = idleTimeoutSeconds
     }
 
-    /// Validates a custom recognition service script without network or storage access.
     public static func inspect(source: String) throws -> VoiceCustomManifest {
         try VoiceCustomManifestParser.inspect(source: source)
     }
@@ -107,7 +102,6 @@ public final class VoiceCustomRuntime: @unchecked Sendable {
         }
     }
 
-    /// Immediately closes all sockets, cancels timers, notifies any active utterance, and releases the context.
     public func teardown(reason: String = "识别已中断") {
         jsQueue.async { [weak self] in
             guard let self else { return }
@@ -134,7 +128,6 @@ public final class VoiceCustomRuntime: @unchecked Sendable {
         }
     }
 
-    /// Creates one recognition utterance session backed by the given custom service.
     public func openSession(
         sampleRate: Double,
         manifest: VoiceCustomManifest,
@@ -154,8 +147,6 @@ public final class VoiceCustomRuntime: @unchecked Sendable {
             config: config, storage: storage, modelsDir: modelsDir, framer: framer, onEvent: onEvent
         )
     }
-
-    // MARK: Session Coordination (`jsQueue`)
 
     func beginUtterance(
         source: String,
@@ -271,8 +262,6 @@ public final class VoiceCustomRuntime: @unchecked Sendable {
         idleTimer?.cancel()
         idleTimer = nil
     }
-
-    // MARK: Context Setup & Bridge Installation
 
     private func ensureResident(source: String, config: [String: String], storage: VoiceStateStore, modelsDir: URL?) throws -> Resident {
         if let resident, resident.source == source, resident.config == config, resident.modelsDir == modelsDir {

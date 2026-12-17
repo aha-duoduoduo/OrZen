@@ -6,9 +6,6 @@ import { finalAnswer } from '../shared/conversations.ts';
 import { optional } from '../../contracts/extensions.ts';
 import { find, reachable, standing, type Names } from './directory.ts';
 
-// What an agent reads to organize a project's conversations into a team, and what it does once the
-// user agrees.
-
 const REQUESTS = 5;
 const REQUEST_CHARS = 300;
 const ANSWER_CHARS = 1_200;

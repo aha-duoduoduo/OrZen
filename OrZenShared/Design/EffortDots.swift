@@ -11,31 +11,23 @@ import QuartzCore
 /// dots. This holds the bar's state, its motion and its drawing; each platform's view takes the
 /// pointer or the finger and runs the frames.
 struct EffortDots {
-    /// The levels, lowest first, as the agent names them.
     private(set) var levels: [String] = []
-    /// The level taken, by index.
     private(set) var chosen = 0
 
     static let pitch: CGFloat = 3
     static let wordPitch: CGFloat = 1.8
     static let padding: CGFloat = 18
-    /// Between the word and the track.
     static let gap: CGFloat = 14
-    /// The top level's flow, in points a second; lower levels flow slower.
     static let topSpeed: CGFloat = 520
 
-    /// Where the fill's edge is drawn, from 0 to 1, moving toward `target`.
     private var shown: CGFloat = 0
     var target: CGFloat = 0
-    /// The widest level's word, so the track stays put as the word changes.
     private var wordWidth: CGFloat = 0
     /// The word before the level changed, fading out while the new one comes.
     private var leaving: (word: String, since: CFTimeInterval)?
-    /// How far the dots have flowed, and how fast they flow now.
     private var flow: CGFloat = 0
     private var speed: CGFloat = 0
 
-    /// Shows `levels` with `current` taken; the fill grows to it from nothing.
     mutating func open(levels: [String], current: String?) {
         self.levels = levels
         wordWidth = levels.map { DotMatrix.width(DotMatrix.effortWord($0), pitch: Self.wordPitch) }.max() ?? 0
@@ -51,21 +43,15 @@ struct EffortDots {
     var level: String? { levels.isEmpty ? nil : levels[chosen] }
     var atTop: Bool { !levels.isEmpty && chosen == levels.count - 1 }
 
-    /// Levels below the top, for what grows by a factor a level.
     private func below(_ index: Int) -> CGFloat { CGFloat(max(0, levels.count - 1 - index)) }
 
-    /// A level's flow: each about two and a half times the one below, the top at full speed, so
-    /// the lowest barely moves and the last steps leap.
     private func pace(of index: Int) -> CGFloat { Self.topSpeed / pow(2.6, below(index)) }
 
-    /// The share of dots that flare: about a quarter at the top, fewer than half as many each level
-    /// down, a scattered few at the lowest.
     private var flaring: CGFloat { 0.24 / pow(2.3, below(chosen)) }
 
     /// The share of dots dimmed, which gives the flicker its depth: most at the top.
     private var dimming: CGFloat { 0.4 / pow(1.8, below(chosen)) }
 
-    /// How far toward the top the level is, for the thinning that keeps streaks apart.
     private var liveliness: CGFloat { levels.isEmpty ? 0 : fraction(of: chosen) }
 
     func fraction(of index: Int) -> CGFloat {
@@ -83,9 +69,6 @@ struct EffortDots {
         return span.start + (span.end - span.start) * fraction
     }
 
-    // MARK: Picking
-
-    /// Takes the level at `index`; whether it changed.
     @discardableResult
     mutating func pick(_ index: Int) -> Bool {
         let index = max(0, min(levels.count - 1, index))
@@ -95,27 +78,20 @@ struct EffortDots {
         return true
     }
 
-    /// The level under a point across the bar.
     func index(at x: CGFloat, width: CGFloat) -> Int {
         let span = span(width)
         let fraction = max(0, min(1, (x - span.start) / (span.end - span.start)))
         return max(0, min(levels.count - 1, Int((fraction * CGFloat(levels.count)).rounded()) - 1))
     }
 
-    /// The fill follows the finger or the pointer; the word, the level nearest it.
     mutating func follow(x: CGFloat, width: CGFloat) {
         pick(index(at: x, width: width))
         let span = span(width)
         target = max(0, min(1, (x - span.start) / (span.end - span.start)))
     }
 
-    /// Let go: the fill settles on the level taken.
     mutating func settle() { target = fraction(of: chosen) }
 
-    // MARK: Motion
-
-    /// One frame: the edge eases toward where it should be, quickly and slower as it arrives; the
-    /// flow eases to the level's pace over about a second.
     mutating func step(elapsed: CGFloat, now: CFTimeInterval) {
         shown += (target - shown) * min(1, elapsed * 14)
         if abs(target - shown) < 0.001 { shown = target }
@@ -124,9 +100,6 @@ struct EffortDots {
         if let leaving, now - leaving.since > 0.18 { self.leaving = nil }
     }
 
-    // MARK: Drawing
-
-    /// Draws the bar into `context`, in a box whose origin is its top left.
     func draw(in context: CGContext, bounds: CGRect, fill: PlatformColor, ink: PlatformColor, tick: PlatformColor) {
         let radius = bounds.height / 2
         let capsule = CGPath(roundedRect: bounds, cornerWidth: radius, cornerHeight: radius, transform: nil)
@@ -167,8 +140,6 @@ struct EffortDots {
             while base < length {
                 let along = (base + travel).truncatingRemainder(dividingBy: length)
                 let toward = max(0, min(1, along / length))
-                // Dense at the edge; a fixed scatter per dot keeps them where they were. A few
-                // dots fewer the faster they go, so the streaks stay apart.
                 if Self.noise(column, row) < pow(toward, 1.7) * (1 - 0.2 * lively) {
                     let size = pitch * (0.35 + 0.4 * toward)
                     let x = bounds.minX + start + along
@@ -194,7 +165,6 @@ struct EffortDots {
         }
     }
 
-    /// A small dot for each level not yet reached.
     private func drawTicks(in context: CGContext, bounds: CGRect, color: PlatformColor) {
         guard !levels.isEmpty else { return }
         context.setFillColor(color.cgColor)
@@ -222,7 +192,6 @@ struct EffortDots {
                        pitch: Self.wordPitch, color: ink.withAlphaComponent(progress * room))
     }
 
-    /// The same scatter on every frame: a dot's place decides it.
     private static func noise(_ column: Int, _ row: Int) -> CGFloat {
         var value = UInt32(truncatingIfNeeded: column &* 73_856_093 ^ row &* 19_349_663)
         value ^= value >> 13

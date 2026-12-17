@@ -12,7 +12,6 @@ import UIKit
 @MainActor
 enum HarnessIcon {
     #if os(macOS)
-    /// A template-colored image of the agent's mark, `size` points square.
     static func image(agent: String, size: CGFloat, color: NSColor) -> NSImage {
         let key = "\(agent)/\(size)/\(color.hashValue)"
         if let cached = cache[key] { return cached }
@@ -27,7 +26,6 @@ enum HarnessIcon {
         return image
     }
     #else
-    /// The agent's mark as a template, `size` points square, colored by the view showing it.
     static func image(agent: String, size: CGFloat) -> UIImage {
         let key = "\(agent)/\(size)"
         if let cached = cache[key] { return cached }
@@ -43,7 +41,6 @@ enum HarnessIcon {
 
     private static var cache: [String: PlatformImage] = [:]
 
-    /// In the context's fill color, in a box whose origin is its top left.
     private static func draw(agent: String, in rect: CGRect, context: CGContext) {
         switch agent {
         case "claude-code":
@@ -51,21 +48,18 @@ enum HarnessIcon {
         case "codex":
             fill(codexMark, in: rect, context: context)
         case "pi":
-            // Square and solid to its edges, it reads larger than the round marks at one size.
             piGrid(in: rect.insetBy(dx: rect.width * 0.07, dy: rect.height * 0.07), context: context)
         case "antigravity":
             fill(antigravityMark, in: rect.insetBy(dx: rect.width * 0.02, dy: rect.height * 0.02), context: context)
         case "opencode":
             openCodeMark(in: rect.insetBy(dx: rect.width * 0.06, dy: rect.height * 0.06), context: context)
         case "deepseek":
-            // Wider than tall, it fills the box's width: as large as the square holds it.
             fill(deepSeekMark, in: rect, context: context)
         default:
             context.fillEllipse(in: rect.insetBy(dx: rect.width * 0.22, dy: rect.height * 0.22))
         }
     }
 
-    /// A path scaled to fit `rect`, centered, keeping its proportions.
     private static func fill(_ path: CGPath, in rect: CGRect, context: CGContext) {
         let box = path.boundingBoxOfPath
         guard box.width > 0, box.height > 0 else { return }
@@ -81,7 +75,6 @@ enum HarnessIcon {
     /// OpenCode's mark as its own icon draws it: a tall frame open over a filled lower half, the
     /// half its lighter shade (packages/ui/src/assets/favicon/favicon.svg, 2026-12-03).
     private static func openCodeMark(in rect: CGRect, context: CGContext) {
-        // Its frame is 256 by 320 in a 512 square: kept that tall, centered.
         let unit = min(rect.width / 256, rect.height / 320)
         let frame = CGRect(x: rect.midX - 128 * unit, y: rect.midY - 160 * unit, width: 256 * unit, height: 320 * unit)
         let inner = CGRect(x: frame.minX + 64 * unit, y: frame.minY + 64 * unit, width: 128 * unit, height: 192 * unit)
@@ -94,7 +87,6 @@ enum HarnessIcon {
         context.restoreGState()
     }
 
-    /// Pi's logo: four by four pixels, drawn as dots with a little room between them.
     private static func piGrid(in rect: CGRect, context: CGContext) {
         let cells = [(0, 0), (1, 0), (2, 0), (0, 1), (2, 1), (0, 2), (1, 2), (3, 2), (0, 3), (3, 3)]
         let cell = min(rect.width, rect.height) / 4

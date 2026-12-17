@@ -14,8 +14,6 @@ export function findPi(options: ProgramOptions): Promise<string | null> {
   return findProgram('pi', PLACES, options);
 }
 
-/// Pi comes from npm, also onto a machine that has none: it signs in with `models.json`, which an
-/// app can copy over.
 export function piProgram(options: ProgramOptions): AgentProgram {
   const tools = programTools(options);
   const install = (version: string) => tools.run(tools.npm, ['install', '-g', `${PACKAGE}@${version}`, '--no-audit', '--no-fund']);
@@ -31,8 +29,6 @@ export function piProgram(options: ProgramOptions): AgentProgram {
   };
 }
 
-/// A script where the adapter looks, which runs what npm installed with this Node, whatever else the
-/// machine has.
 async function expose(npm: string, node: string, places: string[], environment: NodeJS.ProcessEnv): Promise<void> {
   const directory = places.find(writable);
   if (!directory) return;

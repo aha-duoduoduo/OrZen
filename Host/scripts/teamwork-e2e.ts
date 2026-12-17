@@ -109,7 +109,6 @@ await runE2E('teamwork', {
       await new Promise(resolve => setTimeout(resolve, 2_000));
       assert.equal(heard().length, 1, '协调只收到一次');
       for (const part of [/vermilion/i, /two coats/, /版本 spring 的 1 个任务都已完成/]) assert.match(heard()[0]!, part);
-      // What it is only told needs no answer, which is for it to see; a question does.
       const tell = async (text: string) => {
         const [turns, messages] = [store.conversationTurns(member).length, heard().length];
         await call('conversation_send', { to: member, text });

@@ -6,38 +6,24 @@ import { refreshStatus } from './conversations.ts';
 import { resolveRequest } from './requests.ts';
 import { endTurn, holdQueue, refreshContinuation, requeueTurn, type TurnOutcome } from './turns.ts';
 
-// What the Host's stopping and starting does to what was running.
-
-/// What an agent left running when it stopped, in one conversation or in all: work it had in the
-/// background, which nothing can report on anymore.
 export function endLeftRunning(tx: Writer, conversationId?: string): Item[] {
   const time = now();
-  // A message sent to another conversation waits for its answer whatever the agent does; its copy
-  // in a fork waits for nothing, as forks made before they ended their copies left some waiting.
   return tx.read.runningOutsideTurns(conversationId).flatMap(item => item.data.copiedFrom ? [tx.putItem(endedCopy(item, time))]
     : item.data.awaiting === true ? [] : [tx.putItem({ ...item, status: 'interrupted', completedAt: time })]);
 }
 
-/// One conversation whose agent's machine restarted, in place of all of this Host's.
 export interface CutConversation {
   conversationId: string;
-  /// Why, as its turn's failure says it.
   message: string;
-  /// The requests its agent had open; an extension's still stand.
   requests: string[];
 }
 
-/// How a turn stood as it was cut: stopped by someone already, or its message not known to be with
-/// the agent (`unsent`), or not even on its way to it (`waiting`).
 export type CutState = Pick<TurnOutcome, 'stoppedBy' | 'unsent'> & { waiting?: boolean };
 
-/// What the cut ended: turns, work in the background, and `quiet`, the last turns of conversations
-/// that went on in the background and do no more.
 export interface Unfinished {
   ended: Turn[];
   background: Item[];
   quiet: Turn[];
-  /// Conversations whose message goes once the Host is back.
   requeued: string[];
 }
 
@@ -78,7 +64,6 @@ export function endUnfinished(tx: Writer, stateOf: (conversationId: string) => C
   const own = one ? tx.read.conversation(one) : null;
   for (const current of one ? (own ? [own] : []) : tx.read.conversations({ includeArchived: true })) {
     if (current.status !== 'idle') refreshStatus(tx, current.id);
-    // What it had in the background ended with its session; a copied message it waited on ended above.
     if (current.continues === 'background') quiet.push(...tx.read.conversationTurns(current.id).filter(turn => turn.status === 'completed').slice(-1));
     if (current.continues === 'background' || current.continues === 'wakeup') refreshContinuation(tx, current.id, null);
     else if (current.continues === 'reply') refreshContinuation(tx, current.id);

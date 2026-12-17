@@ -10,8 +10,6 @@ export async function roots(home: string, start: string | undefined): Promise<st
   return unique.filter(path => !unique.some(other => other !== path && within(other, path)));
 }
 
-/// The real path, refused when it leads outside the folders that can be reached, symbolic links
-/// included.
 export async function inside(roots: string[], path: string): Promise<string> {
   const resolved = await realpath(path).catch(() => {
     throw new HostError('not_found', '文件不存在');

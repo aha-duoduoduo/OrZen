@@ -10,14 +10,12 @@ import type { ConversationEvidence, ConversationOutline } from '../contracts/ext
 
 type Row = Record<string, unknown>;
 const now = (): string => new Date().toISOString();
-/// Read the first visible user message with the existing position index.
 const firstMessageSql = (source: '?' | 'conversations.id') => `SELECT json_extract(items.data, '$.data.text') FROM items
   LEFT JOIN turns ON turns.id = items.turn_id
   WHERE items.conversation_id = ${source} AND items.kind = 'user' AND items.deleted = 0
   AND items.parent_id IS NULL AND json_extract(turns.data, '$.reverted') IS NULL
   ORDER BY items.position LIMIT 1`;
 
-/// A conversation not deleted; deleted ones stay as markers for clients to sync.
 const LIVE = `json_extract(data, '$.deletedAt') IS NULL`;
 
 /// The Host's database. Every write runs in one transaction that stamps the rows it changes with
@@ -26,7 +24,6 @@ const LIVE = `json_extract(data, '$.deletedAt') IS NULL`;
 export class Store {
   readonly #db: DatabaseSync;
   readonly #path: string;
-  /// An agent's permission mode that asks first (`AgentDriver.askingMode`).
   readonly askingMode: (agent: string) => string | null;
   #statements = new Map<string, StatementSync>();
   #listeners = new Set<(changes: ChangeSet) => void>();
@@ -53,7 +50,6 @@ export class Store {
     return Number(this.#meta('seq') ?? 0);
   }
 
-  /// A stable identity for this Host, kept with its data.
   hostId(): string {
     let id = this.#meta('host_id');
     if (!id) {
@@ -63,7 +59,6 @@ export class Store {
     return id;
   }
 
-  /// The name the owner gave this machine, which outranks the one it was installed with.
   hostName(): string | null {
     return this.#meta('host_name');
   }
@@ -72,7 +67,6 @@ export class Store {
     this.#setMeta('host_name', name);
   }
 
-  /// A random key kept with the Host's data, made the first time it is asked for.
   secret(name: string): string {
     let value = this.#meta(`secret_${name}`);
     if (!value) {
@@ -91,8 +85,6 @@ export class Store {
   write<T>(body: (writer: Writer) => T): T {
     if (this.#writing) throw new Error('写入事务不能嵌套');
     const writer = new Writer(this, () => this.#bumpSeq(), (sql, values) => this.#run(sql, values));
-    // Marked once the transaction has begun: one that could not begin (another process holding
-    // the database past the busy timeout) left every later write refused as nested.
     this.#db.exec('BEGIN IMMEDIATE');
     this.#writing = true;
     let result: T;
@@ -109,8 +101,6 @@ export class Store {
     if (changes) for (const listener of this.#listeners) listener(changes);
     return result;
   }
-
-  // Conversations
 
   conversation(id: string): Conversation | null {
     return this.#one(`SELECT data, seq FROM conversations WHERE id = ? AND ${LIVE}`, [id]);
@@ -174,7 +164,6 @@ export class Store {
       files: files.map(row => ({ path: String(row.path), cwd: typeof row.cwd === 'string' ? row.cwd : null, changed: Boolean(row.changed) })) };
   }
 
-  /// Archived conversations, latest activity first, a page at a time before `before`.
   archivedConversations(before: string | null, limit: number): Conversation[] {
     return this.#all(
       `SELECT data, seq FROM conversations WHERE archived_at IS NOT NULL AND ${LIVE} AND activity_at < ? ORDER BY activity_at DESC LIMIT ?`,
@@ -186,7 +175,6 @@ export class Store {
     return this.#all(`SELECT data, seq FROM conversations WHERE parent_id = ? AND ${LIVE} ORDER BY id`, [parentId]);
   }
 
-  /// The conversations above this one, the nearest first.
   ancestors(conversationId: string): Conversation[] {
     const found: Conversation[] = [];
     for (let parentId = this.conversation(conversationId)?.parentId; parentId;) {
@@ -198,16 +186,11 @@ export class Store {
     return found;
   }
 
-  /// The conversations started in a folder or listed under its project (`project`), archived ones
-  /// too; subagents' under them.
   conversationsIn(cwd: string): Conversation[] {
     return this.#all(`SELECT data, seq FROM conversations WHERE parent_id IS NULL AND (json_extract(data, '$.cwd') = ? OR json_extract(data, '$.project') = ?) AND ${LIVE}`, [cwd, cwd]);
   }
 
 
-  // Threads
-
-  /// The agent's latest native session in the conversation.
   latestThread(conversationId: string, agent: string): Thread | null {
     return this.#one('SELECT data, seq FROM threads WHERE conversation_id = ? AND agent = ? ORDER BY id DESC LIMIT 1', [conversationId, agent]);
   }
@@ -216,7 +199,6 @@ export class Store {
     return this.#one('SELECT data, seq FROM threads WHERE id = ?', [id]);
   }
 
-  /// Whether a conversation already holds this native session of the agent.
   holdsNativeSession(agent: string, nativeId: string): boolean {
     return this.#statement('SELECT 1 FROM threads WHERE agent = ? AND native_id = ? LIMIT 1').get(agent, nativeId) !== undefined;
   }
@@ -230,12 +212,10 @@ export class Store {
     return null;
   }
 
-  /// Every native session the conversation has had, the oldest first.
   conversationThreads(conversationId: string): Thread[] {
     return this.#all('SELECT data, seq FROM threads WHERE conversation_id = ? ORDER BY id', [conversationId]);
   }
 
-  /// Each agent's latest native session in the conversation.
   latestThreads(conversationId: string): Thread[] {
     return this.#all(
       'SELECT data, seq FROM threads WHERE id IN (SELECT MAX(id) FROM threads WHERE conversation_id = ? GROUP BY agent)',
@@ -243,13 +223,10 @@ export class Store {
     );
   }
 
-  // Turns
-
   turn(id: string): Turn | null {
     return this.#one('SELECT data, seq FROM turns WHERE id = ?', [id]);
   }
 
-  /// Found by their status, few in all: by conversation, every turn of a long one was read.
   openTurns(conversationId: string): Turn[] {
     return this.#all(
       `SELECT data, seq FROM turns INDEXED BY turns_status WHERE conversation_id = ? AND status IN ('queued', 'running') ORDER BY position`,
@@ -257,12 +234,10 @@ export class Store {
     );
   }
 
-  /// The conversation's running turn; it runs one at a time.
   runningTurn(conversationId: string): Turn | null {
     return this.#one(`SELECT data, seq FROM turns INDEXED BY turns_status WHERE conversation_id = ? AND status = 'running' ORDER BY position LIMIT 1`, [conversationId]);
   }
 
-  /// The first of the conversation's queued turns: the one to start next.
   nextQueued(conversationId: string): Turn | null {
     return this.#one(`SELECT data, seq FROM turns INDEXED BY turns_status WHERE conversation_id = ? AND status = 'queued' ORDER BY position LIMIT 1`, [conversationId]);
   }
@@ -275,17 +250,14 @@ export class Store {
     return this.#all<Turn>('SELECT data, seq FROM turns WHERE conversation_id = ? ORDER BY position DESC LIMIT ?', [conversationId, limit]).reverse();
   }
 
-  /// All of a conversation's turns, by position.
   conversationTurns(conversationId: string): Turn[] {
     return this.#all('SELECT data, seq FROM turns WHERE conversation_id = ? ORDER BY position', [conversationId]);
   }
 
-  /// The turns that ran in a native session, by position.
   threadTurns(threadId: string): Turn[] {
     return this.#all('SELECT data, seq FROM turns WHERE thread_id = ? ORDER BY position', [threadId]);
   }
 
-  /// Every turn in creation order, a page at a time.
   turnsAfter(afterId: string | null, limit: number): Turn[] {
     return this.#all('SELECT data, seq FROM turns WHERE id > ? ORDER BY id LIMIT ?', [afterId ?? '', limit]);
   }
@@ -302,13 +274,10 @@ export class Store {
     return this.#scalar('SELECT COALESCE(MAX(position), -1) + 1 AS value FROM turns WHERE conversation_id = ?', [conversationId]);
   }
 
-  // Items
-
   item(id: string): Item | null {
     return this.#one('SELECT data, seq FROM items WHERE id = ?', [id]);
   }
 
-  /// The first item of a turn.
   firstItem(turnId: string): Item | null {
     return this.#one('SELECT data, seq FROM items WHERE turn_id = ? AND parent_id IS NULL AND deleted = 0 ORDER BY position LIMIT 1', [turnId]);
   }
@@ -317,7 +286,6 @@ export class Store {
     return this.#one('SELECT data, seq FROM items WHERE conversation_id = ? AND native_id = ?', [conversationId, nativeId]);
   }
 
-  /// The latest `limit` items, oldest first.
   recentItems(conversationId: string, limit: number): Item[] {
     return this.#all<Item>(
       'SELECT data, seq FROM items WHERE conversation_id = ? AND deleted = 0 ORDER BY position DESC LIMIT ?',
@@ -339,12 +307,10 @@ export class Store {
     );
   }
 
-  /// All of a conversation's items, by position.
   conversationItems(conversationId: string): Item[] {
     return this.#all('SELECT data, seq FROM items WHERE conversation_id = ? ORDER BY position', [conversationId]);
   }
 
-  /// The position of the turn's last item; -1 when it has none.
   lastItemPosition(turnId: string): number {
     return this.#scalar('SELECT COALESCE(MAX(position), -1) AS value FROM items WHERE turn_id = ?', [turnId]);
   }
@@ -354,11 +320,6 @@ export class Store {
     return this.#all('SELECT data, seq FROM items WHERE conversation_id = ? AND seq > ? ORDER BY position LIMIT ?', [conversationId, since, limit]);
   }
 
-  /// Messages and answers containing `text`, newest first, in one stretch of the table: the
-  /// `span` rows below `below` (from the newest when null). A stretch is a range of the table's
-  /// own row numbers, so reading it costs the same whether it holds many matches or none, and a
-  /// search can go a stretch at a time, letting other work run between. `next` is where the
-  /// following stretch starts, null at the oldest row.
   searchStretch(text: string, below: number | null, span: number, cwd?: string): { found: { item: Item; row: number }[]; next: number | null } {
     const top = below ?? this.#scalar('SELECT COALESCE(MAX(rowid), 0) + 1 AS value FROM items', []);
     const floor = Math.max(1, top - span);
@@ -377,8 +338,6 @@ export class Store {
     return this.#all(`SELECT data, seq FROM items WHERE turn_id = ? AND status = 'running' ORDER BY position`, [turnId]);
   }
 
-  /// Items still running outside the turns that run, in one conversation or in all: work an agent
-  /// goes on with in the background.
   runningOutsideTurns(conversationId?: string): Item[] {
     return this.#all(
       `SELECT i.data, i.seq FROM items i INDEXED BY items_running LEFT JOIN turns t ON t.id = i.turn_id
@@ -387,26 +346,20 @@ export class Store {
     );
   }
 
-  /// Items an extension marked as waiting on something outside the conversation (`awaiting`), such
-  /// as another conversation's answer, still running: the conversation goes on with them.
   awaitingItems(conversationId: string): Item[] {
     return this.#all(`SELECT data, seq FROM items INDEXED BY items_running WHERE conversation_id = ? AND status = 'running' AND json_extract(data, '$.data.awaiting') = 1`, [conversationId]);
   }
 
-  /// One turn's items of one kind, such as its requests or an extension's record of it.
   turnItems(turnId: string, kind: string): Item[] {
     return this.#all('SELECT data, seq FROM items WHERE turn_id = ? AND kind = ? AND deleted = 0', [turnId, kind]);
   }
 
-  /// Through the partial index of pending requests: left to itself, SQLite walks the
-  /// conversation's items in position order to skip the sort, which reads every item of a long one.
   pendingRequests(conversationId?: string): Item[] {
     return conversationId
       ? this.#all(`SELECT data, seq FROM items INDEXED BY items_pending WHERE conversation_id = ? AND kind = 'request' AND status = 'pending' ORDER BY position`, [conversationId])
       : this.#all(`SELECT data, seq FROM items INDEXED BY items_pending WHERE kind = 'request' AND status = 'pending'`, []);
   }
 
-  /// The subagents the agent started itself in turns still standing, and what each said last.
   subagents(conversationId: string): { item: Item; said: Item | null }[] {
     return this.#all<Item>(`SELECT i.data, i.seq FROM items i LEFT JOIN turns t ON t.id = i.turn_id
       WHERE i.conversation_id = ? AND i.kind = 'subagent' AND i.parent_id IS NULL AND i.deleted = 0 AND json_extract(t.data, '$.reverted') IS NULL
@@ -416,7 +369,6 @@ export class Store {
     }));
   }
 
-  /// The steps inside an item, those inside them too, by position.
   innerItems(itemId: string): Item[] {
     return this.#all(`WITH RECURSIVE inside(id) AS (
         SELECT id FROM items INDEXED BY items_parent WHERE parent_id = ?
@@ -424,8 +376,6 @@ export class Store {
       SELECT data, seq FROM items WHERE id IN (SELECT id FROM inside) AND deleted = 0 ORDER BY position`, [itemId]);
   }
 
-  /// The messages sent, newest first, before `position`, each with its turn's answer; `typed`, only
-  /// those the user typed, of turns still standing.
   prompts(conversationId: string, before: number, limit: number, typed: boolean): { item: Item; answer: string }[] {
     const only = typed ? `AND COALESCE(json_extract(data, '$.data.from.kind'), 'user') = 'user' AND json_extract(data, '$.data.from.via') IS NULL
       AND NOT EXISTS (SELECT 1 FROM turns t WHERE t.id = items.turn_id AND json_extract(t.data, '$.reverted') IS NOT NULL)` : '';
@@ -439,7 +389,6 @@ export class Store {
     });
   }
 
-  /// The first turn that ended after `after` and by `until`, of those still standing.
   firstEnded(conversationId: string, after: string, until: string): string | null {
     const row = this.#statement(`SELECT id FROM turns WHERE conversation_id = ? AND json_extract(data, '$.completedAt') > ? AND json_extract(data, '$.completedAt') <= ?
       AND json_extract(data, '$.reverted') IS NULL AND json_extract(data, '$.status') != 'cancelled' ORDER BY position LIMIT 1`)
@@ -452,8 +401,6 @@ export class Store {
       AND json_array_length(data, '$.data.attachments') > 0 LIMIT 1`).get(conversationId, from, to) !== undefined;
   }
 
-  /// What can be searched of a conversation from `from` up to `to`: messages, answers, plans, notices
-  /// a turn may have for its answer, and what turns told the user.
   words(conversationId: string, from: number, to: number): string[] {
     return (this.#statement(`SELECT json_extract(data, '$.data.text') AS text FROM items WHERE conversation_id = ? AND position >= ? AND position < ?
       AND kind IN ('user', 'assistant', 'notice', 'plan') AND parent_id IS NULL AND deleted = 0
@@ -468,8 +415,6 @@ export class Store {
     return this.#scalar('SELECT COALESCE(MAX(position), -1) + 1 AS value FROM items WHERE conversation_id = ?', [conversationId]);
   }
 
-  // Tasks
-
   task(id: string): Task | null {
     return this.#one('SELECT data, seq FROM tasks WHERE id = ?', [id]);
   }
@@ -478,7 +423,6 @@ export class Store {
     return this.#one('SELECT data, seq FROM tasks WHERE key = ?', [key]);
   }
 
-  /// Scheduled tasks of these kinds due by `time`, earliest first.
   dueTasks(kinds: string[], time: number, limit: number): Task[] {
     if (!kinds.length) return [];
     return this.#all(
@@ -495,7 +439,6 @@ export class Store {
     return row.value == null ? null : Number(row.value);
   }
 
-  /// When the earliest scheduled task of any kind is due; null when none is.
   nextScheduled(): number | null {
     const row = this.#statement(`SELECT MIN(due_at) AS value FROM tasks WHERE status = 'scheduled'`).get() as Row;
     return row.value == null ? null : Number(row.value);
@@ -516,14 +459,11 @@ export class Store {
     return this.#all('SELECT data, seq FROM tasks WHERE conversation_id = ? AND seq > ? ORDER BY seq', [conversationId, since]);
   }
 
-  // Extension state, attachments, receipts
-
   state<T>(scope: string, owner: string, key: string): T | null {
     const row = this.#statement('SELECT data FROM state WHERE scope = ? AND owner = ? AND key = ?').get(scope, owner, key) as Row | undefined;
     return row ? JSON.parse(String(row.data)) as T : null;
   }
 
-  /// Every value one owner keeps in a scope.
   states<T>(scope: string, owner: string): T[] {
     return (this.#statement('SELECT data FROM state WHERE scope = ? AND owner = ?').all(scope, owner) as Row[])
       .map(row => JSON.parse(String(row.data)) as T);
@@ -534,7 +474,6 @@ export class Store {
     return row ? JSON.parse(String(row.data)) as Attachment : null;
   }
 
-  /// An earlier attachment of the conversation with the same bytes.
   sameAttachment(attachment: Attachment): Attachment | null {
     const row = this.#statement(`SELECT data FROM attachments WHERE conversation_id = ? AND id != ?
       AND json_extract(data, '$.sha256') = ? ORDER BY created_at LIMIT 1`).get(attachment.conversationId, attachment.id, attachment.sha256) as Row | undefined;
@@ -550,8 +489,6 @@ export class Store {
     return this.#referredSince(await this.#unusedThen(olderThan, heldBefore), since);
   }
 
-  /// Removes the records of attachments no message refers to, and returns them, so their files go
-  /// too. The last look and the removal are one step: nothing writes between them.
   async removeUnusedAttachments(olderThan: Date, heldBefore = olderThan): Promise<Attachment[]> {
     const since = this.#currentSeq();
     const unused = this.#referredSince(await this.#unusedThen(olderThan, heldBefore), since);
@@ -571,12 +508,10 @@ export class Store {
     });
   }
 
-  /// Still in a draft on an app, as of `at`: those this Host has.
   holdAttachments(ids: string[], at: Date): void {
     for (const id of ids) this.#run(`UPDATE attachments SET data = json_set(data, '$.heldAt', ?) WHERE id = ?`, [at.toISOString(), id]);
   }
 
-  /// `found` less those a turn or item written after sequence number `since` names.
   #referredSince(found: Attachment[], since: number): Attachment[] {
     if (!found.length) return found;
     const written = this.#statement('SELECT data FROM items WHERE seq > ? UNION ALL SELECT data FROM turns WHERE seq > ?')
@@ -607,7 +542,6 @@ export class Store {
     this.#run('INSERT OR REPLACE INTO receipts (request_id, created_at, data) VALUES (?, ?, ?)', [requestId, now(), JSON.stringify(result)]);
   }
 
-  /// Finished tasks have no further use once they are old.
   pruneTasks(olderThan: Date): void {
     this.#run(`DELETE FROM tasks WHERE status IN ('done', 'failed', 'cancelled') AND due_at < ?`, [olderThan.getTime()]);
   }

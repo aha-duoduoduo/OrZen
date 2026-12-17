@@ -1,24 +1,16 @@
 import OrZenKit
 import SwiftUI
 
-// The settings' parts, one set for every page: a group's
-// name over a card, rows on the card with a faint line between them from the words on, one way
-// to open a row, one hover. The values are the main window's (Theme), so the pages read as it does.
-
-/// Rows on a raised card: the design's settings card.
 struct SettingsCard<Content: View>: View {
     @ViewBuilder var content: Content
 
     var body: some View {
         VStack(spacing: 0) { content }
             .background(Color(Theme.settingsCard), in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
-            // What opens inside grows into view with the card, not over what is under it.
             .clipShape(RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
     }
 }
 
-/// The line between a card's rows: faint, from the words on to the card's edge, as the request
-/// cards' choices and the phone's settings have it.
 struct SettingsLine: View {
     var inset = Theme.rowPad
 
@@ -27,8 +19,6 @@ struct SettingsLine: View {
     }
 }
 
-/// A row: its name and an optional line under it saying what it does or how it stands, and what
-/// it controls on the right.
 struct SettingsRow<Trailing: View>: View {
     var title: String
     var detail: String?
@@ -54,7 +44,6 @@ extension SettingsRow where Trailing == EmptyView {
     }
 }
 
-/// A row's words: its name, and a quiet line under it.
 struct SettingsWords: View {
     var title: String
     var detail: String?
@@ -70,7 +59,6 @@ struct SettingsWords: View {
     }
 }
 
-/// A group's name, on the rows' words' edge, with what acts on the whole group at its right.
 struct SettingsGroupLabel<Trailing: View>: View {
     var text: String
     @ViewBuilder var trailing: Trailing
@@ -90,13 +78,11 @@ extension SettingsGroupLabel where Trailing == EmptyView {
     init(_ text: String) { self.init(text: text) { EmptyView() } }
 }
 
-/// Kept for the pages that name it so: a group's name with nothing beside it.
 struct SectionLabelText: View {
     var text: String
     var body: some View { SettingsGroupLabel(text) }
 }
 
-/// The one way a row opens: a chevron at its end that turns down.
 struct SettingsChevron: View {
     var open = false
 
@@ -107,7 +93,6 @@ struct SettingsChevron: View {
     }
 }
 
-/// What a row opens to: its own rows, in from the row's words.
 struct SettingsOpened<Content: View>: View {
     var indent = Theme.rowPad
     @ViewBuilder var content: Content
@@ -119,7 +104,6 @@ struct SettingsOpened<Content: View>: View {
     }
 }
 
-/// A part's name inside what a row opens to.
 struct SettingsSubLabel: View {
     var text: String
 
@@ -132,7 +116,6 @@ struct SettingsSubLabel: View {
 /// Words under a card, for what its rows' own lines do not say.
 struct SettingsNote: View {
     var text: String
-    /// An error's words are in the failure's color.
     var color = Theme.t3
 
     var body: some View {
@@ -142,8 +125,6 @@ struct SettingsNote: View {
     }
 }
 
-/// What a page or a card shows while it has nothing to list: a small spinner while it is still
-/// being read, else words saying why it is empty.
 struct SettingsPlaceholder: View {
     var text: String
     var loading = false
@@ -163,7 +144,6 @@ struct SettingsPlaceholder: View {
     }
 }
 
-/// A row that does something when clicked: the pointer's fill under it, as a list row has.
 struct SettingsHover: ViewModifier {
     @State private var hovered = false
 
@@ -190,8 +170,6 @@ struct MachineDot: View {
         switch state {
         case .connected: dot(Theme.t1)
         case .failed: dot(Theme.fail)
-        // Filled, as every machine's dot: a hollow one is a conversation's unread mark. Connecting
-        // breathes, as a conversation's dot does while it runs.
         case .connecting:
             dot(Theme.t3).opacity(dim && !still ? 0.35 : 1)
                 .onAppear { withAnimation(.easeInOut(duration: 1.2).repeatForever()) { dim = true } }
@@ -205,7 +183,6 @@ struct MachineDot: View {
     }
 }
 
-/// How much is left, or a share: one bar for both, 4 points high, the fill in the quiet text's gray.
 struct ShareBar: View {
     var fraction: Double
     var color = Theme.t2
@@ -218,10 +195,6 @@ struct ShareBar: View {
 }
 
 extension View {
-    /// A choice among more than three, as the settings draw it: the chosen one's name and the
-    /// menu's arrows, no frame, as the rows' other values have none.
-    /// At another text size than the design's, its words follow the rows' (the system's own size
-    /// is left as it is at 100%).
     func settingsMenu() -> some View {
         labelsHidden().fixedSize().buttonStyle(.borderless).modifier(MenuTextSize())
     }
@@ -241,7 +214,6 @@ private struct MenuTextSize: ViewModifier {
     }
 }
 
-/// Its content's own size times `scale`, the content centered in it.
 private struct ScaledRoom: Layout {
     let scale: CGFloat
 

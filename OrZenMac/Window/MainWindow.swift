@@ -6,7 +6,6 @@ import AppKit
 /// the window does itself what the system's setting for a double-clicked title bar says, where the
 /// top row has nothing to press. A drag there moves the window as before.
 final class MainWindow: NSWindow {
-    /// Whether a point in the window falls on the top row where nothing takes the click.
     var isBlankTop: ((NSPoint) -> Bool)?
 
     override func sendEvent(_ event: NSEvent) {
@@ -18,8 +17,6 @@ final class MainWindow: NSWindow {
         super.sendEvent(event)
     }
 
-    /// The values Desktop & Dock writes on macOS 27: Minimize, Maximize (shown as Zoom), Fill, None.
-    /// Fill has no public call; zoom fills the screen's visible area too, and back.
     private func doubleClickedTitleBar() {
         switch UserDefaults.standard.string(forKey: "AppleActionOnDoubleClick") {
         case "Minimize": performMiniaturize(nil)

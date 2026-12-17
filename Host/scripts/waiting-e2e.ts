@@ -35,7 +35,6 @@ await runE2E('waiting', {
     const store = () => e2e.host.store;
     const until = <T>(check: () => T | undefined | null | false, label: string) => e2e.client.until(check, label);
     const turns = (id: string) => store().conversationTurns(id);
-    /// A conversation of Claude Code's that another gave this work to.
     const given = async (name: string, text: string) => {
       const create = (agent: string, folder: string, model?: string) => {
         const cwd = join(e2e.project, folder);

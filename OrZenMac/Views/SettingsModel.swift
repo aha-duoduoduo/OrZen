@@ -2,8 +2,6 @@ import AppKit
 import Observation
 import OrZenKit
 
-/// What the settings window shows of this Mac's Host, loaded when it opens: extensions and their
-/// settings, paired devices, usage. Changes go to the Host at once, and the Host's answer is shown.
 @MainActor @Observable
 final class SettingsModel {
     /// The pages, in four groups: what is checked (usage, machines), the agents, the Host's
@@ -46,43 +44,33 @@ final class SettingsModel {
             }
         }
 
-        /// The page a page is opened from, highlighted in the list while it shows.
         var parent: Section? { self == .materials ? .general : nil }
 
-        /// What is set per machine: the machine's tabs at the top bar's end.
         var perMachine: Bool { [.agents, .prompts, .extensions].contains(self) }
     }
 
     let app: AppModel
     var section = Section.usage
-    /// The machine the extensions, usage and new-conversation sections show.
     var machineId = LocalHost.key { didSet { if machineId != oldValue { Task { await load() } } } }
     var extensions: [ExtensionInfo] = []
-    /// The clients each host knows; one is listed once, whichever host told of it.
     var devices: [String: [DeviceInfo]] = [:]
     var usage: UsageSummary?
-    /// Every machine asked has answered, or given up: no usage after it means none could be read.
     private(set) var usageAnswered = false
-    /// The usage page adds up every machine; or shows the one chosen.
     var usageAllMachines = UserDefaults.standard.object(forKey: "orzen.usage.allMachines") as? Bool ?? true {
         didSet {
             UserDefaults.standard.set(usageAllMachines, forKey: "orzen.usage.allMachines")
             if usageAllMachines != oldValue { Task { await load() } }
         }
     }
-    /// Pi's model templates; nil when the machine's Host does not have them.
     var appearance = AppearanceMode.saved { didSet { if appearance != oldValue { appearance.apply() } } }
     var error: String?
-    /// Agents whose sign-in page waits to be approved, by machine.
     private var signingIn: Set<String> = []
-    /// The machine whose extensions and usage are shown.
     private var loaded: String?
 
     init(app: AppModel) { self.app = app }
 
     var host: HostModel? { app.host(machineId) ?? app.hosts.first }
 
-    /// The machines the usage page shows.
     var usageHosts: [HostModel] {
         usageAllMachines ? app.hosts.filter(\.isConnected) : host.map { [$0] } ?? []
     }
@@ -101,15 +89,12 @@ final class SettingsModel {
         usageAnswered = true
     }
 
-    /// Each machine's devices, as each answers.
     private func loadDevices() async {
         await app.hosts.filter(\.isConnected).ask { try? await $0.request("devices.list") as DevicesList } answered: { machine, list in
             if let list { devices[machine.id] = list.devices }
         }
     }
 
-    /// The chosen machine's extensions, the machines' usage and devices, each shown as
-    /// it comes: a machine that does not answer holds up none of the others.
     func load() async {
         guard let host else { return }
         let machine = host.id
@@ -134,8 +119,6 @@ final class SettingsModel {
         _ = await (usage, devices)
     }
 
-    // MARK: Extensions
-
     func setEnabled(_ name: String, _ enabled: Bool) {
         change(enabled ? "extensions.enable" : "extensions.disable", ["name": .string(name)])
     }
@@ -144,8 +127,6 @@ final class SettingsModel {
         change("extensions.configure", ["name": .string(name), "values": .object([key: value])])
     }
 
-    /// An option of how an agent runs on the machine; the agents are read again, as an option can
-    /// change what the agent offers.
     func configure(agent: String, _ key: String, _ value: JSONValue) {
         guard let host else { return }
         Task {
@@ -159,9 +140,6 @@ final class SettingsModel {
         }
     }
 
-    /// Signs an agent in again: its sign-in page opens in the browser here, and the agents are
-    /// read again until its sign-in changes or ten minutes have gone. On another device the
-    /// machine's own request, over any composer, finishes it with the page's code.
     func signIn(agent: AgentInfo) {
         guard let host else { return }
         let key = "\(host.id) \(agent.id)"
@@ -202,12 +180,8 @@ final class SettingsModel {
         }
     }
 
-    // MARK: Devices
-
-    /// This Mac can take devices out: it has the owner's key.
     var canRevoke: Bool { Owner.key != nil }
 
-    /// Takes the device out of the owner's: every machine reached is told, and passes it on.
     func revoke(_ device: DeviceInfo) {
         Task {
             do {
@@ -219,10 +193,6 @@ final class SettingsModel {
         }
     }
 
-    // MARK: Machines
-
-    /// Tries the addresses with the host's main token, then adds the host, by its own name; it joins
-    /// the owner's devices as it connects (`AppModel`). Returns why it could not, or nil.
     func addMachine(addresses: String, token: String) async -> String? {
         let routes = addresses.split(whereSeparator: { $0.isNewline || $0 == "," || $0 == " " }).map(String.init).filter { Route.url($0) != nil }
         let urls = routes.compactMap(Route.url)
@@ -230,7 +200,6 @@ final class SettingsModel {
         let given = token.trimmingCharacters(in: .whitespacesAndNewlines)
         do {
             let secret = given
-            // Each route has a few seconds; a wrong token is refused at once.
             let hello = try await HostConnection(routes: urls, clientName: Device.clientName, token: { secret }).connectOnce()
             app.addMachine(name: hello.host.name, routes: routes, token: secret, hostId: hello.host.id)
             return nil
@@ -242,7 +211,6 @@ final class SettingsModel {
     func openNotificationSettings() { Notifier.openSystemSettings() }
 }
 
-/// Where an agent's sign-in page is: `localUrl` finishes by itself on the machine itself.
 private struct LoginStart: Decodable {
     var url: String
     var localUrl: String?

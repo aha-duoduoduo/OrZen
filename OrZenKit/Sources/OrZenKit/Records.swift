@@ -1,9 +1,5 @@
 import Foundation
 
-// The Host's records as clients receive them (Host `src/contracts/records.ts`). Fields the app
-// does not use are left out; unknown fields are ignored and missing optional ones get defaults,
-// so newer Hosts stay readable.
-
 public enum ConversationStatus: String, Codable, Sendable { case idle, running, waiting }
 
 public struct ContextUsage: Codable, Sendable, Equatable, Hashable {
@@ -11,22 +7,17 @@ public struct ContextUsage: Codable, Sendable, Equatable, Hashable {
     public var maxTokens: Int
 }
 
-/// Where a branched conversation came from: the conversation and the last turn it copied.
 public struct ForkOrigin: Codable, Sendable, Equatable, Hashable {
     public var conversationId: String
     public var turnId: String
 }
 
-/// How a conversation came to be: started by the user, or by an extension, with the role it gave
-/// it, such as a side question (`aside`).
 public struct Origin: Codable, Sendable, Equatable, Hashable {
     public var kind: String
     public var name: String?
     public var role: String?
 }
 
-/// What the relay extension keeps on a conversation: its role in its project's team, which is also
-/// its name, what that covers, and whether it coordinates the project's conversations.
 public struct RelayStanding: Codable, Sendable, Equatable, Hashable {
     public var role: String?
     public var duty: String?
@@ -39,7 +30,6 @@ public struct RelayStanding: Codable, Sendable, Equatable, Hashable {
     }
 }
 
-/// The extensions' data on a conversation that the app reads.
 public struct ConversationExt: Codable, Sendable, Equatable, Hashable {
     public var relay: RelayStanding?
 }
@@ -48,39 +38,23 @@ public struct Conversation: Codable, Sendable, Equatable, Identifiable, Hashable
     public var id: String
     public var parentId: String?
     public var title: String
-    /// Who named it: `auto` cut from the first message, `generated` by a model, `user` by someone.
     public var titleSource: String?
     public var kind: String
     public var cwd: String
-    /// The project it is listed under when that is not `cwd`: the repository whose git worktree
-    /// `cwd` is in.
     public var project: String?
     public var agent: String
     public var model: String?
     public var effort: String?
-    /// Turns run at the model's faster speed.
     public var fast: Bool
     public var permissionMode: String?
-    /// Where its agent compacts, set for this conversation, in tokens: 0 where the agent's own
-    /// settings put it; nil as its kind goes (a project's role where the agent's option says).
     public var compactAt: Int?
     public var status: ConversationStatus
     /// How its last turn ended: completed, interrupted or failed.
     public var lastTurnStatus: String?
-    /// What it goes on with by itself after its last turn completed: `background` work the agent
-    /// left running, a `subagent` conversation working on what the agent sent it, the `reply` of
-    /// another conversation it sent a message, the next `queue`d message, or a `follow_up` the
-    /// agent asked for. Nil when it waits for you.
     public var continues: String?
-    /// Its last turn was another conversation's doing and told you nothing: it is not notified,
-    /// and left the conversation read if it was.
     public var lastTurnQuiet: Bool
-    /// Why its last turn's agent asked for you to be told all the same (`notify_user`).
     public var lastTurnAlert: String?
-    /// Which of its news is notified: nil for the default (what you started and what needs you),
-    /// `needs_you` for only what needs you, `off` for nothing.
     public var notifications: String?
-    /// The start of its latest answer.
     public var preview: String
     public var queueHeld: Bool
     public var pinnedAt: String?
@@ -90,24 +64,18 @@ public struct Conversation: Codable, Sendable, Equatable, Identifiable, Hashable
     public var forkedFrom: ForkOrigin?
     public var origin: Origin?
     public var context: ContextUsage?
-    /// What the agent's own extensions show about its session, by key, as Pi's footer would.
     public var agentStatus: [String: String]?
     public var ext: ConversationExt?
     public var createdAt: String
     public var activityAt: String
     public var seq: Int
 
-    /// What it is responsible for in its project, when it has a role.
     public var role: String? { ext?.relay?.role.flatMap { $0.trimmingCharacters(in: .whitespaces).isEmpty ? nil : $0 } }
-    /// It coordinates its project's conversations.
     public var isCoordinator: Bool { role != nil && ext?.relay?.coordinator == true }
-    /// What its role covers, in a sentence.
     public var duty: String? { role == nil ? nil : ext?.relay?.duty.flatMap { $0.isEmpty ? nil : $0 } }
 
     public var isProject: Bool { kind == "project" }
-    /// The folder of the project it is listed under: the repository a worktree of it is in, or its own.
     public var projectPath: String { project ?? cwd }
-    /// A side question asked beside its parent (the `aside` extension).
     public var isAside: Bool { origin?.name == "aside" }
     /// Activity after the last read on any device.
     public var isUnread: Bool { readAt.map { $0 < activityAt } ?? true }
@@ -176,35 +144,22 @@ public struct Turn: Codable, Sendable, Equatable, Identifiable, Hashable {
     public var startedAt: String?
     public var completedAt: String?
     public var userItemId: String?
-    /// What was sent: for a queued turn, the only place its text is until it starts.
     public var input: JSONValue?
-    /// Who sent it, as a message's `from`: for a queued turn, the only place it is until it starts.
     public var from: JSONValue?
-    /// In a branched conversation, the turn of the one it came from that this copies.
     public var copiedFrom: ForkOrigin?
     public var seq: Int
-    /// What extensions keep on the turn, only what the app reads: why a message the Host sent
-    /// itself came (`automation`); the message from another conversation that started it (`relay`).
     public var ext: JSONValue?
-    /// What the agent told the user it should look at, though another conversation started the turn
-    /// (`notify_user`).
     public var alert: String?
-    /// The copies the Host kept of what `alert` shows, as an answer's `media`.
     public var alertMedia: JSONValue?
     /// The conversations the turn answered (`conversationId`, and `machine` for one on another
     /// machine), none when it answered no one; nil on one no other conversation wrote to, that did
     /// not complete, or from before the Host kept it (2026-12-13).
     public var answeredTo: JSONValue?
-    /// Its agent had nothing to say to a message it read (`nothing_new`).
     public var noAnswer: JSONValue?
 
     public var isRunning: Bool { status == "running" }
-    /// Why the automation sent this turn's message: `host_restart`, `usage_limit`, `background`
-    /// or `scheduled`; nil for any other.
     public var continuation: String? { ext?["automation"]?["reason"]?.string }
-    /// Started by a message another conversation sent here, its answer going back there.
     public var isExchange: Bool { ext?["relay"] != nil }
-    /// A schedule's turn whose agent found nothing new in it (`nothing_new`): it ended quietly.
     public var foundNothingNew: Bool { ext?["automation"]?["nothingNew"]?.bool == true }
     public var inputText: String { input?["text"]?.string ?? "" }
     public var inputAttachments: [AttachmentRef] { AttachmentRef.list(input?["attachments"]) }
@@ -282,10 +237,7 @@ public struct Item: Codable, Sendable, Equatable, Identifiable, Hashable {
     public var deleted: Bool
     public var truncated: [String]?
     public var seq: Int
-    /// It has steps of its own (a subagent's), which the Host gives when it is opened
-    /// (`conversation.inner`).
     public var inner: Bool?
-    /// Of no turn, the one it stands in, when that is held without the part it is in.
     public var of: String?
 
     public var text: String { data["text"]?.string ?? "" }
@@ -332,7 +284,6 @@ public struct HostTask: Codable, Sendable, Equatable, Identifiable, Hashable {
     public var seq: Int?
 }
 
-/// A file sent with a message: its id on the Host, name, type and size.
 public struct AttachmentRef: Codable, Sendable, Equatable, Hashable {
     public var id: String
     public var name: String
@@ -345,7 +296,6 @@ public struct AttachmentRef: Codable, Sendable, Equatable, Hashable {
 
     public var isImage: Bool { mimeType.hasPrefix("image/") }
 
-    /// A message's files as the Host records them: a user item's `attachments`, or a turn's input's.
     public static func list(_ value: JSONValue?) -> [AttachmentRef] {
         (value?.array ?? []).compactMap { value in
             guard let id = value["id"]?.string else { return nil }

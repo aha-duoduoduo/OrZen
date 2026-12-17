@@ -12,10 +12,8 @@ final class MotionProbe: NSObject {
     typealias Action = @MainActor () -> Void
 
     private static var running: MotionProbe?
-    /// Each phase and each switch as an interval, for slicing a Time Profiler recording.
     private static let signposter = OSSignposter(subsystem: Identity.bundleID + ".motion", category: .pointsOfInterest)
 
-    /// Notes when something happened, as the transcript reaching its top, while a probe runs.
     static func mark(_ name: String) {
         guard let running, running.phases[name] == nil else { return }
         let now = CACurrentMediaTime()
@@ -39,7 +37,6 @@ final class MotionProbe: NSObject {
     private var frames: [Double] = []
     private var phases: [String: [Double]] = [:]
     private var switchStarts: [Double] = []
-    /// Shows the cards or puts them away, and where the conversation's text shows now, across.
     static var cards: (toggle: Action, place: @MainActor () -> Double)?
     private var cards: (toggle: Action, place: @MainActor () -> Double)? { Self.cards }
     private var places: [[Double]] = []
@@ -54,7 +51,6 @@ final class MotionProbe: NSObject {
     }
 
     private func run(switches: @MainActor () -> [(hover: Action?, select: Action)], finish: Action) async {
-        // `-OrZenMotionScreen <n>` picks a display, for when the main one shows a full-screen app.
         let arguments = ProcessInfo.processInfo.arguments
         let chosen = arguments.firstIndex(of: "-OrZenMotionScreen").flatMap { $0 + 1 < arguments.count ? Int(arguments[$0 + 1]) : nil }
         let screen = chosen.flatMap { NSScreen.screens.indices.contains($0) ? NSScreen.screens[$0] : nil } ?? window.screen
@@ -63,14 +59,10 @@ final class MotionProbe: NSObject {
             window.setFrame(NSRect(x: area.minX + 24, y: area.maxY - 24 - 820, width: width, height: 820), display: true)
         }
         let original = window.frame
-        // `-OrZenMotionStay YES` leaves the window where it is, under the others, for a recording of it
-        // alone (scripts/mac-cards-motion.sh): the frames noted here are then not all there were.
         if !UserDefaults.standard.bool(forKey: "OrZenMotionStay") {
             place(width: 1360)
-            // A covered window gets no regular frames; this brings it forward without taking focus.
             window.orderFrontRegardless()
         }
-        // `-OrZenMotionWait <s>` waits longer first, so a profiler can attach.
         let wait = arguments.firstIndex(of: "-OrZenMotionWait").flatMap { $0 + 1 < arguments.count ? Double(arguments[$0 + 1]) : nil } ?? 0
         await pause(2 + wait)
         visible = window.occlusionState.contains(.visible)
@@ -80,8 +72,6 @@ final class MotionProbe: NSObject {
         let link = window.displayLink(target: self, selector: #selector(frame(_:)))
         link.add(to: .main, forMode: .common)
 
-        // `-OrZenMotionCards <times>` only shows the cards and puts them away, that many times, once the
-        // file beside the output ending in `.go` is there: the script is recording the window by then.
         if let times = arguments.firstIndex(of: "-OrZenMotionCards").flatMap({ $0 + 1 < arguments.count ? Int(arguments[$0 + 1]) : nil }), let cards {
             while !FileManager.default.fileExists(atPath: output.path + ".go") { await pause(0.1) }
             let sampler = Timer(timeInterval: 1.0 / 240, target: self, selector: #selector(notePlace), userInfo: nil, repeats: true)
@@ -96,8 +86,6 @@ final class MotionProbe: NSObject {
             return end(original, link)
         }
 
-        // `-OrZenMotionRecord <s>` only records, for that long, while a tool outside the app
-        // (scripts/mac-scroll.swift) drives it.
         if let seconds = arguments.firstIndex(of: "-OrZenMotionRecord").flatMap({ $0 + 1 < arguments.count ? Double(arguments[$0 + 1]) : nil }) {
             let start = CACurrentMediaTime()
             await pause(seconds)
@@ -105,7 +93,6 @@ final class MotionProbe: NSObject {
             return end(original, link)
         }
 
-        // Two sweeps between 1060 and 1360 points wide, one step a frame, like dragging the edge.
         var start = CACurrentMediaTime()
         for step in 0..<180 {
             place(width: (1060 + 300 * (1 - cos(Double(step) / 90 * 2 * .pi)) / 2).rounded())
@@ -186,7 +173,6 @@ final class MotionProbe: NSObject {
         }
     }
 
-    /// SwiftUI's `NavigationSplitView` is an `NSSplitViewController` too, somewhere inside.
     private static func splitController(in window: NSWindow) -> NSSplitViewController? {
         func inControllers(_ controller: NSViewController) -> NSSplitViewController? {
             if let split = controller as? NSSplitViewController { return split }

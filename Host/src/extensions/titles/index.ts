@@ -11,7 +11,6 @@ interface Generator {
   model: string | null;
 }
 
-// Adapted from T3 Code's thread title prompt.
 const PROMPT = `Write a title that will help the user recognize this coding conversation weeks later.
 Reply with the title only.
 
@@ -44,7 +43,6 @@ export function titles(): Extension {
       const title = (conversation: Conversation, text: string, again: boolean) => write(host, conversation, text, again)
         .then(written => written !== null && host.setTitle(conversation.id, written))
         .catch(error => host.log('failed', { conversationId: conversation.id, error: errorText(error) }));
-      // Still the title cut from the first message, of a conversation the user started.
       const untitled = (conversation: Conversation) => conversation.titleSource === 'auto' && conversation.origin.kind === 'user';
 
       host.method('regenerate', async params => {
@@ -59,7 +57,6 @@ export function titles(): Extension {
           const name = (await host.agents()).find(entry => entry.id === conversation.agent)?.name ?? conversation.agent;
           throw new HostError('unsupported', `${name} 现在用不了`);
         }
-        // Asked for, it replaces a title someone set too.
         return { title: host.setTitle(conversation.id, title, { replacing: true }) ? title : conversation.title };
       });
 
@@ -76,7 +73,6 @@ export function titles(): Extension {
         host.log('named', { conversationId: conversation.id, agent: conversation.agent });
       });
 
-      // The Harness that names its sessions did not name this one in its first turn.
       host.on('turnEnded', (ended, turn) => {
         const conversation = host.read.conversation(ended.id);
         if (turn.position !== 0 || !conversation || !untitled(conversation)) return;
@@ -106,15 +102,11 @@ async function write(host: HostApi, conversation: Conversation, text: string, ag
   return clean(await host.generate(picked.agent, { prompt, model: picked.model }));
 }
 
-/// The agent and model the user set for the conversation's Harness, which may be another
-/// Harness's; null when left to OrZen.
 function chosen(host: HostApi, conversation: Conversation): Generator | null {
   const { generators } = host.settings() as { generators: Record<string, Generator> };
   return generators[conversation.agent] ?? null;
 }
 
-/// What titles the conversation: the setting's choice, else its own Harness with its light model,
-/// else its default one; null when that Harness is not there, does not start or is not signed in.
 async function generator(host: HostApi, conversation: Conversation): Promise<Generator | null> {
   const set = chosen(host, conversation);
   if (set) return set;
@@ -123,17 +115,14 @@ async function generator(host: HostApi, conversation: Conversation): Promise<Gen
   return { agent: own.id, model: allModels(own).find(model => model.light)?.id ?? null };
 }
 
-/// Whether the conversation is left to its Harness, which names its sessions itself.
 async function namesItself(host: HostApi, conversation: Conversation): Promise<boolean> {
   if (chosen(host, conversation)) return false;
   return Boolean((await host.agents()).find(entry => entry.id === conversation.agent)?.capabilities.titles);
 }
 
-/// The first line, without quotes, labels or a trailing full stop.
 function clean(answer: string): string {
   const line = answer.trim().split('\n').find(part => part.trim()) ?? '';
   let title = line.trim().replace(/^(title|标题)\s*[:：]\s*/i, '');
-  // Quotes and a full stop can wrap each other, as in “…”。
   for (let pass = 0; pass < 2; pass += 1) {
     title = title.replace(/[。.!！]+$/, '').replace(/^["'“”‘’「『《]+|["'“”‘’」』》]+$/g, '').trim();
   }

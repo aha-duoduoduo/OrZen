@@ -1,11 +1,6 @@
 import AppKit
 
-/// What can be done with words chosen in the transcript, under them once the press that chose them
-/// lets go: quoted in the composer, or asked about on the side, as the text's menu does and the
-/// phone's says it. It stays with the words as the text moves under it, and goes when they are no
-/// longer chosen, the transcript is scrolled, or typing starts.
 final class PassageBar: NSView {
-    /// Where it sits, in the table's coordinates: kept there as the transcript moves.
     var place: NSPoint = .zero
     var onQuote: (() -> Void)? { get { quote.action } set { quote.action = newValue } }
     var onAside: (() -> Void)? { get { aside.action } set { aside.action = newValue } }
@@ -23,7 +18,6 @@ final class PassageBar: NSView {
     required init?(coder: NSCoder) { fatalError() }
 
     override var isFlipped: Bool { true }
-    /// A press between its words is not the text's under it.
     override func mouseDown(with event: NSEvent) {}
     override func resetCursorRects() { addCursorRect(bounds, cursor: .arrow) }
 
@@ -45,7 +39,6 @@ final class PassageBar: NSView {
         needsLayout = true
     }
 
-    /// Opaque, as the button back to the bottom is: in glass the text under it showed between its words.
     override func draw(_ dirtyRect: NSRect) {
         let radius = (bounds.height - 1) / 2
         let shape = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: radius, yRadius: radius)
@@ -56,14 +49,11 @@ final class PassageBar: NSView {
         shape.stroke()
     }
 
-    // MARK: Going
-
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         if window == nil { hide() }
     }
 
-    /// Shown; typing anywhere in the window takes it away. A shortcut, such as copying, does not.
     func show() {
         isHidden = false
         alphaValue = 0
@@ -85,7 +75,6 @@ final class PassageBar: NSView {
     }
 }
 
-/// One of the bar's words: a soft fill under the pointer, as the top row's buttons have.
 private final class PassageButton: PressView {
     private let title: String
     private var words: NSAttributedString { LineText.string(title, font: Theme.ui(), color: Theme.t1) }
@@ -115,8 +104,6 @@ extension TranscriptController {
         }
     }
 
-    /// Offers what can be done with the words chosen on screen: under the last of them, or over the
-    /// first where the composer is in the way; within the text's column.
     func offerPassageBar() {
         let chosen = visibleWords().compactMap { words in words.chosenEnds().map { (words: words, ends: $0) } }
         guard let first = chosen.first, let last = chosen.last, last.words.quotable() != nil else {
@@ -131,7 +118,6 @@ extension TranscriptController {
         if origin.y > bottom, start.minY - 4 - size.height >= top {
             origin = NSPoint(x: start.minX, y: start.minY - 4 - size.height)
         }
-        // Kept on screen where the passage runs past it at both ends.
         origin.y = min(max(origin.y, top), bottom)
         origin.x = min(max(origin.x, left), left + columnWidth - size.width)
         bar.place = origin
@@ -141,7 +127,6 @@ extension TranscriptController {
         placePassageBar()
     }
 
-    /// Does what the bar says with the chosen words, and lets go of them.
     func takeChosen(_ action: @escaping (TranscriptActions, String) -> Void) {
         passageBar.hide()
         let texts = visibleWords()
@@ -153,10 +138,8 @@ extension TranscriptController {
         }
     }
 
-    /// Kept at its place in the text as the text moves.
     func placePassageBar() {
         guard let bar = existingPassageBar, !bar.isHidden else { return }
-        // As a rect: the scroll view's rows run up, the table's down.
         bar.frame = scrollView.convert(NSRect(origin: bar.place, size: bar.frame.size), from: table)
     }
 }

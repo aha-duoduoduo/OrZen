@@ -1,10 +1,4 @@
-// The English for what the Host shows in the apps, by its Chinese. Words the
-// apps also have are said as the apps say them. Only text an app shows belongs here: what goes to
-// an agent, and the logs, stay Chinese.
-
-/// Whole strings.
 export const ENGLISH: Record<string, string> = {
-  // Permission modes and how Claude Code runs.
   '逐项确认': 'Ask Every Time',
   '修改文件、运行命令前先问你': 'Asks before editing files or running commands',
   '自动接受修改': 'Accept Edits',
@@ -28,7 +22,6 @@ export const ENGLISH: Record<string, string> = {
   '直接执行': 'Run Directly',
   'Pi 默认不询问，工具直接执行': 'Pi asks nothing by default; tools run directly',
 
-  // Agents' options.
   '默认权限': 'Default Permissions',
   '子代理进度摘要': 'Subagent Progress Summaries',
   '子代理面板约每 30 秒用英文写一句它在做什么，由子代理自己的模型写，会多用一些额度': 'About every 30 seconds, the subagent’s own model writes one English sentence for the panel on what it’s doing; uses a little more of your limits',
@@ -41,7 +34,6 @@ export const ENGLISH: Record<string, string> = {
   '借用另一台主机时，用那台主机的登录和额度，文件和命令仍在这台主机上': 'Borrowing another host uses its sign-in and limits; files and commands stay on this one',
   '这台主机': 'This Host',
 
-  // Extensions: what each does, and its settings.
   '在对话旁边问一句：可以带上对话的内容，权限和对话一样，不进对话列表': 'Ask a side question beside a conversation, with its context if you like and its permissions',
   '用模型给新对话起标题': 'Names new conversations with a model',
   '起标题用的模型': 'Models for Titles',
@@ -98,7 +90,6 @@ export const ENGLISH: Record<string, string> = {
   '查看和修改这台主机上各 Harness 的 MCP 与 Skill': 'Views and edits each harness’s MCP servers and skills on this host',
   '检查这台主机上各 Agent 的版本并更新': 'Checks and updates each agent’s version on this host',
 
-  // Usage windows.
   '5 小时': '5 Hours',
   '每周': 'Weekly',
   '每周（Opus）': 'Weekly (Opus)',
@@ -107,11 +98,9 @@ export const ENGLISH: Record<string, string> = {
   '额度': 'Limits',
   '全量重置': 'Full reset',
 
-  // Prompts.
   '全局规则文件': 'Global Rules File',
   '你写的': 'Yours',
 
-  // What the Host writes into a conversation.
   '已停止': 'Stopped',
   'Agent 的会话无法续接，已按对话记录重新开始': 'The agent session couldn’t resume, so it started again from the conversation history',
   '开始代码审查': 'Started a code review',
@@ -160,7 +149,6 @@ export const ENGLISH: Record<string, string> = {
   '已认领': 'Claimed',
   '受阻': 'Blocked',
 
-  // Scheduled and automatic work.
   '重启后继续': 'Continue after restart',
   '额度重置后继续': 'Continue after the limit resets',
   '稍后继续': 'Continue later',
@@ -168,7 +156,6 @@ export const ENGLISH: Record<string, string> = {
   '循环消息': 'Repeating message',
   '定时任务': 'Scheduled task',
 
-  // Slash commands.
   '压缩上下文': 'Compact the context',
   '审查改动：不带文字时审查未提交的改动，带上文字时按要求审查': 'Review changes: with no text, the uncommitted ones; with text, as it asks',
   '重新加载扩展、技能、提示模板、上下文文件和 MCP 服务': 'Reload extensions, skills, prompt templates, context files and MCP servers',
@@ -206,7 +193,6 @@ export const ENGLISH: Record<string, string> = {
   '未找到 pi 命令': 'Couldn’t find the pi command',
   '超时': 'Timed out',
 
-  // Errors.
   '对话不存在': 'The conversation doesn’t exist',
   '轮次不存在': 'The turn doesn’t exist',
   '条目不存在': 'The item doesn’t exist',
@@ -214,7 +200,6 @@ export const ENGLISH: Record<string, string> = {
   'Agent 的会话不存在': 'The agent session doesn’t exist',
   '上层对话不存在': 'The parent conversation doesn’t exist',
   '发送方对话不存在': 'The sending conversation doesn’t exist',
-  '设备不存在': 'The device doesn’t exist',
   '附件不存在或已过期': 'The attachment doesn’t exist or has expired',
   '文件不存在': 'The file doesn’t exist',
   '该请求已失效': 'This request has expired',
@@ -296,7 +281,6 @@ export const ENGLISH: Record<string, string> = {
   '文件夹的名字不对': 'The folder name isn’t valid',
   '设置太大': 'The settings are too large',
   '没有问题': 'No question',
-  '没有能生成标题的 Agent': 'No agent can write titles',
   '没有选择要导入的会话': 'No sessions chosen to import',
   '没有选择要导入的 Agent': 'No agents chosen to import',
   '缺少 Agent': 'Missing the agent',
@@ -355,12 +339,10 @@ export const ENGLISH: Record<string, string> = {
   'Pi 取消了分支': 'Pi canceled the branch',
   'Codex 不支持 SSE 方式的 MCP': 'Codex doesn’t support SSE MCP servers',
   'Pi 不支持 SSE 方式的 MCP': 'Pi doesn’t support SSE MCP servers',
-  'JSON 数组：[{"url": "...", "secret": "...", "events": ["turn.ended", "request.opened"]}]': 'A JSON array: [{"url": "...", "secret": "...", "events": ["turn.ended", "request.opened"]}]',
   '用的是另一台主机的 Claude Code，在那台主机上登录': 'This uses Claude Code on another host. Sign in there.',
   'Host 正在关闭': 'The Host is shutting down',
   '无法解析的请求': 'Couldn’t read the request',
 
-  // Joining and devices: answered over HTTP, in the language the app asks in.
   '请求太多，请稍后再试': 'Too many requests. Try again later.',
   '已过期，请重试': 'It expired. Try again.',
   '证书或签名不对，或这台设备已被移除': 'The certificate or signature is wrong, or this device was removed',
@@ -384,11 +366,9 @@ export const ENGLISH: Record<string, string> = {
   '已有连接': 'Already connected',
   '密钥的格式不对': 'The key isn’t in the right format',
 
-  // Settings that are checked.
   '模板名': 'template name',
   '模板内容': 'template content',
 
-  // Why an agent's program ended by itself, and the folders macOS keeps it out of.
   '更新的 OpenCode 用过它的数据，这一份打不开，请更新或卸载旧的那份': 'a newer OpenCode has used its data, which this one can’t open. Update or remove the older one.',
   '文字': 'text',
   '数字': 'a number',
@@ -400,22 +380,16 @@ export const ENGLISH: Record<string, string> = {
   '下载': 'Downloads',
 };
 
-/// Strings with parts that vary: `{}` in the Chinese (`{?}` where it may be empty), and in the
-/// English in order, or `{1}`, `{2}` by place. More particular ones come first. A third `true`: only
-/// when every part has English too, for a pattern loose enough to fit someone's own words.
 export const ENGLISH_PATTERNS: [string, string, true?][] = [
-  // Usage windows and resets.
   ['Claude 与 GPT {}', 'Claude and GPT {}'],
   ['{} 每周', '{} Weekly'],
   ['{}小时', '{} Hours'],
   ['{} 万', '{}0K'],
 
-  // Pi's settings, prompts.
   ['{} 个模型', '{} models'],
   ['{} 内置系统提示', '{} built-in system prompt'],
   ['全局规则文件，换成了模板“{}”', 'Global rules file, replaced by template “{}”'],
 
-  // In conversations.
   ['改动了 {} 个文件', 'Changed {} files'],
   ['{} 等', '{} and more'],
   ['子代理：{}', 'Subagent: {}'],
@@ -432,7 +406,6 @@ export const ENGLISH_PATTERNS: [string, string, true?][] = [
   ['规则：{}', 'Rule: {}'],
   ['Pi 没有压缩：{}', 'Pi didn’t compact: {}'],
   ['Pi 没有重新加载：{}', 'Pi didn’t reload: {}'],
-  ['已重新加载扩展、技能、提示模板、上下文文件和 MCP 服务', 'Reloaded extensions, skills, prompt templates, context files and MCP servers'],
   ['把 {} 换成 {}', 'switched {} to {}'],
   ['模型从 {} 改成 {}', 'model from {} to {}'],
   ['思考强度从{}改成{}', 'reasoning from {} to {}'],
@@ -450,7 +423,6 @@ export const ENGLISH_PATTERNS: [string, string, true?][] = [
   ['{} 的登录今天到期', '{}’s sign-in expires today'],
   ['{} 的登录 {} 天后到期', '{}’s sign-in expires in {} days'],
   ['{} 没有登录', '{} isn’t signed in'],
-  // The sign-in question: what went wrong last time, then the ways to sign in.
   ['{}。\n\n', '{}\n\n', true],
   ['在这台 Mac 上：[打开登录页]({})，在浏览器里点同意，会自动完成。\n\n', 'On this Mac: [open the sign-in page]({}) and agree in the browser; it finishes by itself.\n\n'],
   ['在这台主机上：[打开登录页]({})，在浏览器里点同意，会自动完成。\n\n', 'On this host: [open the sign-in page]({}) and agree in the browser; it finishes by itself.\n\n'],
@@ -482,7 +454,6 @@ export const ENGLISH_PATTERNS: [string, string, true?][] = [
   ['已运行 {} 秒', 'Running for {} sec'],
   ['已运行 {} 分钟', 'Running for {} min'],
   ['后台命令的 shell 已结束，留下 {} 个进程仍在运行：{}', 'The background command’s shell ended, leaving {} processes running: {}'],
-  ['后台命令已被结束：{}', 'Background command stopped: {}'],
   ['后台命令已结束：{}', 'Background command ended: {}'],
   ['{} 个后台命令没有新输出，已请 Agent 查看', '{} background commands went quiet; asked the agent to check them'],
   ['注册推送服务：{}', 'Registering with the push service: {}'],
@@ -492,7 +463,6 @@ export const ENGLISH_PATTERNS: [string, string, true?][] = [
   ['这一轮没有完成：{}', 'This turn didn’t finish: {}'],
   ['留在后台的工作已经结束，之后没有单独的回答。{?}', 'The work left in the background has ended, with no answer of its own after it. {?}'],
 
-  // Updates.
   ['下载新版本（{}）', 'Downloading the new version ({})'],
   ['下载新版本失败（{}）', 'Downloading the new version failed ({})'],
   ['解开新版本失败：{}', 'Unpacking the new version failed: {}'],
@@ -507,7 +477,6 @@ export const ENGLISH_PATTERNS: [string, string, true?][] = [
   ['装完后 {} 的版本是 {}，不是 {}', 'After installing, {} is {}, not {}'],
   ['读不到 Antigravity 的最新版本（{}）', 'Couldn’t read Antigravity’s latest version ({})'],
 
-  // Agents.
   ['还不认识运行 Claude Code 的主机（{}），请在 Mac App 的设置里添加它', 'The host that runs Claude Code ({}) isn’t known yet. Add it in the Mac app’s settings.'],
   ['连不上运行 Claude Code 的主机（{}）', 'Can’t reach the host that runs Claude Code ({})'],
   ['{} 上的 Host 重启了', 'The Host on {} restarted'],
@@ -526,7 +495,6 @@ export const ENGLISH_PATTERNS: [string, string, true?][] = [
   ['没有 {} 这个 Agent', 'No agent named {}'],
   ['{} 没有选项', '{} has no options'],
 
-  // Errors.
   ['子代理最多 {} 层', 'Subagents can go at most {} levels deep'],
   ['压缩点要在 {} 到 {} 之间，0 表示按 Agent 自己的设置', 'The compaction point must be from {} to {}; 0 follows the agent’s own setting'],
   ['附件 {} 没有传完整（{}，应为 {}）', 'Attachment {} didn’t upload fully ({}, should be {})'],
@@ -560,18 +528,14 @@ export const ENGLISH_PATTERNS: [string, string, true?][] = [
   ['{} 已退出', '{} quit'],
   ['agy 退出了：{}', 'agy quit: {}'],
   ['没有读到额度：{}', 'Couldn’t read the limits: {}'],
-  ['{} 的上下文要是正整数', '{}’s context must be a positive whole number'],
-  ['{} 的最大输出要是正整数', '{}’s max output must be a positive whole number'],
   ['第 {} 次', 'attempt {}'],
   ['这台主机不支持 {}', 'This host doesn’t support {}'],
   ['连不上 {}', 'Can’t reach {}'],
   ['缺少{}', 'Missing {}', true],
   ['{} · {} · {}', '{} · {} · {}', true],
 
-  // A coordinator's name, as the settings make it: the project's name and “协调”.
   ['{} 协调', '{} Coordinator', true],
 
-  // Resets, last: they end as others do.
   ['{} 重置', '{} reset'],
   ['{}重置', '{} reset']
 ];

@@ -6,9 +6,6 @@ import { appendItem, withdrawItem } from './items.ts';
 import { resolveRequest } from './requests.ts';
 import { turnSeen } from './threads.ts';
 
-// Turns: queued, run and ended, and what a conversation goes on with after one.
-
-/// The most of an agent's message for the user (`notify_user`) a turn keeps.
 const MAX_ALERT = 8000;
 
 export function queueTurn(tx: Writer, conversationId: string, input: TurnInput, from: Sender, ext: Record<string, unknown> = {},
@@ -21,7 +18,6 @@ export function queueTurn(tx: Writer, conversationId: string, input: TurnInput, 
 
 export function cancelQueued(tx: Writer, turnId: string): Turn {
   const cancelled = tx.putTurn({ ...queued(tx, turnId), status: 'cancelled', completedAt: now() });
-  // A held queue with nothing left in it holds nothing, and would still read as paused.
   if (!tx.read.nextQueued(cancelled.conversationId)) {
     holdQueue(tx, cancelled.conversationId, false);
   }
@@ -33,7 +29,6 @@ export function holdQueue(tx: Writer, conversationId: string, held: boolean): vo
   if (current.queueHeld !== held) tx.putConversation({ ...current, queueHeld: held });
 }
 
-/// The queued turn starts: its message becomes the user item it begins with.
 export function startTurn(tx: Writer, turnId: string, delivery: 'started' | 'queued'): { turn: Turn; userItem: Item } {
   const current = queued(tx, turnId);
   const time = now();
@@ -54,7 +49,6 @@ export function requeueTurn(tx: Writer, running: Turn): void {
   refreshStatus(tx, running.conversationId);
 }
 
-/// What the running turn runs on, known once its agent session is open.
 export function recordTurnRun(
   tx: Writer, turnId: string,
   run: Partial<Pick<Turn, 'threadId' | 'agent' | 'agentVersion' | 'model' | 'effort' | 'fast' | 'permissionMode' | 'hostVersion'>>
@@ -67,8 +61,6 @@ export function markFirstOutput(tx: Writer, turnId: string): void {
   if (!current.firstOutputAt) tx.putTurn({ ...current, firstOutputAt: now() });
 }
 
-/// A turn the agent began by itself. Its sender is the conversation's own agent; it has no message.
-/// Begun with nothing but wake-ups going on, it is one of them firing (`Turn.wakeup`).
 export function beginAgentTurn(tx: Writer, conversationId: string, run: Pick<Turn, 'threadId' | 'agent' | 'model'>): Turn {
   const current = conversation(tx, conversationId);
   const time = now();
@@ -82,13 +74,10 @@ export function beginAgentTurn(tx: Writer, conversationId: string, run: Pick<Tur
   return started;
 }
 
-/// The running turn tells the user when it ends, for `reason`, though another conversation started it.
-/// `message`: what the user is told, as the agent wrote it for them.
 export function alertTurn(tx: Writer, turnId: string, message: string): Turn {
   return tx.putTurn({ ...turn(tx, turnId), alert: message.trim().slice(0, MAX_ALERT) });
 }
 
-/// The running turn ends quietly, `meta` kept on it under the extension's name.
 export function quietTurn(tx: Writer, turnId: string, extension: string, meta: unknown): Turn {
   const current = turn(tx, turnId);
   return tx.putTurn({ ...current, quiet: true, ext: { ...current.ext, [extension]: meta } });
@@ -113,25 +102,20 @@ function lastStepEnded(tx: Writer, current: Turn): string {
   return STEPS.flatMap(kind => tx.read.turnItems(current.id, kind)).reduce((last, item) => (item.completedAt && item.completedAt > last ? item.completedAt : last), '');
 }
 
-/// The turn's models under the ids they are known by now (`names`, old id to new).
 export function renameTurnModels(tx: Writer, turnId: string, names: Record<string, string>): Turn {
   const current = turn(tx, turnId);
   const to = (model: string | null) => model !== null && Object.hasOwn(names, model) ? names[model]! : model;
   return tx.putTurn({ ...current, model: to(current.model), usage: current.usage?.map(entry => ({ ...entry, model: to(entry.model) })) ?? null });
 }
 
-/// The copies of what the turn's word to the user shows, in place of those it had.
 export function setAlertMedia(tx: Writer, turnId: string, media: MediaRef[]): Turn {
   return tx.putTurn({ ...turn(tx, turnId), alertMedia: media });
 }
 
-/// Whom the ended turn answered.
 export function setAnsweredTo(tx: Writer, turnId: string, to: AnsweredTo[]): Turn {
   return tx.putTurn({ ...turn(tx, turnId), answeredTo: to });
 }
 
-/// A message joins the running turn; what extensions keep with it (`ext`) is kept on its item, as
-/// a turn of its own keeps it on the turn.
 export function steerTurn(tx: Writer, running: Turn, input: TurnInput, from: Sender, ext: Record<string, unknown> = {}): Item {
   tx.putConversation({ ...conversation(tx, running.conversationId), activityAt: now() });
   return appendItem(tx, {
@@ -140,7 +124,6 @@ export function steerTurn(tx: Writer, running: Turn, input: TurnInput, from: Sen
   });
 }
 
-/// What an agent has going on without the user: work that will finish, or only wake-ups it set.
 export type BackgroundWork = 'background' | 'wakeup' | null;
 
 export interface TurnOutcome {
@@ -150,16 +133,12 @@ export interface TurnOutcome {
   durationMs?: number | null;
   nativeTurnId?: string | null;
   stoppedBy?: Sender | null;
-  /// The agent went on with work in the background, and starts a turn by itself once it is done.
   background?: BackgroundWork;
   /// The agent never had the turn's message: its session has not seen it, and is told of it as it
   /// is of what another agent did.
   unsent?: boolean;
 }
 
-/// How long a turn worked: its wall time less the time it stood waiting for an answer (a
-/// permission, a question, a plan to approve), so a question left for an hour does not read as an
-/// hour of work. Overlapping requests count once.
 function workedFor(tx: Writer, turnId: string, wall: number | null, end: string): number | null {
   if (wall === null) return null;
   const spans = tx.read.turnItems(turnId, 'request')
@@ -176,14 +155,11 @@ function workedFor(tx: Writer, turnId: string, wall: number | null, end: string)
   return Math.max(0, wall - waited);
 }
 
-/// Ends a running turn: what still runs settles with it, its open requests are cancelled, and a
-/// failure or stop is noted in the conversation.
 export function endTurn(tx: Writer, turnId: string, outcome: TurnOutcome): Turn {
   const current = turn(tx, turnId);
   if (current.status !== 'running') return current;
   const time = now();
   const settled: ItemStatus = outcome.status === 'completed' ? 'completed' : outcome.status;
-  // What the agent goes on with in the background outlives the turn, with the steps inside it.
   const going = new Set<string>();
   for (const item of tx.read.runningItems(turnId)) {
     if (item.data.background === true || item.data.awaiting === true || (item.parentId !== null && going.has(item.parentId))) going.add(item.id);
@@ -215,7 +191,6 @@ export function endTurn(tx: Writer, turnId: string, outcome: TurnOutcome): Turn 
   const continues = outcome.status === 'completed' ? continuation(tx, owner, outcome.background ?? null) : null;
   tx.putConversation({ ...owner, activityAt: time, lastTurnStatus: outcome.status, continues, ...told(tx, ended, owner, time) });
   refreshStatus(tx, current.conversationId);
-  // The conversation that sent this one its work may have been going on with it.
   if (owner.parentId) refreshContinuation(tx, owner.parentId);
   return ended;
 }
@@ -230,11 +205,9 @@ export function refreshContinuation(tx: Writer, conversationId: string, backgrou
   const continues = continuation(tx, current, background === undefined ? kept : background);
   if (continues === current.continues) return;
   tx.putConversation({ ...current, continues });
-  // The conversation that sent this one its work may have been going on with it.
   if (current.parentId) refreshContinuation(tx, current.parentId);
 }
 
-/// What a conversation whose turn just completed goes on with without the user, or null.
 function continuation(tx: Writer, owner: Conversation, background: BackgroundWork): Continuation | null {
   if (background) return background;
   const sent = (entry: Turn | null) => entry?.from.kind === 'agent' && entry.from.conversationId === owner.id;
@@ -252,8 +225,6 @@ function continuation(tx: Writer, owner: Conversation, background: BackgroundWor
   return null;
 }
 
-/// A conversation that had news for the user before this: everything up to its last activity was
-/// theirs to read. Set once, when a conversation older than `noticedAt` starts its next turn.
 function noticed(current: Conversation): Conversation {
   return current.noticedAt === undefined ? { ...current, noticedAt: current.activityAt } : current;
 }
@@ -266,16 +237,11 @@ function noticed(current: Conversation): Conversation {
 /// from the one before. Any other is news (`noticedAt`).
 function told(tx: Writer, ended: Turn, owner: Conversation, time: string): Pick<Conversation, 'lastTurnQuiet' | 'lastTurnAlert' | 'readAt' | 'noticedAt'> {
   const from = ended.from;
-  // Begun by its own agent or its own subagent's result: it goes on from the turn before.
   const own = from.kind === 'agent' && !from.machine
     && (from.conversationId === owner.id || tx.read.conversation(from.conversationId)?.parentId === owner.id);
-  // Not the user's doing: sent to be quiet, carried on from a quiet turn, or started by another
-  // conversation (here, on another machine, or through the team extension).
   const byOthers = ended.quiet === true
     || (own ? owner.lastTurnQuiet === true : from.kind === 'agent' || (from.kind === 'extension' && from.name === 'relay'));
-  // A restart's cut is the Host's, not news of the work.
   const failed = ended.status === 'failed' && ended.failure?.class !== 'host_restart';
-  // The user wrote into it: whatever started it, it is theirs.
   const joined = tx.read.turnItems(ended.id, 'user').some(item => (item.data.from as Sender | undefined)?.kind === 'user');
   const quiet = !joined && (ended.answersSender === true || (byOthers && !ended.alert && !failed));
   const alert = ended.alert ? { lastTurnAlert: ended.alert } : { lastTurnAlert: undefined };

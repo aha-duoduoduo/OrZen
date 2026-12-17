@@ -2,13 +2,10 @@ import Darwin
 import Foundation
 import os
 
-/// Timings checked against `docs/app-architecture.md`, in the unified log:
-/// `log stream --predicate 'subsystem == "<the app's bundle id>"'`.
 enum Perf {
     static let log = Logger(subsystem: Identity.bundleID, category: "perf")
     static let signposter = OSSignposter(subsystem: Identity.bundleID, category: .pointsOfInterest)
 
-    /// Seconds since this process started, from the kernel's record of its launch.
     static func sinceLaunch() -> Double {
         var info = kinfo_proc()
         var size = MemoryLayout<kinfo_proc>.stride

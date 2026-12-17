@@ -2,8 +2,6 @@ import AppKit
 import OrZenKit
 import SwiftUI
 
-/// The settings window's content on its own material, as tuned in Settings › 材质 (`MaterialTuning`):
-/// at first the frost and shade the main window's ground had.
 final class SettingsController: NSViewController {
     private let hosting: NSHostingView<SettingsView>
 
@@ -22,9 +20,6 @@ final class SettingsController: NSViewController {
     }
 }
 
-/// Settings: the pages on a panel at the left, in four groups, each row as the main window's
-/// sidebar draws its own; the page's title in the top row beside the window's buttons, with the
-/// machine it shows at the row's end for what is set per machine; its groups under it.
 struct SettingsView: View {
     @State var model: SettingsModel
 
@@ -44,15 +39,12 @@ struct SettingsView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .scrollIndicators(.automatic)
-                // What runs past the bottom fades out over its last 24 points, as the lists do.
                 .mask(VStack(spacing: 0) {
                     Color.black
                     LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom).frame(height: 24)
                 })
             }
             .id(model.section)
-            // The page going leaves at once and the new one fades in: crossed, two layouts show
-            // through each other.
             .transition(.asymmetric(insertion: .opacity, removal: .identity))
         }
         .animation(.easeOut(duration: 0.15), value: model.section)
@@ -62,8 +54,6 @@ struct SettingsView: View {
         .task { await model.load() }
     }
 
-    /// The page's title on the rows' words' edge; a page opened from another, that one's name to
-    /// go back by; what is set per machine, the machines at the end.
     private var topBar: some View {
         HStack(spacing: 8) {
             if let parent = model.section.parent {
@@ -102,14 +92,12 @@ struct SettingsView: View {
             }
             Spacer()
         }
-        // The first group's name sits under the window's buttons, as the sidebar's rows do.
         .padding(EdgeInsets(top: max(24, Theme.topBar - Theme.label), leading: 8, bottom: 8, trailing: 8))
         .frame(width: Self.navigationWidth)
         .background(SettingsListPanel())
         .padding(EdgeInsets(top: Theme.sidebarInset, leading: Theme.sidebarInset, bottom: Theme.sidebarInset, trailing: 0))
     }
 
-    /// Narrower than the main window's sidebar, as the pages want the width.
     static var navigationWidth: CGFloat { max(220, (220 * (1 + (Theme.fontScale - 1) * 0.45)).rounded()) }
 
     @ViewBuilder private var content: some View {
@@ -126,8 +114,6 @@ struct SettingsView: View {
     }
 }
 
-/// A page in the list, drawn as the main window's sidebar draws a row: the chosen one filled and
-/// lifted by a shadow, the one under the pointer lightly filled.
 private struct SettingsNavRow: View {
     var section: SettingsModel.Section
     var selected: Bool
@@ -159,10 +145,6 @@ private struct SettingsNavRow: View {
     }
 }
 
-// MARK: Sections
-
-/// This Mac's own choices: the notifications here and on the phone, voice input, where folders
-/// and files open, how this Mac reaches the others, and last the appearance and its materials.
 private struct GeneralSection: View {
     var model: SettingsModel
     private let fontScale = FontScale.shared
@@ -176,8 +158,6 @@ private struct GeneralSection: View {
     var body: some View {
         SectionLabelText(text: String(localized: "通知"))
         SettingsCard {
-            // What decides whether any of this works comes first, as a state with the one thing
-            // to do; the choices below stay as they are, preferences for when it is allowed.
             let blocked = model.app.notificationsBlocked
             if blocked {
                 SettingsRow(title: String(localized: "系统没有允许 OrZen 发通知"), first: true) {
@@ -240,12 +220,10 @@ private struct GeneralSection: View {
             }
             SettingsRow(title: String(localized: "语言")) {
                 HStack(spacing: 8) {
-                    // Shown in it once the app opens again.
                     if language.resolved != AppLanguage.running {
                         CardButton(title: String(localized: "重新打开"), style: .soft, small: true) { AppLanguage.relaunch() }
                             .fixedSize()
                     }
-                    // A menu, as the languages may grow many.
                     Picker("", selection: Binding(get: { language }, set: { choice in
                         language = choice
                         choice.save()

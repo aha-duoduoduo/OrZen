@@ -1,8 +1,6 @@
 import AppKit
 import OrZenKit
 
-/// What leaves the app on the Mac: a copy of the file, named as it should be (`MediaContext.copy`),
-/// on the pasteboard or opened where the system opens it.
 extension MediaContext {
     func openOutside(_ item: MediaItem) {
         Task {
@@ -11,7 +9,6 @@ extension MediaContext {
         }
     }
 
-    /// The file, and a picture as itself too, for apps that take one and not a file.
     func copyToPasteboard(_ item: MediaItem) {
         Task {
             guard let copy = await copy(item) else { return }

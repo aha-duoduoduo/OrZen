@@ -4,11 +4,8 @@ import { LineProcess } from '../../contracts/line-process.ts';
 import { TUNNEL_PROGRAM } from '../../contracts/tunnel.ts';
 
 export interface TunnelOptions {
-  /// The tunnel's program; by default the one built for this machine (`TUNNEL_PROGRAM`).
   program?: string;
-  /// How long the program is left alone after it stops, doubling up to a minute.
   restartMs?: number;
-  /// How often saved settings are compared with what the program runs with.
   checkMs?: number;
 }
 
@@ -24,7 +21,6 @@ const route = (address: string) => `tailcat://tunnel/${address}`;
 /// address as one more route, after the local ones, and devices ask for it when connected, so one
 /// paired at home can go on from outside.
 export function tunnel({ program, restartMs = 5_000, checkMs = 5_000 }: TunnelOptions = {}): Extension {
-  /// The program, from when it is started.
   let child: Promise<LineProcess> | null = null;
   let state: TunnelState = 'off';
   let address: string | null = null;
@@ -110,7 +106,6 @@ export function tunnel({ program, restartMs = 5_000, checkMs = 5_000 }: TunnelOp
       };
       host.routes(() => (address ? [route(address)] : []));
       host.method('status', () => {
-        // Settings just changed: answer about them, not about what is still running.
         if (wanted() !== running) start();
         const { relay, relayOnly } = host.settings();
         return { state, address, route: address ? route(address) : null, reason, relay: String(relay ?? ''), relayOnly: Boolean(relayOnly) };

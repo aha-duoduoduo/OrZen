@@ -1,6 +1,3 @@
-# The app's identity for shell scripts: `identity ORZEN_HOST_ID` prints the value from
-# identity.xcconfig (Host/src/identity.ts says where it is), `$(NAME)` in it replaced.
-# Sourced; needs HOST_DIR, the Host's folder.
 identity() {
   local file="$HOST_DIR/identity.xcconfig" value name
   [[ -f "$file" ]] || file="$HOST_DIR/bin/identity.xcconfig"

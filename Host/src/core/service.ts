@@ -23,8 +23,6 @@ import { restoreErrorTitles, titleFrom } from './titles.ts';
 import { CutTurns } from './cut-turns.ts';
 import { compactionPoint, idleCompactAfter } from './compaction.ts';
 
-/// How deep conversations may nest, whichever extensions start them: an agent that keeps handing
-/// work to new subagents stops here.
 const MAX_NESTING = 8;
 const MAX_TEXT_LENGTH = 120_000;
 /// Where a conversation may be set to compact: Claude Code takes a window of 100,000 at least,
@@ -36,22 +34,18 @@ const MAX_COMPACT_AT = 2_000_000;
 /// turn fails: the apps give the user their words back after a minute (`HostConnection.call`), and
 /// one that went later than that would be done twice.
 const HAND_OVER_MS = 45_000;
-/// Conversations with a message to start once the Host is back.
 const REQUEUED = 'requeued';
 
 export type HostEventEmitter = EventEmitter<HostEvents & { delta: [TextDelta] }>;
 
 export interface SendParams extends SendInput {
   from: Sender;
-  /// How a conversation created by this message came to be.
   origin?: Origin;
-  /// Data kept on the turn, under extension names.
   ext?: Record<string, unknown>;
 }
 
 export interface RewindResult {
   reverted: string[];
-  /// The edited message, when one was sent.
   sent: SendResult | null;
 }
 
@@ -59,27 +53,20 @@ export interface ConversationPatch {
   title?: string;
   pinned?: boolean;
   archived?: boolean;
-  /// Marks the conversation read up to its latest activity; false, unread again.
   read?: boolean;
   agent?: string;
   model?: string | null;
   effort?: string | null;
   fast?: boolean;
   permissionMode?: string | null;
-  /// Where the agent compacts, in tokens; 0 where its own settings put it, null to go by the role.
   compactAt?: number | null;
-  /// `default` takes the setting away.
   notifications?: NotificationSetting | 'default';
 }
 
 export interface ServiceOptions {
-  /// The permission mode a conversation of this agent starts in when it is not given one.
   defaultPermission?: (agent: string) => string | null;
-  /// The model a conversation given none is to run, where OrZen chooses that for the agent.
   defaultModel?: (agent: string) => Promise<string | null>;
-  /// Where regular conversations on this agent compact, from its option; null for its own settings.
   compactAt?: (agent: string) => number | null;
-  /// Where a project's coordinator on this agent compacts, from its option; null for its own settings.
   coordinatorCompactAt?: (agent: string) => number | null;
   store: Store;
   agents: Map<string, AgentDriver>;
@@ -89,18 +76,14 @@ export interface ServiceOptions {
   chatRoot: string;
   hooks: {
     sessionAdditions(context: SessionOpenContext): Promise<SessionAdditions>;
-    /// Counts changes to what extensions give sessions (`ExtensionHost.revision`).
     revision(): number;
     turnContext(context: TurnStartContext): Promise<{ text: string[]; attachments: AttachmentRef[] }>;
-    /// Whether an extension says the conversation coordinates a project.
     coordinates(conversation: Conversation): boolean;
   };
   events: HostEventEmitter;
   log: Log;
 }
 
-/// Conversation operations shared by clients, extensions and agents: they run here, in order per
-/// conversation, and the store publishes what changed.
 export class ConversationService {
   #options: ServiceOptions;
   #store: Store;
@@ -108,15 +91,10 @@ export class ConversationService {
   /// Requests being handled, by id: a retry that comes meanwhile waits for the same answer.
   #sending = new Map<string, Promise<SendResult>>();
   #mutex = new KeyedMutex();
-  /// Deleting and moving conversations, with their agents' native sessions.
   #places: ConversationPlaces;
-  /// What restarts cut, for whoever waits for its answer.
   #cutTurns: CutTurns;
-  /// The Host is closing.
   #stopping = false;
-  /// Requests to the user, and where their answers go.
   #requests: ConversationRequests;
-  /// Rewinding, forking and importing.
   #branches: ConversationBranches;
 
   constructor(options: ServiceOptions) {
@@ -140,20 +118,15 @@ export class ConversationService {
     });
   }
 
-  /// As the Host starts: puts back titles that were an agent's error, ends what the last run left
-  /// running, and says it did.
   started(): void {
     restoreErrorTitles(this.#store, body => this.#write(body));
     this.recover();
     this.#options.events.emit('recovered');
-    // Messages the last run had not given to their agents yet.
     const waiting = this.#store.state<string[]>('host', '', REQUEUED) ?? [];
     if (waiting.length) this.#write(tx => tx.setState('host', '', REQUEUED, null));
     for (const id of waiting) void this.#mutex.run(id, () => this.#startNext(id));
   }
 
-  /// Ends what the last run of the Host left running, or what one conversation's agent did on a
-  /// machine that restarted (`cut`), and reports each ended turn like any other.
   recover(cut?: transitions.CutConversation): void {
     const { ended, background } = this.#write(tx => {
       const unfinished = transitions.endUnfinished(tx, id => this.#runners.get(id)?.cutState ?? {}, cut);
@@ -173,13 +146,10 @@ export class ConversationService {
     this.settleCut();
   }
 
-  /// Tells of the cut turns nothing goes on from any more. A Host that closes leaves it to the next:
-  /// what it would send now is refused.
   settleCut(): void {
     if (!this.#stopping) this.#cutTurns.settle();
   }
 
-  /// A retry of a request still being handled gets its answer, not a second conversation or message.
   send(params: SendParams): Promise<SendResult> {
     const done = this.#store.receipt<SendResult>(params.requestId);
     if (done) return Promise.resolve(done);
@@ -202,8 +172,6 @@ export class ConversationService {
     // Answered early, a start that then fails shows as its turn's failure, as for any turn.
     const result = await new Promise<SendResult>((resolve, reject) => {
       const recorded = (recorded: SendResult) => {
-        // Sent again from here on, as by a machine this Host did not answer before it closed, it is
-        // this one, whatever becomes of it.
         this.#store.saveReceipt(params.requestId, recorded);
         if (params.answerWhenRecorded) resolve(recorded);
       };
@@ -222,26 +190,21 @@ export class ConversationService {
   async interrupt(conversationId: string, by: Sender): Promise<void> {
     await this.#inTurn(conversationId, async () => {
       const runner = this.#runners.get(conversationId);
-      // A subagent or team member is stopped as a whole: what it runs in the background ends too,
-      // which only closing its session does. A top conversation's may belong to another turn.
       const whole = Boolean(runner?.backgroundTasks && this.#store.conversation(conversationId)?.parentId);
       if (runner?.busy) {
         await runner.interrupt(by, whole);
         return;
       }
-      // A turn recorded as running without a live session is left over; end it.
       const running = this.#store.runningTurn(conversationId);
       if (running) this.#turnEnded(this.#write(tx => transitions.endTurn(tx, running.id, { status: 'interrupted', failure: null, stoppedBy: by })));
       if (whole) await runner?.close();
     });
   }
 
-  /// Answers a request, or the original of a request shown in a parent conversation.
   respond(itemId: string, answer: RequestAnswer, by: Sender): void {
     this.#requests.respond(itemId, answer, by);
   }
 
-  /// Where the conversation's agent compacts (`compactionPoint`).
   compactAt(conversation: Conversation): number | null {
     return compactionPoint(conversation, this.#options.agents.get(conversation.agent), this.#options.hooks.coordinates(conversation), {
       regular: agent => this.#options.compactAt?.(agent) ?? null,
@@ -262,7 +225,6 @@ export class ConversationService {
         throw new HostError('conflict', '对话已删除或标题已变化，请重新查看');
       }
       const switching = patch.agent !== undefined && patch.agent !== conversation.agent;
-      // Another agent, or back to the default: where OrZen chooses it for the agent, that model.
       const reset = patch.model === null || (switching && patch.model === undefined);
       const fallback = reset ? await this.#options.defaultModel?.(patch.agent ?? conversation.agent) ?? null : null;
       if (patch.archived && this.#busy(conversationId)) throw new HostError('busy', '对话正在运行，请先停止');
@@ -285,9 +247,7 @@ export class ConversationService {
       }
       if (fallback) changes.model = settings.model = fallback;
       if (switching || patch.permissionMode !== undefined) changes.followsPermission = undefined;
-      // Absent is the standard speed.
       if (patch.fast !== undefined) changes.fast = (settings.fast = patch.fast === true) || undefined;
-      // The next turn's session takes it: the runner opens one where it differs.
       if (patch.compactAt !== undefined) {
         if (patch.compactAt !== null && (!Number.isInteger(patch.compactAt) || (patch.compactAt !== 0 && (patch.compactAt < MIN_COMPACT_AT || patch.compactAt > MAX_COMPACT_AT)))) {
           throw new HostError('invalid', `压缩点要在 ${MIN_COMPACT_AT} 到 ${MAX_COMPACT_AT} 之间，0 表示按 Agent 自己的设置`);
@@ -296,7 +256,6 @@ export class ConversationService {
       }
       const updated = this.#write(tx => transitions.updateConversation(tx, conversationId, changes));
       if (updated.permissionMode !== conversation.permissionMode || switching) this.#permissionNow(conversationId);
-      // Another agent while a turn runs takes over at the next turn: the runner opens its session then.
       if (runner && (patch.archived || (switching && !runner.busy))) await runner.close();
       else if (runner && !switching && Object.keys(settings).length) await runner.update(settings);
       if (patch.archived) {
@@ -307,7 +266,6 @@ export class ConversationService {
     });
   }
 
-  /// What follows its permission mode takes it on as its own session does (`runner.update`).
   #permissionNow(conversationId: string): void {
     for (const child of this.#store.children(conversationId)) {
       if (!child.followsPermission) continue;
@@ -316,18 +274,14 @@ export class ConversationService {
     }
   }
 
-  /// Deletes a conversation with its subagents and team members, with their native sessions.
   delete(conversationId: string): Promise<void> {
     return this.#places.delete(conversationId);
   }
 
-  /// Moves a conversation, with its subagents working in the same folder, to another folder.
   move(conversationId: string, cwd: string, expectedCwd?: string): Promise<MoveResult> {
     return this.#places.move(conversationId, cwd, expectedCwd);
   }
 
-  /// A top conversation with everything under it, to go to another machine; refusing messages until
-  /// `settleExport`.
   exportConversation(conversationId: string): Promise<ConversationExport> {
     return this.#places.export(conversationId);
   }
@@ -338,13 +292,10 @@ export class ConversationService {
     return this.#places.settleExport(conversationId, moved);
   }
 
-  /// Another machine's conversation, written here: in `cwd`, going on with `agent`, in that agent's
-  /// default permission mode when it ran on another there.
   receiveConversation(exported: ConversationExport, place: { cwd: string; agent: string; from: { machine: string; name: string } }): Promise<Conversation> {
     return this.#places.receive(exported, { ...place, permissionMode: this.#options.defaultPermission?.(place.agent) ?? null });
   }
 
-  /// Deletes every conversation started in a project's folder; the folder and its files stay.
   deleteProject(cwd: string): Promise<{ deleted: number }> {
     return this.#places.deleteProject(cwd);
   }
@@ -353,7 +304,6 @@ export class ConversationService {
     return this.#runners.get(id)?.busy === true || this.#store.runningTurn(id) !== null;
   }
 
-  /// Closes the sessions of conversations about to change under them; none may be running.
   async #stop(ids: string[]): Promise<void> {
     if (ids.some(id => this.#busy(id))) throw new HostError('busy', '对话或它的子代理正在运行，请先停止');
     for (const id of ids) {
@@ -392,7 +342,6 @@ export class ConversationService {
     });
   }
 
-  /// A new conversation with this one's history up to and including a turn; this one stays as it is.
   fork(conversationId: string, throughTurnId: string, title?: string): Promise<Conversation> {
     return this.#branches.fork(conversationId, throughTurnId, title);
   }
@@ -402,25 +351,19 @@ export class ConversationService {
     return this.#branches.importSession(agent, nativeId, chatRoots, cwd, archived, chatFolders, repair, signal, existing);
   }
 
-  /// An extension's question to the user, shown and answered like an agent's request; with no
-  /// conversation, the machine's own.
   ask(conversationId: string | null, data: RequestData, signal?: AbortSignal): Promise<RequestAnswer | null> {
     return this.#requests.ask(conversationId, data, signal);
   }
 
-  /// The machine's own requests waiting, oldest first.
   machineRequests(): MachineRequest[] {
     return this.#requests.machineRequests();
   }
 
-  /// A conversation with no message yet, for an extension to ask in.
   async createConversation(create: NewConversation, title: string, origin: Origin): Promise<Conversation> {
     const created = await this.#create({ requestId: '', from: { kind: 'extension', name: '' }, text: '', create, origin }, title);
     return this.#write(tx => transitions.updateConversation(tx, created.id, { titleSource: 'user' }));
   }
 
-  /// A title written by a model replaces the one cut from the first message; one set by someone
-  /// only when they asked for a new one (`replacing`).
   setGeneratedTitle(conversationId: string, title: string, replacing = false): boolean {
     const conversation = this.#store.conversation(conversationId);
     const cleaned = transitions.titleOf(title);
@@ -429,7 +372,6 @@ export class ConversationService {
     return true;
   }
 
-  /// See `renamed-models.ts`.
   renameModels(agent: string, names: Record<string, string>): { conversations: number; turns: number } {
     return renameModels(this.#store, body => this.#write(body), agent, names);
   }
@@ -445,13 +387,11 @@ export class ConversationService {
       const recorded = transitions.recordItem(tx, item.conversationId, item.turnId ?? null, {
         nativeId: `${name}:${item.key}`, kind: item.kind as `x.${string}`, status: item.status, data: item.data
       });
-      // What it waited for came back: it may have nothing left to go on with.
       if (recorded.data.awaiting === true && recorded.status !== 'running') transitions.refreshContinuation(tx, item.conversationId);
       return recorded;
     });
   }
 
-  /// Changes the conversation's running turn; null when none runs.
   changeRunningTurn(conversationId: string, change: (tx: Writer, turnId: string) => Turn): Turn | null {
     const running = this.#store.runningTurn(conversationId);
     return running && this.#write(tx => change(tx, running.id));
@@ -461,12 +401,10 @@ export class ConversationService {
     return this.changeRunningTurn(conversationId, (tx, turnId) => transitions.alertTurn(tx, turnId, reason));
   }
 
-  /// The copies of what an item showed.
   setItemMedia(itemId: string, media: MediaRef[]): Item {
     return this.#write(tx => transitions.setItemMedia(tx, itemId, media));
   }
 
-  /// What an extension keeps on a turn that ended, such as whom it answered.
   changeTurn(change: (tx: Writer) => Turn): Turn {
     return this.#write(change);
   }
@@ -495,8 +433,6 @@ export class ConversationService {
     this.#runners.clear();
   }
 
-  /// Begun by another conversation, here or on another machine, or by an extension: not by the
-  /// user, the conversation's own agent or its subagent's result.
   #byOthers(turn: Turn): boolean {
     const from = turn.from;
     if (from.kind === 'extension') return true;
@@ -518,12 +454,10 @@ export class ConversationService {
       const running = this.#store.runningTurn(conversationId);
       if (steer && running) {
         const item = this.#write(tx => transitions.steerTurn(tx, running, input, params.from, params.ext));
-        // One its agent did not take is not shown as if it had: sent again, it would be there twice.
         const context = params.from.kind === 'user' && this.#byOthers(running) ? [...(params.context ?? []), TAKEN_OVER] : params.context;
         const failure = await runner.steer(input, item, context, deadline).then(() => null, (error: unknown) => ({ error }));
         if (!failure) return { conversationId, turnId: running.id, delivery: 'steered' };
         this.#write(tx => transitions.withdrawItem(tx, item.id));
-        // Cut as its agent's machine restarted: the message waits behind the turn's continuation.
         if (this.#stopping || this.#store.turn(running.id)?.failure?.class !== 'host_restart') throw failure.error;
       }
       const queued = this.#write(tx => {
@@ -539,7 +473,6 @@ export class ConversationService {
     return result;
   }
 
-  /// `recorded`: the turn is running and its message in, the agent yet to take it, until `deadline`.
   async #start(runner: ConversationRunner, turnId: string, delivery: 'started' | 'queued', recorded?: () => void, deadline = Date.now() + HAND_OVER_MS, branch?: () => Promise<void>): Promise<void> {
     const { turn, userItem } = this.#write(tx => transitions.startTurn(tx, turnId, delivery));
     recorded?.();
@@ -549,7 +482,6 @@ export class ConversationService {
       const message = errorText(error);
       this.#options.log('turn.start.failed', { conversationId: turn.conversationId, error: message });
       const cut = this.#store.turn(turn.id);
-      // Ended and reported already, by a restart, or waiting for the Host to be back.
       if (cut && cut.status !== 'running') return;
       const ended = this.#write(tx => transitions.endTurn(tx, turn.id, { status: 'failed', failure: { class: 'unknown', message }, unsent: true }));
       this.#turnEnded(ended);
@@ -628,7 +560,6 @@ export class ConversationService {
     if (create.parentId && !this.#store.conversation(create.parentId)) throw new HostError('not_found', '上层对话不存在');
     if (create.parentId && this.#store.ancestors(create.parentId).length + 1 >= MAX_NESTING) throw new HostError('invalid', `子代理最多 ${MAX_NESTING - 1} 层`);
     const project = create.kind === 'project' ? await worktreeRepository(cwd) : null;
-    // A side question goes on as the conversation it asks about runs, default or not.
     const model = create.model ?? (create.role === 'aside' ? null : await this.#options.defaultModel?.(driver.id) ?? null);
     return this.#write(tx => transitions.createConversation(tx, {
       title: titleFrom(text), kind: create.kind, cwd, ...(project ? { project } : {}), agent: driver.id,
@@ -638,7 +569,6 @@ export class ConversationService {
     }));
   }
 
-  /// A chat without a project works in its own dated folder.
   async #chatFolder(): Promise<string> {
     const date = new Date().toISOString().slice(0, 10);
     const path = join(this.#options.chatRoot, `${date}-${randomBytes(4).toString('hex')}`);
@@ -682,7 +612,5 @@ export class ConversationService {
   }
 }
 
-/// Said ahead of the user's message when it joins a turn another conversation or a schedule began:
-/// the turn is the user's from there (`told`), so its answer is written to them.
 const TAKEN_OVER = 'The user wrote this into a turn they did not start: from here the turn is theirs, so write its final answer to them, and they are notified as it ends. A conversation that waits for this turn\'s answer still gets it.';
 

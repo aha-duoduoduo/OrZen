@@ -37,7 +37,6 @@ final class CardCutouts {
         }
     }
 
-    /// Cuts each card's material where a card over it lies, as they show now.
     func cutOut() {
         guard let stack, !stack.tiled, let deck = stack.deck else { return }
         let shown = deck.cards.compactMap { card -> (view: CardView, frame: CGRect, z: CGFloat, whole: Bool)? in
@@ -59,16 +58,13 @@ final class CardCutouts {
         }
     }
 
-    /// Where a card shows now, in the stack's coordinates: its layer's frame as it is drawn.
     private func frameInStack(of view: CardView, shown: CALayer) -> CGRect {
         guard let model = view.layer, let stack else { return view.frame }
         let frame = shown.frame
-        // The stack's layer runs down as the view does, or up from the foot.
         guard abs(model.frame.minY - view.frame.minY) > 0.5 else { return frame }
         return CGRect(x: frame.minX, y: stack.view.bounds.height - frame.maxY, width: frame.width, height: frame.height)
     }
 
-    /// Cutting out every frame while the cards move, once more when they stop.
     private func follow(_ moving: Bool) {
         if moving, ticking == nil, let stack {
             let link = stack.view.displayLink(target: self, selector: #selector(tick))

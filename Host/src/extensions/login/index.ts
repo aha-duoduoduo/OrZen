@@ -5,7 +5,6 @@ import { errorText, HostError } from '../../contracts/errors.ts';
 
 const FIRST_CHECK_MS = 60_000;
 const CHECK_EVERY_MS = 6 * 60 * 60_000;
-/// How long before a sign-in ends the user is told, and how long “later” puts it off.
 const WARN_BEFORE_MS = 3 * 24 * 60 * 60_000;
 const LATER_MS = 24 * 60 * 60_000;
 const CANCEL = '取消';
@@ -40,7 +39,6 @@ export function login({ firstCheckMs = FIRST_CHECK_MS }: { firstCheckMs?: number
 class Reminders {
   #host: HostApi;
   #timer: NodeJS.Timeout | null = null;
-  /// Each agent's card, taken back when another takes its place or the sign-in is made.
   #shown = new Map<string, AbortController>();
   #flows = new Map<string, LoginFlow>();
   #stopped = false;
@@ -104,7 +102,6 @@ class Reminders {
   }
 
   async #begin(agentId: string): Promise<LoginFlow> {
-    // Out of the way before it ends, so it knows another took its place and says nothing.
     const replaced = this.#flows.get(agentId);
     this.#flows.delete(agentId);
     replaced?.cancel();
@@ -113,7 +110,6 @@ class Reminders {
     return flow;
   }
 
-  /// Asks for the code until the sign-in is made, here or on another device, or the user cancels.
   async #finish(agent: AgentStatus, flow: LoginFlow): Promise<void> {
     const taken = this.#take(agent.id);
     let ended = false;
@@ -143,7 +139,6 @@ class Reminders {
       const login = await this.#host.login(agent.id).catch(() => null);
       this.#host.notify({ title: `已重新登录 ${agent.name}`, ...(login?.expiresAt ? { body: `下次到期：${DATE.format(new Date(login.expiresAt))}` } : {}) });
     } catch (error) {
-      // Not when another sign-in took its place, or the Host stops.
       if (!this.#stopped && this.#flows.get(agent.id) === flow) this.#host.notify({ title: `${agent.name} 没有登录成功`, body: errorText(error), level: 'error' });
     } finally {
       taken.abort();
@@ -152,7 +147,6 @@ class Reminders {
     }
   }
 
-  /// The agent's card from now on; the one it had goes.
   #take(agentId: string): AbortController {
     this.#shown.get(agentId)?.abort();
     const taken = new AbortController();
@@ -174,7 +168,6 @@ function ending(name: string, login: AgentLogin): string {
   return days < 1 ? `${name} 的登录今天到期` : `${name} 的登录 ${days} 天后到期`;
 }
 
-/// Its first line says what it is about, which is what stays of the card once it is done.
 function steps(name: string, flow: LoginFlow): string {
   const here = flow.localUrl ? `在${HERE}：[打开登录页](${flow.localUrl})，在浏览器里点同意，会自动完成。\n\n` : '';
   return `重新登录 ${name}，任选一种：\n\n${here}在手机或其他设备上：[打开登录页](${flow.url})，同意后复制页面上的授权码，贴回这里。`;

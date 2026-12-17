@@ -1,40 +1,26 @@
 import Foundation
 import OrZenKit
 
-/// What the composer chooses for the conversation it writes to: the agent and model, the reasoning
-/// effort and fast mode, the permission mode. The open conversation's are changed on its Host at
-/// once (for its next turn); on the new-conversation page they are the draft's. The Mac's composer
-/// and the phone's read and change them the same way.
 @MainActor
 struct ComposerSettings {
     let app: AppModel
     let host: HostModel?
-    /// The open conversation; nil on the new-conversation page.
     let conversation: Conversation?
 
     var isNew: Bool { conversation == nil }
 
     var agentId: String? { conversation?.agent ?? host.flatMap { app.draftAgent(on: $0)?.id } }
     var agent: AgentInfo? { agentId.flatMap { host?.agent($0) } }
-    /// The new conversation's choices for the agent that starts it (`Draft.fitted`).
     private var draft: Draft { agentId.map { app.draft.fitted(to: $0) } ?? app.draft }
 
-    /// A choice on the new page is for the agent shown: one standing in for the draft's becomes it.
     private func adopt() {
         if app.draft != draft { app.draft = draft }
     }
 
-    // MARK: Agent and model
-
     var modelId: String? { isNew ? agent.map { $0.listed(draft.model) } ?? draft.model : conversation?.model }
     var effort: String? { isNew ? draft.effort : conversation?.effort }
-    /// The effort chosen, else the one the model runs at by default.
     var shownEffort: String? { effort ?? chosenModel?.defaultEffort }
 
-    /// The model the next turn runs, by name: the one chosen; for the agent's own default, the one
-    /// the agent says it runs now (Claude Code's is Opus 5.5), else the model the last turn ran
-    /// (`lastRun`, `claude-opus-5-5` is “Opus 5.5”). The agent shows by its mark beside it; one
-    /// without models shows its own name.
     func modelText(lastRun: String?) -> String {
         guard let agent else { return host?.isConnected == false ? String(localized: "未连接") : String(localized: "没有可用的 Agent") }
         if let modelId, modelId != "default" { return agent.modelName(modelId) ?? modelId }
@@ -43,16 +29,13 @@ struct ComposerSettings {
         return chosenModel?.displayName ?? agent.name
     }
 
-    /// The chosen model, else the one the agent runs by default.
     var chosenModel: AgentModel? { agent.flatMap { agent in agent.model(modelId) ?? agent.defaultModel } }
 
-    /// The efforts the chosen model takes. It always thinks: none and off are left out.
     var efforts: [String]? {
         let efforts = chosenModel?.efforts?.filter { !["none", "off"].contains($0) }
         return efforts?.isEmpty == false ? efforts : nil
     }
 
-    /// The chosen model's fast mode, as its agent words the cost; nil when it has none.
     var fastNote: String? { chosenModel?.fast }
 
     var fastOn: Bool { isNew ? draft.fast == true : conversation?.fast == true }
@@ -100,9 +83,6 @@ struct ComposerSettings {
         }
     }
 
-    /// What is chosen here is what the project starts with next, on the new page or in one of its
-    /// conversations (a subagent's are its parent's business). The open conversation's values
-    /// change on its Host after this, so `change` puts in the one just chosen.
     private func remember(_ change: (inout ProjectChoice) -> Void) {
         let cwd = isNew ? app.draft.cwd : conversation.flatMap { $0.isProject && $0.parentId == nil ? $0.projectPath : nil }
         guard let host, let cwd, let agentId else { return }
@@ -110,8 +90,6 @@ struct ComposerSettings {
         change(&choice)
         app.remember(choice, host: host.id, cwd: cwd)
     }
-
-    // MARK: Permission
 
     var permissionId: String? { isNew ? draft.permissionMode ?? agent?.defaultPermission : conversation?.permissionMode }
 
@@ -124,8 +102,6 @@ struct ComposerSettings {
         }
     }
 
-    /// The agent's next mode, round to the first; letting it do anything without asking is
-    /// only ever chosen in the menu.
     func nextPermission() {
         guard let agent else { return }
         let modes = agent.permissionModes.filter { !Self.isOpen($0.id) }
@@ -134,17 +110,13 @@ struct ComposerSettings {
         setPermission(modes[(current + 1) % modes.count].id)
     }
 
-    /// Letting the agent do anything without asking is worth seeing at a glance.
     static func isOpen(_ mode: String) -> Bool { ["bypassPermissions", "full-access", "danger-full-access"].contains(mode) }
 
-    /// The agent's mode that asks nothing: Claude Code's and Codex's 完全放开; Pi's own way of
-    /// running, as only its ask mode asks.
     static func openMode(of agent: AgentInfo) -> String? {
         let ids = agent.permissionModes.map(\.id)
         return ids.first(where: isOpen) ?? (agent.id == "pi" && ids.contains("default") ? "default" : nil)
     }
 
-    /// The reasoning effort as words: low, medium, high and beyond.
     static func effortName(_ value: String) -> String {
         switch value {
         case "minimal": String(localized: "最低")
@@ -159,17 +131,11 @@ struct ComposerSettings {
         }
     }
 
-    /// A model as the choosers list it.
     struct ModelChoice: Equatable {
         var id: String
         var title: String
     }
 
-    /// An agent's models to choose from: its default named by the model it runs (Claude Code's
-    /// is Opus 5.5), which is then not listed again; the newest of each family in front, the rest
-    /// older. `picked` is the one that shows as chosen. `chosenInFront`: an older one chosen is
-    /// listed with the newest, where the older are folded away; a dial that shows them all keeps
-    /// the order whatever is chosen, so taking one moves nothing.
     static func modelChoices(_ agent: AgentInfo, chosen: String?, chosenInFront: Bool = true) -> (recent: [ModelChoice], older: [ModelChoice], picked: String?) {
         let runs = agent.models.first { $0.id == "default" }?.runs
         let keep = runs != nil && chosen == runs ? "default" : chosen ?? agent.defaultModel?.id
@@ -180,9 +146,6 @@ struct ComposerSettings {
         return (recent.filter { $0.id != runs }.map(choice), older.filter { $0.id != runs }.map(choice), keep)
     }
 
-    /// Models named “Family 5.5” keep only the newest of each family in front; the chosen one
-    /// stays in front too. Others (“GPT-6.1-Sol”, “Kimi K3”) are all kept, and so is every one of a
-    /// list the user chose, renamed and ordered.
     static func splitByVersion(_ agent: AgentInfo, keeping chosen: String?) -> (recent: [AgentModel], older: [AgentModel]) {
         let models = agent.models
         if agent.hiddenModels != nil { return (models, []) }

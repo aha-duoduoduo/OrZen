@@ -16,14 +16,11 @@ struct ReturnedSend: Equatable {
     var beforePosition: Int
     /// The exact text that belonged to this failed send in the composer field.
     var returnedText: String
-    /// Set when `giveBack` placed `returnedText` ahead of text already typed (`returnedText + "\n\n"`).
     var prependedPrefix: String?
     /// The attachment IDs and pasted-text snippets that belonged to this failed send.
     var attachmentIds: [String]
     var pasted: [String]
 
-    /// Removes the unedited text of this returned send from `current`, returning the remaining
-    /// text, or `nil` when the user edited the returned words and the field should stay as is.
     func stripText(from current: String) -> String? {
         if returnedText.isEmpty { return current }
         if current == returnedText { return "" }
@@ -78,8 +75,6 @@ struct ReturnedSend: Equatable {
 /// put files back as well is the person asked first (`ask`: the files, and whether to put them
 /// back too; nil stays). Or a new conversation that ends with the turn.
 extension AppModel {
-    /// What can be done from one of your messages: start over while the conversation is idle and
-    /// the turn not rewound; branch from a turn that has finished.
     func messageActions(_ target: MessageTarget, faded: Bool) -> (startOver: Bool, branch: Bool) {
         guard let host = host(target.host) else { return (false, false) }
         let idle = host.conversations[target.conversationId]?.status == .idle
@@ -87,9 +82,6 @@ extension AppModel {
         return (idle && !faded, !faded && turn.map { !$0.isRunning && !$0.isQueued } == true)
     }
 
-    /// `going`: the choice is made and the message goes to the Host, the moment an edit is out.
-    /// `went`: whether the conversation went back, not when the person backed out or the Host
-    /// could not.
     func startOver(_ target: MessageTarget, text: String?, attachments: [String], ask: @escaping @MainActor ([CheckpointFile]) async -> Bool?,
                    going: @escaping @MainActor () -> Void = {}, went: @escaping @MainActor (Bool) -> Void = { _ in }) {
         guard let host = host(target.host) else { return went(false) }
@@ -140,8 +132,6 @@ extension AppModel {
         return true
     }
 
-    /// The files that go back too, those the person was shown: asked only when there are some;
-    /// empty when they stay, nil when the person backed out.
     private func restoreChoice(on host: HostModel, _ target: MessageTarget, ask: @MainActor ([CheckpointFile]) async -> Bool?) async throws -> [String]? {
         let files = try await host.restorePreview(target.conversationId, turnId: target.turnId)
         if files.isEmpty { return [] }
@@ -153,9 +143,6 @@ extension AppModel {
         try await host.startOver(target.conversationId, turnId: target.turnId, restoring: paths, text: text, attachments: attachments)
     }
 
-    /// A new conversation that ends with this turn, opened. Until the Host has made it, the turn
-    /// shows it on its way, and branching the turn again does nothing: a second tap while waiting
-    /// is not a second conversation.
     func branch(_ target: MessageTarget) {
         guard let host = host(target.host) else { return }
         let source = host.open(target.conversationId)

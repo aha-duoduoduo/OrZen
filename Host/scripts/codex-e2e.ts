@@ -63,7 +63,6 @@ await runE2E('codex', {
       await recallsFile(client, conversationId);
       console.log(`  上下文用量：${JSON.stringify(host.store.conversation(conversationId)?.context)}`);
     } catch (error) {
-      // The turns and items of the conversation, as the Host recorded them.
       for (const recorded of conversationId ? host.store.recentTurns(conversationId, 10) : []) console.error('turn', recorded.id, recorded.status, recorded.failure?.message ?? '');
       for (const item of conversationId ? host.store.recentItems(conversationId, 30) : []) console.error('item', item.turnId, item.kind, item.status, JSON.stringify(item.data).slice(0, 160));
       throw error;

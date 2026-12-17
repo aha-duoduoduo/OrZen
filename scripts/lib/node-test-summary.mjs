@@ -6,10 +6,8 @@ import { inspect } from 'node:util';
 
 const shown = 10;
 const lines = 4;
-// An assertion's diff: its header, then the lines that differ.
 const diffLines = 6;
 
-/// A line with the folder's own paths shortened to the file's.
 const here = `${process.cwd()}/`;
 const local = line => line.replaceAll(`file://${here}`, '').replaceAll(here, '');
 
@@ -30,7 +28,6 @@ function readable(value) {
   try { return String(value); } catch { return inspect(value, { depth: 2, breakLength: Infinity }); }
 }
 
-/// Its first lines, without the stack: an assertion's message and the lines its diff shows differ.
 function message(error, stderr) {
   const text = error instanceof Error || typeof error?.message === 'string'
     ? readable(error.message)
@@ -42,8 +39,6 @@ function message(error, stderr) {
     const differing = own.slice(header + 1).filter(line => /^[+-] /.test(line) || /^[+-]$/.test(line));
     return [own[0], ...differing].slice(0, diffLines);
   }
-  // A file that could not run says why on its own error output: the error's line, and where in the
-  // file when node names it.
   const said = stderr.split('\n').filter(line => line.trim());
   const at = said.findIndex(line => /^(\w*Error\b|Error \[)/.test(line));
   if (at < 0) return said.filter(line => !/^\s+at /.test(line)).slice(0, lines);
@@ -55,7 +50,6 @@ export default async function* summary(source) {
   const started = Date.now();
   const counts = { pass: 0, fail: 0, skip: 0, todo: 0, cancelled: 0 };
   const failures = [];
-  // Per file, the names of the tests a nested one runs in, and what the file wrote to its error output.
   const paths = new Map();
   const errors = new Map();
   for await (const { type, data } of source) {
@@ -78,7 +72,6 @@ export default async function* summary(source) {
     const error = data.details?.error;
     // A test whose subtests failed is named by them.
     if (error?.failureType === 'subtestsFailed') continue;
-    // Those a failure stopped before they ran are counted, not named.
     if (error?.failureType === 'cancelledByParent') { counts.cancelled++; continue; }
     counts.fail++;
     const within = (paths.get(data.file) ?? []).slice(0, data.nesting);

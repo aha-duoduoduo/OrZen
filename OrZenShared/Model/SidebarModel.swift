@@ -8,7 +8,6 @@ struct SidebarEntry: Identifiable, Sendable {
     var id: String
     var pinned: Bool
     var activityAt: String
-    /// The project's coordinator, kept first in its project's group.
     var lead = false
 
     func precedes(_ other: SidebarEntry) -> Bool {
@@ -20,19 +19,15 @@ struct SidebarEntry: Identifiable, Sendable {
 }
 
 extension SidebarEntry {
-    /// A conversation in the sidebar, in its group and in the list by time alike.
     init(listing conversation: Conversation) {
         self.init(id: conversation.id, pinned: conversation.pinnedAt != nil, activityAt: conversation.activityAt, lead: conversation.isCoordinator)
     }
 }
 
-/// A conversation as ⌘K finds it: by its title, folded once (`SearchText.fold`), or by its
-/// project's name.
 struct SearchEntry: Identifiable, Sendable {
     var id: String
     var activityAt: String
     var title: String
-    /// Its project's folder, empty for a chat.
     var place: String
 
     func precedes(_ other: SearchEntry) -> Bool {
@@ -40,14 +35,11 @@ struct SearchEntry: Identifiable, Sendable {
     }
 }
 
-/// A project, or the chats: its conversations in order, and their states as its row's dots.
 struct SidebarGroup: Sendable {
     let key: String
     var entries: [SidebarEntry] = []
     var tally = DotTally()
-    /// Running or waiting; a group with any is shown open.
     var active = 0
-    /// Waiting for you: a question, a permission, a held queue.
     var waiting: Int { tally.needs }
 
     mutating func add(_ conversation: Conversation, sorted: Bool) {
@@ -64,12 +56,9 @@ struct SidebarGroup: Sendable {
 
     private mutating func count(_ conversation: Conversation, by step: Int) {
         tally.add(conversation, by: step)
-        // One whose work goes on after its turn counts as running.
         if conversation.status != .idle || conversation.goesOn { active += step }
     }
 
-    /// The newest activity in the group: the coordinator and pinned entries come first, then the
-    /// newest of the rest.
     var latest: String {
         var latest = ""
         for entry in entries {
@@ -80,16 +69,12 @@ struct SidebarGroup: Sendable {
     }
 }
 
-/// Conversations by their dots (`StateDot`), kept as they change: what a group's dots and its
-/// count of those waiting for you say. Two days quiet is a matter of time, not kept: those count
-/// with the done ones.
 struct DotTally: Equatable, Sendable {
     var count = 0
     var needs = 0, failedUnread = 0, running = 0, awaiting = 0, unread = 0, failed = 0
 
     init(count: Int = 0) { self.count = count }
 
-    /// Several groups' together, as the chats of all the machines shown are one group.
     static func + (a: DotTally, b: DotTally) -> DotTally {
         var sum = a
         sum.count += b.count
@@ -102,7 +87,6 @@ struct DotTally: Equatable, Sendable {
         return sum
     }
 
-    /// `nil`: one counted that is not known here, as a done one.
     mutating func add(_ conversation: Conversation?, by step: Int = 1) {
         count += step
         guard let conversation else { return }
@@ -118,31 +102,21 @@ struct DotTally: Equatable, Sendable {
     }
 }
 
-/// What the new-conversation page counts, and the app icon's badge.
 struct ActivityCounts: Equatable, Sendable {
     var waiting = 0
     var running = 0
     var unread = 0
     var failedUnread = 0
 
-    /// What waits for you or has news you have not read: the Mac's Dock, the phone's icon, and
-    /// the push service from each Host's own count (`webhooks/attention.ts`) count the same.
     var badge: Int { waiting + unread + failedUnread }
 }
 
-/// The sidebar's order and ⌘K's list, changed one conversation at a time, so a change costs the
-/// same with twenty conversations or twenty thousand. Groups follow their newest activity.
 struct SidebarIndex: Sendable {
     private(set) var groups: [String: SidebarGroup] = [:]
     private(set) var order: [String] = []
-    /// Every conversation that is not a subagent's, archived ones too, newest first.
     private(set) var recent: [SearchEntry] = []
-    /// The project folders of `recent`, with how many of them each has: the names searched.
     private(set) var places: [String: Int] = [:]
-    /// Archived conversations, newest first: the sidebar lists them under 归档.
     private(set) var archived: [SidebarEntry] = []
-    /// Every conversation in the sidebar, in order: what the list shows by time, the projects'
-    /// coordinators first (under 协调), then the pinned.
     private(set) var listed: [SidebarEntry] = []
     private(set) var counts = ActivityCounts()
 
@@ -181,7 +155,6 @@ struct SidebarIndex: Sendable {
         return found
     }
 
-    /// Several machines' lists, each in order, as one in the same order.
     static func merged(_ lists: [(host: String, entries: [SidebarEntry])]) -> [(host: String, entry: SidebarEntry)] {
         var merged: [(host: String, entry: SidebarEntry)] = []
         merged.reserveCapacity(lists.reduce(0) { $0 + $1.entries.count })
@@ -198,7 +171,6 @@ struct SidebarIndex: Sendable {
         }
     }
 
-    /// In the sidebar: not a subagent's, not archived.
     static func isListed(_ conversation: Conversation) -> Bool {
         conversation.parentId == nil && conversation.archivedAt == nil && conversation.deletedAt == nil
     }
@@ -208,7 +180,6 @@ struct SidebarIndex: Sendable {
         return left != right ? left > right : a.key < b.key
     }
 
-    /// Archived ones are listed newest first, pinned or not.
     private static func archivedEntry(_ conversation: Conversation) -> SidebarEntry {
         SidebarEntry(id: conversation.id, pinned: false, activityAt: conversation.activityAt)
     }
@@ -264,7 +235,6 @@ struct SidebarIndex: Sendable {
         }
     }
 
-    /// Moves a changed group to its place; an emptied one leaves.
     private mutating func reorder(_ key: String) {
         order.removeAll { $0 == key }
         guard let group = groups[key] else { return }
@@ -276,11 +246,7 @@ struct SidebarIndex: Sendable {
     }
 }
 
-/// Titles as ⌘K compares them: lowercased, then matched byte by byte in UTF-8, which takes about
-/// a millisecond for twenty thousand titles.
 enum SearchText {
-    /// Most titles are Chinese, or have only ASCII capitals: those are folded byte by byte, and
-    /// only scripts with other capitals go through the full Unicode lowercasing.
     static func fold(_ text: String) -> String {
         var capitals = false
         for scalar in text.unicodeScalars {
@@ -302,7 +268,6 @@ enum SearchText {
 }
 
 extension Array {
-    /// The first index whose element does not precede the one being placed: where it is, or goes.
     func slot(_ precedes: (Element) -> Bool) -> Int {
         var low = 0, high = count
         while low < high {
@@ -314,7 +279,6 @@ extension Array {
 }
 
 extension Array where Element: Identifiable, Element.ID == String {
-    /// Removes the element found at `slot`, or wherever it is if its sort key changed unseen.
     mutating func removeSorted(id: String, at slot: Int) {
         if slot < count, self[slot].id == id { remove(at: slot) } else if let index = firstIndex(where: { $0.id == id }) { remove(at: index) }
     }
@@ -339,10 +303,8 @@ enum SidebarModel {
 
     static func groupKey(_ conversation: Conversation) -> String { conversation.isProject ? conversation.projectPath : "" }
     static func groupId(host: String, _ conversation: Conversation) -> String { groupId(host: host, key: groupKey(conversation)) }
-    /// The chats are one group, whichever machine they are on.
     static func groupId(host: String, key: String) -> String { key.isEmpty ? "|" : "\(host)|\(key)" }
 
-    /// Two days without anything new: the references' inactive is “2d”, while “1d” is still done.
     static let inactiveAfter: TimeInterval = 48 * 3600
 
     static func glyph(_ conversation: Conversation, now: Date = Date()) -> Glyph {
@@ -352,7 +314,6 @@ enum SidebarModel {
         case .idle:
             if conversation.goesOn { return .awaiting }
             if conversation.queueHeld { return .paused }
-            // Put away, it asks for nothing: not read or not, it is simply done.
             let unread = conversation.isUnread && conversation.archivedAt == nil
             // A last turn that failed stays marked until another one runs.
             if conversation.lastTurnStatus == "failed" { return unread ? .failedUnread : .failed }
@@ -361,30 +322,23 @@ enum SidebarModel {
         }
     }
 
-    /// Nothing new for two days.
     static func isQuiet(_ conversation: Conversation, now: Date = Date()) -> Bool {
         TimeText.date(conversation.activityAt).map { now.timeIntervalSince($0) > inactiveAfter } ?? false
     }
 }
 
 extension Conversation {
-    /// Its turn is over but its work is not: the agent's in the background or a subagent's, a
-    /// follow-up it set, the next message in the queue. A follow-up can be hours off, so what the
-    /// turn before it said is shown as not seen first.
     var goesOn: Bool {
         continues != nil && !(continues == "follow_up" && isUnread && archivedAt == nil)
     }
 }
 
-/// A project folder on a machine.
 struct ProjectRef: Hashable, Sendable {
     var host: String
     var cwd: String
 }
 
 extension AppModel {
-    /// The projects in the list, on any machine, whose names contain `words` (folded), the newest
-    /// first: what search shows above the conversations it finds.
     func projects(matching words: String, limit: Int) -> [ProjectRef] {
         guard !words.isEmpty else { return [] }
         var found: [(project: ProjectRef, latest: String)] = []
@@ -397,8 +351,6 @@ extension AppModel {
         return found.prefix(limit).map(\.project)
     }
 
-    /// Shows a project in the list, open: the list by projects, its machine among those shown. The
-    /// list then brings it into sight.
     func locate(_ project: ProjectRef) {
         if listOrder != .projects { listOrder = .projects }
         if let scope = listScope, scope != project.host { listScope = nil }
@@ -415,8 +367,6 @@ extension HostModel {
         return sidebar.search(words, places: places, limit: limit)
     }
 
-    /// The projects worked on lately on this machine, their folders newest first, for the new
-    /// conversation's place.
     var recentProjects: [String] {
         let projects = conversations.values.filter { $0.isProject && $0.parentId == nil }.sorted { $0.activityAt > $1.activityAt }
         var seen = Set<String>()

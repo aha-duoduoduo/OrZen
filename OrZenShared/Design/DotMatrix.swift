@@ -1,9 +1,6 @@
 import CoreGraphics
 
-/// Words in dots, five by seven per letter, as an old display writes them: the reasoning effort
-/// beside the model and on its bar. Capitals and digits; anything else is a gap.
 enum DotMatrix {
-    /// The width `text` takes, with `pitch` from one dot's center to the next.
     static func width(_ text: String, pitch: CGFloat) -> CGFloat {
         let count = CGFloat(text.count)
         return count == 0 ? 0 : (count * 6 - 1) * pitch
@@ -11,7 +8,6 @@ enum DotMatrix {
 
     static func height(pitch: CGFloat) -> CGFloat { 7 * pitch }
 
-    /// Draws `text` with its top left at `origin` in a view whose origin is its top left.
     static func draw(_ text: String, at origin: CGPoint, pitch: CGFloat, color: PlatformColor) {
         guard let context = Drawing.context else { return }
         let radius = pitch * 0.45
@@ -35,7 +31,6 @@ enum DotMatrix {
         context.restoreGState()
     }
 
-    /// The effort as the word written in dots.
     static func effortWord(_ value: String?) -> String {
         switch value {
         case nil: "AUTO"

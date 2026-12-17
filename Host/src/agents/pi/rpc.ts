@@ -8,8 +8,6 @@ const REQUEST_TIMEOUT_MS = 60_000;
 
 export type PiRecord = Record<string, any>;
 
-/// One `pi --mode rpc` process: commands go in on stdin, responses and session events come out
-/// on stdout, one JSON object per line. Responses carry the command's `id`.
 export class PiRpc extends EventEmitter<{ event: [PiRecord]; exit: [number | null] }> {
   #process!: LineProcess;
   #next = 1;
@@ -34,7 +32,6 @@ export class PiRpc extends EventEmitter<{ event: [PiRecord]; exit: [number | nul
     this.#process.write(record);
   }
 
-  /// Closing stdin asks Pi to shut down in order; it is killed if it does not.
   stop(): Promise<void> {
     return this.#process.stop({ terminate: false, graceMs: 3_000 });
   }

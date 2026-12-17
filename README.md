@@ -132,7 +132,7 @@ launchctl kickstart -k gui/$(id -u)/com.infinite-explorations.orzen-host
 
 - [Directory Guide](DETAILS.md) · [Host & Protocol](docs/host.md) · [Extensions](docs/extensions.md)
 - [Connections & Tunnel](docs/connection.md) · [Cross-Host Collaboration](docs/cross-machine-conversations.md) · [Subagents & Teams](docs/subagents.md)
-- [Rewind & Branching](docs/branching.md) · [Rich Media](docs/rich-media.md) · [Context Compaction](docs/compaction.md) · [Prompt Layers](docs/prompts.md) · [Voice Recognition Plugins](docs/voice-plugins.md)
+- [Rewind & Branching](docs/branching.md) · [Rich Media](docs/rich-media.md) · [Mermaid Diagrams](docs/diagrams.md) · [Context Compaction](docs/compaction.md) · [Prompt Layers](docs/prompts.md) · [Voice Recognition Plugins](docs/voice-plugins.md)
 - [App Architecture](docs/app-architecture.md) · [Bundled Host](docs/host-in-app.md) · [Hot Updates & Rollback](docs/host-updates.md)
 
 ## Development

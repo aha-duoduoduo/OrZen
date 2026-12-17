@@ -26,8 +26,6 @@ export function forAgent(userItem: Item, input: TurnInput, added: { text: string
   return { messageId: userItem.id, text: input.text, attachments, context: note ? [...added.text, note] : added.text, fromUser: from === 'user' };
 }
 
-/// The files that go with the message, and what it says of the ones left out, if any. `pathOf`
-/// gives where this machine keeps one.
 function shortened(files: AttachmentRef[], pathOf: (file: AttachmentRef) => string | null): { files: AttachmentRef[]; note: string | null } {
   const whole: AttachmentRef[] = [];
   const told: string[] = [];
@@ -67,12 +65,9 @@ function openingOf(path: string): string[] | null {
     return null;
   }
   const bytes = start.subarray(0, read);
-  // Windows tools write text as UTF-16, which is full of zeros as other files that are not text are.
   const wide = bytes[0] === 0xff && bytes[1] === 0xfe;
   if (!wide && (bytes.includes(0) || bytes.subarray(0, 5).toString('latin1') === '%PDF-')) return null;
   const text = wide ? bytes.subarray(2).toString('utf16le') : bytes.toString('utf8');
-  // A line with characters that could not be read (another encoding, or cut where the reading
-  // stopped) says nothing.
   return text.split(/\r?\n/).filter(line => line.trim() && !line.includes('\ufffd')).slice(0, OPENING_LINES)
     .map(line => (line.length > OPENING_LINE ? `${line.slice(0, OPENING_LINE)}…` : line));
 }

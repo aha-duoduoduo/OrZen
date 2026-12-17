@@ -1,72 +1,46 @@
 import Foundation
 
-/// The records of a conversation this device holds: those of some of its sections, the last always
-/// among them, and an outline of them all. What comes from the Host goes in here; what is of a
-/// section not held is only noted, and comes with it when it is fetched.
-///
-/// With no outline (a Host that does not cut conversations, or one not heard from yet) it is one run
-/// of records from some item to the end.
 public struct HeldRecords: Sendable {
     public private(set) var items: [String: Item] = [:]
     public private(set) var turns: [String: Turn] = [:]
     public private(set) var outline: [Section] = []
     public private(set) var epoch = ""
-    /// The sequence number the outline is as of.
     public private(set) var outlineSeq = 0
-    /// The starts of the sections held.
     public private(set) var held: Set<Int> = []
     public private(set) var layout = HeldLayout()
-    /// Something changed that the outline does not tell yet: to be asked for again.
     public private(set) var isStale = false
 
     public mutating func markStale() { isStale = true }
 
-    /// The section each item that has rows is in, by its start; and the items of each.
     public private(set) var place: [String: Int] = [:]
     private var members: [Int: Set<String>] = [:]
-    /// Items of turns cut into parts that stand in a part not held, kept for the others, by turn.
     private var around: [String: Set<String>] = [:]
-    /// Requests waiting elsewhere in the conversation, for the composer to ask: they have no rows.
     private var loose: Set<String> = []
-    /// Messages sent from here that the Host has no record of yet.
     private var local: Set<String> = []
-    /// Items read on a page of their own, with their steps, whether or not their section is held.
     private var pinned: Set<String> = []
-    /// Items whose own steps are held too.
     private var opened: Set<String> = []
-    /// Turns cut into parts: the indexes of their first and last sections.
     private var spans: [String: ClosedRange<Int>] = [:]
-    /// The other turns held: the start of their section.
     private var turnHome: [String: Int] = [:]
     private var lastTurn = Int.min
     /// What changed lately in sections not held, by item and turn: one on its way may have been read
     /// before the change, and an item may come before its turn.
     private var missedItems: [String: Item] = [:]
     private var missedTurns: [String: Turn] = [:]
-    /// The latest change of those no longer noted: a section read before it may lack one.
     private var forgotten = 0
-    /// The last change of each section held, in itself or in what it shows of its turns' other parts.
     private var changedAt: [Int: Int] = [:]
 
     public init() {}
 
     public var isSectioned: Bool { !outline.isEmpty }
-    /// How many items the last section has come to hold.
     public var tailCount: Int { outline.last.map { members[$0.start]?.count ?? 0 } ?? 0 }
-    /// The items to lay out.
     public var shownItems: [Item] { loose.isEmpty ? Array(items.values) : items.values.filter { !loose.contains($0.id) } }
 
-    // MARK: Taking what the Host sends
-
-    /// All of it anew, as one run.
     public mutating func replace(items newItems: [Item], turns newTurns: [Turn]) {
         self = HeldRecords()
         for turn in newTurns { put(turn) }
         for item in newItems { items[item.id] = item }
     }
 
-    /// The newest records read whole, from a Host that does not cut conversations: what came after
-    /// `since` is newer, and stays, as a message on its way does.
     public mutating func renew(items newItems: [Item], turns newTurns: [Turn], since: Int) {
         let before = self
         replace(items: newItems, turns: newTurns)
@@ -80,8 +54,6 @@ public struct HeldRecords: Sendable {
         }
     }
 
-    /// The outline and the sections the conversation opens with. Of what is held, sections that
-    /// have not changed after `since` stay.
     public mutating func install(_ patch: SectionOutline, _ contents: [SectionContent], turns open: [Turn] = [], since: Int) {
         let before = self
         arrange(patch, since: since)
@@ -92,14 +64,19 @@ public struct HeldRecords: Sendable {
         settle()
     }
 
-    /// What changed of the outline, for records followed all along.
     public mutating func update(_ patch: SectionOutline) {
         arrange(patch, since: .max)
         settle()
     }
 
-    /// Whether the records here, when they are not cut yet, go back to the beginning of these
-    /// sections: else they are some newest ones, and the first section they reach into is not whole.
+    /// The outline as held already, as a subscription's answer brings it back on every opening:
+    /// only its `seq` is noted, for the next subscription to ask from.
+    public mutating func alreadyHolds(_ patch: SectionOutline) -> Bool {
+        guard !isStale, patch.epoch == epoch, Array(outline.prefix(patch.keep)) + patch.sections == outline else { return false }
+        outlineSeq = max(outlineSeq, patch.seq)
+        return true
+    }
+
     public func begins(_ patch: SectionOutline) -> Bool {
         guard !isSectioned, let start = patch.sections.first?.start else { return true }
         return items.values.contains { $0.parentId == nil && $0.position <= start && !loose.contains($0.id) && !local.contains($0.id) }
@@ -114,7 +91,6 @@ public struct HeldRecords: Sendable {
         settle()
     }
 
-    /// Records that changed on the Host.
     public mutating func merge(items newItems: [Item], turns newTurns: [Turn]) {
         let last = lastTurn
         for turn in newTurns {
@@ -132,13 +108,11 @@ public struct HeldRecords: Sendable {
         trimMissed()
     }
 
-    /// Older records, in front of a run with no outline.
     public mutating func prepend(items older: [Item], turns olderTurns: [Turn]) {
         for item in older where items[item.id] == nil { items[item.id] = item }
         for turn in olderTurns where turns[turn.id] == nil { turns[turn.id] = turn }
     }
 
-    /// An item as it reads now, from its stream or fetched whole.
     public mutating func set(_ item: Item) {
         guard items[item.id] != nil else { return }
         var item = item
@@ -148,7 +122,6 @@ public struct HeldRecords: Sendable {
         if missedItems[item.id] != nil { noteMissed(item) }
     }
 
-    /// A message sent from here, the last of the conversation until the Host's record of it comes.
     public mutating func add(local item: Item) {
         items[item.id] = item
         local.insert(item.id)
@@ -163,7 +136,6 @@ public struct HeldRecords: Sendable {
         if let start = place.removeValue(forKey: id) { members[start]?.remove(id) }
     }
 
-    /// The steps inside an item.
     public mutating func take(inner: [Item], of id: String) {
         guard items[id] != nil else { return }
         opened.insert(id)
@@ -173,7 +145,6 @@ public struct HeldRecords: Sendable {
         }
     }
 
-    /// An item with its steps, kept while it is read on a page of its own.
     public mutating func pin(_ item: Item, inner: [Item]) {
         pinned.insert(item.id)
         if items[item.id] == nil {
@@ -188,14 +159,11 @@ public struct HeldRecords: Sendable {
         release([id])
     }
 
-    /// Whether the steps inside an item are held, or it has none.
     public func holdsInner(of id: String) -> Bool { opened.contains(id) || items[id]?.inner != true }
 
-    /// Lets sections go; the last stays.
     public mutating func drop(_ starts: Set<Int>) {
         let going = starts.intersection(held).subtracting(outline.last.map { [$0.start] } ?? [])
         guard !going.isEmpty else { return }
-        // The outline tells them older than they are: so are the copies of them this device kept.
         if outline.contains(where: { going.contains($0.start) && (changedAt[$0.start] ?? 0) > $0.seq }) { isStale = true }
         held.subtract(going)
         let gone = going.flatMap { members.removeValue(forKey: $0) ?? [] }
@@ -204,9 +172,6 @@ public struct HeldRecords: Sendable {
         settle()
     }
 
-    // MARK: Where things are
-
-    /// The index of the section a position is in.
     public func index(at position: Int) -> Int? {
         guard !outline.isEmpty else { return nil }
         var low = 0, high = outline.count - 1
@@ -219,8 +184,6 @@ public struct HeldRecords: Sendable {
 
     public func end(of index: Int) -> Int { index + 1 < outline.count ? outline[index + 1].start : .max }
 
-    /// The section each row is of; none for a blank, or with no sections. A row of a whole turn is in
-    /// the part that shows it.
     public func sections(of rows: [TranscriptRow]) -> [Int?] {
         guard isSectioned else { return Array(repeating: nil, count: rows.count) }
         var last: Int?
@@ -259,10 +222,8 @@ public struct HeldRecords: Sendable {
         }.map { next[$0].start }
     }
 
-    /// The sections a turn held, or held in part, is in.
     public func sections(of turn: String) -> ClosedRange<Int>? { spans[turn] ?? turnHome[turn].flatMap { index(at: $0) }.map { $0...$0 } }
 
-    /// A section held, as the Host gave it and changed since: for this device's copy.
     public func content(of start: Int, without left: (String) -> Bool = { _ in false }) -> SectionContent? {
         guard held.contains(start), let index = index(at: start), outline[index].start == start else { return nil }
         let own = (members[start] ?? []).filter { !left($0) }.compactMap { items[$0] }.sorted { $0.position < $1.position }
@@ -271,8 +232,6 @@ public struct HeldRecords: Sendable {
                               around: inside.flatMap { spans[$0] == nil ? [] : essentials(of: $0) }.filter { place[$0.id] != start })
     }
 
-    /// The index of the section an item belongs to: where it stands, or its turn's last when the
-    /// conversation had gone on to another turn by then.
     private func home(_ item: Item) -> Int? {
         guard let at = index(at: item.position), let turn = item.turnId else { return index(at: item.position) }
         if let span = spans[turn] { return min(max(at, span.lowerBound), span.upperBound) }
@@ -284,7 +243,6 @@ public struct HeldRecords: Sendable {
         return turnHome[turn].map(held.contains) ?? false
     }
 
-    /// What every part of a long turn needs of the others, as the Host gives it (`SectionContent.around`).
     private static func isEssential(_ kind: String) -> Bool {
         ["user", "error", "request", "plan", "subagent", "notice", "compaction"].contains(kind) || kind.hasPrefix("x.")
     }
@@ -295,9 +253,6 @@ public struct HeldRecords: Sendable {
         return (found + called.compactMap { items[$0] }.filter { !Self.isEssential($0.kind) }).sorted { $0.position < $1.position }
     }
 
-    /// The sections to hold along with these, held, for the lines that stand for a run of turns
-    /// (rewound ones, a coordinator's exchanges): from a run that reaches one's edge, on to where it
-    /// ends, as far as that is known. Through a turn in many parts only its ends are needed.
     public func reach(from near: Set<Int>, foldsExchanges: Bool) -> Set<Int> {
         enum Run { case rewound, exchange }
         func run(_ turn: String) -> Run? {
@@ -311,7 +266,6 @@ public struct HeldRecords: Sendable {
                 var kind: Run?
                 while true {
                     wanted.insert(outline[at].start)
-                    // Not here yet: it tells once it is.
                     guard held.contains(outline[at].start) else { break }
                     let inside = turnsInOrder(in: at)
                     let along = forward ? inside.last : inside.first
@@ -328,15 +282,12 @@ public struct HeldRecords: Sendable {
         return wanted
     }
 
-    /// The turns in a section held, in order, without those only noted of late.
     private func turnsInOrder(in index: Int) -> [String] {
         var seen: Set<String> = []
         let end = end(of: index)
         return (members[outline[index].start] ?? []).compactMap { items[$0] }.filter { $0.position < end }.sorted { $0.position < $1.position }
             .compactMap(\.turnId).filter { seen.insert($0).inserted }
     }
-
-    // MARK: Keeping it
 
     private mutating func put(_ turn: Turn) {
         guard (turns[turn.id]?.seq ?? .min) <= turn.seq else { return }
@@ -359,12 +310,10 @@ public struct HeldRecords: Sendable {
             }
             let updated = Self.newer(current, item)
             items[item.id] = updated
-            // Answered elsewhere: nothing more to ask.
             if loose.contains(item.id), !pinned.contains(item.id), updated.status != "pending" || updated.deleted { remove(item.id) }
             guard isSectioned else { return }
             var top = updated
             while let above = top.parentId.flatMap({ items[$0] }) { top = above }
-            // Of a section not held, though the item is.
             guard let start = place[top.id] else {
                 isStale = true
                 if updated.parentId == nil { noteMissed(updated) }
@@ -385,7 +334,6 @@ public struct HeldRecords: Sendable {
             }
             return
         }
-        // Of a turn held, or one that has only begun, or none.
         if item.turnId.map({ turns[$0] != nil }) ?? true, let index = home(item), held.contains(outline[index].start) {
             items[item.id] = item
             put(item.id, in: outline[index].start)
@@ -422,8 +370,6 @@ public struct HeldRecords: Sendable {
         missedTurns[turn.id] = turn
     }
 
-    /// The newer of two records of an item. A streamed answer can be ahead of the stored record: the
-    /// longer text stays until that catches up.
     private static func newer(_ current: Item, _ next: Item) -> Item {
         guard current.seq <= next.seq else { return current }
         var next = next
@@ -436,13 +382,11 @@ public struct HeldRecords: Sendable {
         return next
     }
 
-    /// Every part of a turn that is held shows this change of it.
     private mutating func changed(turn: String, at seq: Int) {
         guard let range = sections(of: turn) else { return }
         for index in range where held.contains(outline[index].start) { changedAt[outline[index].start] = max(changedAt[outline[index].start] ?? 0, seq) }
     }
 
-    /// Only while something asked for may still cross them.
     private mutating func trimMissed() {
         if missedItems.count > 400 {
             let newest = missedItems.values.sorted { $0.seq > $1.seq }.prefix(200)
@@ -456,7 +400,6 @@ public struct HeldRecords: Sendable {
         }
     }
 
-    /// Changes that came while a section was on its way, read before them.
     private mutating func replayMissed() {
         let stale = isStale
         for turn in missedTurns.values where holds(turn.id) {
@@ -489,8 +432,6 @@ public struct HeldRecords: Sendable {
         }
     }
 
-    /// The outline brought up to date, and what is held put where it now belongs: a section is held
-    /// when all of its stretch was and, for records not followed since `since`, it has not changed.
     private mutating func arrange(_ patch: SectionOutline, since: Int) {
         let before = outline, was = held, wasWhole = !items.isEmpty && begins(patch)
         outline = (patch.epoch == epoch ? Array(before.prefix(patch.keep)) : []) + patch.sections
@@ -521,8 +462,6 @@ public struct HeldRecords: Sendable {
             for part in section.parts ?? [] { spans[part.turnId] = (spans[part.turnId]?.lowerBound ?? index)...index }
         }
         let kept = items.values.filter { $0.parentId == nil && !loose.contains($0.id) }.sorted { $0.position < $1.position }
-        // A turn's section is the one its first item is in, or the one it was known to be in when
-        // only a late item of it is here.
         turnHome = [:]
         place = [:]
         members = [:]
@@ -537,11 +476,8 @@ public struct HeldRecords: Sendable {
         release(gone)
     }
 
-    /// Items whose section went. What a turn's other parts need of them stays for those, a request
-    /// still waiting stays for the composer, and the rest goes with what is inside it.
     private mutating func release(_ ids: [String]) {
         var needed: Set<String> = []
-        // What stands in no turn goes with the one before it, each section beginning with one.
         var turn: String?
         for item in ids.compactMap({ items[$0] }).sorted(by: { $0.position < $1.position }) where item.parentId == nil {
             if let own = item.turnId { if home(item) == index(at: item.position) { turn = own } } else if item.of == nil { items[item.id]?.of = turn }
@@ -570,7 +506,6 @@ public struct HeldRecords: Sendable {
         turns = turns.filter { holds($0.key) || $0.value.isRunning || $0.value.isQueued }
     }
 
-    /// What is not held, worked out again.
     private mutating func settle() {
         layout = HeldLayout()
         guard held.count < outline.count else { return }
@@ -582,7 +517,6 @@ public struct HeldRecords: Sendable {
             var space = SectionSpace(sections: [], end: index < outline.count ? outline[index].start : .max, runner: .init(), own: .init())
             for at in first..<index {
                 let section = outline[at], parts = section.parts ?? []
-                // A part with neither end of its turn is all its section has.
                 let within = parts.first.flatMap { part in spans[part.turnId].flatMap { $0.lowerBound < at && at < $0.upperBound ? part.turnId : nil } }
                 space.sections.append(.init(start: section.start, within: within, turns: parts.map(\.turnId)))
                 space.runner = .init(agent: section.agent ?? space.runner.agent, model: section.model ?? space.runner.model)

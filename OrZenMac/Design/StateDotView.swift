@@ -18,7 +18,6 @@ final class StateDotView: NSView {
     override var isFlipped: Bool { true }
     override var wantsUpdateLayer: Bool { true }
 
-    /// `glyph`: the conversation's state (`SidebarModel.glyph`).
     func show(_ glyph: Glyph?, changing: Bool = false) {
         let next = StateDot(glyph)
         guard next != shown else { return }
@@ -71,7 +70,6 @@ final class StateDotView: NSView {
     }
 }
 
-/// The same dot in SwiftUI.
 struct StateDotIcon: NSViewRepresentable {
     var glyph: Glyph
     var size: CGFloat = Theme.iconSize

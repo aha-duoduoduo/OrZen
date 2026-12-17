@@ -1,6 +1,5 @@
 import { HostError } from '../../contracts/errors.ts';
 
-/// A model as the Pi page shows it, without the rest of its entry.
 export interface ModelSummary {
   id: string;
   name: string;
@@ -10,7 +9,6 @@ export interface ModelSummary {
   image: boolean;
 }
 
-/// What the Pi page changes of a model; a number left null takes Pi's default.
 export interface ModelChanges {
   name?: string;
   contextWindow?: number | null;
@@ -19,23 +17,16 @@ export interface ModelChanges {
   image?: boolean;
 }
 
-/// A model a provider can be given: its entry as text, so it is written in the order it was made.
 export interface OfferedModel extends ModelSummary {
-  /// Pi's catalog knows it, so its window, thinking and images are filled in.
   known: boolean;
   entry: string;
 }
 
-/// Pi's public catalog, which Pi itself lays over the one it ships, every provider's models by id.
 const CATALOG_URL = 'https://pi.dev/api/models';
-/// As often as Pi refreshes it.
 const CATALOG_FRESH_MS = 4 * 60 * 60_000;
 const TIMEOUT_MS = 15_000;
-/// The makers' own services, whose word on a model goes before a reseller's.
 const MAKERS = ['anthropic', 'openai', 'google', 'deepseek', 'zai', 'moonshotai', 'xai', 'mistral', 'minimax', 'xiaomi', 'meta'];
-/// What a model is wherever it is served.
 const OWN_FIELDS = ['reasoning', 'input', 'contextWindow', 'maxTokens'];
-/// What holds only for the protocol the catalog serves it by.
 const PROTOCOL_FIELDS = ['thinkingLevelMap', 'compat'];
 
 type Entry = Record<string, any>;
@@ -50,8 +41,6 @@ export function summary(entry: Entry): ModelSummary {
   };
 }
 
-/// The entry with the changes made, each field where it was: a name the same as the ID, or a
-/// number left empty, goes, for Pi to take its own.
 export function changed(entry: Entry, changes: ModelChanges): Entry {
   const next = { ...entry };
   const set = (key: string, value: unknown) => { if (value === null || value === undefined) delete next[key]; else next[key] = value; };
@@ -67,8 +56,6 @@ export function changed(entry: Entry, changes: ModelChanges): Entry {
   return next;
 }
 
-/// A provider's name as Pi can use it in `provider/model`, and not one of Pi's own providers,
-/// whose built-in models the entry would then change.
 export async function providerName(value: unknown): Promise<string> {
   const name = typeof value === 'string' ? value.trim() : '';
   if (!name || name.length > 40 || /[\s/\\]/.test(name) || name.startsWith('.')) throw new HostError('invalid', '名称不能为空、不超过 40 个字符，不能含空格、/ 或 \\');
@@ -77,19 +64,14 @@ export async function providerName(value: unknown): Promise<string> {
   return name;
 }
 
-/// The models the provider's service lists, or `id` alone, each as an entry made from Pi's catalog.
 export async function offeredModels(provider: Entry, id?: string): Promise<{ models: OfferedModel[]; catalog: boolean }> {
   const [served, known] = await Promise.all([id ? [{ id } as { id: string; name?: string }] : servedModels(provider), catalogById()]);
   const models = served.map(model => offeredModel(model.id, model.name, provider, known?.get(model.id) ?? []));
   return { models: models.sort((a, b) => a.id.localeCompare(b.id)), catalog: known !== null };
 }
 
-/// The entry `id` gets from the catalog: what the model is, from its maker before a reseller; how
-/// to think and what the API takes only from its maker, and only for the protocol it is reached by,
-/// as a reseller's own service goes its own way.
 export function offeredModel(id: string, servedName: string | undefined, provider: Entry, candidates: Entry[]): OfferedModel {
   const siblings: Entry[] = Array.isArray(provider.models) ? provider.models : [];
-  // Another protocol a model of the provider already uses reaches models of that kind too.
   const protocols = new Set([provider.api, ...siblings.map(model => model.api)].filter(Boolean));
   const maker = (entry: Entry) => MAKERS.includes(entry.provider);
   const rank = (entry: Entry) => (maker(entry) ? MAKERS.indexOf(entry.provider) : 50) * 2 + (protocols.has(entry.api) ? 0 : 1);
@@ -108,7 +90,6 @@ export function offeredModel(id: string, servedName: string | undefined, provide
   return { ...summary(entry), known: true, entry: JSON.stringify(entry) };
 }
 
-/// What the service says it has: `/models` as OpenAI's API has it, `/v1/models` as Anthropic's.
 async function servedModels(provider: Entry): Promise<{ id: string; name?: string }[]> {
   const base = typeof provider.baseUrl === 'string' ? provider.baseUrl.replace(/\/+$/, '') : '';
   if (!base) throw new HostError('invalid', '这个模型提供方没有地址');

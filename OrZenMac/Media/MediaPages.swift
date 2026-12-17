@@ -3,22 +3,17 @@ import OrZenKit
 import PDFKit
 import VisionKit
 
-/// What the viewer's track and a preview card show: one piece of media, loading itself.
 @MainActor
 protocol MediaPage: NSView {
     var item: MediaItem { get }
-    /// Where the page shows its picture at its fitted size, in its own coordinates.
     var fittedFrame: CGRect { get }
-    /// Larger than fits, so a drag or a swipe moves it, not on to the next.
     var isZoomed: Bool { get }
-    /// Room kept clear of the viewer's controls when it fits.
     var insets: NSEdgeInsets { get set }
     func showing(_ active: Bool)
     func zoom(by factor: CGFloat)
     func zoomToFit()
 }
 
-/// Centers what is smaller than the room, a little lower or higher for what covers the room.
 private final class CenteringClip: NSClipView {
     var shift: CGFloat = 0
 
@@ -32,14 +27,10 @@ private final class CenteringClip: NSClipView {
     }
 }
 
-/// A picture to look into: pinch or ⌘+ and ⌘− to zoom about the pointer, double-click for its
-/// real size and back, two fingers to move it. As it fits, a sideways swipe is the viewer's.
 final class ImagePage: NSScrollView, MediaPage, NSDraggingSource {
     let item: MediaItem
     var insets = NSEdgeInsets(top: 0, left: 0, bottom: 0, right: 0) { didSet { fit() } }
-    /// A sideways swipe, as the page fits: its phase and how far.
     var onSwipe: ((NSEvent) -> Void)?
-    /// Pinched in past fitting.
     var onPinchClosed: (() -> Void)?
     private let picture = NSImageView()
     private let clip = CenteringClip()
@@ -53,7 +44,6 @@ final class ImagePage: NSScrollView, MediaPage, NSDraggingSource {
     private let overlay = ImageAnalysisOverlayView()
     private let givenFile: URL?
 
-    /// `file`: where it already is, for a card.
     init(item: MediaItem, context: MediaContext, file: URL? = nil) {
         self.item = item
         self.context = context
@@ -127,7 +117,6 @@ final class ImagePage: NSScrollView, MediaPage, NSDraggingSource {
         }
     }
 
-    /// Showing as a whole: the pixels, or the room, whichever is less.
     private func fit() {
         let room = CGSize(width: max(40, bounds.width - insets.left - insets.right), height: max(40, bounds.height - insets.top - insets.bottom))
         let wasFitted = abs(magnification - fitted) < 0.001 || magnification <= fitted
@@ -169,8 +158,6 @@ final class ImagePage: NSScrollView, MediaPage, NSDraggingSource {
     @objc private func zoomed() {
         if magnification < fitted { zoomToFit() }
     }
-
-    // MARK: Gestures
 
     override func magnify(with event: NSEvent) {
         if event.phase == .began { pinchedIn = 0 }
@@ -214,7 +201,6 @@ final class ImagePage: NSScrollView, MediaPage, NSDraggingSource {
     func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation { .copy }
 }
 
-/// A PDF to read: its pages one after another, zoomed as a picture is.
 final class PDFPage: NSView, MediaPage {
     let item: MediaItem
     var insets = NSEdgeInsets(top: 0, left: 0, bottom: 0, right: 0) { didSet { needsLayout = true } }
@@ -262,14 +248,12 @@ final class PDFPage: NSView, MediaPage {
 
     override func layout() {
         super.layout()
-        // As wide as is comfortable to read, not as wide as the window.
         let width = min(Self.readingWidth, bounds.width - insets.left - insets.right)
         view.frame = CGRect(x: floor((bounds.width - width) / 2), y: insets.top, width: width, height: bounds.height - insets.top - insets.bottom)
         note.frame = CGRect(x: 16, y: bounds.midY - 10, width: bounds.width - 32, height: 20)
     }
 }
 
-/// A video in the viewer: its stage in the room left by the viewer's controls.
 final class VideoPage: NSView, MediaPage {
     let item: MediaItem
     var insets = NSEdgeInsets(top: 0, left: 0, bottom: 0, right: 0) { didSet { needsLayout = true } }
@@ -281,7 +265,6 @@ final class VideoPage: NSView, MediaPage {
         super.init(frame: .zero)
         addSubview(stage)
         guard !item.isWeb else { return }
-        // Its shape and first picture, when its row has not asked yet.
         ImageStore.shared.request(item.posterKey, fetch: context.poster(item)) { [weak self] in
             self?.stage.posterArrived()
             self?.needsLayout = true
@@ -306,7 +289,6 @@ final class VideoPage: NSView, MediaPage {
     func zoom(by factor: CGFloat) {}
     func zoomToFit() {}
 
-    /// Coming up, it shows what plays when that is this, from wherever it played.
     func showing(_ active: Bool) {
         guard stage.isShowingPlayback else { return }
         if active { stage.take() } else if !MediaPlayback.shared.isInPicture { MediaPlayback.shared.pause() }

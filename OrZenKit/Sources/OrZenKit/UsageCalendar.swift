@@ -1,7 +1,5 @@
 import Foundation
 
-/// The usage page's calendar: seven rows, Monday first, by weeks, this week the last column.
-/// Dates only; the page draws it.
 public struct UsageCalendar: Sendable, Equatable {
     public struct Cell: Sendable, Equatable {
         public var date: Date
@@ -9,16 +7,13 @@ public struct UsageCalendar: Sendable, Equatable {
         public var key: String
         public var tokens: Double
         public var requests: Double
-        /// After today, in this week's column.
         public var future: Bool
     }
 
     public var columns: [[Cell]]
-    /// The busiest day's tokens.
     public var most: Double
     public var calendar: Calendar
 
-    /// The weeks up to today's, `weeks` of them.
     public init(days: [UsageSummary.Day], today: Date, weeks: Int, calendar: Calendar = UsageCalendar.calendar) {
         let byDate = Dictionary(days.map { ($0.date, $0) }, uniquingKeysWith: { first, _ in first })
         let format = Self.dayFormat(calendar.timeZone)
@@ -52,14 +47,11 @@ public struct UsageCalendar: Sendable, Equatable {
         return min(53, max(minimum, Int((Double(days) / 7).rounded()) + 1))
     }
 
-    /// A cell's shade: 0 for none, then 1 to `levels` by the square root of its share of the
-    /// busiest day, so a quiet day still shows beside a heavy one.
     public func level(_ cell: Cell, levels: Int = 4) -> Int {
         guard cell.tokens > 0, most > 0 else { return 0 }
         return min(levels, max(1, Int((cell.tokens / most).squareRoot() * Double(levels)) + 1))
     }
 
-    /// Each week's tokens, or the running total to the end of each week.
     public func weekTotals(cumulative: Bool) -> [Double] {
         var running = 0.0
         return columns.map { column in
@@ -86,7 +78,6 @@ public struct UsageCalendar: Sendable, Equatable {
         return marks
     }
 
-    /// Weeks start on Monday, in this device's time zone, as the summary's days are asked for.
     public static var calendar: Calendar {
         var calendar = Calendar(identifier: .gregorian)
         calendar.firstWeekday = 2
@@ -104,8 +95,6 @@ public struct UsageCalendar: Sendable, Equatable {
         return format
     }
 
-    /// Days in a row among `active`, named as `dayFormat` names them, up to today, or to yesterday
-    /// while today has none yet.
     public static func streak(_ active: Set<String>, today: Date, calendar: Calendar = UsageCalendar.calendar) -> Int {
         let format = dayFormat(calendar.timeZone)
         let key = { (back: Int) in calendar.date(byAdding: .day, value: -back, to: today).map(format.string) ?? "" }

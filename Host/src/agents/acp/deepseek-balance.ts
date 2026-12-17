@@ -6,10 +6,6 @@ import { DEEPSEEK_OFFICIAL, deepSeekBaseUrl, dshHome } from './deepseek-home.ts'
 
 const REQUEST_MS = 10_000;
 
-/// What is left on the key DeepSeek Harness uses: DeepSeek's own balance (`/user/balance`) on its
-/// official endpoint, or the gateway's for the key when it is pointed elsewhere. Its key is
-/// `DEEPSEEK_API_KEY`, from the environment or `$DSH_HOME/.env`. The key goes only to the endpoint
-/// DeepSeek Harness itself uses; when that is not known, nothing is asked.
 export async function deepSeekLimits(environment: NodeJS.ProcessEnv): Promise<UsageLimits | null> {
   const key = environment.DEEPSEEK_API_KEY || envValue(await readFile(join(dshHome(environment), '.env'), 'utf8').catch(() => ''), 'DEEPSEEK_API_KEY');
   const baseUrl = key ? await deepSeekBaseUrl(environment) : null;

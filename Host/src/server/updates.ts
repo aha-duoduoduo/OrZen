@@ -12,11 +12,8 @@ import type { CarryingApp } from '../core/mac-app.ts';
 import { IDENTITY_FILE, identityFile } from '../identity.ts';
 import { type Commit, recordedCommit, sourceCommit } from './version.ts';
 
-/// This copy of the Host: `<root>/versions/<version>` when the launcher runs it.
 const RUNTIME = fileURLToPath(new URL('../..', import.meta.url));
 
-/// The machines with the Host's source, for a Host without it: whether it knows one, and a request
-/// to one that is connected.
 export interface Upstream {
   known(): boolean;
   fetch(path: string, signal?: AbortSignal): Promise<Response>;
@@ -27,36 +24,27 @@ export interface Upstream {
 const STALL_MS = 60_000;
 /// How many times a download is tried before the update fails.
 const DOWNLOAD_ATTEMPTS = 3;
-/// How long a version that needs a restart waits for the conversations running on this Host to
-/// finish before it switches anyway; and how often it looks.
 const QUIET_WAIT_MS = 10 * 60_000;
 const QUIET_POLL_MS = 2_000;
-/// How often a Host looks whether the Mac app it came with was replaced.
 const APP_POLL_MS = 10_000;
 
-/// Where a Host fetches a version from another Host's source.
 export const BUNDLE_PATH = '/v2/update-bundle';
-/// What a version is made of, with the tunnel's program for the machine it goes to.
 const BUNDLE_ENTRIES = ['src', 'bin', 'scripts', 'launcher', 'skills', 'package.json', 'package-lock.json', '.npmrc'];
 /// What has to be the same for a version to be taken on without a restart: all of it but the
 /// extensions, and the schema it brings.
 const KERNEL_ENTRIES = [...BUNDLE_ENTRIES, IDENTITY_FILE, 'tunnel', 'schema.json'];
 const EXTENSIONS = join('src', 'extensions');
 
-/// How the last update ended, as the launcher recorded it in its state file.
 export interface UpdateOutcome {
   id: string;
   from: string;
   to: string;
   result: 'committed' | 'rolled-back' | 'refused';
   reason?: string;
-  /// Taken on without a restart: only extensions changed.
   hot?: boolean;
   at: string;
 }
 
-/// `done` is an update that ended without a restart, with how it ended; one that restarts the
-/// Host is told by `hello.update` once the Host is back.
 export interface UpdateStatus {
   status: 'idle' | 'staging' | 'switching' | 'done' | 'failed';
   id: string | null;
@@ -69,20 +57,15 @@ export interface UpdateStatus {
 /// load, after which `revert` puts the running ones back.
 export type ExtensionSwap = (source: string) => Promise<{ replaced: string[]; removed: string[]; failed: string[]; revert(): Promise<void> }>;
 
-/// Node's IPC channel to the parent process, as `process` offers it.
 export interface LauncherChannel {
   send(message: unknown, callback: (error: Error | null) => void): unknown;
   on(event: 'message', listener: (message: unknown) => void): unknown;
   on(event: 'disconnect', listener: () => void): unknown;
 }
 
-/// The Host's side of the launcher's protocol (`launcher/launcher.ts`): the Host says it is
-/// prepared and waits for the commit before it takes sessions back or runs tasks; it asks the
-/// launcher to switch to a staged version; it ends when the launcher is gone.
 export class LauncherLink {
   readonly statePath: string;
   readonly version: string;
-  /// The launcher's protocol: from 2 it takes a version on without a restart (`adopt`).
   readonly protocol: number;
   #channel: LauncherChannel;
   #connected = true;
@@ -116,7 +99,6 @@ export class LauncherLink {
     });
   }
 
-  /// Resolves once the launcher has recorded this version as the one to run.
   prepared(): Promise<void> {
     return new Promise((resolve, reject) => {
       if (!this.#connected) return reject(new Error('启动器已断开'));
@@ -125,8 +107,6 @@ export class LauncherLink {
     });
   }
 
-  /// Asks to switch to a staged version: resolves once the launcher accepts, after which it stops
-  /// this Host; rejects with the launcher's reason when it refuses.
   switchTo(id: string, version: string): Promise<void> {
     return new Promise((resolve, reject) => {
       if (!this.#connected) return reject(new Error('启动器已断开'));
@@ -135,8 +115,6 @@ export class LauncherLink {
     });
   }
 
-  /// Asks the launcher to make a staged version current while this Host runs on: resolves once
-  /// it is recorded, rejects with the launcher's reason.
   adopt(id: string, version: string): Promise<void> {
     return new Promise((resolve, reject) => {
       if (!this.#connected) return reject(new Error('启动器已断开'));
@@ -154,7 +132,6 @@ export class LauncherLink {
     }
   }
 
-  /// The commit of the version that is current, the one the launcher starts next.
   commit(): string | null {
     try {
       const { current } = JSON.parse(readFileSync(this.statePath, 'utf8')) as { current: string };
@@ -187,32 +164,25 @@ export class LauncherLink {
   }
 }
 
-/// A Host's source as a compressed archive for another machine, and the commit it is at, which the
-/// other machine has no repository to read.
 export function sourceBundle(source: string, platform: string, arch: string): { build: string | null; stream: Readable; stop: () => void } {
   const tunnel = join('tunnel', `orzen-tunnel-${platform.replace(/\W/g, '')}-${arch.replace(/\W/g, '')}`);
   const entries = [...BUNDLE_ENTRIES, tunnel].filter(entry => existsSync(join(source, entry)));
   const flags = process.platform === 'darwin' ? ['--no-xattrs', '--no-mac-metadata'] : [];
-  // The app's identity goes too, from the repository's Config/ when the source is its Host/, put
-  // in bin/ (see identityFile).
   const identity = identityFile(source);
   const rename = `,^${basename(identity)}$,bin/${IDENTITY_FILE},`;
   const into = process.platform === 'darwin' ? ['-s', rename] : [`--transform=s${rename}`];
   const tar = spawn('tar', [...flags, ...into, '--exclude', '.DS_Store', '-czf', '-', '-C', source, ...entries, '-C', dirname(identity), basename(identity)],
     { env: { ...process.env, COPYFILE_DISABLE: '1' }, stdio: ['ignore', 'pipe', 'ignore'] });
-  // Not started (no tar): told as the stream's error, which ends the answer.
   tar.once('error', error => tar.stdout.destroy(error));
   const commit = sourceCommit(source);
   return { build: commit ? JSON.stringify(commit) : null, stream: tar.stdout, stop: () => tar.kill() };
 }
 
-/// Whether two runtimes differ in their extensions only.
 export async function sameKernel(running: string, staged: string): Promise<boolean> {
   const [first, second] = await Promise.all([kernelFiles(running), kernelFiles(staged)]);
   return first.size === second.size && [...first].every(([path, hash]) => second.get(path) === hash);
 }
 
-/// Each file of a runtime but its extensions, by path, with a hash of its contents.
 async function kernelFiles(root: string): Promise<Map<string, string>> {
   const files = new Map<string, string>();
   const add = async (path: string): Promise<void> => {
@@ -230,12 +200,6 @@ async function kernelFiles(root: string): Promise<Map<string, string>> {
   return files;
 }
 
-/// Updates the Host in use from its configured source, or one it fetches from the Host that has the
-/// source: stages a new version beside this one with this version's own
-/// `scripts/stage-runtime.ts`. A version that changes nothing but extensions is taken on while the
-/// Host runs (`swap`), under a launcher that can record it; any other one the launcher switches to.
-/// When the Mac app it came with (`app`) is replaced, the Host updates from the new one by itself,
-/// and the version that starts has OrZen Host.app start again too (`startHost`).
 export class Updates {
   #launcher: LauncherLink | null;
   #app: CarryingApp | null;
@@ -251,17 +215,13 @@ export class Updates {
   #quietPollMs: number;
   #appPollMs: number;
   #status: UpdateStatus = { status: 'idle', id: null };
-  /// The update the replaced app had this Host begin.
   #followed: string | null = null;
   #looking: NodeJS.Timeout | null = null;
 
   constructor({ launcher, app = null, source, upstream = null, swap = null, adopted = () => undefined, running = () => 0, log, stallMs = STALL_MS, retryMs = 2_000, quietWaitMs = QUIET_WAIT_MS, quietPollMs = QUIET_POLL_MS, appPollMs = APP_POLL_MS }: {
     launcher: LauncherLink | null; app?: CarryingApp | null; source: string | null; upstream?: Upstream | null;
     swap?: ExtensionSwap | null; adopted?: (directory: string) => void; log: Log;
-    /// How many conversations have a turn running: a restart waits for them.
     running?: () => number;
-    /// How long a download may go without data, and the pause before it is tried again; how long
-    /// a restart waits for running conversations, and how often it looks; shorter in tests.
     stallMs?: number;
     retryMs?: number;
     quietWaitMs?: number;
@@ -283,15 +243,10 @@ export class Updates {
     this.#appPollMs = appPollMs;
   }
 
-  /// Run by the launcher with a source to update from: its own, or another machine's.
   get available(): boolean {
     return Boolean(this.#launcher && (this.#source || this.#upstream?.known()));
   }
 
-  /// The commit this Host's own source is at, the version an update would bring: clients compare
-  /// it with the version each Host runs. Null for a Host that fetches its versions from another.
-  /// `checkout` when the source is one: the copy a Mac app carries changes with that app alone,
-  /// and clients then say to update it there.
   latest(): (Commit & { checkout?: true }) | null {
     const found = this.#source ? sourceCommit(this.#source) : null;
     return found && !recordedCommit(this.#source!) ? { ...found, checkout: true } : found;
@@ -305,9 +260,6 @@ export class Updates {
     return { ...this.#status };
   }
 
-  /// Starts an update in the background and returns its ID: `host.updateStatus` says `done` with
-  /// the outcome when it is taken on without a restart, else `hello.update` reports it once the
-  /// launcher has committed it or gone back.
   start(): { id: string } {
     const launcher = this.#launcher;
     const source = this.#source;
@@ -349,7 +301,6 @@ export class Updates {
         seen = false;
         return;
       }
-      // Once more before it acts: an app copied by hand may not be there whole yet.
       if (!seen) {
         seen = true;
         return;
@@ -438,7 +389,6 @@ export class Updates {
     }
   }
 
-  /// The other Host's source, unpacked in a folder of the runtime's, with the commit it is at.
   async #fetched(id: string, root: string, attempt = 1): Promise<string> {
     const again = attempt > 1 ? `，第 ${attempt} 次` : '';
     this.#status = { status: 'staging', id, step: `下载新版本${again ? `（${again.slice(1)}）` : ''}` };
@@ -521,7 +471,6 @@ export class Updates {
     await ended;
   }
 
-  /// Runs the staging script; each line it writes to stderr is the step it is on, or its error.
   #stage(id: string, source: string, root: string): Promise<string> {
     return new Promise((resolve, reject) => {
       const script = join(RUNTIME, 'scripts', 'stage-runtime.ts');

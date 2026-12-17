@@ -71,7 +71,6 @@ await runE2E('compaction', {
     });
     const conversationId = first.conversationId as string;
     await client.call('conversation.watch', { id: conversationId });
-    // Nothing to compact before a turn has run.
     await assert.rejects(api.compact(conversationId), { code: 'unsupported' });
     assert.equal(await until(first.turnId, '第一轮'), 'completed');
     assert.equal(opened.at(-1)?.compactAt, null);
@@ -86,7 +85,6 @@ await runE2E('compaction', {
       assert.equal(await until(second.turnId, '第二轮'), 'completed');
       assert.equal(opened.length, 2);
       assert.equal(opened.at(-1)?.compactAt, COMPACT_AT);
-      // Reported once the turn has ended, for agents that are asked.
       await client.until(() => host.store.conversation(conversationId)!.context, '上下文用量', 60_000);
       const raw = reported.at(-1);
       console.log(`  Agent 报告的上下文：${raw?.usedTokens} / ${raw?.maxTokens}；对话里记的：${JSON.stringify(host.store.conversation(conversationId)!.context)}`);
@@ -94,7 +92,6 @@ await runE2E('compaction', {
       if (AGENT === 'claude-code') assert.equal(raw?.maxTokens, COMPACT_AT + 33_000);
       assert.ok((host.store.conversation(conversationId)!.context?.maxTokens ?? 0) <= COMPACT_AT, '圆环按压缩点算');
 
-      // Coordinator keeps its own compaction point (250,000 by default).
       const lead = await client.call('message.send', {
         requestId: randomUUID(), create: { agent: AGENT, kind: 'project', cwd: project, ...(model ? { model } : {}), permissionMode: 'bypassPermissions' },
         text: 'Reply with the single word OK.'
@@ -142,7 +139,6 @@ await runE2E('compaction', {
         assert.equal(kinds.filter(kind => kind === 'compaction:completed').length, 1, '只压缩了一次');
         assert.match(assistantTexts(client, turnId).at(-1) ?? '', /42/, '加入的消息在同一轮里得到回答');
       };
-      // Made-up filler, enough to go past where the conversation compacts.
       const filler = (lines: number) => Array.from({ length: lines }, (_, i) => `Line ${i}: river stone meadow lantern ${i * 7}.`).join('\n');
 
       step('自动压缩时加入消息');

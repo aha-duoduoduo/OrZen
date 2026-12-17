@@ -1,21 +1,14 @@
 import AppKit
 import OrZenKit
 
-/// A read-only, selectable text view configured like `TextMeasurer`. Lines marked with
-/// `TextStyles.tintKey` get their tint behind them across the whole view.
 final class TranscriptTextView: NSTextView {
     /// Takes this text's links instead of its window's (`TranscriptActions`): a document's are
     /// written from its own folder.
     var followLink: ((String) -> Void)?
-    /// Draws what lies behind the text's lines, under the text's own marks.
     var drawBehind: ((NSRect) -> Void)?
-    /// The whole answer this text is part of, as written, to copy at once.
     var answer: (() -> String?)?
-    /// The row's text shown, and the laid-out text taken over for it, kept alive while shown:
-    /// the view does not hold its container.
     private var shown: MeasuredText?
     private var held: LaidOutText?
-    /// The last lines, while an answer comes in at them: drawn over this in a view of their own.
     private var arriving: ArrivingText?
     private lazy var arrivingLines = ArrivingLines()
 
@@ -26,8 +19,6 @@ final class TranscriptTextView: NSTextView {
         shown = measured
         show(arriving: nil)
         if let laidOut = measured?.take() {
-            // Off the last text first: its container, let go while still pointing here, would
-            // take the view with it.
             textContainer?.textView = nil
             laidOut.container.textView = self
             held = laidOut
@@ -36,14 +27,10 @@ final class TranscriptTextView: NSTextView {
             textContainer?.size = CGSize(width: max(1, measured?.width ?? bounds.width), height: .greatestFiniteMagnitude)
             textStorage?.setAttributedString(measured?.text ?? NSAttributedString())
         }
-        // A selection in the last text may lie past the end of this one.
         setSelectedRange(NSRange(location: 0, length: 0))
-        // Taking over a container does not redraw the view: a reused row the same size as the
-        // one it last showed kept that one's text on screen after a fast scroll.
         needsDisplay = true
     }
 
-    /// The words not in full yet, of an answer coming in here; nil when all of it shows.
     func show(arriving words: ArrivingWords?) {
         guard words != nil || arriving != nil, let container = textContainer else { return }
         let was = arriving?.frame.minY
@@ -63,7 +50,6 @@ final class TranscriptTextView: NSTextView {
     }
 
     override func clicked(onLink link: Any, at charIndex: Int) {
-        // A quote in your message: back to the words it quotes.
         if let words = QuoteLink.parse((link as? URL)?.absoluteString ?? (link as? String) ?? "") {
             transcriptController?.jump(toQuote: words)
             return
@@ -81,7 +67,6 @@ final class TranscriptTextView: NSTextView {
         drawMarks(in: rect)
     }
 
-    /// A match of the find bar's query; the current one is stronger.
     private struct Mark: Equatable {
         var range: NSRange
         var current: Bool
@@ -89,9 +74,6 @@ final class TranscriptTextView: NSTextView {
 
     private var marks: [Mark] = [] { didSet { if marks != oldValue { needsDisplay = true } } }
 
-    /// Each match on a rounded mark as tall as its letters, not its line, and a little wider than
-    /// them, as the other marks in the app are drawn; not past a Chinese character's edge, which
-    /// meets the next one with no room between.
     private func drawMarks(in rect: NSRect) {
         guard !marks.isEmpty, let storage = textStorage, let layout = layoutManager, let container = textContainer else { return }
         let text = storage.string as NSString
@@ -130,25 +112,18 @@ final class TranscriptTextView: NSTextView {
         textContainer?.widthTracksTextView = true
         isVerticallyResizable = false
         isHorizontallyResizable = false
-        // The line under a link is drawn with the background (`drawBackground`): the font's own
-        // sits on the strokes of Chinese characters.
-        // Links keep their text's colors: an answer's are its own, a changed file's line has three.
         linkTextAttributes = [.cursor: NSCursor.pointingHand]
     }
 
     override var acceptsFirstResponder: Bool { true }
 
-    /// The passage chosen across the transcript this text is part of; nil outside a transcript.
     private var transcriptSelection: TranscriptSelection? { transcriptController?.selection }
 
-    /// A press is the transcript's to follow over other rows; a double or triple click, or one on
-    /// a link, is the view's own.
     override func mouseDown(with event: NSEvent) {
         let selection = transcriptSelection
         if event.clickCount == 1, !hasLink(at: convert(event.locationInWindow, from: nil)), let selection, selection.track(from: self, event: event) { return }
         selection?.clear()
         super.mouseDown(with: event)
-        // A word or a paragraph chosen by a double or triple click.
         if selectedRange().length > 0 {
             selection?.noteLocal(self)
             transcriptController?.offerPassageBar()
@@ -166,7 +141,6 @@ final class TranscriptTextView: NSTextView {
         return passage?.isEmpty == false ? passage : nil
     }
 
-    /// Where the character at `index` is, in the view's coordinates.
     func characterRect(at index: Int) -> NSRect? {
         guard let layout = layoutManager, let container = textContainer, let storage = textStorage, index < storage.length else { return nil }
         let glyph = layout.glyphIndexForCharacter(at: index)
@@ -174,8 +148,6 @@ final class TranscriptTextView: NSTextView {
         return rect.offsetBy(dx: textContainerOrigin.x, dy: textContainerOrigin.y)
     }
 
-    /// A passage over several rows copies whole; within this text, its words: plain text, no
-    /// fonts or colors to paste elsewhere.
     override func copy(_ sender: Any?) {
         if transcriptSelection?.copyPassage() == true { return }
         guard let passage = chosenWords(selectedRange()) else { return }
@@ -183,20 +155,16 @@ final class TranscriptTextView: NSTextView {
         NSPasteboard.general.setString(passage.withoutRoomMark, forType: .string)
     }
 
-    /// Words chosen within this text, a list's entries as Markdown writes them.
     private func chosenWords(_ chosen: NSRange) -> String? {
         guard chosen.length > 0, let storage = textStorage else { return nil }
         return Passage.of(storage, range: chosen)
     }
 
-    /// Where the text's last character is, in the view's coordinates: the empty mark a translate
-    /// button sits on.
     func lastCharacterRect() -> NSRect? {
         guard let storage = textStorage, storage.length > 0 else { return nil }
         return characterRect(at: storage.length - 1)
     }
 
-    /// Whether a link is under `point`, in the view's coordinates.
     func hasLink(at point: NSPoint) -> Bool {
         guard let layout = layoutManager, let container = textContainer, let storage = textStorage, storage.length > 0 else { return false }
         let local = NSPoint(x: point.x - textContainerOrigin.x, y: point.y - textContainerOrigin.y)
@@ -255,7 +223,6 @@ final class TranscriptTextView: NSTextView {
         }
         let index = characterIndexForInsertion(at: convert(event.locationInWindow, from: nil))
         let link = textStorage.flatMap { index < $0.length ? $0.attribute(.link, at: index, effectiveRange: nil) : nil }
-        // Ours first. A passage over several rows is the transcript's; within this text, the view's own.
         let ours = passageItems(link: link.map { ($0 as? URL)?.absoluteString ?? ($0 as? String) ?? "" }, passage: quotable(), answer: answer?())
         for (index, item) in ours.enumerated() { menu.insertItem(item, at: index) }
         if !ours.isEmpty { menu.insertItem(.separator(), at: ours.count) }
@@ -273,7 +240,6 @@ extension TranscriptTextView: ChosenWords {
         if selectedRange() != range { setSelectedRange(range) }
     }
 
-    /// The last: not a line's end, but the character before it.
     func chosenEnds() -> (first: NSRect, last: NSRect)? {
         let chosen = selectedRange()
         guard chosen.length > 0 else { return nil }

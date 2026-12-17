@@ -1,39 +1,27 @@
 import Foundation
 
-/// A turn's rows: its items sorted into parts, its line, its work open or folded, what comes after
-/// it, its messages, answer, plan and stop.
 extension TranscriptBuilder {
-    /// A turn's items sorted out for laying out: your messages, the answer, the work that folds,
-    /// what waits for you and what went wrong.
     struct TurnParts {
         let turn: Turn?
         let running: Bool
-        /// Everything but your messages.
         let rest: [Item]
         let users: [Item]
-        /// Where the work began: messages sent after it joined the turn.
         let started: Int
         let answer: Item?
         let pending: [Item]
-        /// A plan waiting for you, read in full, as an answer is; its own step would repeat it.
         let waitingPlan: Item?
         let failures: [Item]
-        /// How you answered a plan, or refused a call, by the step it is said on.
         let verdicts: [String: Item]
         let stopped: Bool
         let steps: [Item]
         let said: [Item]
-        /// Messages you sent while it worked.
         let joined: [Item]
         let workEnd: Int
-        /// What folds away: the steps, what was said besides the answer, the messages within the work.
         let hidden: Int
-        /// Of a turn held in part, whether the rows at its beginning and at its end are in a blank.
         let hidesStart: Bool
         let hidesEnd: Bool
         let omitted: OmittedWork
 
-        /// `from`, `to`: the stretch of the turn the group is, when not all of it.
         init(_ group: [Item], turn: Turn?, builder: TranscriptBuilder, from: Int = .min, to: Int = .max) {
             let omitted = OmittedWork(parts: (group.first?.turnId).flatMap { builder.feed.layout.omitted[$0] }?.filter { $0.end > from && $0.start < to } ?? [])
             self.omitted = omitted
@@ -79,29 +67,21 @@ extension TranscriptBuilder {
             }
             self.verdicts = verdicts
             let judged = Set(verdicts.values.map(\.id))
-            // A call waiting for you is asked in the composer; a line for it would say it twice.
             let asked = Set(pending.compactMap { $0.data["toolItemId"]?.string })
-            // Stopped by someone: said after what it had written. A turn cut short by a failure says
-            // so in its failure.
             stopped = ["interrupted", "cancelled"].contains(turn?.status) && failures.isEmpty
             var steps = rest.filter { item in
                 item.kind != "assistant" && item.kind != "error" && !(item.kind == "request" && item.status == "pending")
-                    // The Host's note of the stop, said at the end instead; in the app's language.
                     && !(item.kind == "notice" && ["已停止", "Stopped"].contains(item.data["text"]?.string))
                     && !TranscriptBuilder.shownAsRequest.contains(item.data["tool"]?.string ?? "")
                     && !TranscriptBuilder.plumbing.contains(item.data["tool"]?.string ?? "")
                     && !(waitingPlan != nil && item.kind == "plan")
-                    // Thinking with no words yet says nothing: a line for it would come and go.
                     && !(item.kind == "reasoning" && item.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     && !judged.contains(item.id)
-                    // The turn's changes are its summary, not a step.
                     && item.kind != "x.checkpoints.turn"
                     && !TranscriptBuilder.opensConversation(item)
                     && !builder.isAllowedCall(item, among: ids)
                     && !asked.contains(item.id)
             }
-            // A turn that ends on a note and says nothing, as a command does (`/reload`, `/context`),
-            // has the note for its answer: in sight, in full; not when it said more on its way after it.
             let said = rest.filter { $0.kind == "assistant" && !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
             if answer == nil, !running, !hidesEnd, let last = steps.last, last.kind == "notice", !last.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
                said.last.map({ $0.position < last.position }) ?? true {
@@ -148,9 +128,6 @@ extension TranscriptBuilder {
             header.showsAgent = previous.agent != agent || (model != nil && previous.model != nil && previous.model != model)
         }
         previousAgent = (agent, model ?? previousAgent?.model)
-        // A plain answer, by the same agent, needs no line above it; nor a failure or a stop
-        // with no steps, which its notice already says, nor a request waiting with none, which
-        // the composer asks.
         var quiet = false
         if case .done = phase { quiet = parts.hidden == 0 && !header.showsAgent }
         if case .waiting = phase { quiet = parts.hidden == 0 && !header.showsAgent }
@@ -186,8 +163,6 @@ extension TranscriptBuilder {
             } else if item.kind == "assistant" || item.id == parts.answer?.id {
                 flush(live: false)
                 if item.id == parts.answer?.id { appendAnswer(item, turnId: turnId, answered: answered, into: &rows) } else { appendText(item, turnId: turnId, into: &rows) }
-                // What it said in English on its way: a translate button at its end.
-                // On its last block of words: a code block or a table has no last word to follow.
                 if item.id != parts.answer?.id, item.kind == "assistant", Self.mostlyEnglish(item.text),
                    let last = rows.indices.last(where: { index in
                        guard rows[index].id.hasPrefix(item.id + "#"), case .block(let block) = rows[index].content else { return false }
@@ -206,22 +181,16 @@ extension TranscriptBuilder {
                 batch.append(item)
             }
         }
-        // While the turn runs, its last steps follow what it does now.
         flush(live: parts.running && ends && !parts.hidesEnd)
         if let upTo { blanks(before: upTo) }
         guard ends, !parts.hidesEnd else { return }
-        // It ended without a word, as after `nothing_new`: what became of it stands at the end.
         if parts.answer?.kind != "assistant" { appendAnswerLine(answered, turnId: turnId, into: &rows) }
         appendPlan(parts, turnId: turnId, into: &rows)
         appendStop(parts, turnId: turnId, into: &rows)
         for user in parts.joined where user.position > lastWork { appendUser(user, parts, turnId: turnId, into: &rows) }
     }
 
-    /// Under the work: what it changed and made, what it sent to other conversations, its
-    /// failures, and the first request waiting for you.
     func appendAfterWork(_ parts: TurnParts, turnId: String, agent: String, children: [String: [Item]], into rows: inout [TranscriptRow]) {
-        // A finished answer's actions, on the line of what the turn changed when it changed
-        // something, at its right end.
         var actions: AnswerActions?
         if let answer = parts.answer, answer.kind == "assistant", !parts.running {
             let time = parts.turn?.imported == true ? parts.turn?.completedAt : answer.completedAt ?? parts.turn?.completedAt ?? answer.createdAt
@@ -248,8 +217,6 @@ extension TranscriptBuilder {
                 }
             }
         }
-        // What it sent to other conversations stays in sight, to open them by, until the answer
-        // comes back: the answer's own line says where it came from, once.
         for item in parts.rest where Self.opensConversation(item) && !Self.answered(item) {
             appendStep(item, depth: 0, turnId: turnId, children: children, into: &rows)
         }
@@ -264,9 +231,6 @@ extension TranscriptBuilder {
         }
     }
 
-    /// The turn's changed files opened: a line each, as its steps are, its name, its folder
-    /// quieter and its lines; the first eight, then a line opening the rest. A click opens the
-    /// file's changes.
     func appendFiles(_ item: Item, turnId: String, into rows: inout [TranscriptRow]) {
         let files = item.data["files"]?.array ?? []
         let all = openedSteps.contains(item.id + "#all")
@@ -294,10 +258,6 @@ extension TranscriptBuilder {
         }
     }
 
-    /// One of your messages. One you did not type (`RelaySource`) is a line saying where it came
-    /// from, which opens it (`openedSteps`, by the message's id) to the whole message, on the left;
-    /// the conversation that sent it is a quiet way off the line. `under`: the line of several it
-    /// is one of, which it folds back into; `last` of them, it has the mark that does.
     func appendUser(_ user: Item, _ parts: TurnParts, turnId: String, under group: String? = nil, last: Bool = true,
                             into rows: inout [TranscriptRow]) {
         guard Self.shows(user) else { return }
@@ -350,7 +310,6 @@ extension TranscriptBuilder {
     func appendText(_ item: Item, turnId: String, into rows: inout [TranscriptRow]) {
         let kept = MediaRef.kept(item.data["media"])
         var item = item
-        // Put into Chinese and shown so: the translation's blocks under the answer's own ids.
         if showingTranslation.contains(item.id), let text = translations[item.id], case .object(var data) = item.data {
             data["text"] = .string(text)
             item.data = .object(data)

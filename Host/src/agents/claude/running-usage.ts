@@ -14,7 +14,6 @@ interface CallUsage {
 /// `message_delta` (2.1.345); a subagent's calls are not streamed, so their output stays low.
 export class RunningUsage {
   #calls = new Map<string, Map<string, CallUsage>>();
-  /// The main thread's message being streamed.
   #streaming: string | null = null;
 
   clear(): void {
@@ -22,7 +21,6 @@ export class RunningUsage {
     this.#streaming = null;
   }
 
-  /// Takes in a message; whether a call's usage came with it.
   note(message: SDKMessage): boolean {
     if (message.type === 'assistant') {
       const { id, model, usage } = message.message;
@@ -44,7 +42,6 @@ export class RunningUsage {
     return true;
   }
 
-  /// Model calls, by model.
   requests(): Map<string, number> {
     return new Map([...this.#calls].map(([model, calls]) => [model, calls.size]));
   }

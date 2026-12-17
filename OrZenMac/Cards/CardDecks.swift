@@ -1,31 +1,19 @@
 import AppKit
 import OrZenKit
 
-/// Which cards each conversation has, for the stack to show (`CardStackController`): a deck for
-/// each conversation shown while the app runs, made the first time with the list of its side
-/// questions and subagents, shown with the side question opened last in front, or the list. Left as a
-/// new one would be made, a deck goes, to be made again if the conversation comes back; of the rest
-/// only the eight shown last keep their cards, the words of a question not sent kept beside them
-/// (`AsideMemory`). The open conversation's side questions and subagents are followed while
-/// the cards show, each with a card of its own, in the order the decks keep (`DeckOrder`).
 @MainActor
 final class CardDecks {
-    /// Decks with cards of their own kept for conversations not shown; older ones let them go.
     private static let kept = 8
     private var decks: [String: CardDeck] = [:]
     private var key: String?
-    /// The open conversation's subagents, followed while the cards show.
     private(set) var subagents: SubagentList?
-    /// A new card of a kind, for the conversation; with a question written before and not sent, its.
     private let make: (CardKind, AsideQuestion?, HostModel, String) -> Card
-    /// The subagents changed: the cards of those gone, out of the deck, and whether any came.
     var onSubagents: ((_ gone: [Card], _ added: Bool) -> Void)?
 
     init(make: @escaping (CardKind, AsideQuestion?, HostModel, String) -> Card) {
         self.make = make
     }
 
-    /// The open conversation's deck.
     var deck: CardDeck? { key.flatMap { decks[$0] } }
 
     static func key(_ conversation: (host: HostModel, id: String)?) -> String? {
@@ -34,7 +22,6 @@ final class CardDecks {
 
     func isShowing(_ conversation: (host: HostModel, id: String)?) -> Bool { Self.key(conversation) == key }
 
-    /// The deck of the conversation shown now, made the first time.
     func show(_ conversation: (host: HostModel, id: String)?) {
         let next = Self.key(conversation)
         guard next != key else { return }
@@ -51,11 +38,9 @@ final class CardDecks {
         }
     }
 
-    /// The deck as it comes up: the side question opened last in front, or the list's card.
     func turnToFront(_ asides: AsideMemory) {
         guard let deck else { return }
         func question(_ card: Card) -> AsideQuestion? { (card.content as? AsideController)?.question }
-        // The questions written on a deck let go since, each on its card again.
         for unsent in asides.unsent(host: deck.host, conversationId: deck.conversationId)
         where !deck.cards.contains(where: { question($0) === unsent }) {
             deck.cards.insert(make(.aside(nil), unsent, deck.host, deck.conversationId), at: 1)
@@ -64,9 +49,6 @@ final class CardDecks {
         if let index = front ?? deck.index(of: .agents) { deck.turn(to: index) }
     }
 
-    // MARK: The listed ones' cards
-
-    /// The open conversation's side questions and subagents, followed while the cards show.
     func followSubagents(of conversation: (host: HostModel, id: String)?, shown: Bool) {
         if subagents?.conversationId != conversation?.id || subagents?.host !== conversation?.host {
             subagents?.stop()
@@ -85,7 +67,6 @@ final class CardDecks {
         }
         let make = make
         let changed = DeckOrder.follow(deck.cards, entries: subagents.entries, place: \.place, adopt: { entry in
-            // The side question asked on a new card is that card's.
             let card = deck.cards.first { card in
                 guard card.kind == .aside(nil), let aside = card.content as? AsideController else { return false }
                 return aside.isAsking || aside.asideId == entry.id

@@ -3,12 +3,9 @@ import SwiftUI
 
 private struct PiOffered: Decodable, Sendable {
     var models: [PiModel]
-    /// Pi's catalog was reached, so what it knows is filled in.
     var catalog: Bool
 }
 
-/// What the provider's service offers that it does not have yet, found as typed; an ID nothing
-/// listed matches is added as typed.
 struct PiAddModels: View {
     var provider: String
     var source: HostModel
@@ -92,7 +89,6 @@ struct PiAddModels: View {
         loading = false
     }
 
-    /// The typed ID, made into an entry by the machine as one it lists would be.
     private func addTyped() {
         let id = typed
         guard !id.isEmpty, !present.contains(id), !adding else { return }

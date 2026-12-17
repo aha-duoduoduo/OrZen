@@ -27,7 +27,6 @@ else
   (cd "$root/Tunnel" && go test -json ${1:+-run "$1"} ./...) > "$log.json" 2>&1 || status=$?
 fi
 summarize go "$log.json"
-# The log is what go test prints, not its events, after what building and signing said.
 { cat "$log.build"; python3 "$lib/summarize.py" go-text "$log.json"; } > "$log" && rm -f "$log.json" "$log.build"
 finish "$log"
 exit "$status"

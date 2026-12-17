@@ -1,9 +1,6 @@
 import Foundation
 
-/// How the builder words a turn's parts: each step's line, the summaries after a turn (subagents,
-/// changed files), notices, and the requests waiting for an answer.
 extension TranscriptBuilder {
-    // MARK: - Steps
 
     public func step(_ item: Item) -> Step {
         let data = item.data
@@ -33,7 +30,6 @@ extension TranscriptBuilder {
             return Step(glyph: glyph, icon: grep ? .search : .find, what: grep ? "“\(pattern)”" : pattern, monospace: true, after: after)
         case "file_change":
             let changes = data["changes"]?.array ?? []
-            // Claude Code writes its plan to a file of its own before showing it.
             if let file = changes.first?["path"]?.string ?? input?["file_path"]?.string, Self.isPlanFile(file) {
                 return Step(glyph: glyph, icon: .plan, what: String(localized: "写计划", bundle: .module))
             }
@@ -54,14 +50,12 @@ extension TranscriptBuilder {
             let address = data["url"]?.string ?? input?["url"]?.string ?? ""
             return Step(glyph: glyph, icon: .link, what: URL(string: address)?.host() ?? address)
         case "subagent":
-            // Codex's other collaboration calls: waiting for an agent, writing to it, closing it.
             if let verb = Self.agentCalls[tool] {
                 return Step(glyph: glyph, icon: .agent, verb: verb, what: firstLine(data["prompt"]?.string ?? ""))
             }
             return Step(glyph: glyph, icon: .agent, what: plainLine(data["description"]?.string ?? data["prompt"]?.string ?? ""),
                         after: data["model"]?.string ?? "")
         case "tool" where tool == "Skill":
-            // A skill by its name, and what it was asked for.
             return {
                 var step = Step(glyph: glyph, icon: .skill, what: input?["skill"]?.string ?? input?["command"]?.string ?? tool)
                 step.note = Self.oneLine(input?["args"]?.string ?? "")
@@ -69,7 +63,6 @@ extension TranscriptBuilder {
             }()
         case "tool":
             let name = data["name"]?.string ?? tool
-            // Claude Code's own tools said in words, as its others are; any other by its name.
             if let words = Self.namedTools[name] {
                 return Step(glyph: glyph, icon: name == "EnterPlanMode" ? .plan : .command, what: words)
             }
@@ -85,7 +78,6 @@ extension TranscriptBuilder {
             let current = entries.first { $0["status"]?.string == "in_progress" }?["text"]?.string
             return Step(glyph: glyph, icon: .todo, what: current ?? String(localized: "\(entries.count) 项待办", bundle: .module))
         case "reasoning":
-            // Its first sentence, in Chinese once put into it; opened, the whole of it.
             return Step(glyph: glyph, icon: .think, what: Self.firstSentence(thought(item)))
         case "plan":
             return Step(glyph: glyph, icon: .plan, verb: String(localized: "计划", bundle: .module), what: plainLine(item.text))
@@ -101,11 +93,8 @@ extension TranscriptBuilder {
             return Step(glyph: glyph, icon: .compact, what: words, after: data["error"]?.string ?? "")
         case "request":
             let decision = data["answer"]?["decision"]?.string
-            // A question shows what you chose, in the order asked; several are counted, and open
-            // to each with its answer.
             let chosen = answeredQuestions(data).map(\.answer).filter { !$0.isEmpty }
             let reply = data["answer"]?["message"]?.string?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            // An extension's button, by its name.
             let pressed = data["answer"]?["choice"]?.string.flatMap { choice in
                 data["choices"]?.array?.first { $0["id"]?.string == choice }?["label"]?.string
             }
@@ -146,12 +135,10 @@ extension TranscriptBuilder {
         }
     }
 
-    /// A thought's words as shown: put into Chinese, when it is shown so.
     func thought(_ item: Item) -> String {
         showingTranslation.contains(item.id) ? translations[item.id] ?? item.text : item.text
     }
 
-    /// The first sentence of a text's first paragraph, without its marks: a line's worth.
     static func firstSentence(_ text: String) -> String {
         let line = unmarked(text.trimmingCharacters(in: .whitespacesAndNewlines).split(separator: "\n", maxSplits: 1).first.map(String.init) ?? "")
         guard let end = line.firstMatch(of: /[。！？]|[.!?](?=\s)/) else { return line }
@@ -163,8 +150,6 @@ extension TranscriptBuilder {
         return line.count > 80 ? String(line.prefix(80)) + "…" : line
     }
 
-    /// A tool call's main argument, said after its name: what it is about (an app, an address, a
-    /// query, a path), else its first short text.
     static func mainArgument(_ input: JSONValue?) -> String {
         guard let fields = input?.object, !fields.isEmpty else { return "" }
         for key in ["app", "url", "query", "q", "path", "file_path", "name", "title", "text", "prompt", "command", "pattern", "target", "id"] {
@@ -174,15 +159,11 @@ extension TranscriptBuilder {
         return first.map(oneLine) ?? ""
     }
 
-    /// How long a step took, from when it started to when it ended.
     static func seconds(_ item: Item) -> Double? {
         guard let from = TimeText.date(item.createdAt), let to = TimeText.date(item.completedAt) else { return nil }
         return max(0, to.timeIntervalSince(from))
     }
 
-    /// The file a `search` step read, "" while its path has not come; nil for one that searched.
-    /// Agents name the step differently ("Read", Pi's "read", the title "File …" from Antigravity
-    /// and OpenCode), so a path without anything looked for tells it.
     static func fileRead(_ data: JSONValue) -> String? {
         let input = data["input"], tool = data["tool"]?.string?.lowercased() ?? ""
         let path = data["path"]?.string ?? input?["file_path"]?.string
@@ -192,28 +173,21 @@ extension TranscriptBuilder {
         return path
     }
 
-    /// A file by its name only: where it is shows once the step is opened.
     static func name(_ path: String) -> String {
         let name = (path as NSString).lastPathComponent
         return name.isEmpty ? path : name
     }
 
-    /// A command as its line says it: its first line without what only sets it up (a change of
-    /// folder, variables), paths by their names, and a script written into it named as one.
     static func shortCommand(_ command: String) -> String {
         let firstLine = command.trimmingCharacters(in: .whitespacesAndNewlines).split(separator: "\n", maxSplits: 1).first.map(String.init) ?? ""
         var line = Substring(firstLine)
-        // `cd folder && …`, `cd folder; …`, `NAME=value; …`, `NAME=value …`, `NAME=$(…) && …`: the
-        // setting up, skipped while something follows it.
         while let rest = afterSetup(line), !rest.isEmpty { line = rest }
-        // A script handed in after `<<`: the program and that it runs one.
         if let mark = line.range(of: "<<") {
             var head = line[..<mark.lowerBound].trimmingCharacters(in: .whitespaces)
             if head.hasSuffix(" -") { head = String(head.dropLast(2)) }
             let program = head.split(separator: " ").first.map(String.init) ?? head
             line = Substring(head == program ? String(localized: "\(program) 脚本", bundle: .module) : head)
         }
-        // Paths by their last part; web addresses stay whole.
         let path = /[\w.~@+\-$]*(?:\/[\w.@+\-]+)+/
         let words = line.split(separator: " ", omittingEmptySubsequences: false).map { word -> String in
             guard word.contains("/") else { return String(word) }
@@ -221,8 +195,6 @@ extension TranscriptBuilder {
             // The marks that end a command or an argument stay after the path's name.
             var end = ""
             while let last = text.last, ";,)|&".contains(last) { end = String(last) + end; text = text.dropLast() }
-            // A path in quotes keeps them; an argument that only has slashes in it, as an
-            // expression for sed does, stays as it is.
             var open = "", close = ""
             if let first = text.first, "\"'".contains(first) { open = String(first); text = text.dropFirst() }
             if !open.isEmpty, text.hasSuffix(open) { close = open; text = text.dropLast() }
@@ -234,9 +206,6 @@ extension TranscriptBuilder {
         return lines > 1 && !line.contains("脚本") && !firstLine.contains("<<") ? short + " …" : short
     }
 
-    /// The command after one piece of setting up at its start (a change of folder, a variable,
-    /// one set from a command's output), and the `&&` or `;` that joins them; nil when it does not
-    /// start with one. Quotes and `$(…)` are skipped whole, so what they hold does not end it.
     private static func afterSetup(_ line: Substring) -> Substring? {
         var rest = line.drop { $0 == " " }
         func skipWord() {
@@ -271,8 +240,6 @@ extension TranscriptBuilder {
         return rest.drop { $0 == " " }
     }
 
-    /// How many steps of a kind, on a line of several: the number with its unit, each language
-    /// its own way (“3 命令”, “3 commands”).
     private static func counted(_ icon: StepIcon, _ count: Int) -> String {
         switch icon {
         case .command: String(localized: "steps.commands", defaultValue: "\(count) 命令", bundle: .module)
@@ -286,9 +253,6 @@ extension TranscriptBuilder {
         }
     }
 
-    /// A line for several steps, by what they did: the commands, files read and changed, searches,
-    /// the web, tools, each with its icon and number; thinking and permissions given are part of
-    /// the work, not counted. Past three kinds, the three with most and how many steps more.
     func summary(of steps: [Item]) -> Step {
         var order: [StepIcon] = [], counts: [StepIcon: Int] = [:]
         var read = Set<String>(), changed = Set<String>()
@@ -317,7 +281,6 @@ extension TranscriptBuilder {
                     removed += counted.removed
                 }
             default:
-                // Each kind under the icon its line has; a picture read counts with the files.
                 let icon = line.icon == .image ? StepIcon.read : (line.icon == .create || line.icon == .delete ? .edit : line.icon)
                 count([.command, .read, .edit, .search, .find, .web, .link, .todo, .agent].contains(icon) ? icon : .tool)
             }
@@ -332,7 +295,6 @@ extension TranscriptBuilder {
         }
         let running = steps.contains { $0.status == "running" }
         guard let first = shown.first else {
-            // Only thought: what it thought last, as its own line says it.
             if let thought = steps.last(where: { $0.kind == "reasoning" }) {
                 var line = step(thought)
                 line.glyph = running ? .running : .dot
@@ -367,10 +329,6 @@ extension TranscriptBuilder {
         return (added, removed)
     }
 
-    // MARK: - Summaries, notices, requests
-
-    /// Latin letters and digits stand apart from the Chinese next to them, as the app's own
-    /// sentences write them: a description the agent wrote in English joins the line that way.
     static func spacedLatin(_ text: String) -> String {
         text.replacingOccurrences(of: #"(?<=\p{Han})(?=[A-Za-z0-9])|(?<=[A-Za-z0-9])(?=\p{Han})"#, with: " ", options: .regularExpression)
     }
@@ -379,7 +337,6 @@ extension TranscriptBuilder {
         var result: [Summary] = []
         let agents = items.filter(Self.startsSubagent)
         let running = agents.filter { $0.status == "running" || $0.data["display"]?["status"]?.string == "running" }.count
-        // Only while one still runs: once all are done, their steps say so where they ran.
         if running > 0 {
             if agents.count == 1 {
                 let only = agents[0]
@@ -391,13 +348,10 @@ extension TranscriptBuilder {
                 result.append(Summary(icon: .agents, running: true, text: String(localized: "\(agents.count) 个子代理", bundle: .module), detail: detail))
             }
         }
-        // The turn's snapshot knows every file it changed, the agent's tools or not; without one,
-        // the edits the agent reported.
         if let checkpoint = items.last(where: { $0.kind == "x.checkpoints.turn" }) {
             let files = checkpoint.data["files"]?.array ?? []
             guard !files.isEmpty else { return result }
             let total = checkpoint.data["total"]?.int ?? files.count
-            // No names until it is opened: several files by their number, one by its lines alone.
             let added = files.reduce(0) { $0 + ($1["added"]?.int ?? 0) }, removed = files.reduce(0) { $0 + ($1["removed"]?.int ?? 0) }
             let bare = total == 1 && (added > 0 || removed > 0)
             var summary = Summary(icon: total == 1 ? .file : .files, running: false,
@@ -419,7 +373,6 @@ extension TranscriptBuilder {
             removed += counts.removed
         }
         if !paths.isEmpty {
-            // One file by its lines alone, when they are known.
             let bare = paths.count == 1 && (added > 0 || removed > 0)
             var summary = Summary(icon: paths.count == 1 ? .file : .files, running: false,
                                   text: bare ? "" : String(localized: "\(paths.count) 文件", bundle: .module), detail: "")
@@ -430,7 +383,6 @@ extension TranscriptBuilder {
         return result
     }
 
-    /// Claude Code's tools that have no kind of their own.
     static let namedTools: [String: String] = [
         "EnterPlanMode": String(localized: "进入计划模式", bundle: .module),
         "BashOutput": String(localized: "查看命令输出", bundle: .module),
@@ -438,7 +390,6 @@ extension TranscriptBuilder {
         "KillBash": String(localized: "停止后台命令", bundle: .module)
     ]
 
-    /// What went wrong, by the Host's class of failure, in the app's language.
     static let failures: [String: String] = [
         "usage_limit": String(localized: "额度用完了", bundle: .module),
         "context_full": String(localized: "上下文满了", bundle: .module),
@@ -450,7 +401,6 @@ extension TranscriptBuilder {
         "session": String(localized: "这个对话的 Agent 会话无法续接", bundle: .module)
     ]
 
-    /// Failures the Host words itself, not an agent: its message only says the kind again.
     static let hostWorded: Set<String> = ["host_restart"]
 
     /// `model`: the failed turn's model, named when it is the one that could not be used.
@@ -460,12 +410,9 @@ extension TranscriptBuilder {
             let failure = item.data["code"]?.string == "model_not_found" ? "model" : item.data["class"]?.string ?? ""
             var notice: Notice
             if failure == "model" {
-                // Said in full here; the agent's words would only repeat it.
                 notice = Notice(tone: .failure, text: model.map { String(localized: "无法使用模型 \($0)", bundle: .module) }
                                 ?? String(localized: "无法使用这个模型", bundle: .module), detail: nil)
             } else {
-                // The kind of failure in a few words; the agent's own message under it, or when a
-                // limit lifts.
                 let message = firstLine(item.data["message"]?.string ?? "")
                 let known = Self.failures[failure]
                 var detail = known != nil && !message.isEmpty && !Self.hostWorded.contains(failure) ? message : nil
@@ -481,7 +428,6 @@ extension TranscriptBuilder {
         return Notice(tone: .info, text: display?["title"]?.string ?? item.text, detail: display?["text"]?.string)
     }
 
-    /// A question request's questions, each with what was answered to it, in the order asked.
     func answeredQuestions(_ data: JSONValue) -> [(question: String, answer: String)] {
         let answers = data["answer"]?["answers"]?.object ?? [:]
         func picked(_ value: JSONValue?) -> String {
@@ -503,8 +449,6 @@ extension TranscriptBuilder {
         return firstLine(data["input"]?["command"]?.string ?? data["tool"]?.string ?? String(localized: "请求", bundle: .module))
     }
 
-    /// A request in the words the composer asks it, its paths short from the conversation's folder
-    /// `cwd`.
     public static func request(_ item: Item, cwd: String) -> RequestCard {
         TranscriptBuilder(cwd: cwd, agentName: { $0 }, modelName: { _, _ in nil }, toggled: [], markdown: { _ in [] }).requestCard(item)
     }

@@ -1,11 +1,7 @@
 import AppKit
 import OrZenKit
 
-/// Under an answer: copy it whole, branch a conversation from its turn, put it into Chinese, and
-/// on the right when it came. Shown while the pointer is on the answer's turn; the last answer's
-/// always.
 final class ActionsCell: TranscriptCell {
-    /// What the turn changed, at the line's start: opens to its files.
     private let filesGlyph = GlyphView()
     private let filesLabel = NSTextField(labelWithString: "")
     private let filesChevron = ChevronView()
@@ -17,7 +13,6 @@ final class ActionsCell: TranscriptCell {
     private let time = NSTextField(labelWithString: "")
     private var actions: AnswerActions?
     private var copiedReset: DispatchWorkItem?
-    /// The text scale the pictures were drawn at.
     private var drawnScale: CGFloat = 0
     var onCopy: (() -> String?)?
     var onBranch: (() -> Void)?
@@ -60,7 +55,6 @@ final class ActionsCell: TranscriptCell {
 
     func configure(_ actions: AnswerActions) {
         let same = actions.turnId == self.actions?.turnId
-        // The same pictures, size and gray as the steps' icons above them.
         if actions.itemId != self.actions?.itemId || drawnScale != Theme.fontScale {
             drawnScale = Theme.fontScale
             showCopied(false)
@@ -81,13 +75,11 @@ final class ActionsCell: TranscriptCell {
         translate.image = StepSymbols.translate(color: actions.translated || actions.translating ? Theme.t1 : Theme.t3)
         translate.toolTip = actions.translated ? String(localized: "看原文") : String(localized: "翻译")
         if actions.translating { Shimmer.mask(translate.layer ?? CALayer()) } else { translate.layer?.mask = nil }
-        // Read, so in the quiet text's gray (not the marks'), and set as the files' count is, on its baseline.
         time.attributedStringValue = RowText.line(TimeText.stamp(actions.time), Theme.t3,
                                                   font: .monospacedDigitSystemFont(ofSize: Theme.metaSize, weight: .regular))
         needsLayout = true
     }
 
-    /// In sight or out of it, as the pointer comes onto the answer or leaves.
     func show(_ value: Bool, animated: Bool) {
         guard value != shown else { return }
         shown = value
@@ -104,15 +96,12 @@ final class ActionsCell: TranscriptCell {
 
     override func layout() {
         super.layout()
-        // The first icon lines up with the answer's text.
-        // What the turn changed on the left, as a step's line; at the right the actions, the time last.
         let line = Theme.metaLine
         let top = column.minY + (column.height - line) / 2
         filesGlyph.frame = CGRect(x: column.minX, y: top + (line - Theme.stepIcon) / 2, width: Theme.stepIcon, height: Theme.stepIcon)
         filesLabel.frame = CGRect(x: column.minX + Theme.stepIcon + 8 - 2, y: top, width: filesWidth + 4, height: line)
         filesChevron.frame = CGRect(x: filesLabel.frame.maxX + 4, y: top + (line - ChevronView.size) / 2, width: ChevronView.size, height: ChevronView.size)
         let timeWidth = ceil(time.attributedStringValue.size().width) + 4
-        // Its last digit on the column's edge: a label keeps 2 points beside its text.
         time.frame = CGRect(x: column.maxX + 2 - timeWidth, y: top, width: timeWidth, height: line)
         let size = max(24, Theme.metaLine + 6)
         var x = time.frame.minX - 10
@@ -148,8 +137,6 @@ final class ActionsCell: TranscriptCell {
     @objc private func translateIt() { onTranslate?() }
 }
 
-/// Where a branched conversation left the one it came from: a quiet line across the column with
-/// a word in its middle; clicked, the conversation it came from opens.
 final class ForkCell: TranscriptCell {
     private let label = NSTextField(labelWithString: "")
     private let left = FillView(fill: Theme.line, radius: 0)

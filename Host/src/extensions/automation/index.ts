@@ -4,19 +4,14 @@ import { HostError } from '../../contracts/errors.ts';
 import { calendarOf, registerAgentSchedules } from './agent-schedules.ts';
 import { localTime, nextTime, zoneName } from './calendar.ts';
 
-/// The settings, as `host.settings()` gives them with the defaults filled in.
 type AutomationSettings = {
-  /// Continue a turn that hit a usage limit once the limit resets.
   resumeOnLimit: boolean;
-  /// Continue a turn a Host restart interrupted.
   resumeOnRestart: boolean;
 };
 
 const CONTINUE_TEXT = '继续刚才被中断的工作。';
 const MAX_FOLLOW_UP_MINUTES = 24 * 60;
 const LATE_FOLLOW_UPS = '你约的提醒到时间时你还在工作，现在一并送达：';
-/// What the agent is told in a turn a schedule started; in one it set itself, which ends quietly,
-/// how what it finds reaches the user.
 const SCHEDULED_NOTE = 'A schedule sent this. If it finds nothing new to tell or do, call nothing_new and end the turn without writing anything about it.';
 const QUIET_NOTE = 'The user is not notified when this turn ends: call notify_user when what it finds is for them, then end the turn without writing more, as the message is all they need to read of it.';
 /// A turn that keeps being cut by restarts, as one that makes the Host crash would, is continued
@@ -28,42 +23,31 @@ export interface AutomationOptions {
   afterResetMs?: number;
   /// Agents and the network need a moment after the Host starts.
   afterRestartMs?: number;
-  /// How often a follow-up due while its conversation works looks again.
   followUpRecheckMs?: number;
 }
 
-/// `background`: a restart cut work the agent went on with after its turn ended.
 type Reason = 'usage_limit' | 'host_restart' | 'background';
 
 interface ResumeInput {
   turnId: string;
   reason: Reason;
-  /// Which continuation in a row after restarts this is.
   chain?: number;
   /// What a restart cut that will not report back.
   cut?: string[];
 }
 
-/// What automation keeps on a turn it sent.
 interface ContinuationMeta {
   reason?: Reason | 'scheduled';
   chain?: number;
-  /// The schedule that sent it.
   schedule?: string;
-  /// The agent found nothing new in it (`nothing_new`): the turn ends quietly, folded in the apps.
   nothingNew?: boolean;
 }
 
-/// A message to send at a time, once, every few minutes or at times of day (`daily`, this
-/// machine's local "HH:MM"), on some weekdays (`days`, ISO). A schedule that creates its
-/// conversation keeps sending into the one it created. `quiet`: an agent's own, whose turns end
-/// without telling the user.
 export interface Schedule {
   conversationId: string | null;
   create: NewConversation | null;
   text: string;
   everyMinutes: number | null;
-  /// Sends left, when limited.
   times: number | null;
   until: number | null;
   daily?: string[] | null;
@@ -74,7 +58,6 @@ export interface Schedule {
 interface ScheduleProgress {
   conversationId: string | null;
   sent: number;
-  /// When a follow-up came due, while it waits for its conversation to be free.
   dueSince?: number;
 }
 
@@ -83,9 +66,7 @@ interface ScheduleProgress {
 /// for each, ahead of what the user sends next.
 interface FollowUps {
   open(): Task[];
-  /// Taken into a message another follow-up sent; each ends without sending when it runs.
   merged: Set<string>;
-  /// Conversations a follow-up is being sent to.
   sending: Set<string>;
   recheckMs: number;
 }
@@ -106,7 +87,6 @@ export function automation({ afterResetMs = 30_000, afterRestartMs = 10_000, fol
       const settings = () => host.settings() as AutomationSettings;
 
       host.on('turnEnded', (conversation, turn) => {
-        // A stopped turn stops what the agent set to come back to as well.
         if (turn.status === 'interrupted') {
           for (const task of followUps.open().filter(entry => entry.followUp && entry.conversationId === conversation.id)) {
             followUps.merged.add(task.id);
@@ -115,7 +95,6 @@ export function automation({ afterResetMs = 30_000, afterRestartMs = 10_000, fol
         }
         const plan = resumePlan(host, turn, settings(), delays);
         if (plan) host.tasks.schedule({ kind: 'resume', conversationId: conversation.id, ...(plan.input.reason === 'host_restart' ? { continuesTurn: turn.id } : {}), ...plan });
-        // Messages queued behind a cut turn wait for its continuation, then go on.
         const meta = turn.ext.automation as ContinuationMeta | undefined;
         if ((meta?.reason === 'host_restart' || meta?.reason === 'usage_limit') && turn.status === 'completed' && conversation.queueHeld) {
           host.resumeQueue(conversation.id).catch(error => host.log('queue.resume.failed', { conversationId: conversation.id, error: String(error) }));
@@ -131,7 +110,6 @@ export function automation({ afterResetMs = 30_000, afterRestartMs = 10_000, fol
         });
       });
 
-      /// The schedules still to send; each new one and each cancel writes back only these.
       const open = () => (host.state.get<string[]>('schedules') ?? []).flatMap(id => {
         const task = host.read.task(id);
         return task && ['scheduled', 'running'].includes(task.status) ? [task] : [];
@@ -146,8 +124,6 @@ export function automation({ afterResetMs = 30_000, afterRestartMs = 10_000, fol
         return task;
       };
 
-      /// `{conversationId | create, text, at?, everyMinutes?, times?, until?, label?}`: sends the
-      /// text at `at` (now when omitted), then every `everyMinutes` while `times` and `until` allow.
       host.method('schedule', params => {
         const conversationId = typeof params.conversationId === 'string' ? params.conversationId : null;
         if (conversationId) host.read.requireConversation(conversationId);
@@ -166,16 +142,6 @@ export function automation({ afterResetMs = 30_000, afterRestartMs = 10_000, fol
         };
         const label = typeof params.label === 'string' && params.label.trim() ? params.label.trim() : schedule.everyMinutes ? '循环消息' : '定时消息';
         return describeTask(plan(schedule, at, label));
-      });
-
-      host.method('schedules', params => open()
-        .filter(task => typeof params.conversationId !== 'string' || task.conversationId === params.conversationId)
-        .map(describeTask));
-
-      host.method('unschedule', params => {
-        host.tasks.cancel(String(params.id ?? ''));
-        host.state.set('schedules', open().map(entry => entry.id));
-        return null;
       });
 
       registerAgentSchedules(host, (schedule, at, label) => plan(schedule, at, label), open);
@@ -214,7 +180,6 @@ export function automation({ afterResetMs = 30_000, afterRestartMs = 10_000, fol
           const senders = host.read.turnItems(running.id, 'user').map(item => item.data.from as Sender | undefined);
           const byUser = senders.some(from => from?.kind === 'user');
           if (meta?.reason !== 'scheduled' || byUser) {
-            // A task's parent takes its answer by other means, and waits for it.
             const others = !host.read.requireConversation(context.conversationId).parentId && [running.from, ...senders].some(from => from?.kind === 'agent');
             if (!others) return { text: byUser ? 'The user wrote to you during this turn: answer them.' : 'Only for a turn a schedule, a follow-up or another conversation started; this one is not.', isError: true };
             host.noAnswer(context.conversationId);
@@ -231,7 +196,6 @@ export function automation({ afterResetMs = 30_000, afterRestartMs = 10_000, fol
   };
 }
 
-/// When and why to continue a turn that just ended, or nothing.
 function resumePlan(host: HostApi, turn: Turn, settings: AutomationSettings, delays: Required<AutomationOptions>) {
   const failure = turn.failure;
   if (failure?.class === 'usage_limit' && settings.resumeOnLimit && failure.resetAt) {
@@ -246,8 +210,6 @@ function resumePlan(host: HostApi, turn: Turn, settings: AutomationSettings, del
   if (failure?.class !== 'host_restart' || !settings.resumeOnRestart) return null;
   const meta = turn.ext.automation as ContinuationMeta | undefined;
   const chain = meta?.reason === 'host_restart' ? meta.chain ?? 1 : 0;
-  // Only a turn that ran in a native session has something to go on with, and one that stood
-  // waiting for the user, whose request the restart expired, stays for them.
   if (chain >= MAX_RESTART_CONTINUATIONS || !turn.threadId) return null;
   if (host.read.turnItems(turn.id, 'request').some(request => request.status === 'expired')) return null;
   return {
@@ -256,7 +218,6 @@ function resumePlan(host: HostApi, turn: Turn, settings: AutomationSettings, del
   };
 }
 
-/// How often work a restart cut in the background looks again at a conversation left to the user.
 const LEFT_RECHECK_MS = 5 * 60_000;
 
 /// Sends the continuation if nothing changed since the turn stopped: the conversation is still
@@ -285,7 +246,6 @@ async function resume(host: HostApi, task: Task, settings: () => AutomationSetti
     if (conversation.status !== 'idle') return skip('对话正在运行或等待回答');
     if (later.length) return skip('之后已有新的消息');
   }
-  // Who asked goes on asking: a conversation here, or one on another machine.
   const from = turn.from;
   const asker = from.kind !== 'agent' ? null
     : from.machine ? { machine: from.machine, conversationId: from.conversationId }
@@ -303,15 +263,11 @@ function backgroundText(cut: string[]): string {
   return ['Host 重启时，你在后台运行的这些工作被中断了，不会再送回结果：', ...cut.map(entry => `- ${entry}`), '需要的话重新开始它们。'].join('\n');
 }
 
-/// A line naming a piece of background work.
 function describe(item: Item): string {
   const name = [item.data.description, item.data.title, item.data.tool].find(value => typeof value === 'string' && value.trim());
   return String(name ?? item.kind).trim().slice(0, 200);
 }
 
-/// Sends one scheduled message, then sleeps until the next one. Times missed while the Host was
-/// down or the Mac slept are skipped, not sent in a burst; so is a time whose message from before
-/// still waits in the queue.
 async function sendScheduled(host: HostApi, task: Task, followUps: FollowUps): Promise<TaskOutcome> {
   const schedule = task.input as Schedule;
   const progress = (task.checkpoint as ScheduleProgress | null) ?? { conversationId: schedule.conversationId, sent: 0 };
@@ -333,7 +289,6 @@ async function sendScheduled(host: HostApi, task: Task, followUps: FollowUps): P
     const now = Date.now();
     const dueAt = (entry: Task) => (entry.checkpoint as ScheduleProgress | null)?.dueSince ?? entry.dueAt;
     const others = followUps.open().filter(entry => entry.id !== task.id && entry.followUp && entry.conversationId === conversation.id && dueAt(entry) <= now);
-    // One the task runner already picked up, from before this, ends when it runs.
     for (const other of others) {
       followUps.merged.add(other.id);
       host.tasks.cancel(other.id);
@@ -344,7 +299,6 @@ async function sendScheduled(host: HostApi, task: Task, followUps: FollowUps): P
     }
     followUps.sending.add(conversation.id);
   }
-  // Only a follow-up marks its conversation as being sent to, and clears the mark.
   const marked = Boolean(task.followUp && conversation);
   const sent = await host.send({
     requestId: `automation:scheduled:${task.id}:${progress.sent}`, text, delivery: 'queue',

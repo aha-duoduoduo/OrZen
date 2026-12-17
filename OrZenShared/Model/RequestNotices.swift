@@ -1,9 +1,6 @@
 import OrZenKit
 import UserNotifications
 
-/// Takes a request's notification out of the system's list once nothing waits there any more:
-/// answered on another device, withdrawn by who asked, or lapsed. Notices of an ended turn and an
-/// extension's stay. The Mac's and the phone's, whoever posted them.
 @MainActor
 enum RequestNotices {
     private struct Shown: Sendable {
@@ -11,18 +8,14 @@ enum RequestNotices {
         var route: NotificationRoute
     }
 
-    /// Against what the machine says waits now: called once it has been caught up with, and as a
-    /// conversation stops waiting.
     static func takeBack(on host: HostModel) {
         Task {
             let shown = await shown()
-            // Looked at only now: what was shown is older than this.
             guard host.isConnected, let hostId = host.connection.hostId else { return }
             remove(shown.filter { $0.route.hostId == hostId && !waits($0.route, on: host) })
         }
     }
 
-    /// Those of requests a push says are closed, the app woken by it with no machine reached.
     static func takeBack(closed requests: [String]) async {
         remove(await shown().filter { $0.route.requestId.map(requests.contains) == true })
     }

@@ -16,7 +16,6 @@ HOST_DIR="$(cd "$DIR/.." && pwd)"
 source "$HOST_DIR/bin/identity.sh"
 IDENTIFIER="$(identity ORZEN_HOST_ID)"
 MINIMUM="26.0"
-# Every request names the service itself; this line says where it came from.
 PURPOSE="OrZen 里的智能体发起了这个请求。"
 PURPOSES=(
   NSAppleEventsUsageDescription NSSystemAdministrationUsageDescription

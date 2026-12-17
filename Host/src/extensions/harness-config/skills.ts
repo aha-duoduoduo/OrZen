@@ -10,9 +10,7 @@ import { HostError } from '../../contracts/errors.ts';
 import { replaceFolder } from '../shared/files.ts';
 
 const run = promisify(execFile);
-/// Not part of a skill, and what makes a folder differ from its copy for no reason.
 const SKIPPED = /^(\.DS_Store|node_modules|\.git|__pycache__)$/;
-/// One message's worth; the socket takes 16 MB and base64 adds a third.
 const PAGE_BYTES = 4 * 1024 * 1024;
 const INCOMING = '.orzen-incoming-';
 const INCOMING_KEPT_MS = 60 * 60 * 1000;
@@ -22,17 +20,14 @@ const SEARCH_DEPTH = 4;
 export interface SkillSummary {
   hash: string;
   size: number;
-  /// When any of its files last changed, in milliseconds since the epoch.
   modified: number;
   description: string;
 }
 
-/// Part of a file on its way to another machine.
 export interface SkillChunk {
   path: string;
   mode: number;
   offset: number;
-  /// Base64.
   data: string;
 }
 
@@ -41,7 +36,6 @@ export interface SkillCursor {
   offset: number;
 }
 
-/// Names a folder holds: a skill is a folder with a SKILL.md, or a link to one that is gone.
 export async function skillsIn(folder: string): Promise<{ name: string; path: string; broken: boolean }[]> {
   const entries = await readdir(folder).catch(() => [] as string[]);
   const found = await Promise.all(entries.filter(name => !name.startsWith('.')).map(async name => {
@@ -53,7 +47,6 @@ export async function skillsIn(folder: string): Promise<{ name: string; path: st
   return found.filter(entry => entry !== null);
 }
 
-/// The skill's files, links followed, in an order every machine agrees on.
 async function files(root: string): Promise<string[]> {
   const seen = new Set<string>();
   const walk = async (folder: string): Promise<string[]> => {
@@ -94,7 +87,6 @@ function frontMatter(text: string): Record<string, string> {
   }));
 }
 
-/// One message of the skill's files, from where the last ended. A large file comes in parts.
 export async function readPage(folder: string, cursor: SkillCursor | null): Promise<{ chunks: SkillChunk[]; next: SkillCursor | null }> {
   const list = await files(folder);
   const chunks: SkillChunk[] = [];
@@ -106,7 +98,6 @@ export async function readPage(folder: string, cursor: SkillCursor | null): Prom
     const handle = await open(path, 'r');
     try {
       const { size, mode } = await handle.stat();
-      // A file cut short since the last page has nothing more past its end.
       const length = Math.max(0, Math.min(size - offset, room));
       const bytes = Buffer.alloc(length);
       const { bytesRead } = length ? await handle.read(bytes, 0, length, offset) : { bytesRead: 0 };
@@ -135,7 +126,6 @@ export async function receive(place: string, upload: string, chunks: SkillChunk[
     if (!Number.isSafeInteger(chunk.offset) || chunk.offset < 0) throw new HostError('invalid', '位置不对');
     await mkdir(dirname(path), { recursive: true });
     const bytes = Buffer.from(chunk.data, 'base64');
-    // Each part goes where it belongs in the file, in whatever order the parts come.
     const handle = await open(path, existsSync(path) ? 'r+' : 'w', fileMode(chunk.mode));
     try {
       await handle.write(bytes, 0, bytes.length, chunk.offset);
@@ -146,7 +136,6 @@ export async function receive(place: string, upload: string, chunks: SkillChunk[
   return incoming;
 }
 
-/// What can run stays runnable; a read-only copy would only get in the way of replacing it.
 const fileMode = (mode: number) => 0o644 | (mode & 0o111);
 
 /// Uploads a failed copy left behind.
@@ -159,14 +148,12 @@ export async function sweepIncoming(place: string): Promise<void> {
   }
 }
 
-/// Makes `incoming` the skill `name` in the folder, in place of anything there.
 export async function install(incoming: string, folder: string, name: string): Promise<void> {
   if (!existsSync(join(incoming, 'SKILL.md'))) throw new HostError('invalid', '这个文件夹里没有 SKILL.md');
   await mkdir(folder, { recursive: true });
   await replaceFolder(incoming, join(folder, name), removeFolder);
 }
 
-/// Gone, also when read-only. A link goes without touching what it points at.
 export async function removeFolder(path: string): Promise<void> {
   const entry = await lstat(path).catch(() => null);
   if (!entry) return;
@@ -181,8 +168,6 @@ async function makeWritable(folder: string): Promise<void> {
   }
 }
 
-/// An agent leaves a folder other agents share: those that read this skill from there, or through a
-/// link to it, keep it in folders of their own.
 export async function leaveShared(shared: string, name: string, others: NativeSkillFolders[]): Promise<void> {
   const path = join(shared, name);
   if (!(await lstat(path).catch(() => null))) return;
@@ -190,7 +175,6 @@ export async function leaveShared(shared: string, name: string, others: NativeSk
   const keeping = (await Promise.all(others.map(async other => {
     const own = join(other.own, name);
     const entry = await lstat(own).catch(() => null);
-    // An agent linked to this folder reads it from here as well, whichever folders it has.
     if (entry?.isSymbolicLink() && real && await realpath(own).catch(() => null) === real) {
       await rm(own);
       return [other];
@@ -205,8 +189,6 @@ export async function leaveShared(shared: string, name: string, others: NativeSk
   await removeFolder(path);
 }
 
-/// A skill from a git repository: the repository itself, a path in it, or its only one. A GitHub
-/// address may name the branch and the path, as a browser shows them.
 export async function cloneSkill(url: string, path: string | null): Promise<{ folder: string; name: string; remove: () => Promise<void> }> {
   const parsed = /^(https:\/\/github\.com\/[^/]+\/[^/]+?)(?:\.git)?\/tree\/([^/]+)(?:\/(.+?))?\/?$/.exec(url);
   const repository = parsed?.[1] ?? url;
@@ -243,7 +225,6 @@ async function skillFolders(folder: string, depth: number): Promise<string[]> {
   return nested.flat();
 }
 
-/// A copy of a skill folder made next to where it goes, without what does not travel.
 export async function stage(source: string, place: string): Promise<string> {
   const incoming = join(place, `${INCOMING}${randomBytes(4).toString('hex')}`);
   await mkdir(place, { recursive: true });

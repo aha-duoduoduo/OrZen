@@ -8,7 +8,6 @@
 enum RequestMark {
     case ask, choices, command, tool, edit, read, plan, machine
 
-    /// A permission's mark by what it is for: `command`, `file_change`, `file_read`, or a tool.
     static func permission(_ action: String?) -> RequestMark {
         switch action {
         case "command": .command
@@ -42,7 +41,6 @@ enum ChoiceSymbols {
     static let denyAll = "nosign"
     static let edits = "pencil"
     static let asks = "bubble.left"
-    /// What it does is checked first, by the agent itself.
     static let judges = "checkmark.shield"
     static let open = "lock.open"
     static let password = "key"

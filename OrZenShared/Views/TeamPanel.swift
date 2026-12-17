@@ -1,14 +1,9 @@
 import OrZenKit
 import SwiftUI
 
-/// A project's team: its conversations grouped by whether they need you, run or rest, each with
-/// its role, where it runs and the tasks in its hands; the task board, whose states can be changed;
-/// and the conversation releasing the project, when one is. A conversation opens with a click. It
-/// reads the board again whenever the Host says it changed.
 struct TeamPanel: View {
     var host: HostModel
     var cwd: String
-    /// Opens a conversation of the project; the panel goes.
     var open: (String) -> Void
     var close: () -> Void
     @State private var board = TeamBoard()
@@ -56,14 +51,11 @@ struct TeamPanel: View {
         .task(id: host.teamChanges[cwd]) { await load() }
     }
 
-    /// Where the rows' boxes and the release's start: on the Mac the sheet's own padding is the
-    /// edge; on the phone they keep in from the screen's edges, as the list's rows do.
     #if os(macOS)
     private static let edge: CGFloat = 0
     #else
     private static let edge: CGFloat = 8
     #endif
-    /// The rows' marks start this far in their boxes, the section labels at the same place.
     private static let inset: CGFloat = 12
 
     private var header: some View {
@@ -203,7 +195,6 @@ struct TeamPanel: View {
     }
 }
 
-/// The coordinator's mark after its name, as the lists show it; a role is the conversation's name.
 struct CoordinatorMark: View {
     var body: some View {
         Image(systemName: "point.3.connected.trianglepath.dotted")
@@ -213,7 +204,6 @@ struct CoordinatorMark: View {
     }
 }
 
-/// A conversation's state as the list's rows end in it, still: not seen yet, it has a hole in its middle.
 private struct Dot: View {
     var state: StateDot
 
@@ -230,9 +220,7 @@ private struct Dot: View {
     }
 }
 
-/// A row that lights up under the pointer and under a press, as the app's list rows do.
 private struct RowPress: ButtonStyle {
-    /// As the lists' rows are rounded.
     #if os(macOS)
     static let radius = Theme.fillRadius(Theme.control)
     #else

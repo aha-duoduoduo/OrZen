@@ -6,19 +6,15 @@ import UIKit
 import CryptoKit
 import OrZenKit
 
-/// The view a file's source is typed in, as each app makes it, and how it asks and tells about
-/// the file over itself.
 @MainActor
 protocol SourceEditing: AnyObject {
     init(text: String, language: String?, wraps: Bool)
     var source: String { get set }
-    /// A word is still being put together, its letters not yet what is meant.
     var isComposing: Bool { get }
     var onChange: (() -> Void)? { get set }
     var onSave: (() -> Void)? { get set }
     /// Whether what was typed goes over the file `name`, which something else changed meanwhile.
     func askKeepingMine(_ name: String, _ answer: @escaping @MainActor (Bool) -> Void)
-    /// Why the file was not written.
     func tell(_ message: String)
 }
 
@@ -27,7 +23,6 @@ protocol SourceEditing: AnyObject {
 /// the meantime is not written over without asking.
 @MainActor
 final class FileEditing<Editor: SourceEditing> {
-    /// More than this is not edited here.
     private static var limit: Int { 2 << 20 }
     let editor: Editor
     /// Writing has failed and the file does not say what the editor does.
@@ -36,10 +31,8 @@ final class FileEditing<Editor: SourceEditing> {
     private let host: HostModel
     private let path: String
     private let conversationId: String?
-    /// The file's name, as what asks about it says.
     var name: String { (path as NSString).lastPathComponent }
     private var saved: String
-    /// What the file was when last read or written; nil writes over whatever it is.
     private var base: String?
     private var writing: Task<Void, Never>?
     private var pending: Task<Void, Never>?
@@ -79,7 +72,6 @@ final class FileEditing<Editor: SourceEditing> {
         pending?.cancel()
         pending = Task { [weak self] in
             try? await Task.sleep(for: .seconds(1))
-            // Not while a word is still being put together: its letters are not what is meant.
             while self?.editor.isComposing == true, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(300)) }
             guard !Task.isCancelled else { return }
             await self?.save()
@@ -122,7 +114,6 @@ final class FileEditing<Editor: SourceEditing> {
         return false
     }
 
-    /// Ending the editing where nothing can ask any more: the card is gone.
     func saveLast(_ report: @escaping (String) -> Void) {
         Task { [self] in
             if await save(quietly: true) { return }
@@ -163,17 +154,13 @@ struct EditingError: LocalizedError {
     var errorDescription: String? { message }
 }
 
-/// A file's source as it is typed in: code in its language's colors, the rest plain.
 enum SourceText {
-    /// Past this, colors stay as they were read: setting them again on each change would be felt.
     private static let recolorLimit = 200_000
 
-    /// What colors it, for a file with a language of its own.
     static func language(of path: String) -> String? {
         wraps(path) ? nil : (path as NSString).pathExtension.lowercased()
     }
 
-    /// Prose reads wrapped; code keeps its lines, where there is room to.
     static func wraps(_ path: String) -> Bool {
         ["md", "markdown", "txt"].contains((path as NSString).pathExtension.lowercased())
     }
@@ -189,7 +176,6 @@ enum SourceText {
         return result
     }
 
-    /// Colors what was typed, leaving the text and the caret alone.
     static func recolor(_ storage: NSTextStorage, language: String?, wraps: Bool) {
         guard language != nil, storage.length <= recolorLimit else { return }
         let colored = styled(storage.string, language: language, wraps: wraps)

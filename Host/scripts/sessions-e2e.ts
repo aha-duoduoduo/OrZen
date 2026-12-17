@@ -20,7 +20,6 @@ import { hostVersion } from '../src/server/version.ts';
 import { e2eConfig, runE2E, step, turn, type Message } from './e2e-client.ts';
 
 const home = claudeHome(process.env);
-// The folder conversations move to; the run's project is the one they start in.
 const second = realpathSync(mkdtempSync(join(tmpdir(), 'orzen-sessions-b-')));
 let codex: CodexDriver;
 
@@ -37,7 +36,6 @@ await runE2E('sessions', {
     try {
       const agents = (await client.call('agents.list')).agents as Message[];
 
-      // E2E_AGENTS=codex runs one of them.
       for (const agent of (process.env.E2E_AGENTS ?? 'claude-code,codex').split(',')) {
         const status = agents.find(entry => entry.id === agent);
         assert.equal(status?.available, true, status?.reason ?? `${agent} 不可用`);
@@ -107,8 +105,6 @@ await runE2E('sessions', {
   },
   cleanup: ({ project }) => {
     rmSync(second, { recursive: true, force: true });
-    // Claude Code's folders for the two: their sessions are gone, the memory it starts for a folder
-    // is left.
     for (const folder of [projectFolder(home, project), projectFolder(home, second)]) rmSync(folder, { recursive: true, force: true });
   }
 });

@@ -8,22 +8,15 @@ type Values = Record<string, unknown>;
 
 const isObject = (value: unknown): value is Values => !!value && typeof value === 'object' && !Array.isArray(value);
 
-/// Settings the apps share for this machine, such as the default agent and each agent's default
-/// model, reasoning effort and permission mode. Each machine keeps its own, since each has its own
-/// agents. The Host stores them as the apps write them, so a new setting needs no change here; of
-/// them it tells the kernel only the projects' names (`hooks.projectName`), which notifications
-/// and agents show.
 export function preferences(): Extension {
   return {
     name: 'preferences',
     setup(host) {
       const current = () => host.state.get<Values>('values') ?? {};
 
-      /// Keeps the settings and tells every connection them as they now are (`changed`).
       const keep = (values: Values) => {
         if (Buffer.byteLength(JSON.stringify(values)) > MAX_BYTES) throw new HostError('invalid', '设置太大');
         host.state.set('values', values);
-        // Every device shows them at once, as the usage rings' order set on another.
         host.push({ all: true }, 'changed', values);
         return values;
       };
@@ -40,7 +33,6 @@ export function preferences(): Extension {
 
       host.method('get', () => current());
 
-      /// Merges `values` into the stored settings; a null value removes that setting.
       host.method('set', params => {
         const values = params.values;
         if (!isObject(values)) throw new HostError('invalid', '设置必须是对象');
@@ -49,10 +41,6 @@ export function preferences(): Extension {
         return keep(merged);
       });
 
-      /// Changes one setting where `path` leads, against what is stored then, so two devices
-      /// changing different ones at the same moment both keep theirs: `value` takes its place (null
-      /// removes it, and the objects that leaves empty), or `add` and `remove` put an item in the
-      /// list there or take it out.
       host.method('change', params => {
         const path = params.path;
         if (!Array.isArray(path) || path.length === 0 || !path.every(key => typeof key === 'string' && key)) throw new HostError('invalid', '设置的位置必须是名称列表');
@@ -77,7 +65,6 @@ export function preferences(): Extension {
           const others = list.filter(each => JSON.stringify(each) !== JSON.stringify(item));
           parent[last] = given[0] === 'add' ? [...others, item] : others.length ? others : null;
         }
-        // What is left empty goes, from the setting out.
         for (let depth = parents.length - 1, key = last; depth >= 0; key = path[--depth] as string) {
           const value = parents[depth]![key];
           if (value !== null && !(isObject(value) && Object.keys(value).length === 0)) break;

@@ -21,20 +21,17 @@ if (args.includes('--version')) {
   process.exit(0);
 }
 if (args.includes('-p')) {
-  // 慢一点 in the prompt: the answer takes three seconds, as a model writing a title may.
   if (args.at(-1)?.includes('慢一点')) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 3000);
   process.stdout.write(`${args.at(-1)?.split('回答：').slice(1).at(-1)?.split('\n')[0] ?? '替身的回答'}\n`);
   process.exit(0);
 }
 
 const sessionId = args[args.indexOf('--session-id') + 1] ?? 'none';
-/// The model a session starts with, as Pi's settings name it; ORZEN_PI_MODEL stands for them.
 const starting = (process.env.ORZEN_PI_MODEL ?? 'deepseek/deepseek-flash').split('/');
 const write = (record: Record<string, unknown>) => process.stdout.write(`${JSON.stringify(record)}\n`);
 const dialogs = new Map<string, (answer: Record<string, unknown>) => void>();
 const userEntries: string[] = [];
 let aborted = false;
-/// What the session holds, as `get_session_stats` reports it.
 let contextTokens = 1200;
 
 const longAnswer = [
@@ -55,7 +52,6 @@ const longAnswer = [
   '最后补充一点：打开一个已经结束的对话、翻看历史、切换对话时，文字都直接显示，不播放这个效果，所以不会拖慢这些操作。'
 ].join('\n');
 
-/// An answer with a table, a list after it and a code block (表格回答): for choosing words around them.
 const tableAnswer = [
   '晚高峰的数字出来了，先看表格。',
   '',
@@ -75,10 +71,8 @@ const tableAnswer = [
   '下一步限制同一台设备在一段时间内只切一次地区。'
 ].join('\n');
 
-/// 一次说完: every answer of the run arrives whole, for seeding a conversation with many turns fast.
 let instant = false;
 
-/// The long answer, a piece at a time: sizes and pauses that change as a model's and the network's do.
 async function streamLong(text = longAnswer, rhythm?: string): Promise<void> {
   if (instant) {
     write({ type: 'message_update', assistantMessageEvent: { type: 'text_delta', contentIndex: 0, delta: text } });
@@ -88,7 +82,6 @@ async function streamLong(text = longAnswer, rhythm?: string): Promise<void> {
   const random = () => { seed = (seed * 9301 + 49297) % 233280; return seed / 233280; };
   const rate = rhythm ? { 慢: 30, 中: 90, 快: 220, 阵: 90 }[rhythm] : undefined;
   if (rate) {
-    // By the clock, so a late timer does not slow it.
     const started = performance.now();
     for (let at = 0, due = 0; at < text.length && !aborted;) {
       const pause = rhythm === '阵' ? 0.7 + random() * 0.6 : 0.04 + random() * 0.06;
@@ -110,8 +103,6 @@ async function streamLong(text = longAnswer, rhythm?: string): Promise<void> {
   }
 }
 
-/// ORZEN_PI_ANSWERS: a JSON file of prompts and how to answer each, for made-up conversations shown
-/// in screenshots: `{"<prompt>": {"tools": [["bash", {"command": "…"}], …], "answer": "…"}}`.
 const scripted: Record<string, { tools?: [string, Record<string, unknown>][]; answer: string }> =
   process.env.ORZEN_PI_ANSWERS ? JSON.parse(readFileSync(process.env.ORZEN_PI_ANSWERS, 'utf8')) : {};
 
@@ -131,8 +122,6 @@ const codeCopyAnswer = [
   '示例结束。'
 ].join('\n');
 
-/// Turns run: tool calls are told apart by it, as an agent's ids differ from turn to turn and the
-/// Host takes a repeated id for the same call.
 let runs = 0;
 
 async function run(text: string): Promise<void> {
@@ -152,8 +141,6 @@ async function run(text: string): Promise<void> {
     write({ type: 'agent_settled', aborted });
     return;
   }
-  // 连着 N 遍: long answers and ones with a table and code, one after another in a single answer,
-  // for watching one arrive for a minute.
   const times = Number(/连着 (\d+) 遍/.exec(text)?.[1] ?? 0);
   const longText = text === '代码复制测试' ? codeCopyAnswer
     : times ? Array.from({ length: times }, (_, index) => (index % 2 ? tableAnswer : longAnswer)).join('\n\n')
@@ -164,15 +151,12 @@ async function run(text: string): Promise<void> {
   // turn ahead of its work, as the messages another conversation sends one after another do.
   const before = Number(/先等 (\d+) 秒/.exec(text.replace(/发给 [^\s：]+：[^\n]+/, ''))?.[1] ?? 0);
   if (before) await new Promise(resolve => setTimeout(resolve, before * 1000));
-  // 中途压缩: it compacts itself within the turn, then works on until it is stopped, so the turn is
-  // still running however long the Host takes to read what it holds; it holds less from then on.
   if (text.includes('中途压缩')) {
     write({ type: 'compaction_start', reason: 'threshold' });
     contextTokens = 300;
     write({ type: 'compaction_end', reason: 'threshold', result: { summary: 'lorem' } });
     while (!aborted) await new Promise(resolve => setTimeout(resolve, 20));
   }
-  // 工作过程: as an agent at work says what it does between its tool calls, each said in pieces.
   if (text.includes('工作过程')) {
     const said = ['我先看一下提交记录里这次改了哪些文件，再决定从哪里开始检查。', '提交里改了正文的放出和淡入两处。接下来在模拟器里录一段，看看回到前台时是不是直接显示。'];
     for (const [index, words] of said.entries()) {
@@ -205,7 +189,6 @@ async function run(text: string): Promise<void> {
     }
     write({ type: 'tool_execution_start', toolCallId: `step_${runs}_${step}`, toolName: 'bash', args: { command: `echo ${step}` } });
     write({ type: 'tool_execution_end', toolCallId: `step_${runs}_${step}`, toolName: 'bash', result: { content: [{ type: 'text', text: `${step}\n` }] }, isError: false });
-    // Some 200 a second, already far more than an agent does, so the Host gets to what else it is asked.
     if (step % 10 === 0) await new Promise(resolve => setTimeout(resolve, 50));
   }
   write({ type: 'message_start', message: { role: 'assistant', content: [] } });
@@ -221,7 +204,6 @@ async function run(text: string): Promise<void> {
     write({ type: 'agent_settled', aborted });
     return;
   }
-  // What it sends is the other conversation's to do: its sleep and its answer are not this run's.
   const relayed = /发给 ([^\s：]+)：([^\n]+)/.exec(text);
   const own = relayed ? text.replace(relayed[0], '') : text;
   const said = own.split('回话：').slice(1).at(-1)?.split('\n')[0] ?? (process.env.ORZEN_TEST_ENGLISH ? `Got it: ${text}` : `收到：${text}`);
@@ -235,7 +217,6 @@ async function run(text: string): Promise<void> {
       usage: { input: 100, output: 20, cacheRead: 50, cacheWrite: 0, reasoning: 5, totalTokens: 170, cost: { total: 0.001 } }
     }
   });
-  // In English (ORZEN_TEST_ENGLISH), “Run …” asks too, for the review video.
   if (process.env.ORZEN_PI_ASK === '1' || text.includes('请求授权') || (process.env.ORZEN_TEST_ENGLISH && /^Run /.test(text))) {
     // “请求授权：改 <文件>” or “读 <文件>” asks for that file instead of running ls.
     const file = /请求授权：([改读]) (\S+)/.exec(text);
@@ -248,7 +229,6 @@ async function run(text: string): Promise<void> {
     }
   }
   if (text.includes('提问')) {
-    // As an agent asks: two questions, four choices each, the descriptions long enough to wrap.
     const questions = process.env.ORZEN_TEST_ENGLISH ? [
       { question: 'What is this project mainly for? I will set the direction by it.', header: 'Direction', multiSelect: false, options: [
         { label: 'A command tool for developers', description: 'For agents or the command line: give instructions and line up tasks (the direction of the sketches)' },
@@ -289,7 +269,6 @@ async function run(text: string): Promise<void> {
   const telling = /提醒你：([^。\n]+。?)/.exec(own);
   if (telling) await callHostTool('notify_user', { message: telling[1]! });
   if (own.includes('没有新内容')) await callHostTool('nothing_new', {});
-  // 委派 <title>：<prompt>: a subagent on Pi that goes on after this turn ends, so its card shows.
   for (const [, title, prompt] of own.matchAll(/委派 ([^\s：]+)：([^\n]+)/g)) {
     await callHostTool('delegate_task', { agent: 'pi', title: title!, prompt: prompt!, wait: false });
   }
@@ -301,7 +280,6 @@ async function run(text: string): Promise<void> {
 }
 
 let hostCalls = 0;
-/// One of the Host's own tools, by its tool server, as the bridge gives them to Pi.
 async function callHostTool(name: string, args: Record<string, unknown>): Promise<void> {
   const servers = JSON.parse(process.env.ORZEN_MCP_SERVERS ?? '[]') as { name: string; url?: string }[];
   const url = servers.find(server => server.name === 'orzen')?.url;
@@ -315,10 +293,8 @@ async function callHostTool(name: string, args: Record<string, unknown>): Promis
   write({ type: 'tool_execution_end', toolCallId: id, toolName: name, result: { content: [{ type: 'text', text: said }] }, isError: !response?.ok });
 }
 
-// An extension's footer status, said as the session starts: before Pi answers anything.
 write({ type: 'extension_ui_request', id: 's0', method: 'setStatus', statusKey: 'jb', statusText: '⚡ jb · default' });
 
-/// Now, or that many seconds later.
 const later = (seconds: number, then: () => void) => (seconds ? setTimeout(then, seconds * 1000) : then());
 
 let buffer = '';
@@ -335,7 +311,6 @@ process.stdin.setEncoding('utf8').on('data', (chunk: string) => {
         // A model whose thinking cannot be turned off, with three levels, as a GLM configured in models.json.
         { provider: 'newapi', id: 'glm', name: 'GLM', reasoning: true, thinkingLevelMap: { off: null, minimal: null, low: 'low', medium: null, high: 'high', xhigh: null, max: 'max' } }
       ] }); break;
-      // An extension's command, a prompt template and Skills, some said in English, as Pi lists them.
       case 'get_commands': respond({ commands: [
         { name: 'review', description: '审查', source: 'extension' },
         { name: 'release-notes', description: 'Write release notes from the commits since the last tag', source: 'prompt' },
@@ -346,14 +321,12 @@ process.stdin.setEncoding('utf8').on('data', (chunk: string) => {
       case 'get_session_stats': respond({ contextUsage: { tokens: contextTokens, contextWindow: 128000 } }); break;
       case 'get_fork_messages': respond({ messages: userEntries.map(entryId => ({ entryId, text: '' })) }); break;
       case 'prompt':
-        // The bridge's `/reload`, as Pi runs an extension command: handled, with no run.
         if (command.message === '/reload') { respond({ disposition: 'handled' }); break; }
         if (command.message === '/jb') {
           write({ type: 'extension_ui_request', id: 's1', method: 'setStatus', statusKey: 'jb' });
           respond({ disposition: 'handled' });
           break;
         }
-        // An extension command that answers with a notice, as Pi's `/mcp` does in RPC mode.
         if (command.message === '/mcp') {
           write({ type: 'extension_ui_request', id: 'n1', method: 'notify', message: 'rea: connected, 229 tools (codemode)', notifyType: 'info' });
           respond({ disposition: 'handled' });

@@ -1,6 +1,5 @@
 import type { Query, SDKMessage, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
 
-/// Claude Code as the session drives it: the test says what it streams, and sees what it is sent.
 export function fakeClaude() {
   const sent: SDKUserMessage[] = [];
   /// The calls it was asked to move to the background, and the messages it was asked to drop.
@@ -30,7 +29,6 @@ export function fakeClaude() {
     }) as unknown as Query;
   };
   const stream = (event: object) => say({ type: 'stream_event', parent_tool_use_id: null, event });
-  /// Its stream ends with this error once what it said is read, as the SDK's does when Claude Code exits on one.
   const fail = (message: string) => { failure = new Error(message); wake?.(); };
   return { sent, moved, dropped, say, stream, fail, make };
 }

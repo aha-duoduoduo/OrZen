@@ -8,7 +8,6 @@ import SwiftUI
 /// lists the turns this device has; one that cannot show a file's change says so.
 @MainActor
 enum RewindReview {
-    /// `nil` when cancelled, else whether to put the files back as well.
     static func present(host: HostModel, target: MessageTarget, files: [CheckpointFile], window: NSWindow?) async -> Bool? {
         guard let parent = window ?? NSApp.keyWindow else { return nil }
         return await withCheckedContinuation { continuation in
@@ -57,7 +56,6 @@ private struct RewindReviewContent: View {
             Toggle(isOn: $restore) {
                 Text("同时还原文件").font(.orzenUI).foregroundStyle(Color(Theme.t1))
             }.toggleStyle(CheckToggleStyle())
-            // A scroll view in a sheet takes no height of its own: as tall as its rows, up to a point.
             ScrollView {
                 VStack(alignment: .leading, spacing: 2) {
                     ForEach(files, id: \.path) { file in fileRow(file) }
@@ -81,7 +79,6 @@ private struct RewindReviewContent: View {
         }
     }
 
-    /// A file that would go back, opening to its change as it would be undone.
     private func fileRow(_ file: CheckpointFile) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             Button { toggle(file.path) } label: {
@@ -112,7 +109,6 @@ private struct RewindReviewContent: View {
         }
     }
 
-    /// The Host's full list when it has one; else the turns this device holds from this one on.
     private func loadTurns() async {
         let model = host.open(target.conversationId)
         let start = model.turns[target.turnId]?.position ?? .min

@@ -1,16 +1,12 @@
 import Foundation
 import OrZenKit
 
-/// The mode an approved plan goes on in, remembered for each agent; at first the one that edits
-/// without asking, as Claude Code's own prompt offers first.
 enum PlanApproval {
     struct Mode: Identifiable, Hashable { var id: String; var name: String; var open: Bool }
     struct Options: Hashable { var agent: String; var modes: [Mode]; var chosen: String }
 
-    /// The mode is remembered for the agent, not for each conversation.
     private static func key(_ agent: String) -> String { "orzen.planMode.\(agent)" }
 
-    /// The modes a conversation's plan can go on in, as its card and ⌘↩ offer them.
     @MainActor static func options(for conversation: Conversation?, on host: HostModel) -> Options? {
         guard let agent = conversation.flatMap({ host.agent($0.agent) }) else { return nil }
         let modes = agent.permissionModes.filter { $0.id != "plan" }.map {
