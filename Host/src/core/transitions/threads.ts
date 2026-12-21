@@ -5,7 +5,7 @@ import { newId } from '../../store/ids.ts';
 import { HostError } from '../../contracts/errors.ts';
 import { newThread, now } from './common.ts';
 
-export function openThread(tx: Writer, input: Pick<Thread, 'conversationId' | 'agent' | 'model'> & { nativeId: string }): Thread {
+export function openThread(tx: Writer, input: Pick<Thread, 'conversationId' | 'agent' | 'model'> & Partial<Pick<Thread, 'state'>> & { nativeId: string }): Thread {
   return tx.putThread(newThread(input));
 }
 

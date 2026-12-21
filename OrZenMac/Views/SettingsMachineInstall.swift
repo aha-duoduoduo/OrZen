@@ -65,7 +65,7 @@ struct InstallMachineView: View {
             }
             HStack(spacing: 8) {
                 Spacer()
-                CardButton(title: String(localized: "取消"), style: .soft, shortcut: shown ? .cancelAction : nil) { done() }
+                CardButton(title: String(localized: "取消"), style: .soft, shortcut: shown ? .cancelAction : nil) { cancel() }
                 if command != nil, error == nil {
                     CardButton(title: copied ? String(localized: "已拷贝") : String(localized: "拷贝命令"), style: .solid, shortcut: shown ? .defaultAction : nil) { copy() }
                 } else if tunnelOff {
@@ -78,6 +78,11 @@ struct InstallMachineView: View {
             }
         }
         .task { await make() }
+        .task(id: [command?.id, name]) {
+            guard let command, error == nil else { return }
+            try? await Task.sleep(for: .milliseconds(500))
+            if !Task.isCancelled { await model.nameInstall(command, name.trimmingCharacters(in: .whitespacesAndNewlines)) }
+        }
         .task(id: command) {
             guard let command else { return }
             step = String(localized: "等待服务器装好…")
@@ -110,6 +115,12 @@ struct InstallMachineView: View {
             }
         }
         error = String(localized: "这台 Mac 的远程连接还没有连上，请稍后重新生成。")
+    }
+
+    private func cancel() {
+        let made = command
+        done()
+        if let made { Task { await model.cancelInstall(made) } }
     }
 
     private func openTunnel() {

@@ -4,6 +4,7 @@ import AppKit
 import UIKit
 #endif
 import ImageIO
+import OrZenKit
 import UniformTypeIdentifiers
 import WebKit
 
@@ -28,13 +29,16 @@ enum DiagramPicture {
 
     /// The whole diagram as PNG.
     static func png(svg: String, id: String, size: CGSize) async -> Data? {
+        guard DiagramLimits.fits(size) else { return nil }
         let scale = min(screenScale, (mostPixels / (size.width * size.height)).squareRoot(), longestSide / max(size.width, size.height))
+        guard scale.isFinite, scale > 0 else { return nil }
         return await queued { await draw(svg, id: id, size: size, rect: CGRect(origin: .zero, size: size), scale: scale) }
     }
 
     /// The part `rect` (in the diagram's points) as PNG, as fine as the screen.
     static func tile(svg: String, id: String, size: CGSize, rect: CGRect) async -> Data? {
-        await queued { await draw(svg, id: id, size: size, rect: rect, scale: screenScale) }
+        guard DiagramLimits.fits(size) else { return nil }
+        return await queued { await draw(svg, id: id, size: size, rect: rect, scale: screenScale) }
     }
 
     private static func queued(_ work: @escaping @MainActor () async -> Data?) async -> Data? {
@@ -86,6 +90,7 @@ enum DiagramPicture {
 
     /// The diagram on the page, loaded unless it already is.
     private static func show(_ svg: String, id: String, size: CGSize) async -> WKWebView? {
+        guard DiagramLimits.fits(size) else { return nil }
         let web = view
         if page == id { return web }
         page = nil

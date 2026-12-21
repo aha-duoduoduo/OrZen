@@ -19,7 +19,7 @@ interface SessionEnd {
 
 export async function appendToSession(directory: string, nativeId: string | null, given: string, entries: HistoryEntry[]): Promise<string> {
   const sessionId = nativeId ?? randomUUID();
-  const existing = nativeId ? await findSession(directory, nativeId) : null;
+  const existing = nativeId ? await findSession(directory, nativeId, given) : null;
   if (nativeId && !existing) throw new Error('找不到这个 Pi 会话');
   const cwd = await realpath(given).catch(() => given);
   const now = new Date();
@@ -71,8 +71,8 @@ function sessionEnd(text: string): SessionEnd {
 /// came after the last turn kept, and may be what the conversation went back before: the fork drops
 /// it too, and what remains of it is written in again. Each write starts with a user message, which
 /// is what Pi can fork from.
-export async function forkPoint(directory: string, nativeId: string, entryId: string): Promise<string> {
-  const file = await findSession(directory, nativeId);
+export async function forkPoint(directory: string, nativeId: string, entryId: string, cwd: string): Promise<string> {
+  const file = await findSession(directory, nativeId, cwd);
   if (!file) return entryId;
   const entries = new Map<string, Record<string, any>>();
   for (const line of (await readFile(file, 'utf8')).split('\n')) {
@@ -86,8 +86,8 @@ export async function forkPoint(directory: string, nativeId: string, entryId: st
   return point;
 }
 
-export async function lastCompactionSummary(directory: string, nativeId: string): Promise<string | null> {
-  const file = await findSession(directory, nativeId);
+export async function lastCompactionSummary(directory: string, nativeId: string, cwd?: string): Promise<string | null> {
+  const file = await findSession(directory, nativeId, cwd);
   if (!file) return null;
   let last: string | null = null;
   for (const line of (await readFile(file, 'utf8')).split('\n')) {

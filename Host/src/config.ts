@@ -22,7 +22,6 @@ export interface Config {
   trace: boolean;
   disabledExtensions: string[];
   parentPid: number | null;
-  claudeMachine: string | null;
   updateSource: string | null;
 }
 
@@ -53,7 +52,6 @@ export function loadConfig(environment: NodeJS.ProcessEnv = process.env): Config
     trace: environment.ORZEN_TRACE === '1',
     disabledExtensions: (environment.ORZEN_DISABLED_EXTENSIONS ?? '').split(',').map(name => name.trim()).filter(Boolean),
     parentPid: environment.ORZEN_PARENT_PID ? Number.parseInt(environment.ORZEN_PARENT_PID, 10) : null,
-    claudeMachine: environment.ORZEN_CLAUDE_MACHINE?.trim() || null,
     updateSource: hostSource(environment.ORZEN_UPDATE_SOURCE)
   };
 }

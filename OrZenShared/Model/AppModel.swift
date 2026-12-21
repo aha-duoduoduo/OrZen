@@ -53,6 +53,7 @@ struct ProjectChoice: Codable, Equatable {
 
 @MainActor @Observable
 final class AppModel {
+    @ObservationIgnored private var asking: Set<String> = []
     private(set) var hosts: [HostModel] = []
     private(set) var machines: [MachineRecord] = []
     @ObservationIgnored private var hostHooks: [(HostModel) -> Void] = []
@@ -130,6 +131,10 @@ final class AppModel {
                 if !state.enrolled, let key = Owner.key { Task { await self.enroll(host, state, with: key) } }
                 self.mergeOwners()
             }
+            host.onInstalls = { [weak self, weak host] in
+                guard let self, let host, self.hosts.contains(where: { $0 === host }) else { return }
+                Task { await self.addInstalled(from: host) }
+            }
             host.onTransferred = { [weak self] id, machine in
                 guard let self, case .conversation(host.id, id) = self.selection, let there = self.host(hostId: machine) else { return }
                 self.selection = .conversation(host: there.id, id: id)
@@ -166,7 +171,7 @@ final class AppModel {
         }
     }
 
-    private static let ownHostKey = "orzen.ownHostId"
+    nonisolated static let ownHostKey = "orzen.ownHostId"
 
     private func ownHost(_ hostId: String) {
         if UserDefaults.standard.string(forKey: Self.ownHostKey) != hostId { UserDefaults.standard.set(hostId, forKey: Self.ownHostKey) }
@@ -228,6 +233,7 @@ final class AppModel {
         // Machines that answered before the key came enroll with it now.
         for host in hosts where host.isConnected {
             host.readMachines()
+            Task { await addInstalled(from: host) }
         }
         ownerChanges += 1
         let here = Set(machines.compactMap(\.hostId)).union(Owner.revokingHosts)
@@ -286,6 +292,28 @@ final class AppModel {
         }
         Keychain.machines.write(token, for: MachineStore.tokenAccount(hostId, membership: Owner.joinedDeviceID))
         adopt(MachineRecord(id: hostId, hostId: hostId, name: name, routes: routes, told: []))
+    }
+
+    /// Machines a command from this host's settings installed and no app added yet (`machines.installs`):
+    /// one with the owner's key adds them, so they join the owner's devices with no panel open, as
+    /// when an agent runs the command on a cloud machine.
+    func addInstalled(from host: HostModel) async {
+        guard Owner.key != nil, host.offers("machines.installs"), asking.insert(host.id).inserted else { return }
+        defer { asking.remove(host.id) }
+        // Asked again every 30 s while one waits: the new machine may not answer for a while, and
+        // the host keeps it for a day. It is no longer listed once it is among the owner's machines.
+        while host.isConnected, hosts.contains(where: { $0 === host }) {
+            guard let list: InstalledMachines = try? await host.request("machines.installs") else { return }
+            let waiting = list.installs.filter { joined in !machines.contains { $0.hostId == joined.hostId } }
+            if waiting.isEmpty { return }
+            for joined in waiting {
+                let token = joined.token
+                guard let hello = try? await HostConnection(routes: joined.routes.compactMap(Route.url), clientName: Device.clientName, token: { token }).connectOnce(),
+                      hello.host.id == joined.hostId else { continue }
+                addMachine(name: hello.host.name, routes: joined.routes, token: token, hostId: joined.hostId)
+            }
+            try? await Task.sleep(for: .seconds(30))
+        }
     }
 
     func orderMachines(_ ids: [String]) {
@@ -477,7 +505,7 @@ final class AppModel {
     }
 
     @discardableResult
-    func start(text: String, attachments: [String] = [], open: Bool = true, draft: Draft? = nil,
+    func start(text: String, attachments: [String] = [], open: () -> Bool = { true }, draft: Draft? = nil,
                made: ((HostModel, String) -> Void)? = nil) async -> Bool {
         let page = draft ?? self.draft
         guard let host = host(page.host), let agent = draftAgent(on: host, draft: page) else {
@@ -494,7 +522,7 @@ final class AppModel {
             }
             if self.draft.host == host.id { self.draft.permissionMode = nil }
             made?(host, id)
-            if open { selection = .conversation(host: host.id, id: id) }
+            if open() { selection = .conversation(host: host.id, id: id) }
             return true
         } catch {
             lastError = error.localizedDescription

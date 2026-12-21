@@ -224,14 +224,22 @@ export interface ExtensionMachines {
   on(event: MachineEvent, listener: (machine: MachineInfo) => void): void;
 }
 
+/// A session: a conversation's latest of the agent, or one of its records.
+export interface SessionOf {
+  conversationId?: string;
+  threadId?: string;
+}
+
 export interface HostApi {
   readonly name: string;
   readonly info: HostInfo;
   readonly log: Log;
   readonly read: HostReader;
   agents(): Promise<AgentStatus[]>;
-  limits(agent: string, options?: LimitsRead): Promise<UsageLimits | null>;
-  resetLimits(agent: string, reset: string): Promise<ResetOutcome>;
+  /// With `conversationId`, those of the account the conversation's session runs on; with
+  /// `threadId`, that session's.
+  limits(agent: string, options?: LimitsRead & SessionOf): Promise<UsageLimits | null>;
+  resetLimits(agent: string, reset: string, session?: SessionOf): Promise<ResetOutcome>;
   queryResets(agent: string): Promise<void>;
   rulesFile(agent: string): Promise<string | null>;
   sessionInstructions(context: SessionOpenContext): Promise<{ extension: string; text: string }[]>;
@@ -241,7 +249,8 @@ export interface HostApi {
   agentPrograms(): Promise<{ id: string; name: string; program: AgentProgram }[]>;
   agentCapabilities(agent: string): Promise<AgentCapabilities>;
   agentDirectory(agent: string): Promise<string | null>;
-  agentMemory(cwd: string): Promise<{ agent: string; folder: string; itself: boolean } | null>;
+  /// `itself`: whether a session of that agent, the one given when it is, reads it by itself.
+  agentMemory(cwd: string, session?: { agent: string; state: unknown }): Promise<{ agent: string; folder: string; itself: boolean } | null>;
   /// One answer from the agent's model, saved nowhere; `unsupported` when the agent cannot.
   generate(agent: string, input: GenerateInput): Promise<string>;
   agentUpdated(agent: string): void;
@@ -253,7 +262,8 @@ export interface HostApi {
   compact(conversationId: string, options?: { instructions?: string | null; asAgent?: SendInput['asAgent']; meta?: unknown }): Promise<SendResult>;
   /// What a native session's last compaction left, in words any agent can read; null when it has
   /// none. May ask the model, so it can take a while and fail; `timeoutMs` caps how long to wait.
-  compactionSummary(agent: string, nativeId: string, cwd: string, options?: { timeoutMs?: number }): Promise<string | null>;
+  /// `state` is what the session keeps (`Thread.state`).
+  compactionSummary(agent: string, nativeId: string, cwd: string, options?: { timeoutMs?: number; state?: unknown }): Promise<string | null>;
   /// Titles the conversation, unless someone named it and `replacing` was not asked for, as when
   /// the user asks for a new title; returns whether it did.
   setTitle(conversationId: string, title: string, options?: { replacing?: boolean }): boolean;
@@ -326,6 +336,7 @@ export interface HostApi {
   routes(provide: () => string[]): void;
   paths: {
     data: string;
+    hostData: string;
     chatRoot: string;
     defaultDirectory: string;
     home: string;

@@ -90,37 +90,9 @@ extension ComposerView {
     }
 
     private func showFile(at index: Int) {
-        guard let host, let controller = window?.windowController as? MainWindowController else { return }
-        var items: [MediaItem] = []
-        var owners: [String: PendingAttachment] = [:]
-        var start = 0
-        for (at, attachment) in attachments.enumerated() {
-            let item: MediaItem
-            if let ref = attachment.ref {
-                item = MediaItem(ref, host: host.id)
-            } else if let preview = attachment.preview, !attachment.isVideo {
-                item = MediaItem(pending: preview, id: "\(at)-\(attachment.name)", name: attachment.name)
-            } else {
-                continue
-            }
-            guard item.kind == .image || item.kind == .video || item.kind == .pdf else {
-                if at == index { return MediaContext(host: host, conversationId: conversation?.id).openOutside(item) }
-                continue
-            }
-            if at == index { start = items.count }
-            items.append(item)
-            owners[item.id] = attachment
-        }
-        guard !items.isEmpty else { return }
-        let gallery = MediaGallery(items: items, start: start) { [weak self] item in
-            guard let self, let owner = owners[item.id], let at = self.attachments.firstIndex(where: { $0 === owner }) else { return }
-            self.removeAttachment(at: at)
-        }
-        let context = MediaContext(host: host, conversationId: conversation?.id)
-        controller.showMedia(gallery, context: context) { [weak self] shown in
-            guard let self, let owner = owners[shown.id], let at = self.attachments.firstIndex(where: { $0 === owner }),
-                  let frame = self.tray.tileFrame(at: at) else { return nil }
-            return self.tray.convert(frame, to: nil)
+        guard let host else { return }
+        tray.showFile(at: index, of: { [weak self] in self?.attachments ?? [] }, context: MediaContext(host: host, conversationId: conversation?.id)) { [weak self] at in
+            self?.removeAttachment(at: at)
         }
     }
 

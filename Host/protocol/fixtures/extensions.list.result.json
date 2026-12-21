@@ -82,13 +82,6 @@
       "error": null,
       "settings": [
         {
-          "key": "budget",
-          "label": "文字交接上限（字符）",
-          "type": "number",
-          "default": 48000,
-          "value": 48000
-        },
-        {
           "key": "replay",
           "label": "把历史写进对方的会话",
           "description": "对方看到的是真实的消息与工具调用；关掉后只用文字交接",
@@ -98,15 +91,15 @@
         },
         {
           "key": "replayTokens",
-          "label": "写入历史的上限（Token）",
-          "description": "另外不超过距离压缩阈值剩余空间的一半；放不下的旧内容用摘要或文字",
+          "label": "交接历史的上限（Token）",
+          "description": "写入和文字交接都用；另外不超过距离压缩阈值剩余空间的一半，放不下的旧内容用摘要或文字",
           "type": "number",
           "default": 200000,
           "value": 200000
         },
         {
           "key": "replayOutput",
-          "label": "写入时单个工具输出的上限（字符）",
+          "label": "单个工具输出的上限（字符）",
           "type": "number",
           "default": 20000,
           "value": 20000

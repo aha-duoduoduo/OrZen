@@ -121,10 +121,10 @@ enum VoiceRecognizers {
                 if VoiceModelDownloader.isActive(modelsDir: modelsDir) {
                     return .failure(VoiceUnavailable(reason: String(localized: "离线模型正在准备中，请稍候")))
                 }
-                let modelState = VoiceModelManager.shared.state(for: record)
+                let modelState = VoiceModelDownloader.inspectState(manifest: record.manifest, modelsDir: modelsDir)
                 if !modelState.isReady {
                     let msg: String
-                    if modelState.isActive {
+                    if VoiceModelManager.shared.state(for: record).isActive {
                         msg = String(localized: "离线模型正在准备中，请稍候")
                     } else {
                         msg = String(localized: "请先在设置里下载离线模型")

@@ -1,7 +1,7 @@
 import type { AgentCapabilities, HistoryEntry } from '../../contracts/agents.ts';
 import type { HostApi, SessionOpenContext } from '../../contracts/extensions.ts';
-import type { AttachmentRef, Item, Thread, Turn } from '../../contracts/records.ts';
-import { ATTACHMENT_LIMIT, attachedTo, describe, missedBy, newestLines, onlyMessages, turnAgents } from './items.ts';
+import type { AttachmentRef, Conversation, Item, Thread, Turn } from '../../contracts/records.ts';
+import { ATTACHMENT_LIMIT, attachedTo, describe, headAndTail, missedBy, newestLines, onlyMessages, turnAgents, type Clip } from './items.ts';
 import { errorText } from '../../contracts/errors.ts';
 
 const SUMMARY_LIMIT = 60_000;
@@ -11,8 +11,7 @@ const UNKNOWN_CEILING = 100_000;
 const MIN_TOKENS = 4_000;
 const AS_IT_HAPPENED_SHARE = 0.7;
 const SUMMARY_SHARE = 0.8;
-const MIN_SUMMARY_TOKENS = 4_000;
-const MIN_TEXT_TOKENS = 1_000;
+const MIN_SUMMARY_TOKENS = 500;
 export interface SummaryTiming {
   timeoutMs: number;
   reserveMs: number;
@@ -24,8 +23,10 @@ export interface ReplayLimits {
   /// How many tokens of history at most, whatever the model holds.
   tokens: number;
   output: number;
-  text: number;
 }
+
+/// What a line handed over as text keeps: as much as an entry written into a session.
+export const asWritten = (limits: ReplayLimits): Clip => ({ text: Number.POSITIVE_INFINITY, output: limits.output });
 
 export interface Replayed {
   entries: HistoryEntry[];
@@ -64,18 +65,21 @@ export function tokensIn(text: string): number {
   return Math.ceil((text.length - wide) / 4) + wide;
 }
 
-export function headAndTail(text: string, limit: number): string {
-  if (text.length <= limit) return text;
-  const marker = `\n…[${text.length - limit} characters left out; conversation_history gives them]…\n`;
-  const part = Math.floor(limit / 2);
-  return text.slice(0, part) + marker + text.slice(-part);
-}
+/// A token is at least one character; Chinese takes about one each.
+export const charactersFor = (tokens: number) => tokens;
 
-const charactersFor = (tokens: number) => tokens;
-
+/// Start and end of the text within `tokens`, measured again after each cut: where the ends are
+/// Chinese and the middle code, they take more than the average.
 function clipTokens(text: string, tokens: number): string {
-  const total = tokensIn(text);
-  return total <= tokens ? text : headAndTail(text, Math.floor(text.length * (tokens / total)));
+  let total = tokensIn(text);
+  let kept = text;
+  let limit = text.length;
+  while (total > tokens && limit > 0) {
+    limit = Math.min(limit - 1, Math.floor(limit * (tokens / total)));
+    kept = headAndTail(text, limit);
+    total = tokensIn(kept);
+  }
+  return total <= tokens ? kept : '';
 }
 
 const note = (text: string): HistoryEntry => ({ type: 'user', text: `<conversation-note>\n${text}\n</conversation-note>` });
@@ -115,7 +119,7 @@ export function itemEntries(item: Item, agent: string | null, outputLimit: numbe
     case 'tool': return call(string(data.tool) || 'tool', 'other', data.input ?? {});
     case 'subagent': return call(string(data.tool) || 'subagent', 'other', { description: data.description, prompt: data.prompt });
     default: {
-      const line = describe(item, agent, outputLimit);
+      const line = describe(item, agent, { text: Number.POSITIVE_INFINITY, output: outputLimit });
       return line ? [{ type: 'assistant', text: redacted(line) }] : [];
     }
   }
@@ -132,50 +136,72 @@ export async function historyFor(host: HostApi, context: SessionOpenContext, lim
   const steps = missed.map(item => ({ item, entries: itemEntries(item, agentOf(item), limits.output) })).filter(step => step.entries.length);
   if (!steps.length) return null;
   const budget = await tokenBudget(host, context, limits.tokens);
+  const opening = note(INTRODUCTION);
+  const sourceNote = (index: number): HistoryEntry | null => {
+    const { item } = steps[index]!;
+    const by = agentOf(item);
+    if (!by || item.kind === 'user') return null;
+    const model = item.turnId ? host.read.turn(item.turnId)?.model : null;
+    return note(by === agent ? 'The next entries are from an earlier session of yours.' : `The next entries were done by ${by}${model ? ` (${model})` : ''}, not by you.`);
+  };
+  // A step carries a note of whose it is when the agent before it was another, and the first
+  // written always does: room for the largest such note is kept aside for that one.
+  const notes = steps.map((_, index) => sourceNote(index));
+  let previous: string | null = null;
+  const cost = steps.map((step, index) => {
+    const by = notes[index] ? agentOf(step.item) : null;
+    const noted = by !== null && by !== previous;
+    if (by) previous = by;
+    return step.entries.reduce((sum, entry) => sum + entryTokens(entry), 0) + (noted ? entryTokens(notes[index]!) : 0);
+  });
+  const available = budget - entryTokens(opening) - notes.reduce((most, entry) => Math.max(most, entry ? entryTokens(entry) : 0), 0);
   const fits = (limit: number) => {
     let used = 0;
     let cut = steps.length;
-    while (cut > 0) {
-      const tokens = steps[cut - 1]!.entries.reduce((sum, entry) => sum + entryTokens(entry), 0);
-      if (used + tokens > limit) break;
-      used += tokens;
+    while (cut > 0 && used + cost[cut - 1]! <= limit) {
+      used += cost[cut - 1]!;
       cut -= 1;
     }
     return { cut, used };
   };
-  let { cut, used } = fits(budget);
-  if (cut > 0) ({ cut, used } = fits(Math.floor(budget * AS_IT_HAPPENED_SHARE)));
+  if (available < 0) return null;
+  let { cut, used } = fits(available);
+  if (cut > 0) ({ cut, used } = fits(Math.floor(available * AS_IT_HAPPENED_SHARE)));
   const older = steps.slice(0, cut);
-  const newer = steps.slice(cut);
-  const entries: HistoryEntry[] = [note(INTRODUCTION)];
+  const entries: HistoryEntry[] = [opening];
   let summary: Summary | null = null;
   let omitted = 0;
   if (older.length) {
-    const room = budget - used;
+    const textNote = (lines: string[], left: number, after: boolean) => note(`What happened${after ? ' after that' : ''}, cut short${left ? `, ${left} older entries left out` : ''}; conversation_history gives it in full:\n\n${redacted(lines.join('\n'))}`);
+    let room = available - used - entryTokens(textNote([], older.length, true));
     summary = await lastSummary(host, conversation.id, conversation.cwd, missed, older.map(step => step.item), context.deadline, timing);
-    const summaryText = summary ? clipTokens(redacted(summary.text), Math.max(MIN_SUMMARY_TOKENS, Math.floor(room * SUMMARY_SHARE))) : '';
-    if (summary) entries.push(note(summaryHeading(summary, summaryText)));
-    const textRoom = Math.max(MIN_TEXT_TOKENS, room - tokensIn(summaryText));
+    // What clipTokens adds is under 30 tokens.
+    const summaryRoom = summary ? Math.floor((room - entryTokens(note(summaryHeading(summary, '')))) * SUMMARY_SHARE) - 30 : 0;
+    if (summaryRoom < MIN_SUMMARY_TOKENS) summary = null;
+    if (summary) {
+      const summaryNote = note(summaryHeading(summary, clipTokens(redacted(summary.text), summaryRoom)));
+      entries.push(summaryNote);
+      room -= entryTokens(summaryNote);
+    }
     const uncovered = older.filter(step => !summary || step.item.position > summary.position);
-    const text = newestLines(uncovered.map(step => step.item), agentOf, Math.min(limits.text, charactersFor(textRoom)));
+    const text = newestLines(uncovered.map(step => step.item), agentOf, charactersFor(Math.max(0, room)), asWritten(limits));
     omitted = text.omitted;
-    if (text.lines.length) entries.push(note(`What happened${summary ? ' after that' : ''}, cut short${omitted ? `, ${omitted} older entries left out` : ''}; conversation_history gives it in full:\n\n${redacted(text.lines.join('\n'))}`));
+    if (text.lines.length) entries.push(textNote(text.lines, omitted, summary !== null));
   }
   let last: string | null | undefined;
-  for (const step of newer) {
-    const by = agentOf(step.item);
-    if (by && by !== last && step.item.kind !== 'user') {
-      const model = step.item.turnId ? host.read.turn(step.item.turnId)?.model : null;
-      entries.push(note(by === agent ? 'The next entries are from an earlier session of yours.' : `The next entries were done by ${by}${model ? ` (${model})` : ''}, not by you.`));
+  for (let index = cut; index < steps.length; index += 1) {
+    const by = notes[index] ? agentOf(steps[index]!.item) : null;
+    if (by && by !== last) {
+      entries.push(notes[index]!);
       last = by;
     }
-    entries.push(...step.entries);
+    entries.push(...steps[index]!.entries);
   }
   return {
     entries, through: before - 1,
     attachments: missed.flatMap(attachedTo).slice(-ATTACHMENT_LIMIT),
     fromAgents: [...new Set(missed.map(agentOf).filter((by): by is string => Boolean(by) && by !== agent))],
-    items: steps.length, replayed: newer.length, omitted, summary: summary?.agent ?? null,
+    items: steps.length, replayed: steps.length - cut, omitted, summary: summary?.agent ?? null,
     ...(summary ? { summaryCompacted: summary.compacted } : {})
   };
 }
@@ -187,10 +213,11 @@ export function summaryHeading(summary: Pick<Summary, 'agent' | 'model' | 'compa
     : `A summary ${who} wrote of its context before this point; unverified:\n\n${text}`;
 }
 
-/// How much may go in: half of what is left before the agent would compact, so the history does
-/// not cause a compaction and leaves as much again to work in. The limit comes from the agent's own
-/// settings for this model, which may give each model a threshold of its own.
-async function tokenBudget(host: HostApi, { conversation, agent, thread }: SessionOpenContext, configured: number): Promise<number> {
+/// How much may go in, written into the session or as text: half of what is left before the agent
+/// would compact, so the history does not cause a compaction and leaves as much again to work in.
+/// The limit comes from the agent's own settings for this model, which may give each model a
+/// threshold of its own.
+export async function tokenBudget(host: HostApi, { conversation, agent, thread }: { conversation: Conversation; agent: string; thread: Thread | null }, configured: number): Promise<number> {
   const limit = await host.contextLimit(agent, conversation.model, conversation.cwd).catch(error => {
     host.log('limit.failed', { agent, error: errorText(error) });
     return null;
@@ -272,7 +299,7 @@ export async function lastSummary(
     if (!text) {
       const budget = summaryBudget(deadline, timing);
       if (budget === null) continue;
-      text = await host.compactionSummary(candidate.turn.agent!, candidate.thread.nativeId!, cwd, { timeoutMs: budget }).catch(error => {
+      text = await host.compactionSummary(candidate.turn.agent!, candidate.thread.nativeId!, cwd, { timeoutMs: budget, state: candidate.thread.state }).catch(error => {
         host.log('summary.failed', { conversationId, agent: candidate.turn.agent, error: errorText(error) });
         return null;
       });

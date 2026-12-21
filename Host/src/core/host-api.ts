@@ -3,10 +3,11 @@ import * as transitions from './transitions/index.ts';
 import { mkdirSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, join } from 'node:path';
-import type { HostApi, HostEvents, HostReader, SendInput, SessionOpenContext, TurnStartContext } from '../contracts/extensions.ts';
+import type { HostApi, HostEvents, HostReader, SendInput, SessionOf, SessionOpenContext, TurnStartContext } from '../contracts/extensions.ts';
 import type { AttachmentRef, Conversation, Sender } from '../contracts/records.ts';
 import type { Store } from '../store/store.ts';
-import { agentStatuses } from './agent-options.ts';
+import { agentStatuses, programHere } from './agent-options.ts';
+import { sessionAgent, type AgentDriver } from '../contracts/agents.ts';
 import type { ExtensionHost, ExtensionHostOptions, Hook } from './extensions.ts';
 import { errorText, HostError } from '../contracts/errors.ts';
 import { mimeType } from '../contracts/media-types.ts';
@@ -54,19 +55,26 @@ export function hostApi(name: string, extensions: ExtensionHost, options: Extens
     openTasks: conversationId => store.openTasks(conversationId),
     projectName: cwd => extensions.projectName(cwd) || basename(cwd)
   };
+  /// The agent of a conversation's session, where one is given.
+  const sessionDriver = async (agent: string, { conversationId, threadId }: SessionOf = {}): Promise<AgentDriver | undefined> => {
+    const driver = agents.get(agent);
+    const thread = !driver ? null : threadId ? store.thread(threadId) : conversationId ? store.latestThread(conversationId, agent) : null;
+    if (threadId && thread?.agent !== agent) throw new HostError('not_found', `没有这个 ${driver?.name ?? agent} 会话`);
+    return driver && thread ? sessionAgent(driver, thread.state) : driver;
+  };
   return {
     name,
     info,
     log: (event, details) => log(`${name}.${event}`, details),
     read,
     agents: () => modelChoices.statuses(),
-    limits: async (agent, options) => {
-      const limits = (await agents.get(agent)?.limits?.(options)) ?? null;
-      if (limits) events.emit('limits', agent, limits);
+    limits: async (agent, { conversationId, threadId, ...options } = {}) => {
+      const limits = (await (await sessionDriver(agent, { conversationId, threadId }))?.limits?.(options)) ?? null;
+      if (limits && !conversationId && !threadId) events.emit('limits', agent, limits);
       return limits;
     },
-    resetLimits: (agent, reset) => {
-      const driver = agents.get(agent);
+    resetLimits: async (agent, reset, session) => {
+      const driver = await sessionDriver(agent, session);
       if (!driver?.resetLimits) throw new HostError('unsupported', `${driver?.name ?? agent} 没有可用的额度重置`);
       return driver.resetLimits(reset);
     },
@@ -85,7 +93,9 @@ export function hostApi(name: string, extensions: ExtensionHost, options: Extens
     },
     nativeConfigs: async () => {
       const installed = new Set((await agentStatuses(agents)).filter(status => status.installed).map(status => status.id));
-      return [...agents.values()].filter(driver => driver.nativeConfig && installed.has(driver.id))
+      // Those whose program is here: one only borrowed from another machine uses that one's.
+      const here = await Promise.all([...agents.values()].map(async driver => driver.program ? programHere(driver) : installed.has(driver.id)));
+      return [...agents.values()].filter((driver, index) => driver.nativeConfig && here[index])
         .map(driver => ({ agent: driver.id, name: driver.name, config: driver.nativeConfig! }));
     },
     agentPrograms: async () => {
@@ -99,10 +109,10 @@ export function hostApi(name: string, extensions: ExtensionHost, options: Extens
       return { ...driver.capabilities };
     },
     agentDirectory: async agent => (await agents.get(agent)?.directory?.()) ?? null,
-    agentMemory: async cwd => {
+    agentMemory: async (cwd, session) => {
       for (const driver of agents.values()) {
         const folder = await driver.memoryFolder?.(cwd).catch(() => null);
-        if (folder) return { agent: driver.id, folder, itself: driver.readsMemory?.() ?? true };
+        if (folder) return { agent: driver.id, folder, itself: (driver.id === session?.agent ? driver.readsMemory?.(session.state) : driver.readsMemory?.()) ?? true };
       }
       return null;
     },
@@ -115,11 +125,11 @@ export function hostApi(name: string, extensions: ExtensionHost, options: Extens
     },
     agentUpdated: agent => agents.get(agent)?.updated?.(),
     contextLimit: async (agent, model, cwd) => (await agents.get(agent)?.contextLimit?.(model, cwd)) ?? null,
-    compactionSummary: async (agent, nativeId, cwd, options) => {
-      const driver = agents.get(agent);
-      if (!driver) return null;
-      if (!driver.compactionSummary) await driver.status().catch(() => null);
-      return (await driver.compactionSummary?.(nativeId, cwd, options)) ?? null;
+    compactionSummary: async (agent, nativeId, cwd, { state, ...options } = {}) => {
+      const found = agents.get(agent);
+      if (!found) return null;
+      if (!found.compactionSummary) await found.status().catch(() => null);
+      return (await (await sessionAgent(found, state)).compactionSummary?.(nativeId, cwd, options)) ?? null;
     },
     setTitle: (conversationId, title, options) => service.setGeneratedTitle(conversationId, title, options?.replacing),
     renameConversation: (conversationId, title, expected) => service.update(conversationId, { title }, expected),
@@ -282,6 +292,7 @@ export function hostApi(name: string, extensions: ExtensionHost, options: Extens
         mkdirSync(folder, { recursive: true });
         return folder;
       },
+      hostData: paths.dataDirectory,
       chatRoot: paths.chatRoot, defaultDirectory: paths.defaultDirectory, home: homedir()
     },
     push: (target, event, data) => extensions.push(target, { type: 'extension', name, event, data }),
@@ -298,7 +309,7 @@ export function hostApi(name: string, extensions: ExtensionHost, options: Extens
             ...(input.body ? { description: input.body } : {}), ...(input.image ? { image: input.image } : {}),
             ...(input.note ? { note: input.note } : {}), ...(input.passwordRejected ? { passwordRejected: true } : {})
           }
-        : { request: 'permission', action: 'tool', tool: input.title, input: { message: input.confirm }, canAllowForSession: false }, options?.signal)
+        : { request: 'permission', action: 'tool', tool: input.title, description: input.confirm, input: {}, canAllowForSession: false }, options?.signal)
   };
 }
 

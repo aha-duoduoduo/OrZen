@@ -89,5 +89,5 @@ systemctl daemon-reload
 systemctl enable "$NAME.service" >/dev/null
 systemctl restart "$NAME.service"
 
-echo "OrZen Host 已安装并启动（版本 $VERSION；systemctl status $NAME）"
+echo "OrZen Host 已安装并启动（版本 ${VERSION}；systemctl status ${NAME}）"
 echo "主令牌：$CONFIG_DIR/token；设置：$CONFIG_DIR/env"

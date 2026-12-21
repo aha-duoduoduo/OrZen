@@ -93,4 +93,4 @@ done
 
 /bin/launchctl bootstrap "gui/$(id -u)" "$PLIST_PATH"
 /bin/launchctl kickstart "gui/$(id -u)/$LABEL"
-echo "OrZen Host 已安装（版本 $VERSION）：ws://$(/usr/sbin/scutil --get LocalHostName).local:$PORT/v2/socket"
+echo "OrZen Host 已安装（版本 ${VERSION}）：ws://$(/usr/sbin/scutil --get LocalHostName).local:$PORT/v2/socket"

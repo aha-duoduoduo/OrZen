@@ -1,7 +1,7 @@
 import { stat } from 'node:fs/promises';
 import { isAbsolute, resolve } from 'node:path';
 import type { Attachment, AttachmentRef } from '../contracts/records.ts';
-import type { AgentDriver, NativeHistory } from '../contracts/agents.ts';
+import { sessionAgent, type AgentDriver, type NativeHistory } from '../contracts/agents.ts';
 import type { Log } from '../contracts/extensions.ts';
 import type { Conversation, Origin, Sender, Thread, Turn } from '../contracts/records.ts';
 import type { Store } from '../store/store.ts';
@@ -159,7 +159,8 @@ async function branchThreads(
     const latest = latestByAgent.get(agent);
     if (source && latest?.id === source.id && keep === ran.length) continue;
     const fresh = { agent, nativeId: null, model: source?.model ?? null, seenPosition: -1, branchedFrom: null };
-    const driver = agents.get(agent);
+    const found = agents.get(agent);
+    const driver = found && source ? await sessionAgent(found, source.state, source.nativeId ?? undefined).catch(() => null) : found;
     if (!source?.nativeId || !driver?.branch || keep === 0) {
       branches.push(fresh);
       continue;
@@ -168,7 +169,7 @@ async function branchThreads(
       const branched = await driver.branch({ nativeId: source.nativeId, conversationId: next.id, cwd: next.cwd, turns: ran, keep });
       const cut = ran[branched.kept - 1];
       branches.push({
-        agent, nativeId: branched.nativeId, model: source.model,
+        agent, nativeId: branched.nativeId, model: source.model, ...(branched.state ? { state: branched.state } : {}),
         seenPosition: cut ? store.lastItemPosition(cut.id) : -1,
         ...(source.unread && cut ? { unread: source.unread.filter(id => (store.item(id)?.position ?? Infinity) <= store.lastItemPosition(cut.id)) } : {}),
         branchedFrom: cut ? { threadId: source.id, turnId: cut.id } : null

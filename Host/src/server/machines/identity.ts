@@ -11,8 +11,8 @@ export interface KnownMachine {
   name: string;
   routes: string[];
   updatedAt: string;
-  /// Names it went by before the owner renamed it: a machine named in a setting written before
-  /// (as a server's `ORZEN_CLAUDE_MACHINE`) is still found by them.
+  /// Names it went by before the owner renamed it: a machine named by its old name (as a move to
+  /// another machine names it) is still found by them.
   formerly?: string[];
 }
 

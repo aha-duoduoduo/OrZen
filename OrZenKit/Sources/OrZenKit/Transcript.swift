@@ -183,8 +183,9 @@ public struct TranscriptBuilder {
         push(&rows, TranscriptRow(id: "\(key)#detail", gap: .step, content: .detail(detail), turnId: nil))
     }
 
+    /// `alerted`: from an exchange a message the user typed into, whose words to the user follow.
     func appendItems(_ group: [Item], turnId: String?, turn: Turn?, defaultAgent: String, children: [String: [Item]], from typedAt: Int? = nil,
-                             previousAgent: inout (agent: String, model: String?)?, into rows: inout [TranscriptRow]) {
+                             alerted: Bool = false, previousAgent: inout (agent: String, model: String?)?, into rows: inout [TranscriptRow]) {
         guard let turnId else {
             for item in group {
                 if item.kind == "request" {
@@ -226,8 +227,9 @@ public struct TranscriptBuilder {
             for user in parts.joined where user.position > parts.workEnd { appendUser(user, parts, turnId: turnId, into: &rows) }
         }
         guard !parts.hidesEnd else { return }
-        appendAfterWork(parts, turnId: turnId, agent: agent, children: children, into: &rows)
-        if !own { appendAlert(parts, turnId: turnId, into: &rows) }
+        let tells = !own && told(parts) != nil
+        appendAfterWork(parts, turnId: turnId, agent: agent, children: children, alerted: tells || alerted, into: &rows)
+        if tells { appendAlert(parts, turnId: turnId, into: &rows) }
     }
 
     func push(_ rows: inout [TranscriptRow], _ row: TranscriptRow) {

@@ -54,7 +54,7 @@ struct CapsuleChoice<ID: Hashable>: View {
     }
 }
 
-private struct WrapLines: Layout {
+struct WrapLines: Layout {
     var spacing: CGFloat
     var lineSpacing: CGFloat
 

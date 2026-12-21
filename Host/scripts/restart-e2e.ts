@@ -88,10 +88,10 @@ const report = () => {
 };
 
 let { client } = await launched.reconnect(null);
-const driver = new RemoteDriver({ runner: 'restart-e2e', environment: loginEnvironment(), log: () => undefined });
+const driver = new RemoteDriver({ agent: 'claude-code', name: 'Claude Code', environment: loginEnvironment(), log: () => undefined });
 const second = await startHost({
   config: e2eConfig(join(launched.temporary, 'second'), project, launched.token, { hostName: 'second-e2e' }),
-  log: () => undefined, agents: [driver], remote: { uses: driver }, extensions: [automation()]
+  log: () => undefined, agents: [driver], remote: { uses: [driver] }, extensions: [automation()]
 });
 const secondClient = await connect(second.port, launched.token);
 try {

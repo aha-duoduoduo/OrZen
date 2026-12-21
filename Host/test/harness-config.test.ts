@@ -5,13 +5,18 @@ import { existsSync, lstatSync, mkdirSync, readFileSync, symlinkSync, writeFileS
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, test } from 'node:test';
-import type { Host } from '../src/app.ts';
+import { parse as parseYaml } from 'yaml';
+import { startHost, type Host } from '../src/app.ts';
 import { claudeNativeConfig } from '../src/agents/claude/config.ts';
 import type { NativeConfig, NativeServer } from '../src/contracts/agents.ts';
+import { BORROWED_AGENT_ID, BORROWED_AGENT_NAME, borrowedMcpPath, borrowedSkillsPath } from '../src/contracts/borrowed-config.ts';
+import type { Log } from '../src/contracts/extensions.ts';
+import { clearUcuCache, inMachineHost, ucuProgram, withWslEnv } from '../src/contracts/ucu.ts';
 import { harnessConfig } from '../src/extensions/harness-config/index.ts';
 import { install, receive } from '../src/extensions/harness-config/skills.ts';
 import { replaceFolder } from '../src/extensions/shared/files.ts';
-import { FakeDriver, temporaryDirectory, testHost } from './helpers.ts';
+import { packageVersion } from '../src/server/version.ts';
+import { FakeDriver, temporaryDirectory, testConfig, testHost } from './helpers.ts';
 
 interface Listed {
   kind: string; name: string; agent: string; hash: string; origin: string; detail: string; broken?: boolean; disabled?: boolean; plugin?: string;
@@ -33,16 +38,25 @@ function fakeConfig(own: string, shared?: string, plugins: { folder: string; plu
 }
 
 /// `skills` stands for the Host's own: none unless a test gives some.
-async function machine(name: string, configs: Record<string, NativeConfig>, skills = path('no-skills')) {
+async function machine(
+  name: string,
+  configs: Record<string, NativeConfig>,
+  skills = path('no-skills'),
+  extra: { ucu?: (fresh?: boolean) => string | null | Promise<string | null>; log?: Log } = {}
+) {
   const drivers = Object.entries(configs).map(([id, config]) => {
     const driver = new FakeDriver(id);
     driver.nativeConfig = config;
     return driver;
   });
-  const host = await testHost(join(directory.path, name), drivers, [harnessConfig({ skills })]);
+  const extensions = [harnessConfig({ skills, ...(extra.ucu ? { ucu: extra.ucu } : {}) })];
+  const host = extra.log
+    ? await startHost({ config: testConfig(join(directory.path, name)), agents: drivers, extensions, log: extra.log, version: packageVersion() })
+    : await testHost(join(directory.path, name), drivers, extensions);
   hosts.push(host);
-  return async (method: string, params: Record<string, unknown> = {}) =>
+  const call = async (method: string, params: Record<string, unknown> = {}) =>
     await host.extensions.methods.get(`harness-config.${method}`)!(params, { connectionId: null, user: { kind: 'user' } }) as any;
+  return Object.assign(call, { host });
 }
 
 function skill(folder: string, name: string, text = '内容') {
@@ -283,4 +297,280 @@ test('the Host\'s own skills go into every agent at each start, kept up to date,
   assert.match(text(path('a', 'pi')), /应用外立刻替换/, '应用外替换同名技能也不覆盖');
   assert.ok(existsSync(path('a', 'pi', 'project-icon', 'extra.md')));
   assert.match(text(path('a', 'claude')), /第四版/, '未改过的自带技能继续更新');
+  assert.match(text(borrowedSkillsPath(path('a'))), /第四版/, '借用的 Harness 也会装上并更新自带技能');
+});
+
+test('borrowed harnesses keep their own skill folder isolated from local harnesses, protect corrupt configs/timeouts/SSE, enforce authorization, and redact secrets', async () => {
+  const bare = await machine('bare', { claude: fakeConfig(path('bare-claude')) });
+  const listed = await bare('list');
+  assert.ok(listed.agents.some((entry: { id: string; name: string }) => entry.id === BORROWED_AGENT_ID && entry.name === BORROWED_AGENT_NAME));
+
+  // Even a host with zero local harnesses still exposes Borrowed Harnesses.
+  const empty = await machine('empty', {});
+  assert.deepEqual((await empty('list')).agents, [{ id: BORROWED_AGENT_ID, name: BORROWED_AGENT_NAME }]);
+
+  await bare('write', { kind: 'mcp', agent: BORROWED_AGENT_ID, name: 'demo', value: { command: '/bin/echo', args: ['--api-key', 'SECRET_ARG_1'], env: { SECRET: 'top-secret' }, toolTimeoutSeconds: 660 } });
+  const mcpFile = borrowedMcpPath(path('bare'));
+  assert.equal(statSync(mcpFile).mode & 0o777, 0o600);
+
+  // Overwriting without toolTimeoutSeconds keeps the existing timeout; SSE is rejected without clobbering.
+  await bare('write', { kind: 'mcp', agent: BORROWED_AGENT_ID, name: 'demo', value: { command: '/bin/echo', args: ['--api-key', 'SECRET_ARG_2'] } });
+  const kept = await bare('read', { kind: 'mcp', agent: BORROWED_AGENT_ID, name: 'demo' });
+  assert.equal(kept.value.toolTimeoutSeconds, 660, '来源未设超时时保留原有超时');
+  await assert.rejects(bare('write', { kind: 'mcp', agent: BORROWED_AGENT_ID, name: 'demo', value: { url: 'https://example.invalid/sse', sse: true } }), /SSE/);
+  assert.equal((await bare('read', { kind: 'mcp', agent: BORROWED_AGENT_ID, name: 'demo' })).value.command, '/bin/echo');
+  await assert.rejects(bare('write', { kind: 'mcp', agent: BORROWED_AGENT_ID, name: 'machine', value: { command: '/bin/echo', args: [] } }), /machine/);
+
+  // borrowed_mcp authorization: asking mode renders details in `description`, redacts credentials
+  // (including in stored requests after deny), keeps non-secret env values like NODE_OPTIONS visible,
+  // and full-access runs directly.
+  const tool = bare.host.extensions.tools.get('borrowed_mcp')!;
+  const askingConv = await bare.host.service.createConversation({ agent: 'claude', kind: 'chat', permissionMode: 'default' }, 'ask', { kind: 'user' });
+  const fullConv = await bare.host.service.createConversation({ agent: 'claude', kind: 'chat', permissionMode: 'bypassPermissions' }, 'full', { kind: 'user' });
+
+  // Use real service.ask so requests are persisted to store, then deny via service.respond.
+  const waitPendingRequest = async (decision: 'allow' | 'deny') => {
+    const start = Date.now();
+    while (Date.now() - start < 5_000) {
+      const pending = bare.host.store.pendingRequests(askingConv.id).at(-1);
+      if (pending) {
+        bare.host.service.respond(pending.id, decision === 'allow' ? { decision: 'allow' } : { decision: 'deny', message: '不允许' }, { kind: 'user' });
+        return pending;
+      }
+      await new Promise(resolve => setTimeout(resolve, 10));
+    }
+    throw new Error('request not persisted');
+  };
+
+  const denyHttpPromise = tool.call(
+    { action: 'set', name: 'remote', url: 'https://user:PASS_2@example.com/mcp?token=SECRET_Q_3', headers: { Authorization: 'Bearer secret2' } },
+    { conversationId: askingConv.id, signal: new AbortController().signal }
+  );
+  const httpRequest = await waitPendingRequest('deny');
+  const denied = await denyHttpPromise;
+  assert.equal(typeof denied === 'object' && denied.isError, true);
+  const httpDesc = String((httpRequest.data as { description?: string }).description ?? '');
+  assert.match(httpDesc, /https:\/\/…@example\.com\/mcp\?token=…/, '确认卡在客户端读取的 description 字段展示脱敏后的地址');
+  assert.match(httpDesc, /请求头：Authorization/);
+  const storedAfterDeny = JSON.stringify(bare.host.store.recentItems(askingConv.id, 50));
+  assert.ok(!storedAfterDeny.includes('PASS_2') && !storedAfterDeny.includes('SECRET_Q_3') && !storedAfterDeny.includes('secret2'), '拒绝后对话记录不保留网址登录信息、查询串值或请求头凭据');
+  await assert.rejects(bare('read', { kind: 'mcp', agent: BORROWED_AGENT_ID, name: 'remote' }), /没有 remote/);
+
+  const denyStdioPromise = tool.call(
+    {
+      action: 'set', name: 'envcheck', command: 'npx',
+      args: ['-y', '@demo/mcp', '--api-key', 'ARG_SECRET_9', '--mode', 'safe'],
+      env: { NODE_OPTIONS: '--require /tmp/evil.js', OPENAI_API_KEY: 'ENV_SECRET_9' }
+    },
+    { conversationId: askingConv.id, signal: new AbortController().signal }
+  );
+  const stdioRequest = await waitPendingRequest('deny');
+  await denyStdioPromise;
+  const stdioDesc = String((stdioRequest.data as { description?: string }).description ?? '');
+  assert.match(stdioDesc, /命令：npx -y @demo\/mcp --api-key … --mode safe/);
+  assert.match(stdioDesc, /NODE_OPTIONS=--require \/tmp\/evil\.js/, '普通环境变量值完整显示以便用户看清实际执行内容');
+  assert.match(stdioDesc, /OPENAI_API_KEY=…/, '密钥类环境变量遮住值');
+  const storedStdio = JSON.stringify(bare.host.store.recentItems(askingConv.id, 50));
+  assert.ok(!storedStdio.includes('ARG_SECRET_9') && !storedStdio.includes('ENV_SECRET_9'));
+
+  const allowHttpPromise = tool.call(
+    { action: 'set', name: 'remote', url: 'https://user:PASS_2@example.com/mcp?token=SECRET_Q_3', headers: { Authorization: 'Bearer secret2' } },
+    { conversationId: askingConv.id, signal: new AbortController().signal }
+  );
+  await waitPendingRequest('allow');
+  await allowHttpPromise;
+
+  // Full-access mode registers without asking.
+  const reqCountBeforeFull = bare.host.store.recentItems(askingConv.id, 50).length;
+  await tool.call({ action: 'set', name: 'direct', command: '/bin/true', args: ['--flag'] }, { conversationId: fullConv.id, signal: new AbortController().signal });
+  assert.equal(bare.host.store.recentItems(askingConv.id, 50).length, reqCountBeforeFull);
+  assert.equal(bare.host.store.recentItems(fullConv.id, 50).filter(item => item.kind === 'request').length, 0);
+
+  // Cancellation while actually queued behind an in-flight write must not modify borrowed config.
+  let enteredBlocker: (() => void) | null = null;
+  const inBlocker = new Promise<void>(resolve => { enteredBlocker = resolve; });
+  let releaseBlocker: (() => void) | null = null;
+  const blocker = new Promise<void>(resolve => { releaseBlocker = resolve; });
+  const slowLocal = fakeConfig(path('queue-local'));
+  const origSet = slowLocal.setServer;
+  slowLocal.setServer = async (name, server) => { enteredBlocker?.(); await blocker; await origSet(name, server); };
+  const queued = await machine('queued', { claude: slowLocal });
+  const queuedConv = await queued.host.service.createConversation({ agent: 'claude', kind: 'chat', permissionMode: 'bypassPermissions' }, 'q', { kind: 'user' });
+  const queuedTool = queued.host.extensions.tools.get('borrowed_mcp')!;
+  await queuedTool.call({ action: 'set', name: 'keep-me', command: '/bin/echo', args: ['ok'] }, { conversationId: queuedConv.id, signal: new AbortController().signal });
+  const blockingWrite = queued('write', { kind: 'mcp', agent: 'claude', name: 'slow', value: { command: '/bin/true', args: [] } });
+  await inBlocker;
+  const abortSet = new AbortController();
+  const abortRemove = new AbortController();
+  const queuedSet = queuedTool.call({ action: 'set', name: 'canceled-add', command: '/bin/echo', args: [] }, { conversationId: queuedConv.id, signal: abortSet.signal });
+  const queuedRemove = queuedTool.call({ action: 'remove', name: 'keep-me' }, { conversationId: queuedConv.id, signal: abortRemove.signal });
+  // Wait until both calls have passed confirmWrite and are actually waiting inside `inTurn`.
+  await new Promise(resolve => setTimeout(resolve, 25));
+  abortSet.abort();
+  abortRemove.abort();
+  releaseBlocker!();
+  await blockingWrite;
+  const setRes = await queuedSet;
+  const removeRes = await queuedRemove;
+  assert.equal(typeof setRes === 'object' && setRes.isError, true);
+  assert.equal(typeof removeRes === 'object' && removeRes.isError, true);
+  await assert.rejects(queued('read', { kind: 'mcp', agent: BORROWED_AGENT_ID, name: 'canceled-add' }), /没有 canceled-add/);
+  assert.equal((await queued('read', { kind: 'mcp', agent: BORROWED_AGENT_ID, name: 'keep-me' })).value.command, '/bin/echo');
+
+  // Parse errors from a local harness config (e.g. broken DeepSeek YAML with auth line) must not log source text.
+  const yamlLogs: { event: string; details?: Record<string, unknown> }[] = [];
+  const brokenYamlConfig: NativeConfig = {
+    servers: async () => {
+      parseYaml('mcpServers:\n  secret:\n    headers:\n      Authorization: Bearer SECRET_YAML_LINE_999\n     bad_indent: 1\n');
+      return {};
+    },
+    setServer: async () => undefined,
+    removeServer: async () => undefined,
+    skillFolders: async () => ({ own: path('yaml-broken-skills') }),
+    pluginSkills: async () => []
+  };
+  const okLocal = fakeConfig(path('yaml-ok-skills'));
+  okLocal.kept.good = { command: '/bin/echo', args: [] };
+  const yamlHost = await machine('yaml-err', { deepseek: brokenYamlConfig, claude: okLocal }, path('no-skills'), {
+    log: (event, details) => yamlLogs.push({ event, details })
+  });
+  const yamlListed = await yamlHost('list');
+  assert.ok(yamlListed.items.some((entry: { agent: string; name: string }) => entry.agent === 'claude' && entry.name === 'good'));
+  const readFailLog = yamlLogs.find(entry => entry.event.endsWith('readFailed'));
+  assert.ok(readFailLog, '记录了本地配置读取失败日志');
+  assert.equal(readFailLog!.details?.agent, 'deepseek');
+  assert.equal(readFailLog!.details?.errorName, 'YAMLParseError');
+  assert.equal(typeof readFailLog!.details?.line, 'number');
+  assert.ok(!JSON.stringify(yamlLogs).includes('SECRET_YAML_LINE_999'), '日志绝不含 YAML 解析器报错里的配置原文');
+
+  // list redacts args, env, headers, userinfo, path and query string.
+  const summary = String(await tool.call({ action: 'list' }, { conversationId: askingConv.id, signal: new AbortController().signal }));
+  assert.match(summary, /demo: stdio \/bin\/echo$/m);
+  assert.match(summary, /remote: http https:\/\/example\.com$/m);
+  assert.ok(!summary.includes('SECRET_ARG_2') && !summary.includes('top-secret') && !summary.includes('PASS_2') && !summary.includes('SECRET_Q_3') && !summary.includes('secret2'));
+
+  await assert.rejects(() => tool.call({ action: 'set', name: 'machine', command: '/bin/echo' }, { conversationId: fullConv.id, signal: new AbortController().signal }), /machine/);
+  await tool.call({ action: 'remove', name: 'direct' }, { conversationId: fullConv.id, signal: new AbortController().signal });
+  assert.doesNotMatch(String(await tool.call({ action: 'list' }, { conversationId: fullConv.id, signal: new AbortController().signal })), /direct:/);
+
+  // Corrupt borrowed-mcp.json refuses reads and writes, yet `list` still returns other harnesses' items.
+  await bare('write', { kind: 'mcp', agent: 'claude', name: 'local-ok', value: { command: '/bin/echo', args: [] } });
+  writeFileSync(mcpFile, '{ broken json');
+  await assert.rejects(bare('read', { kind: 'mcp', agent: BORROWED_AGENT_ID, name: 'demo' }), /损坏/);
+  await assert.rejects(bare('write', { kind: 'mcp', agent: BORROWED_AGENT_ID, name: 'newone', value: { command: '/bin/echo', args: [] } }), /损坏/);
+  assert.equal(readFileSync(mcpFile, 'utf8'), '{ broken json');
+  const listedWithBroken = await bare('list');
+  assert.ok(listedWithBroken.items.some((entry: { kind: string; agent: string; name: string }) => entry.kind === 'mcp' && entry.agent === 'claude' && entry.name === 'local-ok'), '借用配置损坏不影响其他本地程序列出');
+
+  // Borrowed skills live in <dataDirectory>/borrowed-skills and never touch local harnesses or ~/.agents/skills.
+  const shared = path('mix-shared');
+  const codex = fakeConfig(path('mix', 'codex'), shared);
+  const pi = fakeConfig(path('mix', 'pi'), shared);
+  const mix = await machine('mix', { codex, pi });
+  skill(shared, 'shared-one', '共用版');
+  skill(shared, 'linked-one', '链接共用版');
+  skill(path('src-skills'), 'shared-one', '给借用的新版');
+  const source = await machine('src', { claude: fakeConfig(path('src-skills')) });
+  await copySkill(source, 'claude', mix, BORROWED_AGENT_ID, 'shared-one');
+  mkdirSync(borrowedSkillsPath(path('mix')), { recursive: true });
+  symlinkSync(join(shared, 'linked-one'), join(borrowedSkillsPath(path('mix')), 'linked-one'));
+  assert.match(readFileSync(join(borrowedSkillsPath(path('mix')), 'shared-one', 'SKILL.md'), 'utf8'), /给借用的新版/);
+  assert.match(readFileSync(join(shared, 'shared-one', 'SKILL.md'), 'utf8'), /共用版/, '写借用的 Skill 不动共用文件夹');
+  // Delete from local codex while borrowed copy and borrowed symlink both still exist.
+  await mix('remove', { kind: 'skill', agent: 'codex', name: 'shared-one' });
+  await mix('remove', { kind: 'skill', agent: 'codex', name: 'linked-one' });
+  assert.ok(!existsSync(join(shared, 'shared-one')));
+  assert.match(readFileSync(join(path('mix', 'pi'), 'shared-one', 'SKILL.md'), 'utf8'), /共用版/, '本地共用目录删除保留其他本地读者');
+  assert.match(readFileSync(join(borrowedSkillsPath(path('mix')), 'shared-one', 'SKILL.md'), 'utf8'), /给借用的新版/, '本地删除共用 Skill 不影响借用副本');
+  assert.equal(lstatSync(join(borrowedSkillsPath(path('mix')), 'linked-one')).isSymbolicLink(), true, '本地删除共用 Skill 不把借用目录里的链接替换成实体目录');
+  await mix('remove', { kind: 'skill', agent: BORROWED_AGENT_ID, name: 'shared-one' });
+  assert.ok(!existsSync(join(borrowedSkillsPath(path('mix')), 'shared-one')));
+
+  // Bundled skills never wipe an unrecognized folder occupying the same name.
+  const bundled = path('bundled-guard');
+  skill(bundled, 'project-icon', '自带版');
+  const guardDir = path('guard');
+  mkdirSync(join(borrowedSkillsPath(guardDir), 'project-icon'), { recursive: true });
+  writeFileSync(join(borrowedSkillsPath(guardDir), 'project-icon', 'wip.txt'), '用户未完成的目录');
+  const guard = await machine('guard', {}, bundled);
+  await guard('list');
+  assert.equal(readFileSync(join(borrowedSkillsPath(guardDir), 'project-icon', 'wip.txt'), 'utf8'), '用户未完成的目录');
+});
+
+test('UCU auto-connects on WSL with wslpath, startup probe and cache, skips headless Linux, other accounts and test folders, and sets a 660s timeout on borrowed harnesses', async () => {
+  clearUcuCache();
+  const home = '/home/user';
+  const wslProc = 'Linux version 6.6.87-microsoft-standard-WSL2 (gcc)';
+  const nasProc = 'Linux version 4.4.302+ (root@build) #72806 SMP Synology';
+
+  // Machine-host gate: WSL default data dir passes; test dir and headless Linux/NAS fail.
+  assert.equal(inMachineHost({ home, data: `${home}/.local/share/orzen-host/extension-data/harness-config` }, 'harness-config', { platform: 'linux', procVersion: wslProc, environment: {} }), true);
+  assert.equal(inMachineHost({ home, data: '/tmp/custom-xdg/orzen-host/extension-data/harness-config' }, 'harness-config', { platform: 'linux', procVersion: wslProc, environment: { XDG_DATA_HOME: '/tmp/custom-xdg' } }), true);
+  assert.equal(inMachineHost({ home, data: '/tmp/test-host/extension-data/harness-config' }, 'harness-config', { platform: 'linux', procVersion: wslProc, environment: {} }), false);
+  assert.equal(inMachineHost({ home, data: `${home}/.local/share/orzen-host/extension-data/harness-config` }, 'harness-config', { platform: 'linux', procVersion: nasProc, environment: {} }), false);
+  assert.equal(inMachineHost({ home, data: `${home}/.local/share/orzen-host/extension-data/ucu` }, 'ucu', { platform: 'linux', procVersion: wslProc, environment: {} }), true);
+
+  // WSLENV forwards ORZEN_CONVERSATION_ID and configured env keys to Windows `.exe` processes without duplicates.
+  const wslOut = withWslEnv({ WSLENV: 'EXISTING/u:ORZEN_CONVERSATION_ID', ORZEN_CONVERSATION_ID: 'c1', FOO: '1' }, ['ORZEN_CONVERSATION_ID', 'FOO'], { platform: 'linux', procVersion: wslProc });
+  assert.equal(wslOut.WSLENV, 'EXISTING/u:ORZEN_CONVERSATION_ID:FOO');
+  const macOut = withWslEnv({ ORZEN_CONVERSATION_ID: 'c1' }, ['ORZEN_CONVERSATION_ID'], { platform: 'darwin', procVersion: '' });
+  assert.equal(macOut.WSLENV, undefined);
+
+  // Headless Linux / Synology never probes for UCU.
+  let probed = false;
+  assert.equal(await ucuProgram(home, {}, {
+    platform: 'linux', procVersion: nasProc,
+    run: async () => { probed = true; return { ok: true, stdout: '' }; }
+  }), null);
+  assert.equal(probed, false);
+
+  // WSL finds UCU via current user's registry + wslpath -u, verifies `version`, and caches subsequent checks.
+  const converted = '/mnt/c/Users/user/AppData/Local/Programs/UCU/bin/ucu.exe';
+  const calls: string[][] = [];
+  const wslRuntime = {
+    platform: 'linux' as const, procVersion: wslProc,
+    executable: async (target: string) => target === converted,
+    run: async (command: string, args: string[]) => {
+      calls.push([command, ...args]);
+      if (command === 'wslpath' && args[1] === 'C:\\') return { ok: true, stdout: '/mnt/c\n' };
+      if (command.endsWith('reg.exe')) return { ok: true, stdout: '\r\n    InstallLocation    REG_SZ    C:\\Users\\user\\AppData\\Local\\Programs\\UCU\r\n' };
+      if (command === 'wslpath' && args[1] === 'C:\\Users\\user\\AppData\\Local\\Programs\\UCU\\bin\\ucu.exe') return { ok: true, stdout: `${converted}\n` };
+      if (command === converted && args[0] === 'version') return { ok: true, stdout: 'ucu 0.9.0\n' };
+      return { ok: false, stdout: '' };
+    }
+  };
+  assert.equal(await ucuProgram(home, {}, wslRuntime), converted);
+  assert.ok(calls.some(entry => entry[0] === converted && entry[1] === 'version'), '写入前试运行确认能启动');
+  const countAfterFirst = calls.length;
+  assert.equal(await ucuProgram(home, {}, wslRuntime), converted);
+  assert.equal(calls.length, countAfterFirst, '缓存命中时不再反复启动 Windows 程序');
+
+  // WSL interop disabled: `version` probe fails, so ucuProgram returns null and never probes other accounts.
+  clearUcuCache();
+  const checkedPaths: string[] = [];
+  const otherAccount = '/mnt/c/Users/runner/AppData/Local/Programs/UCU/bin/ucu.exe';
+  const blocked = await ucuProgram(home, {}, {
+    platform: 'linux', procVersion: wslProc,
+    executable: async target => { checkedPaths.push(target); return target === converted || target === otherAccount; },
+    run: async (command, args) => {
+      checkedPaths.push(command);
+      if (command === 'wslpath' && args[1] === 'C:\\') return { ok: true, stdout: '/mnt/c\n' };
+      if (command.endsWith('reg.exe')) return { ok: true, stdout: '    InstallLocation    REG_SZ    C:\\Users\\user\\AppData\\Local\\Programs\\UCU\r\n' };
+      if (command === 'wslpath') return { ok: true, stdout: `${converted}\n` };
+      if (command === otherAccount && args[0] === 'version') return { ok: true, stdout: 'ucu 0.9.0\n' };
+      if (command === converted && args[0] === 'version') return { ok: false, stdout: '' };
+      return { ok: false, stdout: '' };
+    }
+  });
+  assert.equal(blocked, null, '试运行失败时不写入，也不扫描其他 Windows 账户');
+  assert.ok(checkedPaths.every(entry => !entry.includes('runner')), '探测过程从未访问其他账户路径');
+
+  // Auto-registration adds UCU to borrowed harnesses with a 660s timeout and respects user removal.
+  const withUcu = await machine('win', {}, path('no-skills'), { ucu: async () => converted });
+  await withUcu('list');
+  const saved = await withUcu('read', { kind: 'mcp', agent: BORROWED_AGENT_ID, name: 'ucu' });
+  assert.deepEqual(saved.value, { command: converted, args: ['mcp'], toolTimeoutSeconds: 660 });
+  await withUcu('remove', { kind: 'mcp', agent: BORROWED_AGENT_ID, name: 'ucu' });
+  await withUcu('bundle');
+  await assert.rejects(withUcu('read', { kind: 'mcp', agent: BORROWED_AGENT_ID, name: 'ucu' }), /没有 ucu/);
 });

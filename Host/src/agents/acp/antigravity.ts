@@ -25,6 +25,10 @@ export const antigravityFlavor: AcpFlavor = {
   // 1.5.18 answered “/compact Keep the code word.” as a message, searching and all (2026-11-27).
   compactAlone: true,
   silentCompaction: true,
+  // 1.6.1 cut a prompt past about 200,000 bytes from its end, whatever its tokens, and answered
+  // nothing to what was left, five times over (2026-12-21: 199,000 bytes of words and 180,000
+  // of Chinese answered, 203,000 and 210,000 did not).
+  promptBytes: 200_000,
   modes: {
     default: { name: '逐项确认', description: '修改文件、运行命令前先问你' },
     'accept-edits': { name: '自动接受修改', description: '直接修改工作目录里的文件，运行命令前先问你' },
@@ -66,6 +70,27 @@ export const antigravityFlavor: AcpFlavor = {
   explain: error => {
     const code = (error as { code?: unknown } | null)?.code;
     return code === -32000 ? { class: 'auth', message: 'Antigravity 没有登录：在这台主机的终端运行 agy，用 Google 账号登录' } : null;
+  },
+  // A custom agent of its folder (antigravity.google/docs/custom-agents) with none of its default
+  // tools, subagents, skills or rules and no MCP server but the session's. Measured with 1.6.0
+  // (2026-12-18): it has ask_question, its MCP tools (call_mcp_tool, list_resources, read_resource)
+  // and manage_task; the user-wide MCP servers and the folder's AGENTS.md and GEMINI.md are not
+  // read, nor are the user-wide rules, even named in `rules`; a session keeps its agent when
+  // resumed or forked by a process started without `--agent`; and it asks for every MCP tool call,
+  // in each of its modes.
+  remote: {
+    launch: () => ({
+      files: {
+        [join('.agents', 'agents', 'orzen-remote.md')]: [
+          '---', 'name: orzen-remote', 'description: Works on another machine through the tools of its "machine" MCP server.',
+          'mainAgent: true', 'excludeDefaultComponents: true', 'inheritMcp: false', 'tools: [ask_question]', '---',
+          'Files and commands are only reachable through the tools of the "machine" MCP server.', ''
+        ].join('\n')
+      },
+      args: ['--agent', 'orzen-remote']
+    }),
+    edits: ['accept-edits', 'auto'],
+    readsRules: false
   }
 };
 
@@ -94,6 +119,7 @@ export async function antigravityAgent(
     // Its user-wide rules (antigravity.google/docs/rules): it reads all four, the one already
     // there is the one kept; else its own config folder's, which the Gemini CLI does not read.
     rulesFile: async () => rulesFile(join((await environment()).HOME || homedir(), '.gemini'), ['config/AGENTS.md', 'AGENTS.md', 'config/GEMINI.md', 'GEMINI.md']),
+    projectRules: ['AGENTS.md', 'GEMINI.md'],
     ignoreHistoryFolders: [join(options.dataDirectory, 'acp', 'antigravity-quota')],
     isInternalHistoryFolder: isAntigravityQuotaFolder
   };

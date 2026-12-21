@@ -1,6 +1,8 @@
-import { dirname } from 'node:path';
+import { lstat } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { NativeConfig } from '../../contracts/agents.ts';
+import { BORROWED_AGENT_ID } from '../../contracts/borrowed-config.ts';
 import { install, skillsIn, stage, summarize } from './skills.ts';
 
 export const BUNDLED_SKILLS = fileURLToPath(new URL('../../../skills', import.meta.url));
@@ -43,6 +45,8 @@ export async function putBundledSkills(
           if (removed === null) next[key] = `${REMOVED}:${previous}`;
           continue;
         }
+        // Leave an unrecognized folder/file already occupying the same name untouched.
+        if (await lstat(join(folders.own, skill.name)).catch(() => null)) continue;
       }
       const hash = (await summarize(skill.path)).hash;
       if (found) {
@@ -64,7 +68,7 @@ export async function putBundledSkills(
 }
 
 const UCU_TIMEOUT_SECONDS = 660;
-const SHORT_TIMEOUTS = ['pi', 'opencode', 'deepseek'];
+const SHORT_TIMEOUTS = ['pi', 'opencode', 'deepseek', BORROWED_AGENT_ID];
 
 export async function putUcu(
   agents: { agent: string; config: NativeConfig }[], record: BundledRecord, program: string

@@ -42,11 +42,11 @@ const until = async <T>(check: () => T | null | undefined | false, label: string
 };
 
 let { client } = await launched.reconnect(null);
-const driver = new RemoteDriver({ runner: 'borrowed-e2e', environment: loginEnvironment(), log: () => undefined });
+const driver = new RemoteDriver({ agent: 'claude-code', name: 'Claude Code', environment: loginEnvironment(), log: () => undefined });
 const scripted = new FakeDriver('scripted');
 const second = await startHost({
   config: e2eConfig(join(launched.temporary, 'second'), project, launched.token, { hostName: 'second-e2e' }),
-  log: () => undefined, agents: [driver, scripted], remote: { uses: driver }, extensions: [automation(), handoff(), relay()]
+  log: () => undefined, agents: [driver, scripted], remote: { uses: [driver] }, extensions: [automation(), handoff(), relay()]
 });
 const app = await connect(second.port, launched.token);
 const store = second.store;

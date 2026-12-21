@@ -1,5 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import type { WebSocket } from 'ws';
+import type { AgentDriver, AgentStatus } from './agents.ts';
 import { errorText } from './errors.ts';
 
 // Messages between two of the owner's machines' Hosts, across a tunnel that comes and goes. Each side numbers what it sends and keeps it until the other says it has it; after
@@ -21,6 +22,54 @@ interface Frame {
 }
 
 export const REMOTE_WORKSPACES = 'remote-workspaces';
+
+/// For each member of an agent, what a machine that borrows it has from the lender's: a method asked
+/// over the channel ('call'), or a value sent with the lender's status ('status'); a borrowing
+/// machine has each only where the lender's agent has it. Every member is named, so one added to
+/// AgentDriver is decided here.
+const LENT = {
+  id: false, name: false, capabilities: false, options: 'status', configure: false, status: false, ownModel: 'status', askingMode: 'status',
+  lends: false, projectRules: 'status', open: false, forSession: false, sessionElsewhere: false, limits: 'call', onLimits: false, rulesFile: false, resetLimits: 'call', queryResets: 'call',
+  login: false, startLogin: false, commands: 'call', generate: 'call', contextLimit: 'call', directory: false, memoryFolder: false,
+  readsMemory: false, program: false, signedIn: false, updated: false, compactionSummary: 'call', branch: 'call', listSessions: 'call',
+  readSession: 'call', sessionMetadata: 'call', historyAttachments: 'status', deleteSession: 'call', moveSession: 'call', nativeConfig: false, stop: false
+} as const satisfies { readonly [K in keyof AgentDriver]-?: 'call' | 'status' | false };
+
+type Lent<Kind> = { [K in keyof typeof LENT]: typeof LENT[K] extends Kind ? K : never }[keyof typeof LENT];
+export type LentMethod = Lent<'call'>;
+export type LentHeld = Lent<'status'>;
+export type LentArgs<M extends LentMethod> = Parameters<NonNullable<AgentDriver[M]>>;
+export type LentResult<M extends LentMethod> = Awaited<ReturnType<NonNullable<AgentDriver[M]>>>;
+export const LENT_METHODS = (Object.keys(LENT) as (keyof typeof LENT)[]).filter((key): key is LentMethod => LENT[key] === 'call');
+export const LENT_HELD = (Object.keys(LENT) as (keyof typeof LENT)[]).filter((key): key is LentHeld => LENT[key] === 'status');
+export type LentValues = { [K in LentHeld]?: NonNullable<AgentDriver[K]> extends (...args: never[]) => infer R ? R : NonNullable<AgentDriver[K]> };
+
+/// What a machine says of an agent it can lend (`lend.status`): `lendable` only when it is installed,
+/// signed in and can run without its own file and command tools (`AgentDriver.lends`).
+export type LentStatus = AgentStatus & { lendable: boolean; methods: LentMethod[]; held: LentValues };
+
+/// Bytes go over the channel as JSON: as base64, made bytes again on the other side.
+export function toWire(value: unknown): unknown {
+  if (value instanceof Uint8Array) return { $bytes: Buffer.from(value).toString('base64') };
+  if (Array.isArray(value)) return value.map(toWire);
+  if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, toWire(item)]));
+  return value;
+}
+
+export function fromWire(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(fromWire);
+  if (value && typeof value === 'object') {
+    const bytes = (value as { $bytes?: unknown }).$bytes;
+    if (typeof bytes === 'string' && Object.keys(value).length === 1) return new Uint8Array(Buffer.from(bytes, 'base64'));
+    return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, fromWire(item)]));
+  }
+  return value;
+}
+
+/// Where a borrowing machine takes calls back for one agent: its tool calls, events and limits.
+export function borrowSpace(agent: string): string {
+  return `borrow-${agent}`;
+}
 
 export interface MemoryFile {
   name: string;

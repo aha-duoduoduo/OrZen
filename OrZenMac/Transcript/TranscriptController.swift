@@ -35,11 +35,17 @@ final class TranscriptController: TranscriptRows, NSTableViewDataSource, NSTable
     private var unseenChange: Timer?
     private(set) lazy var selection = TranscriptSelection(controller: self)
     private(set) var existingPassageBar: PassageBar?
+    /// Where passages quoted here go: the field beside this transcript, on a card that has one;
+    /// the conversation's otherwise.
+    var onQuote: ((String) -> Void)?
+    func quote(_ passage: String, or actions: TranscriptActions) {
+        if let onQuote { onQuote(passage) } else { actions.quote(passage) }
+    }
     var passageBar: PassageBar {
         if let existingPassageBar { return existingPassageBar }
         let bar = PassageBar()
         bar.isHidden = true
-        bar.onQuote = { [weak self] in self?.takeChosen { $0.quote($1) } }
+        bar.onQuote = { [weak self] in self?.takeChosen { [weak self] in self?.quote($1, or: $0) } }
         bar.onAside = { [weak self] in self?.takeChosen { $0.askAside($1) } }
         scrollView.addSubview(bar)
         existingPassageBar = bar
@@ -127,14 +133,16 @@ final class TranscriptController: TranscriptRows, NSTableViewDataSource, NSTable
     }
     #endif
 
-    @objc func mouseMoved(with event: NSEvent) {
+    // Not a responder, so Swift would name these `mouseMovedWith:` and so on, which AppKit does not
+    // call: it threw at every move of the pointer, keeping the event and this controller in memory.
+    @objc(mouseMoved:) func mouseMoved(with event: NSEvent) {
         let point = table.convert(event.locationInWindow, from: nil)
         let index = table.row(at: point)
         hover(index > 0 && index <= rows.count ? rows[index - 1].turnId : nil)
     }
 
-    @objc func mouseExited(with event: NSEvent) { hover(nil) }
-    @objc func mouseEntered(with event: NSEvent) {}
+    @objc(mouseExited:) func mouseExited(with event: NSEvent) { hover(nil) }
+    @objc(mouseEntered:) func mouseEntered(with event: NSEvent) {}
 
     private func hover(_ turn: String?) {
         guard turn != hoveredTurn else { return }

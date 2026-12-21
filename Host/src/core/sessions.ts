@@ -1,6 +1,6 @@
 import { stat } from 'node:fs/promises';
 import { isAbsolute, resolve, sep } from 'node:path';
-import type { AgentDriver } from '../contracts/agents.ts';
+import { sessionAgent, type AgentDriver } from '../contracts/agents.ts';
 import type { ConversationExport, Log } from '../contracts/extensions.ts';
 import type { AttachmentRef, Conversation, Thread } from '../contracts/records.ts';
 import { errorText, HostError } from '../contracts/errors.ts';
@@ -69,6 +69,7 @@ export class ConversationPlaces {
       await this.#deps.release(ids);
       const threads = ids.flatMap(id => store.conversationThreads(id));
       const { renamed, failed } = await moveSessions(this.#deps, threads, conversation.cwd, target);
+      if (failed.length) throw new HostError('conflict', `${failed.join('、')}，对话留在原来的文件夹`);
       const kind = this.#inChatRoot(target) ? 'chat' : 'project';
       const project = kind === 'project' ? await worktreeRepository(target) : null;
       const moved = store.write(tx => {
@@ -213,34 +214,52 @@ function distinct(threads: Thread[]): Thread[] {
 async function forgetSessions({ store, agents, log }: SessionDependencies, threads: Thread[], cwd: (thread: Thread) => string): Promise<void> {
   for (const thread of distinct([...threads].sort((a, b) => b.id.localeCompare(a.id)))) {
     const nativeId = thread.nativeId!;
-    const driver = agents.get(thread.agent);
-    if (!driver?.deleteSession || store.holdsNativeSession(thread.agent, nativeId)) continue;
+    const found = agents.get(thread.agent);
+    if (!found || store.holdsNativeSession(thread.agent, nativeId)) continue;
     try {
-      await driver.deleteSession(nativeId, cwd(thread));
-      log('session.deleted', { agent: thread.agent, nativeId });
+      const driver = await sessionAgent(found, thread.state, nativeId);
+      // Finding where it is may take a while, in which another conversation may have taken it up.
+      if (!driver.deleteSession || store.holdsNativeSession(thread.agent, nativeId)) continue;
+      const kept = await driver.deleteSession(nativeId, cwd(thread));
+      log(kept === 'kept' ? 'session.delete.skipped' : 'session.deleted', { agent: thread.agent, nativeId });
     } catch (error) {
       log('session.delete.failed', { agent: thread.agent, nativeId, error: errorText(error) });
     }
   }
 }
 
+/// Moves the agents' records of these sessions with their conversation. When one cannot be moved,
+/// as when the folder it goes to has a copy of it already, those moved are moved back, and what
+/// failed is said: the conversation stays where its sessions are.
 async function moveSessions(
   { agents, log }: SessionDependencies, threads: Thread[], from: string, to: string
 ): Promise<{ renamed: Map<string, string>; failed: string[] }> {
   const renamed = new Map<string, string>();
   const failed: string[] = [];
+  const moved: { driver: AgentDriver; nativeId: string; now: string }[] = [];
   for (const thread of distinct(threads)) {
     const nativeId = thread.nativeId!;
-    const driver = agents.get(thread.agent);
-    if (!driver?.moveSession) continue;
+    const found = agents.get(thread.agent);
+    if (!found) continue;
     try {
-      const moved = await driver.moveSession(nativeId, from, to);
-      if (moved === nativeId) continue;
-      for (const same of threads) if (same.nativeId === nativeId && same.agent === thread.agent) renamed.set(same.id, moved);
+      const driver = await sessionAgent(found, thread.state, nativeId);
+      if (!driver.moveSession) continue;
+      const now = await driver.moveSession(nativeId, from, to);
+      moved.push({ driver, nativeId, now });
+      if (now === nativeId) continue;
+      for (const same of threads) if (same.nativeId === nativeId && same.agent === thread.agent) renamed.set(same.id, now);
     } catch (error) {
-      failed.push(thread.agent);
+      failed.push(`${found.name} 的会话没能移过去：${errorText(error)}`);
       log('session.move.failed', { agent: thread.agent, nativeId, error: errorText(error) });
+      break;
     }
   }
-  return { renamed, failed: [...new Set(failed)] };
+  if (failed.length) {
+    // One moved as a copy (Codex) leaves the original where it was: the copy goes.
+    for (const { driver, nativeId, now } of moved.reverse()) {
+      const back = now === nativeId ? driver.moveSession!(now, to, from) : driver.deleteSession?.(now, to);
+      await Promise.resolve(back).catch(error => log('session.move.back.failed', { agent: driver.id, nativeId, error: errorText(error) }));
+    }
+  }
+  return { renamed, failed };
 }

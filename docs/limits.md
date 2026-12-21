@@ -29,7 +29,7 @@ Claude Code 和 Codex 每次回复都带回额度，是主动查询之外多出�
 - Claude Code 在 `rate_limit_event` 的 `unifiedWindows` 里给 5 小时和每周窗口，用量是 0 到 1 的小数（2026-12-13 用 2.1.345 核对：回复 0.62，同时查询 62%）；顶层的 `utilization` 只在快用完时出现。Codex 在 `account/rateLimits/updated` 里给两个窗口（百分数）和积分。
 - 没带的（Fable 每周、额外用量、重置卡）保持原值；`checkedAt` 仍是上次主动查询的时间，回复更新过的窗口另有自己的 `checkedAt`。下一次主动查询不因此推迟，查到后以查到的为准。
 - 同一个窗口里，回复比已知的低不到一个百分点是取整不同，不更新。
-- 别的主机借用这里的 Claude Code 时，数字归这台主机登录的账号：并进这里的额度，再告诉借用它的各台主机（`claude-client.limits`）。那边只在当前选用的就是这台主机时才收，额度上标 `elsewhere`。
+- 别的主机借用这里的 Agent 时（各家相同，以 Claude Code 为例），数字归这台主机登录的账号：并进这里的额度，再告诉借用它的各台主机（`borrow-<Agent>.limits`）。那边只在当前选用的就是这台主机时才收，额度上标 `elsewhere`。
 - 同一个账号在几台主机上各自登录时，App 按整份额度的 `checkedAt` 取最新的一台，不看单个窗口的时间。
 - 验证：`Host/scripts/limits-e2e.ts` 用真实的 Claude Code 和 Codex 跑，数主动查询的次数。
 

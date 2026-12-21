@@ -86,7 +86,7 @@ enum CardsCheck {
             front?.ask(quote: "写了没发的字")
             cards.toggle()
             await pause(0.8)
-            cards.toggle()
+            cards.ask(quote: "第二段引用")
             await step("写了字收起再打开")
         }
         if let data = try? JSONSerialization.data(withJSONObject: steps, options: [.prettyPrinted]) {
@@ -102,7 +102,7 @@ enum CardsCheck {
             "title": card.content.cardTitle,
             "kind": String(describing: card.place).components(separatedBy: "(")[0],
             "asked": aside?.asideId != nil,
-            "draft": aside?.draft ?? "",
+            "draft": aside.map { QuoteDraft.message($0.quotes, text: $0.draft) } ?? "",
             "x": layer.map { Double($0.frame.minX) } ?? 0,
             "y": layer.map { Double($0.frame.minY) } ?? 0,
             "width": layer.map { Double(hypot($0.transform.m11, $0.transform.m12) * $0.bounds.width) } ?? 0,

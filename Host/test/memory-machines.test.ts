@@ -5,12 +5,12 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { ClaudeDriver } from '../src/agents/claude/driver.ts';
 import { projectFolder } from '../src/agents/claude/session-files.ts';
-import { ClaudeChoice, THIS_MACHINE } from '../src/agents/remote/claude-choice.ts';
+import { borrowable } from '../src/agents/remote/choice.ts';
 import { RemoteDriver } from '../src/agents/remote/driver.ts';
 import { startHost } from '../src/app.ts';
 import { memory } from '../src/extensions/memory/index.ts';
 import { packageVersion } from '../src/server/version.ts';
-import { connect, enrollMachines, FakeDriver, machineConfig, temporaryDirectory, testHost } from './helpers.ts';
+import { enrollMachines, FakeDriver, machineConfig, temporaryDirectory, testHost } from './helpers.ts';
 
 const environment = async () => ({ ...process.env, SHELL: '/bin/sh' });
 const told = (driver: FakeDriver) => driver.latest.options.instructions ?? '';
@@ -21,7 +21,7 @@ test('a project\'s memory stays on its machine whichever machine runs Claude Cod
   mkdirSync(cwd);
   const mac = new FakeDriver('claude-code');
   mac.memoryFolder = async folder => join(folder, 'memory');
-  const runner = await startHost({ config: await machineConfig(join(directory.path, 'mac'), 'Mac'), agents: [mac], remote: { runs: mac }, log: () => undefined, version: packageVersion() });
+  const runner = await startHost({ config: await machineConfig(join(directory.path, 'mac'), 'Mac'), agents: [mac], remote: { runs: [mac] }, log: () => undefined, version: packageVersion() });
   const left = join(directory.path, 'mac', 'remote-workspaces', 'HK', createHash('sha256').update(cwd).digest('hex').slice(0, 24), 'memory');
   mkdirSync(left, { recursive: true });
   writeFileSync(join(left, 'MEMORY.md'), '- [甲乙](ab.md) — 丙丁\n- [戊己](same.md) — 庚辛\n');
@@ -34,11 +34,12 @@ test('a project\'s memory stays on its machine whichever machine runs Claude Cod
   writeFileSync(join(kept, 'MEMORY.md'), '- [寅卯](ab.md) — 辰巳\n- [戊己](same.md) — 庚辛\n');
   writeFileSync(join(kept, 'ab.md'), '午未\n');
   writeFileSync(join(kept, 'same.md'), '子丑\n');
+  here.statusOverride = { available: false, reason: '没有安装' };
   const pi = new FakeDriver('pi');
-  const choice = new ClaudeChoice(here, new RemoteDriver({ runner: 'Mac', environment, log: () => {} }), 'Mac');
+  const choice = borrowable(here, new RemoteDriver({ agent: 'claude-code', name: 'Claude Code', environment, log: () => {} }));
   const user = await startHost({
     config: await machineConfig(join(directory.path, 'hk'), 'HK'), agents: [choice, pi], extensions: [memory()],
-    remote: { runs: here, uses: choice }, log: () => undefined, version: packageVersion()
+    remote: { runs: [here], uses: [choice] }, log: () => undefined, version: packageVersion()
   });
   enrollMachines([runner, user]);
   assert.ok(await user.machines.ready(runner.info.id, 10_000));
@@ -55,12 +56,10 @@ test('a project\'s memory stays on its machine whichever machine runs Claude Cod
     assert.deepEqual(readdirSync(left), [], 'Mac 上的那份交出后删掉');
 
     await say('pi', '二');
-    assert.match(told(pi), new RegExp(`Fake claude-code's memory for it, in ${kept}`));
+    assert.match(told(pi), new RegExp(`Claude Code（Mac）'s memory for it, in ${kept}`), '借用时说的是哪台主机上的');
     assert.match(told(pi), /甲乙/);
 
-    const client = await connect(user.port);
-    await client.call('agents.configure', { agent: 'claude-code', values: { machine: THIS_MACHINE } });
-    client.socket.close();
+    here.statusOverride = {};
     await say('claude-code', '三');
     assert.equal(here.sessions.length, 1);
     assert.doesNotMatch(told(here), /memory shared/, '本机的 Claude 读自己的');

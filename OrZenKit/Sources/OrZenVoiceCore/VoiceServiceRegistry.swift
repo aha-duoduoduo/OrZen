@@ -6,9 +6,12 @@ public struct VoiceCustomServiceRecord: Codable, Sendable, Equatable, Identifiab
     public var fields: [String: String]
     public var createdAt: Date
     public var hasSourceURL: Bool
+    /// An update fetched whose models differ: the models' signature, its script and models in
+    /// `update-<signature>/` beside the version in use, until they are ready.
+    public var pendingModels: String?
 
     enum CodingKeys: String, CodingKey {
-        case id, manifest, fields, createdAt, hasSourceURL
+        case id, manifest, fields, createdAt, hasSourceURL, pendingModels
     }
 
     public init(
@@ -32,12 +35,26 @@ public struct VoiceCustomServiceRecord: Codable, Sendable, Equatable, Identifiab
         fields = try c.decodeIfPresent([String: String].self, forKey: .fields) ?? [:]
         createdAt = try c.decodeIfPresent(Date.self, forKey: .createdAt) ?? Date()
         hasSourceURL = try c.decodeIfPresent(Bool.self, forKey: .hasSourceURL) ?? false
+        pendingModels = try c.decodeIfPresent(String.self, forKey: .pendingModels)
     }
 }
 
 public struct VoiceCustomUpdateResult: Sendable {
     public let record: VoiceCustomServiceRecord
+    /// The models differ from those of the version in use.
     public let modelsChanged: Bool
+    /// Its models are to be downloaded before it is used; the version in use stays until then.
+    public let staged: Bool
+}
+
+/// An update waiting for its models: the script, manifest and stored state that replace the
+/// service's once `modelsDir` is ready. Its state starts as a copy of the service's, so what its
+/// preparing writes never reaches the version in use.
+public struct VoicePendingUpdate: Sendable {
+    public let source: String
+    public let manifest: VoiceCustomManifest
+    public let modelsDir: URL
+    public let storage: VoiceFileStateStore
 }
 
 public final class VoiceServiceRegistry: @unchecked Sendable {
@@ -84,6 +101,24 @@ public final class VoiceServiceRegistry: @unchecked Sendable {
 
     public func source(for id: String) -> String? {
         try? String(contentsOf: scriptURL(for: id), encoding: .utf8)
+    }
+
+    /// A directory per signature: models of an update replaced while they were downloading never
+    /// mix with those of the next one, even if the app quits before the last download stops.
+    private func updateDirectory(for id: String, signature: String) -> URL {
+        serviceDirectory(for: id).appendingPathComponent("update-\(signature.prefix(16))", isDirectory: true)
+    }
+
+    public func pendingUpdate(for id: String) -> VoicePendingUpdate? {
+        guard let signature = lock.withLock({ (try? loadLocked())?.services.first(where: { $0.id == id })?.pendingModels }) else { return nil }
+        let dir = updateDirectory(for: id, signature: signature)
+        guard let source = try? String(contentsOf: dir.appendingPathComponent("service.js"), encoding: .utf8),
+              let manifest = try? VoiceCustomRuntime.inspect(source: source) else { return nil }
+        return VoicePendingUpdate(
+            source: source, manifest: manifest,
+            modelsDir: dir.appendingPathComponent("models", isDirectory: true),
+            storage: VoiceFileStateStore(fileURL: dir.appendingPathComponent("state.json"))
+        )
     }
 
     public func sourceURL(for id: String) -> String? {
@@ -178,30 +213,57 @@ public final class VoiceServiceRegistry: @unchecked Sendable {
         return stored
     }
 
-    /// Validates `source` and atomically replaces an existing service's script and manifest while
-    /// keeping its fields, secrets, storage and source link. Throws before touching disk when
-    /// validation fails, so the previous script keeps working.
+    /// Validates `source` (throwing before touching disk, so the version in use keeps working) and
+    /// puts it in place of the service's script and manifest, keeping its fields, secrets, storage
+    /// and source link. One whose models differ from those in use is staged instead: the version
+    /// in use, its models with it, stays until `finishUpdate` once the new models are ready.
     @discardableResult
     public func update(id: String, source: String) throws -> VoiceCustomUpdateResult {
         let manifest = try VoiceCustomRuntime.inspect(source: source)
-        let outcome: (record: VoiceCustomServiceRecord, modelsChanged: Bool, replaced: Bool) = try lock.withLock {
+        let outcome: (result: VoiceCustomUpdateResult, replaced: Bool) = try lock.withLock {
             var reg = try loadLocked()
             guard let idx = reg.services.firstIndex(where: { $0.id == id }) else {
                 throw VoiceServiceError("该自定义识别服务已被移除")
             }
             let oldRecord = reg.services[idx]
-            let dir = serviceDirectory(for: id)
             let script = scriptURL(for: id)
             let previousScript = try? Data(contentsOf: script)
-            if previousScript == Data(source.utf8) { return (oldRecord, false, false) }
             let oldManifest = previousScript.flatMap { String(data: $0, encoding: .utf8) }
                 .flatMap { try? VoiceCustomRuntime.inspect(source: $0) } ?? oldRecord.manifest
-            let modelsChanged = VoiceModelDownloader.modelsNeedRefresh(from: oldManifest, to: manifest)
-
-            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-            try Data(source.utf8).write(to: script, options: .atomic)
-
+            let modelsChanged = previousScript != Data(source.utf8)
+                && VoiceModelDownloader.modelsNeedRefresh(from: oldManifest, to: manifest)
             var updated = oldRecord
+
+            if modelsChanged, !manifest.models.isEmpty, !oldManifest.models.isEmpty {
+                let signature = VoiceModelDownloader.manifestSignature(for: manifest)
+                let dir = updateDirectory(for: id, signature: signature)
+                let fm = FileManager.default
+                try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+                let state = dir.appendingPathComponent("state.json"), stateInUse = serviceDirectory(for: id).appendingPathComponent("state.json")
+                if !fm.fileExists(atPath: state.path), fm.fileExists(atPath: stateInUse.path) {
+                    try fm.copyItem(at: stateInUse, to: state)
+                }
+                try Data(source.utf8).write(to: dir.appendingPathComponent("service.js"), options: .atomic)
+                updated.pendingModels = signature
+                if updated != oldRecord {
+                    reg.services[idx] = updated
+                    try saveLocked(reg)
+                }
+                return (VoiceCustomUpdateResult(record: updated, modelsChanged: true, staged: true), false)
+            }
+
+            updated.pendingModels = nil
+            if previousScript == Data(source.utf8) {
+                // The script went in and the list was not written (the app gone, the disk full).
+                updated.manifest = manifest
+                if updated != oldRecord {
+                    reg.services[idx] = updated
+                    try saveLocked(reg)
+                }
+                return (VoiceCustomUpdateResult(record: updated, modelsChanged: false, staged: false), false)
+            }
+            try FileManager.default.createDirectory(at: serviceDirectory(for: id), withIntermediateDirectories: true)
+            try Data(source.utf8).write(to: script, options: .atomic)
             updated.manifest = manifest
             reg.services[idx] = updated
             do {
@@ -210,10 +272,80 @@ public final class VoiceServiceRegistry: @unchecked Sendable {
                 if let previousScript { try? previousScript.write(to: script, options: .atomic) }
                 throw error
             }
-            return (updated, modelsChanged, true)
+            return (VoiceCustomUpdateResult(record: updated, modelsChanged: modelsChanged, staged: false), true)
         }
         if outcome.replaced { VoiceCustomRuntime.shared.teardownWhenIdle() }
-        return VoiceCustomUpdateResult(record: outcome.record, modelsChanged: outcome.modelsChanged)
+        return outcome.result
+    }
+
+    /// Puts a staged update in use once its models are ready: its models in place of the old
+    /// ones, then its state and script, then the list. All but the list are renames, which a full
+    /// disk lets through; the list unwritten, reading it next finishes the update (`decodeListDataLocked`).
+    /// Interrupted after the models moved, the next call finds them ready where the old ones were
+    /// and does the rest. Nil while not ready.
+    /// Not while the service listens: `VoiceCustomRuntime.replaceWhenIdle`.
+    @discardableResult
+    public func finishUpdate(id: String) throws -> VoiceCustomServiceRecord? {
+        guard let pending = pendingUpdate(for: id) else { return nil }
+        let signature = VoiceModelDownloader.manifestSignature(for: pending.manifest)
+        let finished: VoiceCustomServiceRecord? = try lock.withLock {
+            var reg = try loadLocked()
+            guard let idx = reg.services.firstIndex(where: { $0.id == id }), reg.services[idx].pendingModels == signature else { return nil }
+            let fm = FileManager.default
+            let active = modelsDir(for: id)
+            if !VoiceModelDownloader.isActive(modelsDir: pending.modelsDir),
+               VoiceModelDownloader.inspectState(manifest: pending.manifest, modelsDir: pending.modelsDir).isReady {
+                if fm.fileExists(atPath: active.path) {
+                    try fm.moveItem(at: active, to: serviceDirectory(for: id).appendingPathComponent(".retired-\(UUID().uuidString)", isDirectory: true))
+                }
+                try fm.moveItem(at: pending.modelsDir, to: active)
+            } else if !VoiceModelDownloader.inspectState(manifest: pending.manifest, modelsDir: active).isReady {
+                return nil
+            }
+            let dir = updateDirectory(for: id, signature: signature)
+            let state = dir.appendingPathComponent("state.json")
+            if fm.fileExists(atPath: state.path),
+               rename(state.path, serviceDirectory(for: id).appendingPathComponent("state.json").path) != 0 {
+                throw CocoaError(.fileWriteUnknown)
+            }
+            if rename(dir.appendingPathComponent("service.js").path, scriptURL(for: id).path) != 0 {
+                throw CocoaError(.fileWriteUnknown)
+            }
+            var updated = reg.services[idx]
+            updated.manifest = pending.manifest
+            updated.pendingModels = nil
+            reg.services[idx] = updated
+            try saveLocked(reg)
+            removeUpdateLeftoversLocked(id: id, keep: nil)
+            return updated
+        }
+        if finished != nil { VoiceCustomRuntime.shared.teardownWhenIdle() }
+        return finished
+    }
+
+    /// Old models put aside by `finishUpdate` once no update is under way, and the directories of
+    /// updates replaced or dropped, unless a download is still running in them.
+    public func removeUpdateLeftovers(id: String) {
+        lock.withLock {
+            guard let reg = try? loadLocked(), let record = reg.services.first(where: { $0.id == id }) else { return }
+            removeUpdateLeftoversLocked(id: id, keep: record.pendingModels)
+        }
+    }
+
+    private func removeUpdateLeftoversLocked(id: String, keep signature: String?) {
+        let fm = FileManager.default
+        let dir = serviceDirectory(for: id)
+        let kept = signature.map { updateDirectory(for: id, signature: $0).lastPathComponent }
+        guard let items = try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil) else { return }
+        for item in items {
+            let name = item.lastPathComponent
+            if name.hasPrefix(".retired-") {
+                if signature == nil { try? fm.removeItem(at: item) }
+            } else if name.hasPrefix("update-"), name != kept,
+                      !VoiceModelDownloader.isActive(modelsDir: item.appendingPathComponent("models", isDirectory: true)) {
+                try? fm.removeItem(at: item)
+            }
+        }
     }
 
     public func remove(id: String) throws -> Bool {
@@ -358,6 +490,20 @@ public final class VoiceServiceRegistry: @unchecked Sendable {
         if reg.selectedID == nil, let first = reg.services.first {
             reg.selectedID = first.id
         }
+        var finished = false
+        for index in reg.services.indices {
+            let record = reg.services[index]
+            // An update whose script went in, the list then not written (the disk full).
+            guard let signature = record.pendingModels,
+                  !fm.fileExists(atPath: updateDirectory(for: record.id, signature: signature).appendingPathComponent("service.js").path),
+                  let source = try? String(contentsOf: scriptURL(for: record.id), encoding: .utf8),
+                  let manifest = try? VoiceCustomRuntime.inspect(source: source),
+                  VoiceModelDownloader.manifestSignature(for: manifest) == signature else { continue }
+            reg.services[index].manifest = manifest
+            reg.services[index].pendingModels = nil
+            finished = true
+        }
+        if finished { try? saveLocked(reg) }
         return reg
     }
 

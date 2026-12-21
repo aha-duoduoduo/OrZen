@@ -113,7 +113,7 @@ export function handleRules(host: HostApi, reads: LimitReads): void {
     for (const step of rule.steps) {
       if (step.do === 'switch') {
         const key = runKey(step.agent!, step.model ?? null);
-        if (tried.includes(key) || !hasRoom(await reads.read(step.agent!, { fresh: true }), step.model ?? null)) continue;
+        if (tried.includes(key) || !hasRoom(await limitsFor(host, conversation.id, step.agent!), step.model ?? null)) continue;
         if (conversation.agent === rule.primary.agent && conversation.model === rule.primary.model) {
           host.setConversationData(conversation.id, { rule: {
             ...rule, primary: { ...rule.primary, permissionMode: conversation.permissionMode, fast: conversation.fast === true },
@@ -126,15 +126,17 @@ export function handleRules(host: HostApi, reads: LimitReads): void {
         return { status: 'done' };
       }
       const key = `${step.do}:${conversation.agent}`;
-      if (tried.includes(key)) continue;
+      if (tried.includes(key) || !ranOn(host, turn, conversation.agent)) continue;
+      // The account of the session the turn ran into its limit on, whatever session came since.
+      const session = { threadId: turn.threadId! };
       if (step.do === 'reset') {
-        const limits = await reads.read(conversation.agent, { fresh: true });
+        const limits = await host.limits(conversation.agent, { fresh: true, ...session }).catch(() => null);
         const reset = limits?.resets?.[0];
-        if (!reset || await host.resetLimits(conversation.agent, reset.id).catch(() => 'noCredit') !== 'reset') continue;
+        if (!reset || await host.resetLimits(conversation.agent, reset.id, session).catch(() => 'noCredit') !== 'reset') continue;
         void reads.read(conversation.agent, { force: true });
         line(host, conversation.id, turn.id, `${now} 额度用完`, `用了一张${reset.label}接着做`);
       } else {
-        const credits = (await reads.read(conversation.agent))?.credits;
+        const credits = (await host.limits(conversation.agent, session).catch(() => null))?.credits;
         if (!credits || !(credits.unlimited || (credits.balance ?? 0) > 0)) continue;
         line(host, conversation.id, turn.id, `${now} 额度用完`, '用积分接着做');
       }
@@ -146,7 +148,7 @@ export function handleRules(host: HostApi, reads: LimitReads): void {
   });
 }
 
-export async function onTurnEnded(host: HostApi, reads: LimitReads, conversation: Conversation, turn: Turn): Promise<void> {
+export async function onTurnEnded(host: HostApi, conversation: Conversation, turn: Turn): Promise<void> {
   const continued = turn.ext.limits as Continued | undefined;
   if (continued?.continued && turn.status === 'completed' && conversation.queueHeld) {
     host.resumeQueue(conversation.id).catch(error => host.log('queue.resume.failed', { conversationId: conversation.id, error: String(error) }));
@@ -163,7 +165,7 @@ export async function onTurnEnded(host: HostApi, reads: LimitReads, conversation
   }
   const primary = rule.primary;
   if (turn.status !== 'completed' || (conversation.agent === primary.agent && conversation.model === primary.model)) return;
-  if (!await recovered(reads, rule)) return;
+  if (!await recovered(host, conversation.id, rule)) return;
   const { out: _out, ...back } = rule;
   host.setConversationData(conversation.id, { rule: back });
   await host.setAgentSettings(conversation.id, primary);
@@ -175,14 +177,27 @@ export function ruleOf(conversation: Conversation): LimitRule | null {
   return (conversation.ext.limits as { rule?: LimitRule } | undefined)?.rule ?? null;
 }
 
-async function recovered(reads: LimitReads, rule: LimitRule): Promise<boolean> {
+/// An agent's limits for a conversation: those of the account its session of that agent runs on, as
+/// the conversation goes on with that session; this machine's choice where it has none.
+function limitsFor(host: HostApi, conversationId: string, agent: string): Promise<UsageLimits | null> {
+  return host.limits(agent, { fresh: true, conversationId }).catch(() => null);
+}
+
+async function recovered(host: HostApi, conversationId: string, rule: LimitRule): Promise<boolean> {
   const out = rule.out;
   if (out?.until && Date.parse(out.until) > Date.now()) return false;
-  const read = await reads.read(rule.primary.agent, { fresh: true });
+  const read = await limitsFor(host, conversationId, rule.primary.agent);
   const limits = read && (!out || Date.parse(read.checkedAt) > Date.parse(out.at)) ? read : null;
   if (limits?.windows.length) return hasRoom(limits, rule.primary.model);
   if (limits?.balances?.length) return limits.balances.some(balance => balance.remaining === null || balance.remaining > 0);
   return Boolean(out?.until);
+}
+
+/// Whether the turn ran into its limit on the agent the conversation has now, in a session of it:
+/// a reset or credits are spent on that session's account, and cannot be had back.
+function ranOn(host: HostApi, turn: Turn, agent: string): boolean {
+  const thread = turn.threadId ? host.read.thread(turn.threadId) : null;
+  return turn.agent === agent && thread?.agent === agent;
 }
 
 function hasRoom(limits: UsageLimits | null, model: string | null): boolean {

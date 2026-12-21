@@ -12,6 +12,22 @@ enum LocalHost {
     #endif
     private static let own = URL(string: "ws://127.0.0.1:\(Identity.hostPort)/v2/socket")!
 
+    /// The id this Mac's Host writes in its data folder (`Host/src/server/http.ts`, HOST_ID_FILE):
+    /// the connection takes no other host answering at 127.0.0.1 for it, as when another program
+    /// took that address at the Host's port (2026-12-19). A Host from before the file is known by
+    /// the id it answered last; none only before it ever answered, or for the test copy pointed
+    /// at another Host.
+    static func hostId() -> String? {
+        #if ORZEN_TEST_HOOKS
+        if UserDefaults.standard.string(forKey: "OrZenLocalHost") != nil { return nil }
+        #endif
+        guard usesOwnHost else { return nil }
+        let file = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent(Identity.hostFolder, isDirectory: true).appendingPathComponent("host-id")
+        let id = (try? String(contentsOf: file, encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return id.isEmpty ? UserDefaults.standard.string(forKey: AppModel.ownHostKey) : id
+    }
+
     static func token() -> String? {
         #if ORZEN_TEST_HOOKS
         if UserDefaults.standard.string(forKey: "OrZenLocalHost") != nil { return "test" }

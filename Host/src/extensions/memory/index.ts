@@ -10,9 +10,9 @@ export function memory(): Extension {
     name: 'memory',
     description: '同一项目里的 Codex、Pi 对话也读写 Claude Code 的项目记忆',
     setup(host) {
-      host.hooks.sessionOpen(async ({ conversation }) => {
-        const kept = await host.agentMemory(conversation.cwd);
-        if (!kept || (kept.agent === conversation.agent && kept.itself)) return null;
+      host.hooks.sessionOpen(async ({ conversation, agent, thread }) => {
+        const kept = await host.agentMemory(conversation.cwd, { agent, state: thread?.state ?? null });
+        if (!kept || (kept.agent === agent && kept.itself)) return null;
         const name = (await host.agents()).find(agent => agent.id === kept.agent)?.name ?? kept.agent;
         const index = await readFile(join(kept.folder, 'MEMORY.md'), 'utf8').catch(() => '');
         const lines = index.trim().split('\n');

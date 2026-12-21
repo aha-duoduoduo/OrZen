@@ -20,8 +20,9 @@ final class SidebarFooter: NSView {
     private var link: CADisplayLink?
 
     private struct Usage: Equatable {
-        var agent: String
+        var id: String
         var name: String
+        var machine: String?
         var windows: [LimitWindow]
     }
 
@@ -53,12 +54,6 @@ final class SidebarFooter: NSView {
 
     override var isFlipped: Bool { true }
 
-    private var machine: HostModel? {
-        let working = app.current?.host ?? app.host(app.draft.host)
-        if let working, showsWindows(working) { return working }
-        return app.hosts.first(where: showsWindows)
-    }
-
     private func showsWindows(_ host: HostModel) -> Bool {
         host.limits.contains { entry in
             app.limitsDisplay.shows(entry.agent) && !LimitWindow.glance(entry.limits?.windows ?? []).isEmpty
@@ -72,7 +67,8 @@ final class SidebarFooter: NSView {
             needsLayout = true
         }
         let display = app.limitsDisplay
-        let hasSource = app.hosts.contains { host in
+        let visible = app.listScope.flatMap { id in app.hosts.first { $0.id == id }.map { [$0] } } ?? app.hosts
+        let hasSource = visible.contains { host in
             // A Host names its sources only once it has read them (OpenCode and the others through
             // ACP, 2026-12-04): readings with windows are a source whatever it has said.
             if showsWindows(host) { return true }
@@ -84,21 +80,20 @@ final class SidebarFooter: NSView {
             preferredHeight = height
             move()
         }
-        let host = machine
-        let shown = (host?.limits ?? []).compactMap { entry -> Usage? in
-            let windows = LimitWindow.glance(entry.limits?.windows ?? [])
-            guard !windows.isEmpty, display.shows(entry.agent) else { return nil }
+        let next = LimitsAccount.all(visible, display: display).compactMap { account -> Usage? in
+            let windows = LimitWindow.glance(account.limits.windows ?? [])
+            guard !windows.isEmpty, display.shows(account.agent) else { return nil }
             // Its first word: Claude Code is Claude here (the user's, 2026-11-30), on hover too.
-            let name = host?.agentName(entry.agent).split(separator: " ").first.map(String.init) ?? entry.agent
-            return Usage(agent: entry.agent, name: name, windows: windows)
+            // Borrowed, the machine it is borrowed from only on hover (the user's, 2026-12-19).
+            let name = account.label.split(separator: " ").first.map(String.init) ?? account.agent
+            return Usage(id: account.id, name: name, machine: account.machine, windows: windows)
         }
-        let next = display.arranged(shown.map(\.agent)).compactMap { agent in shown.first { $0.agent == agent } }
         guard next != usages else { return }
         usages = next
         for item in items { item.removeFromSuperview() }
         items = next.map { usage in
             let item = UsageItem(name: usage.name, windows: usage.windows)
-            item.onHover = { [weak self] inside in self?.hover(usage.agent, inside) }
+            item.onHover = { [weak self] inside in self?.hover(usage.id, inside) }
             addSubview(item)
             return item
         }
@@ -172,23 +167,24 @@ final class SidebarFooter: NSView {
         onHeightChange?()
     }
 
-    private func hover(_ agent: String, _ inside: Bool) {
+    private func hover(_ id: String, _ inside: Bool) {
         if inside {
-            guard let index = usages.firstIndex(where: { $0.agent == agent }) else { return }
+            guard let index = usages.firstIndex(where: { $0.id == id }) else { return }
             popover?.close()
             let usage = usages[index]
             let popover = NSPopover()
             popover.behavior = .applicationDefined
-            popover.contentViewController = NSHostingController(rootView: UsagePopover(name: items[index].namesItself ? nil : usage.name, windows: usage.windows))
+            let title = usage.machine.map { String(localized: "\(usage.name)（\($0)）") } ?? (items[index].namesItself ? nil : usage.name)
+            popover.contentViewController = NSHostingController(rootView: UsagePopover(name: title, windows: usage.windows))
             popover.show(relativeTo: items[index].bounds, of: items[index], preferredEdge: .minY)
             self.popover = popover
-            shown = agent
-        } else if shown == agent {
+            shown = id
+        } else if shown == id {
             popover?.close()
             popover = nil
             shown = nil
         }
-        for (index, item) in items.enumerated() { item.emphasized = usages[index].agent == shown }
+        for (index, item) in items.enumerated() { item.emphasized = usages[index].id == shown }
     }
 }
 

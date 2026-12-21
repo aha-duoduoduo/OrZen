@@ -94,6 +94,12 @@ function kernelMethods(
   const owner = (connection: ConnectionState) => {
     if (connection.access.kind !== 'owner' && connection.access.kind !== 'device') throw new HostError('forbidden', '只有主人的设备可以管理设备与扩展');
   };
+  // A Host with no owner token takes any connection as the owner's, one through its tunnel too:
+  // it hands out no new machine's owner token and makes no command.
+  const installer = (connection: ConnectionState) => {
+    owner(connection);
+    if (connection.access.kind === 'owner' && devices.open) throw new HostError('forbidden', '这台主机没有主令牌，不能经它安装新主机');
+  };
   return {
     hello: (params, connection) => {
       connection.language = languageOf(params.language);
@@ -141,13 +147,26 @@ function kernelMethods(
     },
 
     'machines.install': (params, connection) => {
-      owner(connection);
-      return installs.prepare(params.name);
+      installer(connection);
+      if (params.id === undefined) return installs.prepare(params.name);
+      installs.rename(params.id, params.name);
+      return null;
+    },
+
+    'machines.installCancel': (params, connection) => {
+      installer(connection);
+      installs.cancel(params.id);
+      return null;
     },
 
     'machines.installStatus': (params, connection) => {
-      owner(connection);
+      installer(connection);
       return installs.status(params.id);
+    },
+
+    'machines.installs': (_params, connection) => {
+      installer(connection);
+      return { installs: installs.pending() };
     },
 
     'machines.handover': (params, connection) => {

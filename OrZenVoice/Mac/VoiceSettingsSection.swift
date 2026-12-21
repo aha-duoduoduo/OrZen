@@ -226,7 +226,7 @@ struct VoiceSettingsRows: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 12) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(String(localized: "端侧模型"))
+                    Text(record.pendingModels == nil ? String(localized: "端侧模型") : String(localized: "新版本的端侧模型"))
                         .font(.orzenUI)
                         .foregroundStyle(Color(Theme.t1))
                     Text(modelStatusDetail(state))
@@ -377,7 +377,9 @@ struct VoiceSettingsRows: View {
 
     private func serviceSummaryStatus(_ record: VoiceCustomServiceRecord) -> String? {
         guard !record.manifest.models.isEmpty else { return nil }
-        switch model.modelState(for: record) {
+        let state = model.modelState(for: record)
+        if record.pendingModels != nil, !state.isActive { return String(localized: "有更新") }
+        switch state {
         case .notNeeded: return nil
         case .notDownloaded: return String(localized: "未下载")
         case .downloading(let done, let total, _):

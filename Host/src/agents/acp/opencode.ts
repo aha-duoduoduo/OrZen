@@ -2,17 +2,18 @@ import { execFile } from 'node:child_process';
 import { homedir } from 'node:os';
 import { promisify } from 'node:util';
 import { join } from 'node:path';
-import type { AgentProgram } from '../../contracts/agents.ts';
+import { REMOTE_TOOLS_SERVER, type AgentProgram } from '../../contracts/agents.ts';
 import { findProgram, programTools } from '../program.ts';
 import { rulesFile } from '../rules-file.ts';
 import { openCodeFolder, openCodeNativeConfig, openCodeTitleModel } from './opencode-config.ts';
 import { openCodeLimits } from './opencode-usage.ts';
+import { appendToOpenCode } from './opencode-replay.ts';
 import type { AcpFlavor } from './flavor.ts';
 import type { AcpAgentConfig } from './session.ts';
 
 export const openCodeFlavor: AcpFlavor = {
   modes: {
-    build: { name: '直接动手', description: '按 OpenCode 自己的权限设置修改文件、运行命令' },
+    build: { name: '直接动手', description: '按 OpenCode 自己的权限设置修改文件、运行命令', lent: '直接修改文件、运行命令' },
     plan: { name: '先出计划', description: '只读和计划，不修改文件' }
   },
   askingMode: 'plan',
@@ -23,10 +24,55 @@ export const openCodeFlavor: AcpFlavor = {
   launchInstructions: {
     extension: '.md',
     content: instructions => instructions,
-    launch: file => ({ env: { OPENCODE_CONFIG_CONTENT: JSON.stringify({ instructions: [file] }) } })
+    launch: (file, env) => ({ env: { OPENCODE_CONFIG_CONTENT: JSON.stringify({ ...given(env), instructions: [file] }) } })
   },
-  exited
+  exited,
+  // Its config, given as it starts, denies every tool but those named: a tool denied so is not
+  // offered to the model at all. Measured with 2.6.4 (2026-12-18): MCP tools are reached only from
+  // its `execute` (Code Mode), by permissions named `<server>_<tool>`; its rules are read in order,
+  // the last that fits deciding, and the user's own config's for a mode (`agent.build.permission`)
+  // come after the top-level ones, so each mode gets them too. The lender's own MCP servers still
+  // start unless explicitly disabled in `OPENCODE_CONFIG_CONTENT` (`enabled: false`), which `launch`
+  // adds below; with project config off it reads no AGENTS.md or CLAUDE.md of the folder it runs in,
+  // while keeping the user's own global instructions.
+  // Its subagents run in the background, reporting after the turn: they are denied. When it asks,
+  // the request names `execute` and its code, not the tool, so the permissions here decide.
+  remote: {
+    since: [2, 0, 0],
+    launch: async ({ servers, environment }) => {
+      // Code Mode only calls the servers given: with none, as for a title, it is off too.
+      // Disable every MCP server from the lender's own OpenCode config so none starts during a
+      // borrowed session, even when the borrower passes a server of the same name.
+      const ownServers = await openCodeNativeConfig(async () => environment).servers().catch(() => ({}));
+      const disabledMcp = Object.fromEntries(Object.entries(ownServers).map(([name, server]) => [
+        name,
+        server.url
+          ? { type: 'remote', url: server.url, enabled: false }
+          : { type: 'local', command: [server.command ?? 'true', ...(server.args ?? [])], enabled: false }
+      ]));
+      const permission = {
+        '*': 'deny', question: 'allow', webfetch: 'allow', websearch: 'allow', ...(servers.length ? { execute: 'allow', search: 'allow' } : {}),
+        ...Object.fromEntries(servers.map(server => [`${server}_*`, 'allow']))
+      };
+      const planning = { ...permission, [`${REMOTE_TOOLS_SERVER}_Write`]: 'deny', [`${REMOTE_TOOLS_SERVER}_Edit`]: 'deny', [`${REMOTE_TOOLS_SERVER}_Bash`]: 'ask' };
+      return {
+        env: {
+          OPENCODE_DISABLE_PROJECT_CONFIG: '1',
+          OPENCODE_CONFIG_CONTENT: JSON.stringify({
+            ...(Object.keys(disabledMcp).length ? { mcp: disabledMcp } : {}),
+            permission, agent: { build: { permission }, plan: { permission: planning } }
+          })
+        }
+      };
+    },
+    edits: [],
+    readsRules: true
+  }
 };
+
+function given(env: Record<string, string>): Record<string, unknown> {
+  return env.OPENCODE_CONFIG_CONTENT ? JSON.parse(env.OPENCODE_CONFIG_CONTENT) as Record<string, unknown> : {};
+}
 
 const TYPES: Record<string, string> = { string: '文字', number: '数字', boolean: 'true 或 false', array: '列表', object: '一组设置' };
 
@@ -78,6 +124,9 @@ export async function openCodeAgent(environment: () => Promise<NodeJS.ProcessEnv
   const command = await findProgram('opencode', [join(homedir(), '.opencode', 'bin'), '/opt/homebrew/bin', '/usr/local/bin'], { environment });
   if (!command) return null;
   const program = openCodeProgram(command, environment);
+  const run = async (args: string[]) => (await promisify(execFile)(command, args, {
+    env: { ...(await environment()), OPENCODE_DISABLE_AUTOUPDATE: 'true' }, timeout: 60_000, maxBuffer: 256 * 1024 * 1024
+  })).stdout;
   return {
     id: 'opencode', name: 'OpenCode', command, args: ['acp'],
     env: { OPENCODE_DISABLE_AUTOUPDATE: 'true' },
@@ -90,9 +139,11 @@ export async function openCodeAgent(environment: () => Promise<NodeJS.ProcessEnv
       const values = await environment();
       return rulesFile(openCodeFolder(values), ['AGENTS.md']);
     },
+    projectRules: ['AGENTS.md', 'CLAUDE.md'],
     deleteSession: async sessionId => {
-      await promisify(execFile)(command, ['session', 'delete', sessionId], { env: { ...(await environment()), OPENCODE_DISABLE_AUTOUPDATE: 'true' }, timeout: 30_000 });
-    }
+      await run(['session', 'delete', sessionId]);
+    },
+    writeHistory: ({ nativeId, cwd, model }, history) => appendToOpenCode(run, nativeId, cwd, model, history)
   };
 }
 

@@ -163,7 +163,7 @@ enum DiagramMetrics {
 
     /// The diagram's size as shown in a box `column` wide.
     static func shown(_ size: CGSize, column: CGFloat) -> CGSize {
-        guard size.width > 0 else { return .zero }
+        guard DiagramLimits.fits(size) else { return .zero }
         let scale = min(1, max(smallest, room(column) / size.width))
         return CGSize(width: ceil(size.width * scale), height: ceil(size.height * scale))
     }
@@ -173,17 +173,8 @@ enum DiagramMetrics {
     /// In a row a diagram is drawn in tiles this many points on a side, each as fine as the screen,
     /// and only those near the screen are kept: one picture of a 1050 × 6395 point sequence diagram
     /// came out at 0.64 pixels a point under the limits a single picture needs (2026-12-17).
-    static let tile: CGFloat = 512
+    static let tile: CGFloat = DiagramLimits.tile
 
     /// The tiles of a diagram this size, row by row, in its points.
-    static func tiles(_ size: CGSize) -> [CGRect] {
-        guard size.width > 0, size.height > 0 else { return [] }
-        var rects: [CGRect] = []
-        for y in stride(from: 0, to: size.height, by: tile) {
-            for x in stride(from: 0, to: size.width, by: tile) {
-                rects.append(CGRect(x: x, y: y, width: min(tile, size.width - x), height: min(tile, size.height - y)))
-            }
-        }
-        return rects
-    }
+    static func tiles(_ size: CGSize) -> [CGRect] { DiagramLimits.tiles(size) }
 }

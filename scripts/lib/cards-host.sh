@@ -55,7 +55,7 @@ open_copy() {
   [ "${1:-}" = "--perf" ] && { perf=--perf; shift; }
   defaults write "$test_id" orzen.appearance "$look"
   defaults write "$test_id" orzen.selection -data "$(printf '{"conversation":{"id":"%s","host":"local"}}' "$chat" | xxd -p | tr -d '\n')"
-  "$root/scripts/dev-app.sh" $perf -ApplePersistenceIgnoreState YES -OrZenLocalHost "ws://127.0.0.1:$port/v2/socket" "$@" > /dev/null || { echo "测试副本没有编过或打开" >&2; exit 1; }
+  "$root/scripts/dev-app.sh" $perf -ApplePersistenceIgnoreState YES -orzen.firstLaunchDone YES -OrZenLocalHost "ws://127.0.0.1:$port/v2/socket" "$@" > /dev/null || { echo "测试副本没有编过或打开" >&2; exit 1; }
   pid="" window=""
   for _ in $(seq 1 40); do
     pid=$(ps -axo pid=,comm= | awk -v app="$root/DerivedData.noindex/dev/Build/Products/Release/OrZen.app/Contents/MacOS/OrZen" '$2 == app { print $1 }')

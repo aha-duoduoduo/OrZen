@@ -59,11 +59,12 @@ new AgentSideConnection(client => ({
   }),
   newSession: async params => {
     if (process.env.FAKE_AGY_SIGNED_OUT === '1') throw RequestError.authRequired();
-    log({ newSession: { mcpServers: params.mcpServers, _meta: params._meta ?? null } });
+    log({ newSession: { mcpServers: params.mcpServers, _meta: params._meta ?? null }, args: process.argv.slice(2) });
     return { sessionId: 'agy-session-1', configOptions: options(), modes: { currentModeId: 'default', availableModes: [{ id: 'default', name: 'Default' }, { id: 'plan', name: 'Plan' }] } };
   },
   resumeSession: async params => {
     log({ resumeSession: { sessionId: params.sessionId, cwd: params.cwd }, pid: process.pid });
+    if (params.sessionId === process.env.FAKE_AGY_UNKNOWN) throw RequestError.resourceNotFound(params.sessionId);
     return { configOptions: options() };
   },
   unstable_forkSession: async params => {
@@ -185,6 +186,19 @@ new AgentSideConnection(client => ({
       await client.sessionUpdate({ sessionId: params.sessionId, update: { sessionUpdate: 'tool_call', toolCallId: 'call_steps', title: 'Run update_steps', kind: 'other', status: 'pending', rawInput: { steps } } });
       await client.sessionUpdate({ sessionId: params.sessionId, update: { sessionUpdate: 'tool_call_update', toolCallId: 'call_steps', status: 'completed' } });
       await say('列好了');
+    } else if (text.includes('借用方的工具')) {
+      // An MCP tool call as 1.6.0 asks for it (2026-12-18).
+      const answers: string[] = [];
+      const calls: [string, Record<string, unknown>][] = [['Read', { file_path: '/b/p/a.txt' }], ['Write', { file_path: '/b/p/a.txt', content: 'x' }], ['Bash', { command: 'ls' }]];
+      for (const [tool, input] of calls) {
+        const answer = await client.requestPermission({
+          sessionId: params.sessionId,
+          toolCall: { toolCallId: `call_${tool}`, title: 'MCP Tool', kind: 'other', rawInput: { Arguments: input, ServerName: 'machine', ToolName: tool } },
+          options: [{ optionId: 'allow', name: 'Allow', kind: 'allow_once' }, { optionId: 'deny', name: 'Deny', kind: 'reject_once' }]
+        });
+        answers.push(`${tool}=${answer.outcome.outcome === 'selected' ? answer.outcome.optionId : '取消'}`);
+      }
+      await say(`审批：${answers.join('，')}`);
     } else if (text.includes('写两个文件')) {
       const answers: string[] = [];
       for (const name of ['one.txt', 'two.txt']) {

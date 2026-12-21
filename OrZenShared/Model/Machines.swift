@@ -114,6 +114,19 @@ enum MachineStore {
     }
 }
 
+/// A machine that a command from a host's settings installed, as that host reports it: where it
+/// answers and its owner token, for adding it.
+struct InstalledMachine: Decodable, Sendable {
+    var hostId: String
+    var name: String
+    var routes: [String]
+    var token: String
+}
+
+struct InstalledMachines: Decodable, Sendable {
+    var installs: [InstalledMachine]
+}
+
 enum Route {
     private static let tunnelPrefix = "tailcat://tunnel/"
 

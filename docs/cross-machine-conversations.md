@@ -41,13 +41,13 @@ T3 Code 的做法可以参考：环境（每台主机上的服务）之间从不
   - `call(id, method, params)`、`note(id, method, params)`：调用另一台主机上同一扩展提供的方法，名字自动加扩展名前缀。
   - `handle({call, note})`：提供给其他主机调用的方法。
   - `on('online' | 'offline' | 'restarted')`：用来补发对方离线期间没送到的东西。
-- **远程 Claude Code 走这些连接**：`RemoteDriver` 用连到“运行 Claude Code 的主机”的那条连接；`RemoteRunner` 只管 Claude Code 会话。用哪台主机的 Claude Code 在设置里选，没选过时用 `ORZEN_CLAUDE_MACHINE`（主机名）。
+- **借用 Agent 走这些连接**：`RemoteDriver` 用连到出借主机的那条连接，`RemoteRunner` 管别的主机借用的会话；借哪台自动找（[connection.md](connection.md#借用另一台主机上的-agent)）。
 - **信任**：加入你的设备的主机彼此完全信任，每台都能在其他主机上开对话，以那台主机上该 Agent 的默认权限运行。
 
 ## 三、跨主机发消息（relay）
 
-- `project_conversations` 按主机分组，每项带 `machine`（主机名）。其他主机的项目通过对方的 `relay.projects` 取得，离线的主机不列。
-- `conversation_send` 有参数 `machine`（主机名，省略时为本机）。指向其他主机时调用对方的 `relay.deliver`：参数与同机相同，再加上发送方 `{machine, conversationId, title, project}`。对方按同样的规则检查（不能新建项目文件夹、不能发给子对话、每对对话的消息数上限）后用 `host.send` 发出。
+- `project_conversations` 按主机分组，每项带 `machine`（主机名）。其他主机的项目通过对方的 `relay.projects` 取得。另有 `machines` 列出用户的每一台主机：在不在线、有几个项目（没有项目写 none，十秒内没回答写 `answered: false`），没有项目的和离线的也列出，Agent 才知道可以在哪些主机上新建对话（2026-12-19）。
+- `conversation_send` 有参数 `machine`（主机名，省略时为本机）。不给 `to` 也不给 `project`、只给 `title` 时新建普通对话（不属于任何项目，和 App 里不选文件夹新建的一样），本机和其他主机都可以；普通对话没有角色，给了 `role` 就报错。指向其他主机时调用对方的 `relay.deliver`：参数与同机相同，再加上发送方 `{machine, conversationId, title, project}`。对方按同样的规则检查（不能新建项目文件夹、不能发给子对话、每对对话的消息数上限）后用 `host.send` 发出。
 - 省略 `machine` 时先在本机按编号、名字找；本机没有，就问已连接的每台主机（对方的 `relay.find`，10 秒内没回应或版本旧、没有这个方法的，算没查到并告诉 Agent）。只有一个就发过去，几个就把每个的编号和所在主机列给 Agent 选；都没有时说查了哪几台。编号全局唯一，用编号一定找得到。
 - 回答（`conversation_reply` 和一轮的最终回答）最多送 30000 字：超出时收到的一方在末尾看到一行“这段回答有多少字、只送到前 30000 字”，用 `conversation_reply` 回答的一方在工具结果里得知截在哪里、后面的要分段再发（2026-12-09 一个对话要把两万多字的脚本放进回答，原先超出时只悄悄加省略号）。
 - 附带文件：发送方主机登记这几个文件和它们的大小、内容校验，调用对方的 `relay.deliverFiles`（回答是 `relay.replyFiles`，不进待发箱）；对方用 `relay.piece` 按序号和位置分段拉取，每个都对上才存进附件库，再送达；中途失败就删掉已存的，调用以失败返回，发送方据此报错。旧版主机没有这两个方法，报“不支持”，发送方说明对方太旧。收到后交给 Agent 的方式和同一台主机相同：长的文字文件只给位置和开头（见 [host.md](host.md#relay)）。

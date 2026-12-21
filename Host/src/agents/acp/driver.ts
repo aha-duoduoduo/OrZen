@@ -1,12 +1,13 @@
 import type { ChildProcess } from 'node:child_process';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import type { SessionConfigOption } from '@agentclientprotocol/sdk';
 import type {
   AgentCapabilities, AgentDriver, AgentEvent, AgentModel, AgentProgram, AgentSession, AgentStatus,
-  AgentTrace, BranchInput, BranchResult, GenerateInput, HistoryReadOptions, LimitsRead, NativeConfig, NativeHistory, NativeSessionSummary,
-  OpenSessionOptions, PermissionMode, SessionListing, UsageLimits
+  AgentTrace, BranchInput, BranchResult, ContextLimit, GenerateInput, HistoryReadOptions, LimitsRead, NativeConfig, NativeHistory, NativeSessionSummary,
+  OpenSessionOptions, PermissionMode, SessionListing, SummaryOptions, UsageLimits
 } from '../../contracts/agents.ts';
 import type { SettingSpec } from '../../contracts/extensions.ts';
 import { defaultPermissionOption } from '../permissions.ts';
@@ -16,9 +17,11 @@ import { AcpHistory, excludeFolders } from './history.ts';
 import { AcpBranches } from './branches.ts';
 import { AcpSession, connectAgent, type AcpAgentConfig, type AcpHistorySource, type AcpSessionInfo } from './session.ts';
 import { isSummaryFolder, summarizeSession, summaryFolder } from './summary.ts';
+import type { AcpFlavor } from './flavor.ts';
 import { errorText } from '../../contracts/errors.ts';
 import { withTimeout } from '../process.ts';
 import { lightModel } from '../light.ts';
+import { atLeast } from '../program.ts';
 import type { ClientSideConnection, InitializeResponse } from '@agentclientprotocol/sdk';
 
 /// Opening a session took OpenCode 1 second on 2026-12-03; Antigravity's loads from Google's servers.
@@ -42,7 +45,7 @@ export class AcpDriver implements AgentDriver {
   #options: AcpDriverOptions;
   #info: AcpSessionInfo = { configOptions: [], modes: null, commands: [] };
   #efforts = new Map<string, string[]>();
-  #probe = new ProbeCache(() => this.#initialize(), probe => probe.available);
+  #probe = new ProbeCache(() => this.#initialize(), probe => probe.available, { gone: () => this.program ? this.program.version().then(version => !version, () => true) : false });
   #history: AcpHistorySource;
   #branches: AcpBranches | null = null;
   #learned = false;
@@ -51,11 +54,12 @@ export class AcpDriver implements AgentDriver {
   readonly program?: AgentProgram;
   readonly askingMode?: string;
   readonly branch?: (input: BranchInput) => Promise<BranchResult>;
-  readonly compactionSummary?: (nativeId: string, cwd: string, options?: { timeoutMs?: number }) => Promise<string | null>;
+  readonly compactionSummary?: (nativeId: string, cwd: string, options?: SummaryOptions) => Promise<string | null>;
   readonly limits?: (options?: LimitsRead) => Promise<UsageLimits | null>;
   readonly signedIn?: () => Promise<boolean | null>;
   readonly nativeConfig?: NativeConfig;
   readonly rulesFile?: () => Promise<string>;
+  readonly projectRules?: string[];
 
   constructor(config: AcpAgentConfig, options: AcpDriverOptions) {
     this.id = config.id;
@@ -77,7 +81,7 @@ export class AcpDriver implements AgentDriver {
     if (canSummarize) {
       const dataDirectory = options.dataDirectory!;
       this.capabilities.silentCompaction = true;
-      this.compactionSummary = (nativeId, _cwd, summaryOptions) => summarizeSession(config, nativeId, {
+      this.compactionSummary = async (nativeId, _cwd, summaryOptions) => summarizeSession(summaryOptions?.lent ? await this.#lentConfig(summaryFolder(dataDirectory, config.id), []) : config, nativeId, {
         ...options, dataDirectory, ...(summaryOptions?.timeoutMs !== undefined ? { timeoutMs: summaryOptions.timeoutMs } : {}),
         discard: (connection, initialized, sessionId) => this.#discard(connection, initialized, sessionId)
       });
@@ -93,6 +97,8 @@ export class AcpDriver implements AgentDriver {
         return limits;
       };
     }
+    if (config.writeHistory) this.capabilities.history = true;
+    if (config.flavor?.promptBytes) this.capabilities.promptBytes = config.flavor.promptBytes;
     if (config.flavor?.namesSessions) this.capabilities.titles = true;
     if (config.flavor?.choosesModels) this.capabilities.modelChoice = true;
     if (config.signedIn) {
@@ -101,7 +107,14 @@ export class AcpDriver implements AgentDriver {
     }
     if (config.nativeConfig) this.nativeConfig = config.nativeConfig;
     if (config.rulesFile) this.rulesFile = config.rulesFile;
+    if (config.projectRules) this.projectRules = config.projectRules;
     this.#load();
+  }
+
+  /// Known from the version once its status has been asked.
+  get lends(): boolean {
+    const remote = this.#config.flavor?.remote;
+    return Boolean(remote && (!remote.since || atLeast(this.#probe.last?.version ?? null, remote.since)));
   }
 
   async status(): Promise<AgentStatus> {
@@ -159,8 +172,40 @@ export class AcpDriver implements AgentDriver {
     return this.#history.stop();
   }
 
-  open(options: OpenSessionOptions, listener: (event: AgentEvent) => void): Promise<AgentSession> {
-    return AcpSession.open(this.#config, options, listener, {
+  /// History goes into a session here only: for another machine's conversation it goes as text.
+  /// Written into a session other than the one given, it counts once that session has started;
+  /// when it does not start, the one given goes on, and the history goes as text.
+  async open(given: OpenSessionOptions, listener: (event: AgentEvent) => void): Promise<AgentSession> {
+    const write = this.#config.writeHistory;
+    const failed = (nativeId: string | null, error: unknown) => this.#options.log('acp.history.failed', { agent: this.id, nativeId, error: errorText(error) });
+    const written = write && given.history?.length && !given.remote
+      ? await write({ nativeId: given.nativeId, cwd: given.cwd, model: given.model ?? this.ownModel() }, given.history).catch(error => {
+        failed(given.nativeId, error);
+        return null;
+      })
+      : null;
+    if (written === null || written === given.nativeId) {
+      if (written !== null) listener({ type: 'historyWritten' });
+      return this.#start(given, listener);
+    }
+    try {
+      const session = await this.#start({ ...given, nativeId: written }, listener);
+      listener({ type: 'historyWritten' });
+      return session;
+    } catch (error) {
+      failed(written, error);
+      return this.#start(given, listener);
+    }
+  }
+
+  async #start(options: OpenSessionOptions, listener: (event: AgentEvent) => void): Promise<AcpSession> {
+    const lent = options.remote && this.#config.flavor?.remote ? await this.#lent(options, this.#config.flavor.remote) : null;
+    let session: AcpSession | null = null;
+    const listen = (event: AgentEvent) => {
+      if (event.type === 'info' && event.context?.maxTokens && session?.model) this.#window(session.model, event.context.maxTokens);
+      listener(event);
+    };
+    session = await AcpSession.open(lent?.config ?? this.#config, lent?.options ?? options, listen, {
       environment: this.#options.environment,
       hostVersion: this.#options.hostVersion,
       log: this.#options.log,
@@ -169,6 +214,45 @@ export class AcpDriver implements AgentDriver {
       ...(this.#options.dataDirectory ? { instructionsFolder: join(this.#options.dataDirectory, 'acp', 'instructions') } : {}),
       onInfo: info => this.#remember(info)
     }, this.#branches?.take(options));
+    return session;
+  }
+
+  /// The window the agent last reported for the model, in a turn of any conversation; none before
+  /// its first turn on this Host. ACP reports no compaction threshold, so the window stands for it.
+  async contextLimit(model: string | null): Promise<ContextLimit | null> {
+    const id = model ?? this.#info.ownModel ?? currentValue(this.#info.configOptions, 'model');
+    const window = id ? this.#info.windows?.[id] : undefined;
+    return window ? { window, compactAt: null } : null;
+  }
+
+  #window(model: string, size: number): void {
+    if (this.#info.windows?.[model] === size) return;
+    this.#info = { ...this.#info, windows: { ...this.#info.windows, [model]: size } };
+    this.#save();
+  }
+
+  /// For another machine's conversation: its files in the session's folder here, its arguments and
+  /// environment, and the user-wide rules after the conversation's instructions when it says it
+  /// reads none then (`AcpFlavor.remote`).
+  async #lent(options: OpenSessionOptions, remote: NonNullable<AcpFlavor['remote']>): Promise<{ config: AcpAgentConfig; options: OpenSessionOptions }> {
+    const config = await this.#lentConfig(options.cwd, options.mcpServers.map(server => server.name));
+    const rules = !remote.readsRules && this.#config.rulesFile ? await readFile(await this.#config.rulesFile(), 'utf8').catch(() => '') : '';
+    const instructions = [options.instructions, rules.trim()].filter(Boolean).join('\n\n');
+    return { config, options: { ...options, ...(instructions ? { instructions } : {}) } };
+  }
+
+  /// How the program starts in that folder for another machine, with those MCP servers only.
+  async #lentConfig(folder: string, servers: string[]): Promise<AcpAgentConfig> {
+    const remote = this.#config.flavor?.remote;
+    if (!remote) throw new Error(`${this.name} 不能借给别的主机`);
+    const { files = {}, args = [], env = {} } = await remote.launch({
+      servers, folder, command: this.#config.command, args: this.#config.args, environment: { ...(await this.#options.environment()), ...this.#config.env }
+    });
+    for (const [name, content] of Object.entries(files)) {
+      await mkdir(dirname(join(folder, name)), { recursive: true });
+      await writeFile(join(folder, name), content);
+    }
+    return { ...this.#config, args: [...this.#config.args, ...args], env: { ...this.#config.env, ...env } };
   }
 
   /// A report with no models keeps the ones known, with their efforts: agy 1.5.25 reports none
@@ -209,7 +293,8 @@ export class AcpDriver implements AgentDriver {
     const folder = this.#ownFolder ?? tmpdir();
     mkdirSync(folder, { recursive: true });
     const said: string[] = [];
-    const { child, connection, initialized, exit } = await connectAgent(this.#config, folder, this.#options, () => ({
+    const config = input.lent ? await this.#lentConfig(folder, []) : this.#config;
+    const { child, connection, initialized, exit } = await connectAgent(config, folder, this.#options, () => ({
       requestPermission: async () => ({ outcome: { outcome: 'cancelled' } }),
       sessionUpdate: async ({ update }) => {
         if (update.sessionUpdate === 'agent_message_chunk' && update.content.type === 'text') said.push(update.content.text);

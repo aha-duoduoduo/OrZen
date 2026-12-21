@@ -196,13 +196,22 @@ final class CardStackController: NSViewController {
 
     func preview(_ resource: PreviewResource) { open(.preview(resource.content)) }
 
+    /// Words chosen in the text, quoted into the side question in front; with the cards put away,
+    /// into the one written last and not sent yet, as quotes gather in the composer. With neither, a
+    /// new one.
     func ask(quote: String) {
-        if let front = deck?.cards.first, case .aside = front.kind, let aside = front.content as? AsideController, isShown {
-            aside.ask(quote: quote)
-            return
+        let aside: AsideController?
+        if isShown, let front = deck?.cards.first, case .aside = front.kind {
+            aside = front.content as? AsideController
+        } else if !isShown, let deck, let unsent = app.asides.unsent(host: deck.host, conversationId: deck.conversationId).first,
+                  let index = deck.cards.firstIndex(where: { ($0.content as? AsideController)?.question === unsent }) {
+            deck.turn(to: index)
+            setShown(true, keepingFront: true)
+            aside = deck.cards.first?.content as? AsideController
+        } else {
+            aside = add(.aside(nil))?.content as? AsideController
         }
-        guard let card = add(.aside(nil)) else { return }
-        (card.content as? AsideController)?.ask(quote: quote)
+        aside?.ask(quote: quote)
     }
 
     func newAside() {
@@ -274,7 +283,7 @@ final class CardStackController: NSViewController {
             CardMotion.fade(view, to: 0, duration: 0.18) { [weak self] in
                 self?.remove(card)
                 card.content.cardClosed()
-                (card.content as? AsideController)?.question.draft = ""
+                (card.content as? AsideController)?.question.forgetDraft()
             }
         }
         if hovered === card { hovered = nil }

@@ -24,9 +24,11 @@ extension NSView {
             items.append(ActionItem(String(localized: "在右侧预览")) { preview() })
         }
         if let passage, let actions = transcriptActions {
-            let selection = transcriptController?.selection
+            let controller = transcriptController, selection = controller?.selection
             func whole(_ then: @escaping (String) -> Void) { if let selection { selection.whole(passage, then: then) } else { then(passage) } }
-            items.append(ActionItem(String(localized: "引用")) { whole { actions.quote($0) } })
+            items.append(ActionItem(String(localized: "引用")) { whole {
+                if let controller { controller.quote($0, or: actions) } else { actions.quote($0) }
+            } })
             if let translate = actions.translate { items.append(ActionItem(String(localized: "翻译")) { [weak self] in whole { translate($0, self) } }) }
             items.append(ActionItem(String(localized: "引用并旁问")) { whole { actions.askAside($0) } })
         }

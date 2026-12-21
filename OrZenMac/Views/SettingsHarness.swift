@@ -295,17 +295,20 @@ private struct AddHarnessItemSheet: View {
     private var targets: some View {
         VStack(alignment: .leading, spacing: 6) {
             Text("装到").font(.system(size: Theme.metaSize, weight: .semibold)).foregroundStyle(Color(Theme.t3))
-            VStack(spacing: 0) {
-                ForEach(hosts.filter { !matrix.agents($0).isEmpty }) { host in
-                    HStack(spacing: 14) {
+            VStack(alignment: .leading, spacing: 0) {
+                let active = hosts.filter { !matrix.agents($0).isEmpty }
+                ForEach(Array(active.enumerated()), id: \.element.id) { index, host in
+                    if index > 0 { Divider().opacity(0.35).padding(.horizontal, 12) }
+                    VStack(alignment: .leading, spacing: 6) {
                         Text(verbatim: host.name).font(.orzenUI).foregroundStyle(Color(Theme.t1)).lineLimit(1)
-                        Spacer(minLength: 8)
-                        ForEach(matrix.agents(host)) { agent in target(host, agent) }
+                        WrapLines(spacing: 14, lineSpacing: 6) {
+                            ForEach(matrix.agents(host)) { agent in target(host, agent) }
+                        }
                     }
-                    .padding(.horizontal, 12).frame(height: 32)
+                    .padding(.horizontal, 12).padding(.vertical, 8)
                 }
             }
-            .padding(.vertical, 4)
+            .padding(.vertical, 2)
             .background(Color(Theme.raise), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
         }
     }

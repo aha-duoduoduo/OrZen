@@ -17,6 +17,7 @@ export interface BranchedThread {
   /// What the earlier session was given up to there and never read.
   unread?: string[];
   branchedFrom: { threadId: string; turnId: string } | null;
+  state?: unknown;
 }
 
 /// The agent's native session cannot go on: its next one starts fresh, handed what it should know.
@@ -100,7 +101,7 @@ export function importConversation(tx: Writer, agent: string, history: NativeHis
     title: titleOf(history.title.trim().split('\n')[0]!) || IMPORTED_TITLE, kind, cwd: history.cwd, ...(project ? { project } : {}), agent,
     model: history.model, effort: null, permissionMode, parentId: null, origin: { kind: 'user' }
   });
-  const thread = openThread(tx, { conversationId: created.id, agent, nativeId: history.nativeId, model: history.model });
+  const thread = openThread(tx, { conversationId: created.id, agent, nativeId: history.nativeId, model: history.model, state: history.state ?? null });
   const seen = new Set<string>();
   history.turns.forEach((entry, index) => {
     const { text, attachments } = inputs[index]!;

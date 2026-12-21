@@ -83,9 +83,7 @@ final class VoiceScriptSyncCoordinator {
                 let source = try await VoiceScriptFetcher.fetch(url: validURL, allowLoopbackHTTP: allowLoopbackHTTP)
                 try Task.checkCancellation()
                 let outcome = try VoicePreferences.custom.update(id: id, source: source)
-                if outcome.modelsChanged {
-                    VoiceModelManager.shared.clearModels(for: outcome.record, interrupting: false)
-                }
+                VoiceModelManager.shared.settle(after: outcome)
                 self.revision += 1
                 onFinish(nil)
             } catch is CancellationError {
@@ -94,6 +92,11 @@ final class VoiceScriptSyncCoordinator {
                 onFinish(VoiceSettingsModel.message(for: error))
             }
         }
+    }
+
+    /// A staged update was put in use: settings read the services again.
+    func servicesChanged() {
+        revision += 1
     }
 
     func cancelUpdate(serviceID: String) {

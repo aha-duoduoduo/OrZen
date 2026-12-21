@@ -5,8 +5,9 @@ import type { AgentStatus } from '../contracts/agents.ts';
 ///
 /// A probe that fails after one that worked is most likely a busy or waking machine, not an
 /// agent that went away: the last good answer stays while the probe retries every 30 seconds,
-/// and the failure shows only after 10 minutes of failing. A probe that never worked shows its
-/// failure at once and also retries every 30 seconds. Callers at the same time share one probe.
+/// and the failure shows only after 10 minutes of failing, unless `gone` says it is no passing
+/// failure (the program is not there any more). A probe that never worked shows its failure at
+/// once and also retries every 30 seconds. Callers at the same time share one probe.
 export class ProbeCache<T> {
   static readonly freshMs = 5 * 60_000;
   static readonly retryMs = 30_000;
@@ -19,11 +20,13 @@ export class ProbeCache<T> {
   #good: T | null = null;
   #failingSince: number | null = null;
   #running: Promise<T> | null = null;
+  #gone: (value: T) => boolean | Promise<boolean>;
 
-  constructor(probe: () => Promise<T>, ok: (value: T) => boolean, now: () => number = Date.now) {
+  constructor(probe: () => Promise<T>, ok: (value: T) => boolean, options: { now?: () => number; gone?: (value: T) => boolean | Promise<boolean> } = {}) {
     this.#probe = probe;
     this.#ok = ok;
-    this.#now = now;
+    this.#now = options.now ?? Date.now;
+    this.#gone = options.gone ?? (() => false);
   }
 
   get(): Promise<T> {
@@ -51,6 +54,7 @@ export class ProbeCache<T> {
       this.#good = value;
       this.#failingSince = null;
     } else {
+      if (this.#good !== null && await this.#gone(value)) this.#good = null;
       this.#failingSince ??= now;
     }
     const shown = this.#failingSince !== null && this.#good !== null && now - this.#failingSince < ProbeCache.giveUpMs

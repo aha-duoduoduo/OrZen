@@ -59,7 +59,7 @@ export function limits({ now = Date.now }: { now?: () => number } = {}): Extensi
       host.tool(limitRuleTool(host));
       handleRules(host, reads);
       host.on('turnEnded', (conversation, turn) => {
-        onTurnEnded(host, reads, conversation, turn).catch(error => host.log('rule.failed', { conversationId: conversation.id, error: String(error) }));
+        onTurnEnded(host, conversation, turn).catch(error => host.log('rule.failed', { conversationId: conversation.id, error: String(error) }));
       });
     }
   };

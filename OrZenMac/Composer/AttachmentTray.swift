@@ -35,6 +35,24 @@ final class PendingAttachment {
         return attachment
     }
 
+    /// Files already on the Host, a picture not at hand fetched: `arrived` once it is there.
+    static func tiles(_ refs: [AttachmentRef], host: HostModel, arrived: @escaping @MainActor () -> Void) -> [PendingAttachment] {
+        let store = ImageStore.shared
+        return refs.map { ref in
+            let key = ImageStore.attachmentKey(host: host.id, id: ref.id)
+            let tile = PendingAttachment(name: ref.name, type: ref.mimeType, preview: store.image(key))
+            tile.state = .ready(ref)
+            if ref.isImage, tile.preview == nil {
+                store.request(key, fetch: { [weak host] in try await host?.attachment(ref.id) ?? Data() }) { [weak tile] in
+                    guard let tile, let image = store.image(key) else { return }
+                    tile.preview = image
+                    arrived()
+                }
+            }
+            return tile
+        }
+    }
+
     static func folder(_ url: URL) -> PendingAttachment {
         let attachment = PendingAttachment(name: url.lastPathComponent, type: "inode/directory", preview: nil)
         attachment.state = .folder(url.path)
@@ -212,6 +230,42 @@ final class AttachmentTray: NSView {
         fade.frame = CGRect(x: 0, y: -12, width: bounds.width, height: bounds.height + 24)
         layer?.mask = fade
         CATransaction.commit()
+    }
+}
+
+extension AttachmentTray {
+    /// The file opened large, the others beside it; one that cannot be shown in OrZen, outside.
+    func showFile(at index: Int, of attachments: @escaping () -> [PendingAttachment], context: MediaContext, remove: @escaping (Int) -> Void) {
+        guard let controller = window?.windowController as? MainWindowController else { return }
+        var items: [MediaItem] = []
+        var owners: [String: PendingAttachment] = [:]
+        var start = 0
+        for (at, attachment) in attachments().enumerated() {
+            let item: MediaItem
+            if let ref = attachment.ref, let host = context.host {
+                item = MediaItem(ref, host: host.id)
+            } else if let preview = attachment.preview, !attachment.isVideo {
+                item = MediaItem(pending: preview, id: "\(at)-\(attachment.name)", name: attachment.name)
+            } else {
+                continue
+            }
+            guard item.kind == .image || item.kind == .video || item.kind == .pdf else {
+                if at == index { return context.openOutside(item) }
+                continue
+            }
+            if at == index { start = items.count }
+            items.append(item)
+            owners[item.id] = attachment
+        }
+        guard !items.isEmpty else { return }
+        func place(of id: String) -> Int? { owners[id].flatMap { owner in attachments().firstIndex { $0 === owner } } }
+        let gallery = MediaGallery(items: items, start: start) { item in
+            if let at = place(of: item.id) { remove(at) }
+        }
+        controller.showMedia(gallery, context: context) { [weak self] shown in
+            guard let self, let at = place(of: shown.id), let frame = tileFrame(at: at) else { return nil }
+            return convert(frame, to: nil)
+        }
     }
 }
 

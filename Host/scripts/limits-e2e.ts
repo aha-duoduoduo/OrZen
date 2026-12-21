@@ -49,9 +49,9 @@ await runE2E('limits', {
     const codex = setBack(new CodexDriver({ executablePath: process.env.ORZEN_CODEX_PATH ?? null, environment, hostVersion: hostVersion(), log }));
     const open = claude.open.bind(claude);
     claude.open = (options: OpenSessionOptions, listener: (event: AgentEvent) => void): Promise<AgentSession> => { opened = options; return open(options, listener); };
-    const runs = await startHost({ config: e2eConfig(join(root, 'a'), project, token, { hostName: 'e2e-mac' }), log, agents: [claude, codex], extensions: [limits(), usage()], remote: { runs: claude } });
-    const driver = new RemoteDriver({ runner: 'e2e-mac', environment, log });
-    borrowing = await startHost({ config: e2eConfig(join(root, 'b'), project, token, { hostName: 'e2e-borrows' }), log, agents: [driver], extensions: [limits(), usage()], remote: { uses: driver } });
+    const runs = await startHost({ config: e2eConfig(join(root, 'a'), project, token, { hostName: 'e2e-mac' }), log, agents: [claude, codex], extensions: [limits(), usage()], remote: { runs: [claude] } });
+    const driver = new RemoteDriver({ agent: 'claude-code', name: 'Claude Code', environment, log });
+    borrowing = await startHost({ config: e2eConfig(join(root, 'b'), project, token, { hostName: 'e2e-borrows' }), log, agents: [driver], extensions: [limits(), usage()], remote: { uses: [driver] } });
     const owner = ownerKey();
     const time = new Date().toISOString();
     for (const [host, other, routes] of [[runs, borrowing, []], [borrowing, runs, [`ws://127.0.0.1:${runs.port}`]]] as const) {

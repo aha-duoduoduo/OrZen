@@ -530,7 +530,10 @@ class TranscriptRows: NSObject {
     /// written again, and the next tap asks only for the rest.
     var partial: [String: (text: String, translated: [Int: String])] = [:]
 
-    func answerText(_ itemId: String) -> String? { model?.items[itemId]?.text }
+    func answerText(_ itemId: String) -> String? {
+        if let turnId = TranscriptBuilder.alertTurn(of: itemId) { return model?.turns[turnId]?.alert }
+        return model?.items[itemId]?.text
+    }
 
     func branch(turnId: String) {
         guard let app, let host, let model, rows.contains(where: { $0.turnId == turnId }) else { return }

@@ -10,6 +10,11 @@ final class AsideQuestion {
     var draft = "" {
         didSet { if draft != oldValue { opened() } }
     }
+    /// Passages quoted before it is asked, shown above its field as the composer's are, without a
+    /// note on each: what is written in the field is the question about them.
+    var quotes: [QuoteDraft] = [] {
+        didSet { if quotes != oldValue { opened() } }
+    }
     private(set) var sending = false
 
     init(app: AppModel, host: HostModel, sourceId: String, asideId: String?) {
@@ -33,7 +38,12 @@ final class AsideQuestion {
     }
 
     var counts: Bool { asideId != nil || sending || isUnsent }
-    var isUnsent: Bool { asideId == nil && !sending && !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    var isUnsent: Bool { asideId == nil && !sending && (!quotes.isEmpty || !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) }
+
+    func forgetDraft() {
+        draft = ""
+        quotes = []
+    }
 
     func opened() { if counts { app.asides.note(self) } }
 
@@ -48,12 +58,6 @@ final class AsideQuestion {
         guard let source else { return "" }
         let title = source.title.isEmpty ? String(localized: "新对话") : source.title
         return String(localized: "旁问：\(title)")
-    }
-
-    static func quoting(_ quote: String, before written: String) -> String {
-        let quoted = quote.trimmingCharacters(in: .whitespacesAndNewlines).split(separator: "\n", omittingEmptySubsequences: false)
-            .map { "> " + $0 }.joined(separator: "\n")
-        return quoted + "\n\n" + written.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     func canAsk(_ text: String) -> Bool { !text.isEmpty && !sending && source != nil && host.isConnected }

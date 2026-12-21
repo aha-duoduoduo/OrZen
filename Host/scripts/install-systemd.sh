@@ -84,7 +84,7 @@ systemctl --user daemon-reload
 systemctl --user enable "$NAME.service" >/dev/null
 systemctl --user restart "$NAME.service"
 
-echo "OrZen Host 已安装并启动（版本 $VERSION；systemctl --user status $NAME）"
+echo "OrZen Host 已安装并启动（版本 ${VERSION}；systemctl --user status ${NAME}）"
 echo "主令牌：$CONFIG_DIR/token；设置：$CONFIG_DIR/env"
 source "$HOST_DIR/bin/identity.sh"
 PORT="$(sed -n "s/^ORZEN_PORT=//p" "$CONFIG_DIR/env")"

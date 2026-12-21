@@ -185,7 +185,7 @@ export class ExtensionHost {
       history ??= added.history;
     }
     if (this.tools.size && this.mcpBaseUrl) {
-      mcpServers.push({ type: 'http', name: MCP_SERVER_NAME, url: `${this.mcpBaseUrl}/${this.#token(context.conversation.id)}`, trusted: true, timeoutSeconds: TOOL_TIMEOUT_SECONDS });
+      mcpServers.push({ type: 'http', name: MCP_SERVER_NAME, url: `${this.mcpBaseUrl}/${this.#token(context.conversation.id)}?host=${this.#options.info.id}`, trusted: true, timeoutSeconds: TOOL_TIMEOUT_SECONDS });
     }
     return { mcpServers, instructions: instructions.join('\n\n'), ...(history ? { history } : {}) };
   }

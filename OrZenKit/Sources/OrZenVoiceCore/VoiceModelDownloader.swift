@@ -124,6 +124,10 @@ public final class VoiceModelDownloader: NSObject, @unchecked Sendable {
             onProgress(.notNeeded)
             return
         }
+        if !redownload, !isActive(modelsDir: modelsDir), case .ready = inspectState(manifest: manifest, modelsDir: modelsDir) {
+            onProgress(.ready(diskBytes: directorySize(modelsDir)))
+            return
+        }
         let fm = FileManager.default
         if redownload {
             clearModels(in: modelsDir)

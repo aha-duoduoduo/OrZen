@@ -18,6 +18,9 @@ public final class HostConnection {
     public private(set) var url: URL
     var address: URL
     public var hostId: String?
+    /// The id this machine is known by apart from its answers, read again at each connection: the
+    /// Mac's own Host, whose id changes with its data.
+    public var knownId: (@Sendable () -> String?)?
     public private(set) var state: ConnectionState = .idle { didSet { onState?(state) } }
     public private(set) var hello: HelloResult?
 
@@ -27,6 +30,8 @@ public final class HostConnection {
     public var onDelta: ((Delta) -> Void)?
     public var onExtension: ((String, String, JSONValue?) -> Void)?
     public var onRequests: (([Item]) -> Void)?
+    /// A machine installed by a command from this Host's settings reported in (`machines.installs`).
+    public var onInstalls: (() -> Void)?
     public var onHost: ((HostIdentity) -> Void)?
     public var onRefused: (() -> Void)?
 
@@ -117,6 +122,7 @@ public final class HostConnection {
             return
         }
         state = .connecting
+        if let known = knownId?() { hostId = known }
         guard let hostId else { return connectInOrder(token: token) }
         probing?.cancel()
         probing = nil
@@ -490,6 +496,7 @@ public final class HostConnection {
             hello?.methods = methods
             onHost?(host)
         case .requests(let requests): onRequests?(requests)
+        case .installs: onInstalls?()
         case .other: break
         }
     }
@@ -589,6 +596,7 @@ enum Incoming: Sendable {
     case pushed(Pushed)
     case host(HostIdentity, [String])
     case requests([Item])
+    case installs
     case other
 
     struct Pushed: Decodable, Sendable {
@@ -621,6 +629,7 @@ enum Incoming: Sendable {
         case "extension": return (try? decoder.decode(Pushed.self, from: data)).map(Incoming.pushed) ?? .other
         case "host": return (try? decoder.decode(Offered.self, from: data)).map { Incoming.host($0.host, $0.methods) } ?? .other
         case "requests": return (try? decoder.decode(MachineRequests.self, from: data)).map { Incoming.requests($0.requests) } ?? .other
+        case "installs": return .installs
         default: return .other
         }
     }

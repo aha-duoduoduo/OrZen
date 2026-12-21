@@ -1,4 +1,6 @@
+import { REMOTE_TOOLS_SERVER } from '../../contracts/agents.ts';
 import type { Question, RequestAnswer, RequestData } from '../../contracts/records.ts';
+import { classifyTool, permissionAction } from '../tools.ts';
 
 const DONE = '已完成';
 const DECLINE = '拒绝';
@@ -6,6 +8,8 @@ const DECLINE = '拒绝';
 type Schema = Record<string, any>;
 
 export interface McpCall {
+  /// The thread that runs it: the session's, or one of its subagents'.
+  threadId: string;
   itemId: string;
   server: string;
   tool: string;
@@ -17,15 +21,17 @@ export function isToolApproval(params: Record<string, any>): boolean {
   return params._meta?.codex_approval_kind === 'mcp_tool_call';
 }
 
-export function toolApproval(params: Record<string, any>, call: McpCall | undefined, threadId: string): RequestData {
+export function toolApproval(params: Record<string, any>, call: McpCall | undefined): RequestData {
   const server = String(params.serverName ?? 'MCP');
   const input = call?.arguments ?? params._meta?.tool_params ?? {};
   const persist = params._meta?.persist;
+  // The tools of another machine a borrowed session works with ask as the command or change they are.
+  const action = server === REMOTE_TOOLS_SERVER && call ? permissionAction(classifyTool(call.tool, input).kind) : 'tool';
   return {
-    request: 'permission', action: 'tool', tool: call ? `${server}/${call.tool}` : server, input,
+    request: 'permission', action, tool: call ? `${server}/${call.tool}` : server, input,
     ...(argumentsLine(input) ? { description: argumentsLine(input) } : {}),
     canAllowForSession: Array.isArray(persist) && persist.includes('session'),
-    ...(call ? { toolItemId: `${threadId}:${call.itemId}` } : {})
+    ...(call ? { toolItemId: `${call.threadId}:${call.itemId}` } : {})
   };
 }
 
@@ -35,11 +41,18 @@ export function toolApprovalAnswer(answer: RequestAnswer): Record<string, unknow
   return { action: 'accept', content: {}, _meta: decision === 'allowForSession' ? { persist: 'session' } : null };
 }
 
+/// The running call a request to approve a tool is for: of the thread that asks, to that server,
+/// with those arguments. None when no call is exactly that one: another call's would decide for it.
 export function callFor(params: Record<string, any>, calls: Iterable<McpCall>): McpCall | undefined {
   const server = String(params.serverName ?? '');
-  const given = JSON.stringify(params._meta?.tool_params ?? null);
-  const running = [...calls].filter(call => call.server === server);
-  return running.findLast(call => JSON.stringify(call.arguments ?? null) === given) ?? running.at(-1);
+  const given = canonical(params._meta?.tool_params ?? null);
+  return [...calls].findLast(call => call.threadId === params.threadId && call.server === server && canonical(call.arguments ?? null) === given);
+}
+
+function canonical(value: unknown): string {
+  return JSON.stringify(value, (_key, item) => item && typeof item === 'object' && !Array.isArray(item)
+    ? Object.fromEntries(Object.entries(item).sort(([a], [b]) => a.localeCompare(b)))
+    : item);
 }
 
 function argumentsLine(input: unknown): string {

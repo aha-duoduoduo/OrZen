@@ -101,6 +101,10 @@ export class Connection implements ConnectionState {
       this.#socket.terminate();
       return;
     }
-    this.#socket.send(JSON.stringify(localize(message, this.language)));
+    const localized = localize(message, this.language);
+    const json = JSON.stringify(localized);
+    // JSON.stringify writes a half character (a lone surrogate) as an escape, which the apps'
+    // decoder refuses, dropping the whole message; one may be stored already or come from an agent.
+    this.#socket.send(json.includes('\\ud') ? JSON.stringify(localized, (_key, value) => typeof value === 'string' ? value.toWellFormed() : value) : json);
   }
 }

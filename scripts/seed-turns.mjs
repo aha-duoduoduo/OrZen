@@ -5,7 +5,8 @@
 // copied into it again and again until it has that many: a hundred thousand items take seconds.
 // ORZEN_SEED_FOLDED=1 with it makes the conversation a coordinator, and the copies what folds into a
 // line: exchanges with another conversation, up to 300 in a row, a third of them of 250 items, rewound turns,
-// a schedule's that found nothing new, the user's own between them.
+// a schedule's that found nothing new, the user's own between them; the last turn is an exchange with words
+// for the user (`alert`), which end its line.
 // ORZEN_SEED_IMAGE=<picture file> makes every tenth turn's answer that picture instead, and
 // ORZEN_SEED_DIAGRAMS=1 the fifth of every ten one of the Mermaid answers of ORZEN_PI_ANSWERS in turn.
 //   ORZEN_PORT=… ORZEN_TOKEN=… node scripts/seed-turns.mjs <conversation id> <turns>
@@ -25,9 +26,10 @@ if (!conversationId || !turns) {
 const relayed = { kind: 'agent', conversationId: 'made-up' };
 const TURN_OF = {
   exchange: { ext: { relay: { kind: 'message' } } }, long: { ext: { relay: { kind: 'message' } } },
+  told: { ext: { relay: { kind: 'message' } }, alert: '写给用户的一段测试文字，没有意义。' },
   rewound: { reverted: { at: '2026-12-14T00:00:00.000Z', by: { kind: 'user' } } }, nothing: { ext: { automation: { nothingNew: true, reason: 'scheduled' } } },
 };
-const FROM = { exchange: relayed, long: relayed, nothing: { kind: 'extension', name: 'automation' } };
+const FROM = { exchange: relayed, long: relayed, told: relayed, nothing: { kind: 'extension', name: 'automation' } };
 if (database) {
   copy(database);
   process.exit(0);
@@ -116,6 +118,6 @@ function copy(path) {
 function foldedKinds(count) {
   const some = (kind, times) => Array.from({ length: times }, () => kind), user = some('user', 4);
   const round = [...some('nothing', 40), ...user, ...some('rewound', 60), ...user, ...some('exchange', 10), 'long', ...some('exchange', 10), ...user,
-    ...some('exchange', 300).map((kind, index) => (index % 3 === 1 ? 'long' : kind)), ...user, ...some('exchange', 30), ...user];
+    ...some('exchange', 300).map((kind, index) => (index % 3 === 1 ? 'long' : kind)), ...user, ...some('exchange', 30), ...user, ...some('exchange', 4), 'told'];
   return Array.from({ length: count }, (_, index) => round.at(-1 - (count - 1 - index) % round.length));
 }

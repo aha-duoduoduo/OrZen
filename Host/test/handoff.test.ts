@@ -4,6 +4,7 @@ import type { Host } from '../src/app.ts';
 import type { HistoryEntry, HistoryToolCall } from '../src/contracts/agents.ts';
 import type { Sender } from '../src/contracts/records.ts';
 import { handoff } from '../src/extensions/handoff/index.ts';
+import { tokensIn } from '../src/extensions/handoff/replay.ts';
 import { FakeDriver, temporaryDirectory, testHost, type FakeSession, waitFor } from './helpers.ts';
 
 // Switching agents hands the new one what it has not seen: written into its own session when it
@@ -20,7 +21,6 @@ beforeEach(async () => {
   codex = new FakeDriver('codex');
   takeHistory(true);
   host = await testHost(directory.path, [claude, codex], [handoff()]);
-  host.extensions.configure('handoff', { budget: 2_000 });
 });
 
 afterEach(async () => {
@@ -148,19 +148,60 @@ test('history that could not be written goes as text, and is not written again l
   assert.deepEqual(codex.latest.sent.at(-1)!.context, []);
 });
 
+// 2026-12-21: switching to Antigravity, which takes history only as text, left out 80 of 194
+// entries: text had 48,000 characters whatever the model held, each entry cut to 4,000.
+test('as text, entries go whole within half of what the agent has left before it compacts, as when written in', async () => {
+  takeHistory(false);
+  const long = `开头 ${'字'.repeat(10_000)} 结尾`;
+  const { conversationId } = await start(long);
+  work(claude.latest, 'claude');
+  codex.contextLimit = async () => ({ window: 200_000, compactAt: 160_000 });
+  await host.service.update(conversationId, { agent: 'codex' });
+  await send(conversationId, '你来');
+  assert.ok(codex.latest.sent[0]!.context.join('\n').includes(long), '整条交过去');
+  assert.equal(handed(conversationId)?.data.omitted, 0);
+  codex.latest.end();
+
+  const other = await start(long);
+  work(claude.latest, 'claude');
+  codex.contextLimit = async () => ({ window: 200_000, compactAt: 8_000 });
+  await host.service.update(other.conversationId, { agent: 'codex' });
+  await send(other.conversationId, '你来');
+  const cut = codex.latest.sent[0]!.context.join('\n');
+  assert.ok(!cut.includes(long) && cut.includes('开头') && cut.includes('结尾') && cut.includes('characters left out'), '放不下的按对方的压缩阈值截短');
+  assert.equal(handed(other.conversationId)?.data.omitted, 0);
+});
+
+// 2026-12-21: Antigravity 1.6.1 cuts a prompt past 200,000 bytes from its end, the message the
+// user sent with it, and answers nothing.
+test('as text, what is handed over leaves room for the message in a prompt that holds only so many bytes', async () => {
+  takeHistory(false);
+  const { conversationId } = await start(`较早 ${'字'.repeat(3_000)}`);
+  work(claude.latest, 'claude');
+  codex.capabilities.promptBytes = 12_000;
+  await host.service.update(conversationId, { agent: 'codex' });
+  const message = `你来 ${'文'.repeat(1_000)}`;
+  await send(conversationId, message);
+  const sent = codex.latest.sent[0]!;
+  assert.ok(Buffer.byteLength(sent.context.join('\n')) + Buffer.byteLength(message) <= 12_000);
+  assert.match(sent.context.join('\n'), /claude 的回答/, '放得下的照样交过去');
+  assert.match(sent.context.join('\n'), /较早 字+\n…\[\d+ characters left out/, '放不下的截短，不整条跳过');
+  assert.equal(handed(conversationId)?.data.omitted, 0);
+});
+
 test('what does not fit stands as the last compaction summary, what that leaves out as text, the newest as it happened', async () => {
   const { conversationId } = await start('最早的消息');
   claude.latest.emit({ type: 'item', nativeId: 'old', kind: 'assistant', status: 'completed', data: { text: '压缩之前的回答' } });
   claude.latest.emit({ type: 'item', nativeId: 'cmp', kind: 'compaction', status: 'completed', data: { trigger: 'auto' } });
-  claude.latest.emit({ type: 'item', nativeId: 'mid', kind: 'assistant', status: 'completed', data: { text: `压缩之后 ${'字'.repeat(600)}` } });
+  claude.latest.emit({ type: 'item', nativeId: 'mid', kind: 'assistant', status: 'completed', data: { text: `压缩之后 ${'字'.repeat(6_000)}` } });
   claude.latest.emit({ type: 'item', nativeId: 'new', kind: 'assistant', status: 'completed', data: { text: '最新的回答' } });
   claude.latest.end();
   const asked: string[] = [];
   claude.compactionSummary = async nativeId => {
     asked.push(nativeId);
-    return '摘要正文 sk-abcdefghijklmnop';
+    return `摘要正文 sk-abcdefghijklmnop ${'字'.repeat(3_000)}${'a'.repeat(12_000)}${'字'.repeat(3_000)}`;
   };
-  host.extensions.configure('handoff', { replayTokens: 200 });
+  host.extensions.configure('handoff', { replayTokens: 5_000 });
   await host.service.update(conversationId, { agent: 'codex' });
   await send(conversationId, '你来');
   const entries = written(codex.latest);
@@ -172,6 +213,7 @@ test('what does not fit stands as the last compaction summary, what that leaves 
   assert.ok(!notes.join().includes('压缩之前的回答'), '摘要覆盖的不重复');
   assert.equal(handed(conversationId)?.data.summary, 'claude');
   assert.equal(asked.length, 1);
+  assert.ok(entries.reduce((sum, entry) => sum + 20 + tokensIn(entry.type === 'tool' ? `${JSON.stringify(entry.input)}${entry.output}` : entry.text), 0) <= 5_000, '开头、说明和摘要都在上限之内');
 });
 
 test('a native session that cannot go on gets a new one with the conversation written into it', async () => {

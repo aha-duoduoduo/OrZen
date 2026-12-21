@@ -1,11 +1,11 @@
 import type { ChildProcess } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
-import { homedir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
   CONVERSATION_VARIABLE,
   type AgentCapabilities, type AgentCommand, type AgentDriver, type AgentProgram, type AgentEvent, type AgentSession, type AgentStatus, type AgentTrace, type BranchInput, type BranchResult,
-  type ContextLimit, type GenerateInput, type NativeConfig, type NativeHistory, type NativeSessionSummary, type OpenSessionOptions, type SessionListing, type UsageLimits, type ResetOutcome
+  type ContextLimit, type GenerateInput, type NativeConfig, type NativeHistory, type NativeSessionSummary, type OpenSessionOptions, type SessionListing, type SummaryOptions, type UsageLimits, type ResetOutcome
 } from '../../contracts/agents.ts';
 import type { Log } from '../../contracts/extensions.ts';
 import { defaultPermissionOption } from '../permissions.ts';
@@ -21,6 +21,7 @@ import { codexContextLimit, codexItems } from './replay.ts';
 import { writeHistory } from '../replay.ts';
 import { occupied, subagentTaskName } from './mapping.ts';
 import { codexProgram, findCodex } from './program.ts';
+import { lentThread, NO_ENVIRONMENT, remoteConfig } from './remote.ts';
 import { CodexSession, PERMISSION_MODE_NAMES, PERMISSION_MODES } from './session.ts';
 import { errorText } from '../../contracts/errors.ts';
 import { parseObject } from '../jsonl.ts';
@@ -40,6 +41,8 @@ export class CodexDriver implements AgentDriver {
   readonly id = 'codex';
   readonly name = 'Codex';
   readonly askingMode = 'read-only';
+  readonly lends = true;
+  readonly projectRules = ['AGENTS.override.md', 'AGENTS.md'];
   readonly options = [defaultPermissionOption(PERMISSION_MODE_NAMES, 'full-access'), ...compactionOptions()];
   readonly capabilities: AgentCapabilities = { history: true, compactAt: true, idleCompaction: CODEX_IDLE_COMPACTION };
   #options: CodexDriverOptions;
@@ -47,9 +50,12 @@ export class CodexDriver implements AgentDriver {
   #outdated = false;
   #sessions = new Map<string, CodexSession>();
   #fastTiers = new Map<string, string>();
+  #defaultListed: string | null = null;
   #parents = new Map<string, string>();
+  #activeThreads = new Set<string>();
+  #generations = new Map<string, number>();
   #oneShots = new Map<string, (method: string, params: Record<string, any>) => void>();
-  #status = new ProbeCache(() => this.#check(), status => status.available);
+  #status = new ProbeCache(() => this.#check(), status => status.available, { gone: () => this.program.version().then(version => !version, () => true) });
   #limits = new CodexLimits();
   #limitsListeners: ((limits: UsageLimits) => void)[] = [];
 
@@ -87,7 +93,9 @@ export class CodexDriver implements AgentDriver {
       const listed = (models.data ?? []).filter((model: Record<string, any>) => !model.hidden);
       const light = lightModel(listed.map((model: Record<string, any>) => ({ id: String(model.id), name: String(model.displayName ?? model.id) })))?.id;
       const config = (await server.request('config/read', { includeLayers: false })).config ?? {};
-      const chosen = listed.some((model: Record<string, any>) => model.id === config.model) ? config.model : listed.find((model: Record<string, any>) => model.isDefault)?.id;
+      const listedDefault = listed.find((model: Record<string, any>) => model.isDefault)?.id;
+      this.#defaultListed = typeof listedDefault === 'string' && listedDefault ? listedDefault : null;
+      const chosen = listed.some((model: Record<string, any>) => model.id === config.model) ? config.model : this.#defaultListed;
       // Filled whole before it replaces the last: a turn starting meanwhile reads the old one.
       const tiers = new Map<string, string>();
       value = {
@@ -124,31 +132,47 @@ export class CodexDriver implements AgentDriver {
   async open(options: OpenSessionOptions, listener: (event: AgentEvent) => void): Promise<AgentSession> {
     const server = await this.#ensureServer();
     const mode = PERMISSION_MODES[options.permissionMode ?? 'default'] ?? null;
-    const config = { ...await mcpConfig(server, options), [`shell_environment_policy.set.${CONVERSATION_VARIABLE}`]: options.conversationId,
-      ...(options.compactAt ? { model_auto_compact_token_limit: options.compactAt } : {}) };
+    // A session for another machine does not start without knowing which servers to turn off.
+    const read = await server.request('config/read', { includeLayers: false, cwd: options.cwd }).catch(error => {
+      if (options.remote) throw error;
+      return null;
+    });
+    const configured = (read?.config?.mcp_servers ?? {}) as Record<string, unknown>;
+    const config = { ...mcpConfig(options, options.remote ? {} : configured), [`shell_environment_policy.set.${CONVERSATION_VARIABLE}`]: options.conversationId,
+      ...(options.compactAt ? { model_auto_compact_token_limit: options.compactAt } : {}),
+      ...(options.remote ? remoteConfig(configured, options) : {}) };
     const settings = {
       cwd: options.cwd,
       ...(mode ? { approvalPolicy: mode.approvalPolicy, sandbox: mode.sandbox } : {}),
       config,
-      ...(options.instructions ? { developerInstructions: options.instructions } : {})
+      ...(options.instructions ? { developerInstructions: options.instructions } : {}),
+      ...(options.remote ? NO_ENVIRONMENT : {})
     };
+    const resumedGeneration = options.nativeId ? this.#bump(options.nativeId) : null;
+    // Codex 0.179.0 keeps the thread's previous model when resumed without one (measured 2026-12-20).
+    const resumedDefault = options.nativeId && !options.model ? await this.#defaultModel(server, options.cwd, read?.config?.model) : null;
     const response = options.nativeId
-      ? await server.request('thread/resume', { threadId: options.nativeId, excludeTurns: true, ...settings }).catch(occupied)
+      ? await server.request('thread/resume', { threadId: options.nativeId, excludeTurns: true, ...settings, ...(resumedDefault ? { model: resumedDefault } : {}) }).catch(occupied)
       : await server.request('thread/start', settings);
     const threadId = String(response.thread.id);
+    const generation = resumedGeneration !== null && threadId === options.nativeId ? resumedGeneration : this.#bump(threadId);
     await writeHistory({ history: options.history, nativeId: threadId }, listener, details => this.#options.log('codex.history.failed', details),
       history => server.request('thread/inject_items', { threadId, items: codexItems(history) }));
     const session = new CodexSession({
       threadId, cwd: options.cwd, server, emit: listener, log: this.#options.log,
       threadModel: typeof response.model === 'string' ? response.model : null,
       model: options.model, effort: options.effort, fast: options.fast === true,
+      defaultModel: () => this.#defaultModel(server, options.cwd),
       // A turn started before the models were first listed waits for the list.
       fastTier: async model => {
         if (!this.#fastTiers.size) await this.status().catch(() => undefined);
         return (model ? this.#fastTiers.get(model) : undefined) ?? null;
       },
       trustedServers: new Set(options.mcpServers.filter(entry => entry.trusted).map(entry => entry.name)),
+      permissionMode: options.permissionMode, remote: options.remote ?? null,
       usageLimitReset: () => this.#limits.resetAt(server),
+      activeSessions: () => new Set([...this.#sessions.keys(), ...this.#oneShots.keys()]),
+      stillClosing: () => this.#generations.get(threadId) === generation,
       onClose: () => {
         if (this.#sessions.get(threadId) === session) this.#sessions.delete(threadId);
         this.#forgetSubagents(threadId);
@@ -176,7 +200,9 @@ export class CodexDriver implements AgentDriver {
         }
       });
       const threadId = String(response.thread.id);
-      await server.request('thread/unsubscribe', { threadId }).catch(() => undefined);
+      await server.request('thread/unsubscribe', { threadId }).catch(error => {
+        this.#options.log('codex.unsubscribe.failed', { threadId, error: errorText(error) });
+      });
       return { nativeId: threadId, kept };
     }
     throw new Error('这个对话没有可以分支的位置');
@@ -199,7 +225,9 @@ export class CodexDriver implements AgentDriver {
     const server = await this.#ensureServer();
     const response = await server.request('thread/fork', { threadId: nativeId, cwd: to, excludeTurns: true });
     const threadId = String(response.thread.id);
-    await server.request('thread/unsubscribe', { threadId }).catch(() => undefined);
+    await server.request('thread/unsubscribe', { threadId }).catch(error => {
+      this.#options.log('codex.unsubscribe.failed', { threadId, error: errorText(error) });
+    });
     await this.deleteSession(nativeId);
     return threadId;
   }
@@ -222,7 +250,8 @@ export class CodexDriver implements AgentDriver {
   }
 
   async generate(input: GenerateInput): Promise<string> {
-    return generateOnce(await this.#ensureServer(), input, this.#listen);
+    const server = await this.#ensureServer();
+    return generateOnce(server, input, this.#listen, input.lent ? await lentThread(server, tmpdir()) : undefined, this.#options.log);
   }
 
   async rulesFile(): Promise<string> {
@@ -240,8 +269,25 @@ export class CodexDriver implements AgentDriver {
 
   updated(): void {
     this.#status.forget();
+    this.#defaultListed = null;
     this.#outdated = true;
     this.#retireIfIdle();
+  }
+
+  /// Codex's own default model for `cwd`: its configured `model` if set, otherwise the default
+  /// entry from `model/list`.
+  async #defaultModel(server: CodexAppServer, cwd: string, configured?: unknown): Promise<string | null> {
+    const read = configured === undefined
+      ? (await server.request('config/read', { includeLayers: false, cwd }).catch(() => null))?.config?.model
+      : configured;
+    if (typeof read === 'string' && read.trim()) return read.trim();
+    if (this.#defaultListed === null) {
+      const response = await server.request('model/list', {}).catch(() => null);
+      const listed = (response?.data ?? []).filter((model: Record<string, any>) => !model.hidden);
+      const found = listed.find((model: Record<string, any>) => model.isDefault)?.id;
+      this.#defaultListed = typeof found === 'string' && found ? found : null;
+    }
+    return this.#defaultListed;
   }
 
   #retireIfIdle(): void {
@@ -252,8 +298,9 @@ export class CodexDriver implements AgentDriver {
 
   /// Codex seals what a compaction leaves, for OpenAI alone to read: a thread Codex never saves,
   /// forked from this one, reads it and says it in words.
-  async compactionSummary(nativeId: string, cwd: string, options?: { timeoutMs?: number }): Promise<string | null> {
-    return summarizeThread(await this.#ensureServer(), nativeId, cwd, this.#listen, options?.timeoutMs);
+  async compactionSummary(nativeId: string, cwd: string, options?: SummaryOptions): Promise<string | null> {
+    const server = await this.#ensureServer();
+    return summarizeThread(server, nativeId, cwd, this.#listen, options?.timeoutMs, options?.lent ? await lentThread(server, cwd) : undefined, this.#options.log);
   }
 
   readonly #listen = (threadId: string, handler: (method: string, params: Record<string, any>) => void) => {
@@ -279,10 +326,27 @@ export class CodexDriver implements AgentDriver {
     if (server) await (await server.catch(() => null))?.stop();
   }
 
+  #bump(threadId: string): number {
+    const next = (this.#generations.get(threadId) ?? 0) + 1;
+    this.#generations.set(threadId, next);
+    return next;
+  }
+
+  #linkSubagent(childId: string, parentId: string): void {
+    if (!childId || !parentId || childId === parentId) return;
+    this.#parents.set(childId, parentId);
+    const owner = this.#owner(childId);
+    if (!owner) return;
+    for (const activeId of this.#activeThreads) {
+      if (this.#owner(activeId) === owner) owner.subagentRunning(activeId, true);
+    }
+  }
+
   #forgetSubagents(threadId: string): void {
     for (const [child, parent] of this.#parents) {
       if (parent !== threadId) continue;
       this.#parents.delete(child);
+      this.#activeThreads.delete(child);
       this.#forgetSubagents(child);
     }
   }
@@ -317,17 +381,39 @@ export class CodexDriver implements AgentDriver {
       }
       const thread = params.thread as Record<string, unknown> | undefined;
       if (method === 'thread/started' && typeof thread?.parentThreadId === 'string') {
-        this.#parents.set(String(thread.id), thread.parentThreadId);
+        this.#linkSubagent(String(thread.id), thread.parentThreadId);
         const taskName = subagentTaskName(thread);
         if (taskName) this.#owner(thread.parentThreadId)?.subagentNamed(String(thread.id), taskName);
       }
       const threadId = typeof params.threadId === 'string' ? params.threadId : null;
       if (!threadId) return;
+      if (method === 'item/started' || method === 'item/completed') {
+        const item = params.item as Record<string, any> | undefined;
+        if (item?.type === 'subAgentActivity' && typeof item.agentThreadId === 'string') {
+          this.#linkSubagent(item.agentThreadId, threadId);
+        } else if (item?.type === 'collabAgentToolCall' && Array.isArray(item.receiverThreadIds)) {
+          for (const receiver of item.receiverThreadIds) if (typeof receiver === 'string') this.#linkSubagent(receiver, threadId);
+        }
+      }
+      if (method === 'thread/status/changed' && !this.#sessions.has(threadId)) {
+        const active = (params.status as Record<string, unknown> | undefined)?.type === 'active';
+        if (active) this.#activeThreads.add(threadId);
+        else this.#activeThreads.delete(threadId);
+        this.#owner(threadId)?.subagentRunning(threadId, active);
+        return;
+      }
+      if (method === 'thread/closed') {
+        this.#activeThreads.delete(threadId);
+        this.#owner(threadId)?.subagentRunning(threadId, false);
+        this.#parents.delete(threadId);
+        return;
+      }
       const oneShot = this.#oneShots.get(threadId);
       if (oneShot) return oneShot(method, params);
       const session = this.#sessions.get(threadId);
       if (session) return session.handleNotification(method, params);
       if (method === 'serverRequest/resolved') this.#owner(threadId)?.handleNotification(method, params);
+      else if (method === 'item/started' || method === 'item/completed') this.#owner(threadId)?.subagentItem(threadId, method, params);
     });
     server.on('request', request => {
       const threadId = typeof request.params.threadId === 'string' ? request.params.threadId : null;
@@ -338,6 +424,8 @@ export class CodexDriver implements AgentDriver {
     server.on('exit', code => {
       this.#options.log('codex.exited', { code });
       this.#server = null;
+      this.#parents.clear();
+      this.#activeThreads.clear();
       for (const session of this.#sessions.values()) session.serverExited(code);
       this.#sessions.clear();
     });
@@ -349,7 +437,8 @@ export class CodexDriver implements AgentDriver {
 /// conversation an approval it asks for is for. The App Server, one for every conversation, starts
 /// them without its own environment, and the shell's variables do not reach them (Codex 0.178,
 /// 2026-12-17), so the servers of Codex's own config get it as well.
-export async function mcpConfig(server: CodexAppServer, options: OpenSessionOptions): Promise<Record<string, unknown>> {
+/// `configured`: the MCP servers of Codex's own config for the folder (`config/read`).
+export function mcpConfig(options: OpenSessionOptions, configured: Record<string, unknown>): Record<string, unknown> {
   const config: Record<string, unknown> = {};
   const conversation = { [CONVERSATION_VARIABLE]: options.conversationId };
   for (const entry of options.mcpServers) {
@@ -365,8 +454,7 @@ export async function mcpConfig(server: CodexAppServer, options: OpenSessionOpti
     }
   }
   const own = new Set(options.mcpServers.map(entry => entry.name));
-  const read = await server.request('config/read', { includeLayers: false, cwd: options.cwd }).catch(() => null);
-  for (const [name, entry] of Object.entries((read?.config?.mcp_servers ?? {}) as Record<string, { command?: unknown }>)) {
+  for (const [name, entry] of Object.entries(configured as Record<string, { command?: unknown } | undefined>)) {
     if (!own.has(name) && typeof entry?.command === 'string') config[`mcp_servers.${name}.env.${CONVERSATION_VARIABLE}`] = options.conversationId;
   }
   return config;

@@ -19,6 +19,8 @@ import {
 } from './parties.ts';
 
 const READY_MS = 5_000;
+const NO_TARGET = 'Give `to`, the name or id of a conversation; `project` to start one in a project; or `title` alone to start a plain conversation outside projects. project_conversations lists them.';
+const ROLE_NEEDS_PROJECT = 'A role belongs to a project: give `project`, or leave out `role` for a plain conversation.';
 const BACK_MS = 30_000;
 
 export interface Delivery {
@@ -218,7 +220,9 @@ export class Messaging {
       return this.#sendAway(away.machine, self, { ...args, to: away.id, conversationId: undefined }, text, files, { to: away.id, receiver: away.receiver, former: away.former });
     }
     let target = found?.conversation ?? null;
-    if (!target && !optional(args.project)) return { text: 'Give `to`, the name or id of a conversation, or a project to start one in. project_conversations lists them.', isError: true };
+    const plain = !target && !optional(args.project);
+    if (plain && !optional(args.title)) return { text: NO_TARGET, isError: true };
+    if (plain && optional(args.role)) return { text: ROLE_NEEDS_PROJECT, isError: true };
     if (target?.id === self.id) return { text: 'That is this conversation.', isError: true };
     // Another project with a coordinator takes work through it (2026-11-17 user's rule).
     const meant = this.#meant(self, target, args);
@@ -228,13 +232,13 @@ export class Messaging {
     let attachmentIds: string[] = [];
     try {
       attachmentIds = await keepHere(host, files);
-      project = target ? null : await projectFolder(host, String(args.project));
-      const settings = project ? await inherited(host, self, args) : null;
+      project = target || plain ? null : await projectFolder(host, String(args.project));
+      const settings = target ? null : await inherited(host, self, args);
       const compact = compactAsked(args.compact);
       if (compact && !this.#leads(self, target)) return { text: COMPACT_REFUSED, isError: true };
       const { reached, delivery, notCompacted } = await this.send(self, target, text, {
         title: optional(args.title), role: optional(args.role), ...(args.notice === true ? { kind: 'notice' as const, told: true } : {}), ...(meant ? { meant: meant.what } : {}),
-        ...(project && settings ? { create: { ...settings, kind: 'project' as const, cwd: project.path } } : {}), ...(compact ? { compact } : {}), attachmentIds
+        ...(settings ? { create: project ? { ...settings, kind: 'project' as const, cwd: project.path } : { ...settings, kind: 'chat' as const } } : {}), ...(compact ? { compact } : {}), attachmentIds
       });
       const renamed = found?.former ? ` It is called "${reached.title}" now, no longer "${found.former}".` : '';
       const redirected = meant ? ` That project has a coordinator, so it went to it instead of ${meant.what}; it decides who does it.` : '';
@@ -445,9 +449,12 @@ export class Messaging {
     const host = this.#host;
     const to = optional(args.to) ?? optional(args.conversationId);
     const project = optional(args.project);
-    if (!to && !project) return { text: 'Give `to`, the name or id of a conversation, or a project to start one in. project_conversations lists them.', isError: true };
+    const plain = !to && !project;
+    if (plain && !optional(args.title)) return { text: NO_TARGET, isError: true };
+    if (plain && optional(args.role)) return { text: ROLE_NEEDS_PROJECT, isError: true };
     if (!await host.machines.ready(machine.id, READY_MS)) return { text: `${machine.name} cannot be reached now.`, isError: true };
-    const resolved = preResolved ?? await resolveAway(host, machine, { to, project, byId: Boolean(args.conversationId && !optional(args.to)), hasFiles: files.length > 0, backMs: BACK_MS });
+    const resolved = preResolved ?? (plain ? { to: null, receiver: null, former: null }
+      : await resolveAway(host, machine, { to, project, byId: Boolean(args.conversationId && !optional(args.to)), hasFiles: files.length > 0, backMs: BACK_MS }));
     if ('error' in resolved) return { text: resolved.error, isError: true };
     const counted = (id: string) => host.state.get<number>(pairKey(self.id, `${machine.id}:${id}`)) ?? 0;
     let expectedReceiver = resolved.receiver;
@@ -509,7 +516,8 @@ export class Messaging {
       await discard(host, attachmentIds);
       return { recheck: target.id };
     }
-    const project = target ? null : await projectFolder(host, String(params.project ?? '')).catch(async (error: unknown) => {
+    const plain = !target && !optional(params.project);
+    const project = target || plain ? null : await projectFolder(host, String(params.project ?? '')).catch(async (error: unknown) => {
       await discard(host, attachmentIds);
       throw error;
     });
@@ -519,7 +527,7 @@ export class Messaging {
       context: [params.notice ? noticeNote(sender) : messageNote(sender), ...(meant ? [redirectNote(meant.what)] : [])],
       meta: { kind: params.notice ? 'notice' : 'message', from: params.from.id, machine: from.id, party: sender, key: params.key, ...(meant ? { meant: meant.what } : {}) } satisfies Relayed,
       ...(this.member(target, target?.cwd ?? project?.path ?? null) ? { answersSender: true } : {}),
-      ...(target ? { conversationId: target.id } : { create: { ...await inherited(host, params.from, params), kind: 'project' as const, cwd: project!.path } })
+      ...(target ? { conversationId: target.id } : { create: project ? { ...await inherited(host, params.from, params), kind: 'project' as const, cwd: project.path } : { ...await inherited(host, params.from, params), kind: 'chat' as const } })
     }).catch(async (error: unknown) => {
       await project?.undo();
       await discard(host, attachmentIds);

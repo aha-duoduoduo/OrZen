@@ -1,22 +1,10 @@
 import type { ChildProcess } from 'node:child_process';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { AcpDriver } from './agents/acp/driver.ts';
-import { antigravityAgent, antigravityFlavor } from './agents/acp/antigravity.ts';
-import { openCodeAgent, openCodeFlavor } from './agents/acp/opencode.ts';
-import { deepSeekAgent, deepSeekFlavor } from './agents/acp/deepseek.ts';
-import type { AcpAgentConfig } from './agents/acp/session.ts';
-import type { AcpFlavor } from './agents/acp/flavor.ts';
-import { lateAgent } from './agents/late.ts';
-import { ClaudeDriver } from './agents/claude/driver.ts';
-import { CodexDriver } from './agents/codex/driver.ts';
-import { RemoteDriver } from './agents/remote/driver.ts';
-import { ClaudeChoice, THIS_MACHINE } from './agents/remote/claude-choice.ts';
-import { PiDriver } from './agents/pi/driver.ts';
+import { builtInAgents } from './built-in-agents.ts';
 import { AgentProcesses } from './agents/processes.ts';
 import { loginEnvironment } from './agents/login-environment.ts';
 import { startHost } from './app.ts';
-import { packageVersion } from './server/version.ts';
 import { loadConfig } from './config.ts';
 import { discover } from './core/loader.ts';
 import { MacApp } from './core/mac-app.ts';
@@ -32,24 +20,7 @@ const traces = config.trace ? traceWriter(join(config.dataDirectory, 'traces')) 
 const trace = (agent: string) => (traces ? { trace: traces(agent) } : {});
 const processes = new AgentProcesses(join(config.dataDirectory, 'agent-processes'), log);
 const noted = (agent: string) => ({ onProcess: (child: ChildProcess) => processes.track(agent, child) });
-const local = new ClaudeDriver({ executablePath: config.claudePath, dataDirectory: config.dataDirectory, environment, log, ...trace('claude-code'), ...noted('claude-code') });
-const automatic = config.claudeMachine && !(await local.signedIn().catch(() => false)) ? config.claudeMachine : THIS_MACHINE;
-const claude = new ClaudeChoice(local, new RemoteDriver({ runner: automatic, environment, log }), automatic);
-const acp = (agent: AcpAgentConfig) => new AcpDriver(agent, { environment, hostVersion: packageVersion(), dataDirectory: config.dataDirectory, log, ...trace(agent.id), ...noted(agent.id) });
-const late = (id: string, name: string, find: () => Promise<AcpAgentConfig | null>) =>
-  lateAgent(id, name, async () => { const found = await find(); return found && acp(found); });
-const BUILT_IN_FLAVORS: Record<string, AcpFlavor | undefined> = { antigravity: antigravityFlavor, opencode: openCodeFlavor, deepseek: deepSeekFlavor };
-const agents = [
-  claude,
-  new CodexDriver({ executablePath: config.codexPath, environment, hostVersion: packageVersion(), log, ...trace('codex'), ...noted('codex') }),
-  new PiDriver({ executablePath: config.piPath, environment, log, ...trace('pi'), ...noted('pi') }),
-  ...[
-    late('antigravity', 'Antigravity', () => antigravityAgent(environment, { dataDirectory: config.dataDirectory, log })),
-    late('opencode', 'OpenCode', () => openCodeAgent(environment)),
-    late('deepseek', 'DeepSeek', () => deepSeekAgent(environment))
-  ].filter(agent => !config.acpAgents.some(configured => configured.id === agent.id)),
-  ...config.acpAgents.map(agent => acp({ ...agent, flavor: BUILT_IN_FLAVORS[agent.id] }))
-].filter(agent => config.onlyAgents.length === 0 || config.onlyAgents.includes(agent.id));
+const { agents, runs, uses } = builtInAgents({ config, environment, log, extra: agent => ({ ...trace(agent), ...noted(agent) }) });
 const launcher = LauncherLink.fromProcess();
 // A runtime installed before the launcher had its package.json gets it, or the launcher may not
 // load at its next start (launcher.ts).
@@ -62,7 +33,7 @@ const host = await startHost({
   extensions: await discover(fileURLToPath(new URL('./extensions', import.meta.url)), 'built-in'),
   agents,
   processes,
-  remote: agents.includes(claude) ? { runs: local, uses: claude } : null
+  remote: { runs, uses }
 });
 
 let stopping = false;

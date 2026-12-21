@@ -23,6 +23,7 @@
 		085B31971016194B5C38DC56 /* MediaItem.swift in Sources */ = {isa = PBXBuildFile; fileRef = C91E1999BDC6972C61AD07D4 /* MediaItem.swift */; };
 		08B4B4C0B9599664A6ADC0C2 /* Identity.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2E372F2C54A3BCE0A6123E73 /* Identity.swift */; };
 		0AFC15CE85F3A768C4F0AA91 /* FontScale.swift in Sources */ = {isa = PBXBuildFile; fileRef = 32413C8F64D01783D5E49953 /* FontScale.swift */; };
+		0B2A87E99AB4119F91B77510 /* UseProbe.swift in Sources */ = {isa = PBXBuildFile; fileRef = 11ED299CFF219EB13311F7A3 /* UseProbe.swift */; };
 		0BC64E49755192480B284BDF /* SettingsLimitsDisplay.swift in Sources */ = {isa = PBXBuildFile; fileRef = E6B87E3FA40371FAF90FD736 /* SettingsLimitsDisplay.swift */; };
 		0D031CE9E082478F6C77EFFA /* NewConversationView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 60AAFF5F07CC4C439A070AF7 /* NewConversationView.swift */; };
 		0D98925EE346ADA32B48A69B /* FileEditing.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7214E77D80ED036C37C75DA0 /* FileEditing.swift */; };
@@ -331,6 +332,7 @@
 		10947F41539F14A2A5F6BA85 /* OrZenKit */ = {isa = PBXFileReference; lastKnownFileType = folder; name = OrZenKit; path = OrZenKit; sourceTree = SOURCE_ROOT; };
 		1155B6216E3BF7A94D74A7EB /* OrZen.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = OrZen.entitlements; sourceTree = "<group>"; };
 		11A52E4FBB80856375FB7A1A /* AnswerPath.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AnswerPath.swift; sourceTree = "<group>"; };
+		11ED299CFF219EB13311F7A3 /* UseProbe.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UseProbe.swift; sourceTree = "<group>"; };
 		1406BC25134A60985B2560AD /* Controls.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Controls.swift; sourceTree = "<group>"; };
 		166A4CD8985B7E7F86790AAF /* Theme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Theme.swift; sourceTree = "<group>"; };
 		179BB164EEE1AC3FFCEB43EF /* TranscriptTextView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TranscriptTextView.swift; sourceTree = "<group>"; };
@@ -710,6 +712,7 @@
 				5AF0240927C16512AA268A86 /* MotionProbe.swift */,
 				9ADA698407819C0349CC82BE /* PreviewResource.swift */,
 				514DA0C4E7BAFE9865700D5A /* UCUInstall.swift */,
+				11ED299CFF219EB13311F7A3 /* UseProbe.swift */,
 			);
 			path = Model;
 			sourceTree = "<group>";
@@ -1540,6 +1543,7 @@
 				060ACF58FE15EBADACBF23B0 /* UsageCalendarView.swift in Sources */,
 				1DC2F38BBA643FF01986E2BF /* UsageDetailSheet.swift in Sources */,
 				F34A1032C3BCB882EE2FF9D1 /* UsageRings.swift in Sources */,
+				0B2A87E99AB4119F91B77510 /* UseProbe.swift in Sources */,
 				2CA46CC3DF9A4694C6DBFCE5 /* VectorPath.swift in Sources */,
 				567358BB946B68146F6669BE /* VideoStage.swift in Sources */,
 				5B0788D79359CBF88A5BFA19 /* VoiceComposer.swift in Sources */,
@@ -1655,7 +1659,7 @@
 					"@executable_path/../Frameworks",
 				);
 				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
-				MARKETING_VERSION = 0.1.18;
+				MARKETING_VERSION = 0.1.19;
 				ORZEN_TEST_HOOKS = YES;
 				ORZEN_TEST_HOOKS_CONDITION_YES = ORZEN_TEST_HOOKS;
 				ORZEN_TEST_HOOKS_EXCLUDED_NO = "MotionProbe.swift CardsCheck.swift ScaleProbe.swift StreamProbe.swift";
@@ -1693,7 +1697,7 @@
 					"@executable_path/../Frameworks",
 				);
 				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
-				MARKETING_VERSION = 0.1.18;
+				MARKETING_VERSION = 0.1.19;
 				ORZEN_TEST_HOOKS = YES;
 				ORZEN_TEST_HOOKS_CONDITION_YES = ORZEN_TEST_HOOKS;
 				ORZEN_TEST_HOOKS_EXCLUDED_NO = "MotionProbe.swift CardsCheck.swift ScaleProbe.swift StreamProbe.swift";

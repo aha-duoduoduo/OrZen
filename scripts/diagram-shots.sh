@@ -26,7 +26,7 @@ while IFS= read -r prompt; do
 done < <(python3 -c 'import json, sys; print("\n".join(json.load(open(sys.argv[1]))))' "$answers")
 sleep 3
 for look in ${ORZEN_DIAGRAM_LOOKS:-dark light}; do
-  open_copy "${chats[0]}" "$look" -orzen.firstLaunchDone YES
+  open_copy "${chats[0]}" "$look"
   for index in "${!chats[@]}"; do
     [ "$index" = 0 ] || { press "${titles[$index]}"; sleep 3; }
     for step in $(seq 1 "${ORZEN_DIAGRAM_STEPS:-3}"); do

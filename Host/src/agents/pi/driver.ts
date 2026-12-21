@@ -1,9 +1,10 @@
 import { execFile, type ChildProcess } from 'node:child_process';
+import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
-import type {
+import type { HistoryReadOptions,
   AgentCapabilities, AgentCommand, AgentDriver, AgentProgram, AgentEvent, AgentSession, AgentStatus, AgentTrace, BranchInput, BranchResult, ContextLimit,
   GenerateInput, NativeConfig, NativeHistory, NativeSessionSummary, OpenSessionOptions, PermissionMode, SessionListing, UsageLimits
 } from '../../contracts/agents.ts';
@@ -19,7 +20,7 @@ import { agentDirectory, deleteSession, moveSession } from './sessions.ts';
 import { appendToSession, forkPoint, lastCompactionSummary, piContextLimit } from './replay.ts';
 import { writeHistory } from '../replay.ts';
 import { PiRpc } from './rpc.ts';
-import { PiSession } from './session.ts';
+import { PiSession, remoteArguments } from './session.ts';
 import { errorText } from '../../contracts/errors.ts';
 import { rulesFile } from '../rules-file.ts';
 import { parseObject } from '../jsonl.ts';
@@ -48,10 +49,14 @@ export class PiDriver implements AgentDriver {
   readonly options = [defaultPermissionOption(PERMISSION_MODES, 'default')];
   readonly name = 'Pi';
   readonly askingMode = 'ask';
+  readonly lends = true;
+  readonly projectRules = ['AGENTS.md', 'CLAUDE.md'];
   readonly capabilities: AgentCapabilities = { history: true };
   #options: PiDriverOptions;
   #executable: string | null = null;
-  #status = new ProbeCache(() => this.#check(), status => status.available);
+  #status = new ProbeCache(() => this.#check(), status => status.available, {
+    gone: async status => (status.version !== null && !status.models.length) || !await this.program.version().catch(() => null)
+  });
 
   readonly nativeConfig: NativeConfig;
   readonly program: AgentProgram;
@@ -138,7 +143,7 @@ export class PiDriver implements AgentDriver {
       if (dropped && !dropped.nativeTurnId) throw new Error('这一轮没有记录在 Pi 会话中的位置');
       const directory = await this.#sessionsFolder();
       const response = dropped
-        ? await rpc.command('fork', { entryId: await forkPoint(directory, nativeId, dropped.nativeTurnId!) })
+        ? await rpc.command('fork', { entryId: await forkPoint(directory, nativeId, dropped.nativeTurnId!, cwd) })
         : await rpc.command('clone');
       if (response?.cancelled) throw new Error('Pi 取消了分支');
       const state = await rpc.command('get_state');
@@ -153,16 +158,16 @@ export class PiDriver implements AgentDriver {
     return piSessions(await this.#sessionsFolder(), limit, cwd ?? null);
   }
 
-  async readSession(nativeId: string): Promise<NativeHistory> {
-    return piHistory(await this.#sessionsFolder(), nativeId);
+  async readSession(nativeId: string, options?: HistoryReadOptions): Promise<NativeHistory> {
+    return piHistory(await this.#sessionsFolder(), nativeId, options?.cwd);
   }
 
-  async deleteSession(nativeId: string): Promise<void> {
-    await deleteSession(await this.#sessionsFolder(), nativeId);
+  async deleteSession(nativeId: string, cwd?: string): Promise<void> {
+    await deleteSession(await this.#sessionsFolder(), nativeId, cwd);
   }
 
-  async moveSession(nativeId: string, _from: string, to: string): Promise<string> {
-    await moveSession(await this.#sessionsFolder(), nativeId, to);
+  async moveSession(nativeId: string, from: string, to: string): Promise<string> {
+    await moveSession(await this.#sessionsFolder(), nativeId, to, from);
     return nativeId;
   }
 
@@ -172,8 +177,8 @@ export class PiDriver implements AgentDriver {
     return balances.length ? { plan: null, windows: [], balances, checkedAt: new Date().toISOString() } : null;
   }
 
-  async commands(cwd: string): Promise<AgentCommand[]> {
-    const rpc = await this.#probe(cwd);
+  async commands(cwd: string, options?: { lent?: true }): Promise<AgentCommand[]> {
+    const rpc = await this.#probe(cwd, options?.lent ? remoteArguments([]) : []);
     try {
       return [...BUILT_IN_COMMANDS, ...described((await rpc.command('get_commands')).commands)];
     } finally {
@@ -191,16 +196,19 @@ export class PiDriver implements AgentDriver {
     return (await running).stdout.trim();
   }
 
-  async #probe(cwd: string): Promise<PiRpc> {
-    return PiRpc.start({ executable: await this.#resolve(), args: ['--no-session'], cwd, env: await this.#options.environment(), log: this.#options.log });
+  async #probe(cwd: string, args: string[] = []): Promise<PiRpc> {
+    return PiRpc.start({ executable: await this.#resolve(), args: ['--no-session', ...args], cwd, env: await this.#options.environment(), log: this.#options.log });
   }
 
   async open(given: OpenSessionOptions, listener: (event: AgentEvent) => void): Promise<AgentSession> {
     const written = await writeHistory(given, listener, details => this.#options.log('pi.history.failed', details),
       async history => appendToSession(await this.#sessionsFolder(), given.nativeId, given.cwd, history));
     const options = written ? { ...given, nativeId: written } : given;
+    const rules = options.remote ? await this.rulesFile() : null;
     const session = await PiSession.open(options, listener, {
       executable: await this.#resolve(), environment: this.#options.environment, log: this.#options.log,
+      defaultModel: async () => (await this.status()).models.find(model => model.default)?.id ?? null,
+      ...(rules && existsSync(rules) ? { rules } : {}),
       ...(this.#options.trace ? { trace: this.#options.trace } : {}),
       ...(this.#options.onProcess ? { onProcess: this.#options.onProcess } : {})
     });
@@ -223,8 +231,8 @@ export class PiDriver implements AgentDriver {
     this.#status.forget();
   }
 
-  async compactionSummary(nativeId: string): Promise<string | null> {
-    return lastCompactionSummary(await this.#sessionsFolder(), nativeId);
+  async compactionSummary(nativeId: string, cwd?: string): Promise<string | null> {
+    return lastCompactionSummary(await this.#sessionsFolder(), nativeId, cwd);
   }
 
   async #resolve(): Promise<string> {

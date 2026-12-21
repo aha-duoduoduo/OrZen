@@ -72,7 +72,7 @@ App 在本机为每台主机保存：
 | 群晖 | systemd 系统服务 | `/volume1/@root-runtime/orzen-host` | 局域网地址（例如 `192.168.1.30`） |
 
 - 公网上的服务器只监听本机，从外面只经隧道：Host 的连接没有加密。
-- Claude Code 可以只装在一台主机上，其他主机的 Host 经下面的“另一台主机上的 Claude Code”使用它。Codex 与 Pi 在需要的主机上安装并登录：Codex（`codex login --device-auth`）、Pi（`/login` 或 `models.json`）。
+- 每家 Agent 可以只装在一台主机上，没装的主机经下面的“借用另一台主机上的 Agent”自动用它。要在一台主机上直接用，就在那台安装并登录：Codex（`codex login --device-auth`）、Pi（`/login` 或 `models.json`）。
 - 在群晖上运行 Codex 官方安装器要带 `HOME`、`CODEX_HOME`、`CODEX_INSTALL_DIR=/volume1/@root-runtime/bin`、`TMPDIR`、`XDG_CACHE_HOME`，否则会装到系统盘。
 - Node：Host 要 22.18 以上。群晖上 Host 用 `/volume1/@root-runtime/node`（链接到带版本的目录），不动套件中心的 Node。
 - Linux 服务器：在仓库里运行 `Host/scripts/install-systemd.sh`。它从仓库暂存一个版本到 `~/.local/share/orzen-host/runtime/versions/`，安装运行启动器的 systemd 用户服务 `orzen-host`（启动器再运行 Host，见 [host-updates.md](host-updates.md)）并开启 linger（退出登录后仍运行）；设置在 `~/.config/orzen-host/env`（首次生成，之后不覆盖），主令牌在同目录的 `token`（首次启动时生成，仅本人可读）。
@@ -81,12 +81,13 @@ App 在本机为每台主机保存：
 
 ### 添加服务器
 
-Mac 设置 › 设备与连接 › 添加主机 › “新服务器”一打开就生成一行命令（完整显示、可以滚动，下面倒数有效期；名称放在命令下面，选填，装好时用它，不填用服务器的系统主机名；这台 Mac 的远程连接没开时先给“打开”，开了之后等隧道连上再生成；过期或失败给“重新生成”），贴到新的 Linux 服务器上执行（以要运行 Host 的用户，通常是 root），装好后 Mac 自动添加它并让它加入你的设备（`Host/src/server/machines/install.ts`、`Host/scripts/install-join.ts`、`OrZenMac/Model/MachineInstall.swift`）。
+Mac 设置 › 设备与连接 › 添加主机 › “新服务器”一打开就生成一行命令（完整显示、可以滚动，下面倒数有效期；名称放在命令下面，选填，装好时用它，不填用服务器的系统主机名；这台 Mac 的远程连接没开时先给“打开”，开了之后等隧道连上再生成；过期或失败给“重新生成”），贴到新的 Linux 服务器上执行（以要运行 Host 的用户，Linux 通常是 root），全程不用交互，装好后自动添加它并让它加入你的设备（`Host/src/server/machines/install.ts`、`Host/scripts/install-join.ts`、`OrZenMac/Model/MachineInstall.swift`）。命令也可以交给别人或别的 Agent 执行，比如只能经 Agent 操作的云端机器（2026-12-19 的 Grok 云端 Linux，没有 systemd）：命令里只有这张票据，面板关着也行。
 
-1. **命令：** Mac 的 Host（有 Host 源码和隧道的那台）用只有你的设备能调用的 `machines.install` 发一张票据，30 分钟内有效、只能装一台。命令下载 Tailcat 官方发行版（GitHub 上的 0.7.0，静态程序，能直接连 OrZen 的隧道地址），开一个本地转发连到 Mac 的 Host，取 `/v2/install/script?t=…` 交给 bash 执行。
-2. **安装脚本：** 没有 22.18 以上的 Node 就从 nodejs.org 下载与 Mac 的 Host 同版本的，放进服务的数据目录；凭票据下载安装包（与更新用的同一份，含这台服务器架构的隧道程序），把回答头里的提交号记进 `build.json`，版本号才带提交、App 才能判断它要不要更新（2026-12-09，Windows 的 WSL 里装的主机版本只有“2.0.0-dev”，更新列表里没有它）；写设置文件（只监听本机；Mac 的 Host 用的是本机的 Claude Code 时写 `ORZEN_CLAUDE_MACHINE`，作为新服务器没登录自己的 Claude Code 时借用的主机）；运行 `install-systemd.sh` 装成用户服务并开启 linger。
-3. **回报：** `install-join.ts` 等新 Host 启动，把它的隧道中继设成和 Mac 相同的，等隧道启动，再把主机编号、名称、隧道路线和主令牌经同一个转发 `POST /v2/install/joined` 交给 Mac 的 Host。脚本最后停掉转发、删掉下载的文件。
-4. **添加：** Mac App 每 2 秒问一次 `machines.installStatus`，拿到回报后像“已装好的主机”那样用路线和主令牌添加，连上后自动用共用密钥给它签证书（界面上叫“加入你的设备”，没有单独的一步）。面板关掉就不再等；面板是窗口上的表单，打开时切不了设置页。
+1. **命令：** Mac 的 Host（有 Host 源码和隧道的那台）用只有你的设备能调用的 `machines.install` 发一张票据，30 分钟内有效、只能装一台。命令在 Linux 上下载 Tailcat 官方发行版（GitHub 上的 0.7.0，静态程序，能直接连 OrZen 的隧道地址），在本地固定端口开转发。转发连通后把 `/v2/install/script?t=…` 下载成文件再交给 bash 执行：中途任何一步失败，命令都停掉转发、删掉下载的东西，打印“没有装好，也没有连上”并以失败结束（以前用管道交给 bash，下载失败时 bash 读到空内容，命令照样算成功）。命令只用 POSIX sh，不用 `exit`，贴进终端执行失败也不会关掉终端。名称可以是任何文字，只是不能含引号、`$`、反引号、反斜杠、花括号和控制字符（它放进脚本的双引号里）；面板上命令生成后再填的名称也写进这张票据（`machines.install` 带 `id`，重新生成的新票据也写），命令执行时用它，面板关掉也不丢。面板的“取消”撤销票据（`machines.installCancel`）：命令不再能用，已经回报的也不再添加。没有主令牌的主机把任何连接都当成主人（经它的隧道进来的也是），所以它不发命令、不交出新主机的主令牌（这几个方法都拒绝）。
+2. **安装脚本：** 没有 22.18 以上、和安装包同一架构的 Node 就从 nodejs.org 下载与 Mac 的 Host 同版本的，放进服务的数据目录；凭票据下载安装包（与更新用的同一份，含这台机器系统与架构的隧道程序），把回答头里的提交号记进 `build.json`，版本号才带提交、App 才能判断它要不要更新（2026-12-09，Windows 的 WSL 里装的主机版本只有“2.0.0-dev”，更新列表里没有它）；写设置文件（只监听本机）。用户的 systemd 答得上来（`systemctl --user show-environment`）就运行 `install-systemd.sh` 装成用户服务并开启 linger；没有 systemd 的 Linux（第一个进程是 tini 的容器，systemctl 程序可能还在）运行 `install-detached.sh`：同样暂存版本、装启动器，再写 `~/.config/orzen-host/start.sh` 并运行它。`start.sh` 在启动器没在运行时用 Node 把它放进单独的会话（`setsid`，执行命令的程序结束时可能结束整个进程组），进程号记在数据目录的 `launcher.pid`，日志在 `logs/host.log`；最后等主机和隧道起来，打印“已连上：名称”。同一时间只运行一份：两份同时运行（Agent 重试一次）时各自都以为没有在运行，会起两个启动器，所以先拿一把锁（数据目录的 `start.lock`，记着持有者的进程号和时间）；持有者已经不在或超过一分钟就接过来，机器休眠时被停在半路留下的锁不会挡住下一次。启动器在 Host 退出时自己重启它、照常更新它（更新只靠启动器换版本，和 systemd 无关）；机器的进程全停过（云端机器休眠后唤醒、重启）就再运行一次 `bash ~/.config/orzen-host/start.sh`，已经在运行时不会再开一份。
+3. **回报：** `install-join.ts` 等新 Host 启动，把它的隧道中继设成和 Mac 相同的，等隧道启动，再把主机编号、名称、隧道路线和主令牌经同一个转发 `POST /v2/install/joined` 交给 Mac 的 Host。脚本最后停掉转发、删掉下载的文件。装成 systemd 服务的打印“已装好：名称”，和以前一样；没有 systemd 的打印“已连上：名称”和重新启动的命令。
+4. **添加：** 加入你的设备要用共用密钥签证书，密钥只在客户端，所以由客户端来加：Mac 的 Host 收到回报后推一条 `installs`（不带内容），有共用密钥、连着它的客户端（Mac 或手机）用 `machines.installs` 取还没加入的，像“已装好的主机”那样用路线和主令牌添加，连上后自动签证书（界面上叫“加入你的设备”，没有单独的一步）；客户端每次连上这台 Host、共用密钥刚到时也取一次，所以命令执行时 App 关着也行；新主机一时连不上就每 30 秒再试，直到加上或和这台 Host 断开。回报在 Host 的内存里留 24 小时，新主机出现在 Mac 的 Host 的主机名单里（或被移除过）就删掉，主令牌一起清掉，用户移除后不会再被加回来；`machines.installStatus` 按同样的规则，票据留到失效后半小时，在那之前回答“已添加”和新主机的编号，面板据此结束并改名，不报“命令已过期”；被移除过的在回报时就被拒绝，命令以失败结束，`machines.installStatus` 回答“移除过”，面板提示它不能再加入（移除过的编号别处都拒绝它的证书，重装时数据目录还在、编号不变）。24 小时内 Mac 的 Host 重启过就丢了，要重新装。面板开着时也照旧每 2 秒问一次 `machines.installStatus` 并添加（两处都加，结果一样），名称填了就在添加后改名；面板是窗口上的表单，打开时切不了设置页。
+5. **回收：** 机器回收或删除后，不会自己从主机名单里消失，要在设置的主机卡片里移除。
 
 **发布页里的 Host 包：** 每个发布带两份 `OrZen-Host-linux-x64.tar.gz`、`OrZen-Host-linux-arm64.tar.gz`，内容和上面安装脚本下载的安装包一样（`Host/scripts/host-package.ts` 从 Mac App 带的 Host 生成）。不经过 Mac 的命令时，可以手动装：服务器上要有 Node.js 22.18 以上和 systemd，解开后以要运行 Host 的用户执行 `bash scripts/install-systemd.sh`，主令牌在 `~/.config/orzen-host/token`。它默认只监听本机；要在局域网里直接连，在 `~/.config/orzen-host/env` 写 `ORZEN_BIND_ADDRESS=0.0.0.0` 后重启服务（`systemctl --user restart orzen-host`），再在 Mac 的“添加主机 › 已装好的主机”里填 `ws://<地址>:8766` 和主令牌。
 
@@ -102,27 +103,41 @@ Mac 设置 › 设备与连接 › 添加主机 › “新服务器”一打开�
 
 Host 自己不做备份。Mac 的数据目录在 Time Machine 范围内，但 Time Machine 可能在写入过程中分别复制数据库和 WAL 文件，得到的备份不一定完整；要完整的副本，用 SQLite 的 `VACUUM INTO` 定时生成一份，再交给 Time Machine 或复制到别处。Linux 服务器与 NAS 上的数据目录要自己备份。
 
-## 另一台主机上的 Claude Code
+## 借用另一台主机上的 Agent
 
-服务器上的对话可以用另一台主机（例如 Mac）上的 Claude Code，改的是服务器上的文件。对话、文件、工具在服务器，Claude Code 的进程、登录、额度和会话记录在 Mac。
+一台主机没装某家 Agent（或装了没登录）时，自动借用你另一台装了的主机上的：程序、登录、额度和会话记录在那台（下称出借的主机），读写文件和运行命令在这台。这台装了能用的就用这台的。没有设置可选。
 
 ```
-服务器的 Host                              Mac 的 Host
+借用的主机的 Host                           出借的主机的 Host
 RemoteDriver（agents/remote/driver.ts）    RemoteRunner（server/remote-runner.ts）
-  对话、轮次、权限卡片                         真正的 ClaudeDriver：记录、分支、用量、摘要、写入历史
-  MachineTools：Bash Read Write Edit       ←── /v2/remote-mcp ── claude（自己的文件与命令工具关掉）
-    Glob Grep 在这台主机运行                   Agent、WebSearch、提问等留在 Mac
+  对话、轮次、权限卡片                         真正的驱动：记录、分支、用量、摘要、写入历史
+  MachineTools：Bash Read Write Edit       ←── /v2/remote-mcp ── Agent（自己的文件与命令工具关掉）
+    Glob Grep 在这台主机运行                   提问、网页搜索等不碰文件的工具留在出借的主机
        └──── 主机之间的连接（/v2/machines），经隧道 ────┘
 ```
 
-- **代理驱动：** 借用时 `claude-code` 这个 Agent 走 `RemoteDriver`，转发 `AgentDriver` 的全部方法，所以模型列表、权限模式、命令、额度、分支、删除、压缩摘要、写入历史都和 Mac 上一样，不用单独实现。
-- **文件夹：** Claude Code 按文件夹存记录，服务器的路径在 Mac 上不存在，所以每个服务器文件夹对应 Mac 上 `<数据目录>/remote-workspaces/<主机名>/<散列>`（`.orzen-origin` 记着原路径）。Mac 自己列会话时不列这些。模型的环境信息里写的是这个文件夹，所以说明里告诉它实际在哪台主机、哪个目录；项目的 `CLAUDE.md` 由服务器读出来放进说明。用户级的 `CLAUDE.md` 和 Skill 来自 Mac。
-- **工具：** Claude Code 自己的文件与命令工具关掉，`machine` 这个 MCP 服务提供同名工具，界面上和原来的工具卡片一样。逐项确认时读取不问、改动要问；自动接受修改时写文件不问；先出计划时只能读。工具搜索关掉，否则它要先搜才能用文件工具。
-- **MCP：** Mac 上的 `/v2/remote-mcp/<随机地址>/<服务>` 把 JSON-RPC 原样转给服务器，由服务器调用，所以 OrZen 自己的 MCP 工具（委派、团队等）在服务器一侧运行。stdio 的 MCP 过不来，跳过并记日志。
-- **连接：** 走主机之间的连接（`server/machines/`，见 [cross-machine-conversations.md](cross-machine-conversations.md)）：服务器调用 Mac 的 `claude.*`，Mac 调用服务器的 `claude-client.*`（工具调用、事件）。Claude Code 在这里只加载服务器交过来的 MCP 服务（`strictMcpConfig`），这台 Mac 自己的 MCP 不开放给远程会话。`contracts/remote-channel.ts` 给每条消息编号，对方确认前保留，重连后补发并去重，所以断线时 Mac 上这一轮接着做，工具调用的结果连回来后送到。任何一边重启（靠启动编号识别）就算结束，这一轮按 Host 重启处理。服务器离开 30 分钟后，Mac 关掉它的会话。
-- **设置：** 每台主机在 Mac 设置“Harness 配置”的 Claude Code 一栏选“使用的主机”：本机，或你的另一台主机；改了马上生效，新开的会话走新选的主机。没有别的主机可选时不显示这一项。没选过时：本机装了 Claude Code 并已登录就用本机的，否则用环境变量 `ORZEN_CLAUDE_MACHINE` 写的主机（名字或 Host 编号），都没有就是本机。每台主机的本机 Claude Code 都可以给别的主机借用。还不认识借用的那台主机（它还没加入你的设备）时，Claude Code 显示不可用，原因写着要在 Mac App 的设置里添加它。
-- Mac 休眠或关机时，这些主机上的 Claude Code 显示不可用。
-- 验证：`Host/scripts/remote-claude-e2e.ts` 用两个 Host 与真实 Agent。还不支持：后台 Bash（`run_in_background`）、Claude Code 的 `/` 命令里依赖本地文件的部分。
+- **选哪台：** `agents/remote/choice.ts` 包着每家内置 Agent（`main.ts`）：这台的状态可用、登录检测不说“没有登录”就用这台的；否则问你的其他主机谁能出借（`lend.status`），先问连着的、再等正在连的几秒，取第一台，以后一直用它，直到它不再出借。谁都借不到时显示这台自己的状态（没装、没登录）。只出借自己的（`RemoteRunner` 只拿各家本机驱动），所以不会转借。
+- **对话跟着会话走：** 会话记录在出借的主机，借用时对话记下它在哪台（会话状态 `{ lender, state }`），以后重开就回那台，即使这台后来装好了，或另一台也能出借。新对话按上面的规则选。没记下的（以前的版本借用 Claude Code 时不记）在这台续接，这台找不到会话时才问各台出借的主机谁有，有就记下、回那台接着做，都没有才按对话记录新开；这台的 Agent 用不了时同样先问各台。删除、移动、分叉没记下的会话时，这台的 Agent 有这个会话就在这台做，没有再按编号问各台；别的主机只认它给这台准备的借用目录里的会话，它自己项目里同编号的不算，借出的会话也只在这些目录里删和移。这台或别的主机问不到、说不出有没有，又没有别的主机有时，不删不移，记为失败，分叉则按对话记录新开。真正删除前再查一次有没有别的对话在用。
+- **看得出：** 借用时 Agent 的名字带出借的主机，例如“Codex（Mac）”，设置、轮次标题和选 Agent 的地方都这样显示。用量圈旁只写 Agent 的名字，出借的主机在 Mac 悬停弹出的那块里写在名字后面，在手机用量菜单里写在名字下面（2026-12-19 用户定）：主机在 Agent 状态里另给 `borrowed: { name, machine }`，`name` 照旧带主机，以前的 App 显示不变；当前列出的主机里只要有一台自己装了这个 Harness 就不写出借主机，全都借来时才写，账号归属优先本机、不再随最后查询时间变化；没有账号信息的额度（如 Antigravity）同一台主机上装的同一个 Harness 算一个账号，借来的归到出借主机头上，不按窗口重置时间拆分。出借的主机断开时，用它的对话的状态行显示“Mac 已断开”，连回来后消失；设置里显示“连不上 Mac”。停止照常有效：Host 等不到回答就按停止结束这一轮。
+- **代理驱动：** `RemoteDriver` 转发 `AgentDriver` 的方法，模型列表、权限模式、命令、额度、分支、删除、压缩摘要、写入历史都和出借的主机上一样。出借的 Agent 没有的可选方法，这里也没有（`lend.status` 报 `methods`，`choice.ts` 按它隐藏）。设置只留默认权限和压缩点，其余属于出借的主机。
+- **哪些能出借：** 驱动标 `lends`，在 `OpenSessionOptions.remote` 时关掉自己的文件与命令工具，不加载出借主机上的 MCP、项目规则，派出的子代理也碰不到出借的主机；`projectRules` 列出它从工作目录读的规则文件，借用的主机读出来放进说明。
+- **文件夹：** 各家按文件夹存记录，这台的路径在出借的主机上不存在，所以每个文件夹对应出借主机上 `<数据目录>/remote-workspaces/@<主机编号>/<散列>`（`.orzen-origin` 记着原路径），各家共用。以前按主机名字分（`remote-workspaces/<主机名>/`），两台同名主机会共用、改名后找不到，归谁分不清：这些旧目录原地留着，只用来续接对话记着编号的会话（按编号找、在原处接着做），里面的会话不列出供导入、不删除、不移动，删除对话时留在出借主机上、记为跳过；只有以前在里面记下的项目记忆照旧按主机名字合回借用的主机。删除和移动只做查到的那一份（Claude Code、Pi 按文件夹认），同一编号在借用目录里不止一份、或读不了目录时不做；主机为自己按编号找会话时（删除、移动、导入、补写历史都经 Claude Code 和 Pi 各自同一处查找），不算任何借用目录里的副本，只剩那一份也不算；要移去的文件夹里已有同编号的副本时不移动，报失败。对话的原生会话有一个没移成，已移过去的移回（Codex 的副本删掉），对话留在原来的文件夹并报错。出借的主机自己列会话时不列这些。模型的环境信息里写的是那个文件夹，所以说明里告诉它实际在哪台主机、哪个目录。
+- **工具：** `machine` 这个 MCP 服务提供 Bash、Read、Write、Edit、Glob、Grep，在借用的主机运行，界面上和原来的工具卡片一样。只读的三个标着 `readOnlyHint`。
+- **MCP 与 Skill：** 出借主机上的 `/v2/remote-mcp/<随机地址>/<服务>` 把 JSON-RPC 原样转给借用的主机，由它在本地调用：除了 OrZen 自己的 MCP 工具，借用主机在“借用的 Harness”里登记的 MCP（含 stdio 本地程序和 HTTP 服务，不支持 SSE）也经这条通道交给借来的 Agent，在借用主机上启动并执行；通道上统一加 `borrowed_` 前缀与出借主机自己的同名配置彻底隔离（由借用会话按实际改名表统一还原展示原名），出借主机上的 OpenCode 同时显式禁用自己配置里的全部 MCP。桥接层补齐 `notifications/initialized` 握手（通知成功后再缓存结果，HTTP 404 时清空会话并允许重握手）并把客户端能力置空，进程纳入 `AgentProcesses` 管理，离线超 30 分钟先暂停停掉子进程、重连后下次调用自动重新启动，会话关闭、出借主机重启或主机停机时永久清理；报错、日志与确认卡共用同一套脱敏规则（`contracts/sanitize.ts`）。借用主机 `<数据目录>/borrowed-skills` 里的 Skill 在开会话时只把名字、一句说明和 `SKILL.md` 路径放进说明，Agent 需要时用 `machine` 的 `Read` 去读；出借主机自己的 MCP 和 Skill 照旧关着。会话说明同时告诉借来的 Agent：装 Skill 放进 `<数据目录>/borrowed-skills`（不放进共用 `~/.agents/skills`），装或改 MCP 不要动 Harness 配置，而是调用 OrZen 的 `borrowed_mcp` 工具登记进本机的“借用的 Harness”（按当前对话权限确认，只对新开的会话生效）。
+- **连接：** 走主机之间的连接（`server/machines/`，见 [cross-machine-conversations.md](cross-machine-conversations.md)）：借用的主机调用出借主机的 `lend.*`（参数带 Agent），出借的主机调用 `borrow-<Agent>.*`（工具调用、事件、额度）。`contracts/remote-channel.ts` 给每条消息编号，对方确认前保留，重连后补发并去重，所以断线时这一轮在出借的主机接着做，工具调用的结果连回来后送到。任何一边重启（靠启动编号识别）就算结束，这一轮按 Host 重启处理。借用的主机离开 30 分钟后，出借的主机关掉它的会话。
+- 出借的主机休眠或关机，又没有别的主机能出借时，这些对话显示连不上。
+- 各家的差别：
+
+| Agent | 关掉自己的工具 | 规则文件 | 权限 |
+|---|---|---|---|
+| Claude Code | 只留 Agent、网页、提问、计划等不碰文件的工具；只加载交过来的 MCP（`strictMcpConfig`）；只读用户级设置，自动记忆关掉；工具搜索关掉，否则它要先搜才能用文件工具 | `CLAUDE.md`、`.claude/CLAUDE.md` | 逐项确认时读取不问、改动要问；自动接受修改时写文件不问；先出计划时只能读 |
+| Codex | 线程设置关掉碰本机的功能（命令、交互终端、看图、电脑操作、浏览器、应用、插件、生成图片、多代理开关、钩子），出借主机配置里的 MCP 服务全部 `enabled = false`；线程和每一轮都不给执行环境（`environments: []`，实验字段，所以握手开 `experimentalApi`），剩下的补丁工具因此用不了。0.178.0 实测：只剩 `machine`、OrZen 的工具和网页搜索、目标、时钟、提问；关不掉的子代理派出后同样只用 `machine` 工具；没有执行环境时不读运行文件夹里的 `AGENTS.md`，用户级的照读。比原生少了系统沙盒、原生补丁和后台交互终端 | `AGENTS.override.md`、`AGENTS.md` | 只读工具 Codex 自己不问（`readOnlyHint`）；只读模式下改动和命令都问；工作目录内自动时，写到借用主机工作目录里的文件直接做，命令和目录外的要问（没有沙盒管着命令） |
+| Pi | `--no-builtin-tools --no-context-files --no-skills --no-prompt-templates`，`--tools` 只列提问工具和交过来的 MCP 服务（`mcp__<服务>__*`）：1.10.0 这时连出借主机 `mcp.json` 里的服务和装的扩展的工具都不加载；命令不转后台。用户级 `AGENTS.md` 由桥接扩展放回；出借主机上装的扩展都不加载（`--no-extensions`，只留内置的 MCP 支持），查询命令列表时也用同样的参数 | `AGENTS.md`、`CLAUDE.md` | 逐项确认时 `machine` 的读取、搜索不问，其余要问 |
+| Antigravity | 在出借主机给会话的文件夹里写一个自定义 Agent（`.agents/agents/orzen-remote.md`：`excludeDefaultComponents`、`inheritMcp: false`、工具只列提问），以 `--agent orzen-remote` 启动。1.6.0 实测只剩提问、MCP 调用与资源、任务清单；用户级 MCP 服务、文件夹里的 `AGENTS.md` 和 `GEMINI.md` 都不读，没有子代理；会话记住这个 Agent，恢复和分支时不带参数也一样。这时用户级规则也不读，由 OrZen 读出来接在说明后面 | `AGENTS.md`、`GEMINI.md` | 它每次调用 MCP 工具都问：`machine` 的读取、搜索直接允许；自动接受修改和自动判断时，写到借用主机工作目录里的文件直接做；命令和其余的要问；完全放开照旧全部允许 |
+| OpenCode | 2.0 以上才出借。启动时的配置（`OPENCODE_CONFIG_CONTENT`）把所有工具设为拒绝，只留提问、网页、Code Mode（`execute`、`search`）和交过来的 MCP 服务（`<服务>_*`）；被拒绝的工具不发给模型。直接动手和先出计划两种模式里各写一份同样的规则：它按顺序读规则、最后符合的一条生效，用户全局配置里给模式配的规则排在顶层之后，只写在顶层会被盖过（2.6.4 实测）。并关掉项目配置（`OPENCODE_DISABLE_PROJECT_CONFIG`）。2.6.4 实测：MCP 工具只能从 `execute` 里调用；出借主机自己配的 MCP 服务不启动；运行文件夹里的 `AGENTS.md`、`CLAUDE.md` 不读，用户级的照读；子代理在后台运行、这一轮结束后才回报，所以拒绝 | `AGENTS.md`、`CLAUDE.md` | 由它自己的权限配置决定：直接动手时全部直接做（和它默认的权限一样）；先出计划时 `machine` 的写入、修改拒绝，命令要问，它自己也只做不改东西的命令。它询问时只说 `execute` 和整段代码，所以 OrZen 不按工具代为判断 |
+| DeepSeek Harness | 它的工具、技能、子代理、代码运行、规则文件和 MCP 服务都是配置里的插件：启动前读一次组合好的配置（`--dump-config`），按插件包名找出这些插件的编号，写一个补丁全部关掉（`--patch`），再插入 OrZen 的一个小插件。0.3.0-rc.4 实测只剩网页、目标、任务清单、MCP 资源和交过来的服务；运行文件夹里和用户级的 `AGENTS.md` 都不读，用户级的由 OrZen 读出来接在说明后面。它通过协议报的版本是 0.0.1，不是程序版本 | `AGENTS.md` | 它自己不为 MCP 工具请求权限，所以 OrZen 的插件在工具关口（`tools/pre-execute`）为 `machine` 的写入、修改和命令请求权限。没选模式时，读取不问，写到借用主机工作目录里的文件直接做（像它本机时工作区内可写），命令和目录外的要问；完全放开时全部允许 |
+
+- 验证：`cd Host && BORROW_AGENT=<Agent> node --disable-warning=ExperimentalWarning scripts/borrow-e2e.ts`（`claude-code`、`codex`、`pi`、`antigravity`、`opencode`、`deepseek`），出借方的 Host 用正式的启动方式组装 Agent，借用方的当作没装，接真实 Agent，各家通用：自动借用和名字、这台的项目规则；让它把每个工具都试一遍、再让子代理试，动手的每一步都要对上这台主机的工具做成的一次调用，这一轮要正常结束，出借主机上它运行的文件夹连子目录和内容都不能变（那里放了规则文件和一个只有那边看得到的文件），子代理没真的启动就写明未验证；OrZen 的 MCP 工具；出借主机上不带工具的生成（让它先在出借主机上建一个文件，核对没有建成），以及 Codex 和 Antigravity 现场写的压缩摘要（只核对回答和会话文件夹；其余几家只读出上次压缩留下的）；询问；断线时命令正在运行、只运行一次、回答里是运行时才产生的结果；出借的主机重启；离线时这一轮失败并说明连不上；连回来后接着用。各家测到的模式：Claude Code 完全放开、逐项确认、先出计划；Codex 完全放开、只读（工作目录内自动没测）；Pi 完全放开、询问；Antigravity 完全放开、逐项确认、先出计划、自动接受修改；OpenCode 直接动手、先出计划（两种模式都试着碰出借的主机，先出计划时只让它看不让它改）；DeepSeek Harness 完全放开和不选模式。`Host/scripts/remote-claude-e2e.ts` 另测 Claude Code 的切换、压缩摘要、回退和删除。还不支持：后台 Bash（`run_in_background`）、Claude Code 的 `/` 命令里依赖本地文件的部分。
 
 ## 隧道
 

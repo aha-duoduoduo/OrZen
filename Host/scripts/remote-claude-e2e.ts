@@ -12,7 +12,6 @@ import { connect as tcpConnect, createServer, type Server, type Socket } from 'n
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { ClaudeDriver } from '../src/agents/claude/driver.ts';
-import { sessionFile } from '../src/agents/claude/session-files.ts';
 import { CodexDriver } from '../src/agents/codex/driver.ts';
 import { loginEnvironment } from '../src/agents/login-environment.ts';
 import { PiDriver } from '../src/agents/pi/driver.ts';
@@ -24,7 +23,7 @@ import { assistantTexts, completes, e2eConfig, ended, pendingRequest, runE2E, se
 import { ownerKey, signedBy } from '../test/helpers.ts';
 
 const MODEL = process.env.E2E_MODEL ?? 'haiku';
-const PI_MODEL = process.env.E2E_PI_MODEL ?? 'newapi/deepseek-v4-flash';
+const PI_MODEL = process.env.E2E_PI_MODEL ?? 'XAPI/deepseek-v4.1-flash';
 const SETTINGS: Record<string, Record<string, unknown>> = {
   'claude-code': { agent: 'claude-code', model: MODEL, effort: null, permissionMode: 'bypassPermissions' },
   codex: { agent: 'codex', model: 'gpt-6.1-sol', effort: 'low', permissionMode: 'full-access' },
@@ -39,7 +38,7 @@ await runE2E('remote', {
   start: async ({ root, project, token, log }) => {
     const environment = loginEnvironment();
     const claude = new ClaudeDriver({ executablePath: null, dataDirectory: join(root, 'a'), environment, log });
-    const runs = withClaude = await startHost({ config: e2eConfig(join(root, 'a'), project, token, { hostName: 'e2e-mac' }), log, agents: [claude], remote: { runs: claude } });
+    const runs = withClaude = await startHost({ config: e2eConfig(join(root, 'a'), project, token, { hostName: 'e2e-mac' }), log, agents: [claude], remote: { runs: [claude] } });
     const tunnel = proxy = createServer(socket => {
       const far = tcpConnect(runs.port, '127.0.0.1');
       open.add(socket);
@@ -50,9 +49,9 @@ await runE2E('remote', {
     });
     await new Promise<void>(resolve => tunnel.listen(0, '127.0.0.1', resolve));
     const proxyPort = (tunnel.address() as { port: number }).port;
-    const driver = new RemoteDriver({ runner: 'e2e-mac', environment, log });
+    const driver = new RemoteDriver({ agent: 'claude-code', name: 'Claude Code', environment, log });
     const uses = await startHost({
-      config: e2eConfig(join(root, 'b'), project, token, { hostName: 'test-machine' }), log, remote: { uses: driver },
+      config: e2eConfig(join(root, 'b'), project, token, { hostName: 'test-machine' }), log, remote: { uses: [driver] },
       agents: [driver, new CodexDriver({ executablePath: process.env.ORZEN_CODEX_PATH ?? null, environment, hostVersion: hostVersion(), log }), new PiDriver({ executablePath: null, environment, log })],
       extensions: [handoff(), tool.extension]
     });
@@ -171,13 +170,13 @@ await runE2E('remote', {
       assert.match(rewound.answer, /KEPT/);
       assert.doesNotMatch(rewound.answer, /DROPPED/);
       const nativeId = host.store.thread(host.store.turn(rewound.turnId)!.threadId!)!.nativeId!;
-      const record = await sessionFile(join(homedir(), '.claude'), nativeId);
+      const record = anyRecord(nativeId);
       assert.ok(record?.includes('remote-workspaces') || record?.includes('remote-workspaces'.replaceAll(/[^a-zA-Z0-9]/g, '-')), '记录在运行 Claude Code 的主机上');
 
       step('删除对话：另一台主机上的记录一起删除');
       await client.call('conversation.delete', { id: start.conversationId });
       conversations.splice(conversations.indexOf(start.conversationId), 1);
-      assert.equal(await sessionFile(join(homedir(), '.claude'), nativeId), null);
+      assert.equal(anyRecord(nativeId), null);
 
       const failed = logs.filter(line => /history\.failed|summary\.failed|remote\.close\.failed/.test(line));
       assert.deepEqual(failed, []);
@@ -195,3 +194,10 @@ await runE2E('remote', {
   }
 });
 process.exit();
+
+/// Claude Code's record of a session in whichever project it is, those run for another machine too.
+function anyRecord(nativeId: string): string | null {
+  const projects = join(homedir(), '.claude', 'projects');
+  const folder = readdirSync(projects).find(name => existsSync(join(projects, name, `${nativeId}.jsonl`)));
+  return folder ? join(projects, folder, `${nativeId}.jsonl`) : null;
+}

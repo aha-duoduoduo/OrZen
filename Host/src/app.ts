@@ -1,6 +1,6 @@
 import { RemoteRunner } from './server/remote-runner.ts';
 import { EventEmitter } from 'node:events';
-import { mkdirSync, watch } from 'node:fs';
+import { mkdirSync, watch, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { AgentDriver } from './contracts/agents.ts';
 import type { Extension, HostInfo, Log } from './contracts/extensions.ts';
@@ -12,7 +12,7 @@ import { runOnThisKernel } from './core/extension-modules.ts';
 import { ConversationService, type HostEventEmitter } from './core/service.ts';
 import { TaskRunner } from './core/tasks.ts';
 import type { Config } from './config.ts';
-import { HostServer, MCP_PATH } from './server/http.ts';
+import { HOST_ID_FILE, HostServer, MCP_PATH } from './server/http.ts';
 import { McpEndpoint } from './server/mcp.ts';
 import { Methods } from './server/methods.ts';
 import { Store } from './store/store.ts';
@@ -24,6 +24,7 @@ import type { CarryingApp } from './core/mac-app.ts';
 import { Updates, type LauncherLink } from './server/updates.ts';
 import { Machines } from './server/machines/network.ts';
 import { Installs } from './server/machines/install.ts';
+import { identity } from './identity.ts';
 import type { MachineNetwork } from './contracts/machines.ts';
 import { hostVersion, runtimeVersion } from './server/version.ts';
 import { prepareSections } from './server/sections.ts';
@@ -52,21 +53,25 @@ export interface Host {
   close(): Promise<void>;
 }
 
-/// Claude Code shared between machines: this machine's own, which it runs for other machines'
-/// Hosts (`runs`), and the one this machine uses (`uses`), which may be another machine's, over the
-/// machine connections; `usesLocal` says whether it is this machine's own now.
-export interface SharedClaude {
-  runs?: AgentDriver;
-  uses?: { attach(machines: MachineNetwork): void; readonly usesLocal?: boolean };
+/// Agents shared between the owner's machines: this machine's own, which it lends to the others'
+/// Hosts (`runs`), and those it borrows from them when it does not have them itself (`uses`), over
+/// the machine connections (docs/connection.md).
+export interface Lending {
+  runs?: AgentDriver[];
+  uses?: { attach(machines: MachineNetwork): void }[];
+  goneMs?: number;
 }
 
 export async function startHost({ config, agents, extensions = [], log, version = hostVersion(), launcher = null, app = null, remote = null, processes = null }: {
   config: Config; agents: AgentDriver[]; extensions?: (Extension | FoundExtension)[]; log: Log; version?: string; launcher?: LauncherLink | null; app?: CarryingApp | null;
-  remote?: SharedClaude | null; processes?: AgentProcesses | null;
+  remote?: Lending | null; processes?: AgentProcesses | null;
 }): Promise<Host> {
   const drivers = new Map(agents.map(agent => [agent.id, agent]));
   const store = new Store(join(config.dataDirectory, 'host.sqlite'), agent => drivers.get(agent)?.askingMode ?? null);
   const info: HostInfo = { id: store.hostId(), name: store.hostName() ?? config.hostName, version, protocol: PROTOCOL_VERSION, platform: process.platform };
+  // The Mac app reads it to tell its own Host from another one answering at 127.0.0.1 (http.ts,
+  // #holdLoopback).
+  writeFileSync(join(config.dataDirectory, HOST_ID_FILE), info.id);
   const agentOptions = new AgentOptions(store, drivers);
   agentOptions.apply();
   const modelChoices = new ModelChoices(store, drivers);
@@ -101,14 +106,14 @@ export async function startHost({ config, agents, extensions = [], log, version 
   const invites = new Invites(machines);
   extensionHost.machines = machines;
   const installs = new Installs({
-    routes: ownRoutes, name: () => info.name, source: config.updateSource,
-    claudeHere: () => drivers.has('claude-code') && (!remote?.uses || remote.uses.usesLocal === true),
-    relay: () => String(extensionHost.settings('tunnel').relay ?? '')
+    routes: ownRoutes, source: config.updateSource,
+    relay: () => String(extensionHost.settings('tunnel').relay ?? ''), macImage: identity.serverMacImage,
+    settled: hostId => machines.list().some(machine => machine.id === hostId) ? 'added' : machines.state().revoked.includes(hostId) ? 'removed' : null
   });
-  remote?.uses?.attach(machines);
+  for (const borrowed of remote?.uses ?? []) borrowed.attach(machines);
   for (const driver of agents) driver.onLimits?.(limits => events.emit('limits', driver.id, limits));
-  const runner = remote?.runs
-    ? new RemoteRunner({ driver: remote.runs, dataDirectory: config.dataDirectory, localAddress: () => extensionHost.localAddress, machines, log })
+  const runner = remote?.runs?.length
+    ? new RemoteRunner({ drivers: remote.runs, dataDirectory: config.dataDirectory, localAddress: () => extensionHost.localAddress, machines, log, ...(remote.goneMs ? { goneMs: remote.goneMs } : {}) })
     : null;
   const upstream = {
     known: () => machines.list().some(machine => machine.source),

@@ -1,8 +1,8 @@
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { mkdir, readFile, rm, stat, writeFile, glob } from 'node:fs/promises';
+import { mkdir, readFile, realpath, rm, stat, writeFile, glob } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { dirname, extname, isAbsolute, join, relative, resolve } from 'node:path';
+import { basename, dirname, extname, isAbsolute, join, relative, resolve } from 'node:path';
 import { REMOTE_TOOLS_SERVER } from '../../contracts/agents.ts';
 import { errorText } from '../../contracts/errors.ts';
 import { shellQuote } from '../process.ts';
@@ -152,15 +152,31 @@ export class MachineTools {
     return done(`${shown.join('\n') || '(empty)'}${rest > 0 ? `\n[${rest} more lines]` : ''}`);
   }
 
+  /// A file to change, where the path given leads. Whether a change goes ahead without asking is
+  /// decided on the lending machine from the path as given, against the first working directory
+  /// (`machineToolAllowed`): a relative one after the shell moved, or one that leaves it through a
+  /// link, would lead elsewhere, so the agent is told to give the path itself.
+  async #target(value: unknown): Promise<string> {
+    if (typeof value === 'string' && value && !isAbsolute(value) && this.#cwd !== this.#root) {
+      throw new Error(`The shell is in ${this.#cwd}, not the working directory ${this.#root}: give file_path as an absolute path.`);
+    }
+    const path = this.#path(value);
+    const root = await realpath(this.#root).catch(() => this.#root);
+    if (!within(this.#root, path)) return path;
+    const real = await realPath(path);
+    if (!within(root, real)) throw new Error(`${String(value)} leads through a link to ${real}, outside the working directory: give that path.`);
+    return path;
+  }
+
   async #write(args: Record<string, any>): Promise<Result> {
-    const path = this.#path(args.file_path);
+    const path = await this.#target(args.file_path);
     await mkdir(dirname(path), { recursive: true });
     await writeFile(path, String(args.content ?? ''));
     return done(`Wrote ${path}`);
   }
 
   async #edit(args: Record<string, any>): Promise<Result> {
-    const path = this.#path(args.file_path);
+    const path = await this.#target(args.file_path);
     const text = await readFile(path, 'utf8');
     const old = String(args.old_string ?? '');
     if (!old) return fail('old_string 是空的');
@@ -242,4 +258,17 @@ function clip(text: string): string {
   if (text.length <= OUTPUT_LIMIT) return text;
   const part = OUTPUT_LIMIT / 2;
   return `${text.slice(0, part)}\n…[${text.length - OUTPUT_LIMIT} characters left out]…\n${text.slice(-part)}`;
+}
+
+function within(folder: string, path: string): boolean {
+  const inside = relative(folder, path);
+  return !inside.startsWith('..') && !isAbsolute(inside);
+}
+
+/// Where a path leads, links followed, for one that may not be there yet: its nearest folder that is.
+async function realPath(path: string): Promise<string> {
+  const real = await realpath(path).catch(() => null);
+  if (real) return real;
+  const parent = dirname(path);
+  return parent === path ? path : join(await realPath(parent), basename(path));
 }

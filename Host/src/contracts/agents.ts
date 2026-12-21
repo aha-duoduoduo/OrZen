@@ -39,6 +39,8 @@ export interface AgentCapabilities {
   /// Compacts without notifying the client, so handoff asks `compactionSummary` when older
   /// history does not fit rather than waiting for a compaction item.
   silentCompaction?: boolean;
+  /// How many bytes of UTF-8 a turn's prompt holds: what goes beyond is cut from its end.
+  promptBytes?: number;
 }
 
 export interface BranchInput {
@@ -52,6 +54,8 @@ export interface BranchInput {
 export interface BranchResult {
   nativeId: string;
   kept: number;
+  /// What the new session keeps, as `AgentStateEvent.state`: where it is, for one on another machine.
+  state?: unknown;
 }
 
 export interface UsageLimits {
@@ -118,9 +122,17 @@ export interface AgentCommand {
   skill?: true;
 }
 
+export interface SummaryOptions {
+  timeoutMs?: number;
+  /// For another of the owner's machines (`AgentDriver.lends`): with none of this machine's tools.
+  lent?: true;
+}
+
 export interface GenerateInput {
   prompt: string;
   model: string | null;
+  /// For another of the owner's machines (`AgentDriver.lends`): with none of this machine's tools.
+  lent?: true;
 }
 
 export interface SessionListing {
@@ -163,6 +175,8 @@ export interface HistoryTurn {
 export interface NativeHistory extends NativeSessionSummary, NativeSessionMetadata {
   model: string | null;
   turns: HistoryTurn[];
+  /// What the session keeps, as `AgentStateEvent.state`: where it is, for one on another machine.
+  state?: unknown;
 }
 
 export const DEFAULT_PERMISSION_OPTION = 'defaultPermissionMode';
@@ -181,6 +195,8 @@ export interface PermissionMode {
   id: string;
   name: string;
   description: string | null;
+  /// What it does for another of the owner's machines, where that differs (`AgentDriver.lends`).
+  lent?: string;
 }
 
 export interface AgentStatus {
@@ -198,6 +214,9 @@ export interface AgentStatus {
   options?: (SettingSpec & { value: unknown })[];
   login?: AgentLogin | null;
   setup?: AgentSetup | null;
+  /// Borrowed from another machine: its own name and that machine's, for where the app shows them
+  /// apart. `name` has both, as apps before 2026-12-19 show it.
+  borrowed?: { name: string; machine: string };
 }
 
 export interface AgentSetup {
@@ -271,7 +290,9 @@ export interface OpenSessionOptions {
   instructions: string | null;
   mcpServers: McpServer[];
   attachmentDirectory: string;
-  remote?: boolean;
+  /// Runs for another of the owner's machines (`AgentDriver.lends`): the working directory there,
+  /// where the `machine` MCP server's tools work; `cwd` is the folder kept here for it.
+  remote?: { cwd: string };
   history?: HistoryEntry[];
   signal?: AbortSignal;
 }
@@ -450,7 +471,22 @@ export interface AgentDriver {
   status(): Promise<AgentStatus>;
   ownModel?(): string | null;
   readonly askingMode?: string;
+  /// Runs sessions for another of the owner's machines (`OpenSessionOptions.remote`): with none of
+  /// its own file and command tools, no MCP servers or project instructions of this machine, and
+  /// nothing it starts (a subagent) able to reach them either; that machine's tools in their place.
+  readonly lends?: boolean;
+  /// The project instruction files it reads from its working directory, which that machine reads
+  /// for a session it borrows, as the folder is there.
+  readonly projectRules?: string[];
   open(options: OpenSessionOptions, listener: (event: AgentEvent) => void): Promise<AgentSession>;
+  /// The agent that has a native session, from what the session keeps (`OpenSessionOptions.state`):
+  /// another machine's for one borrowed from it, with only what that machine's agent has. Those of
+  /// its methods that take a session's id ask there. Null: this one. Given the session's id, one that
+  /// kept no machine is looked for: it throws when where it is cannot be told.
+  forSession?(state: unknown, nativeId?: string): Promise<AgentDriver | null>;
+  /// What opens a native session the agent could not go on with here on another machine that has
+  /// it, as one borrowed before sessions kept where they are; null when none says it has it.
+  sessionElsewhere?(nativeId: string, state: unknown): Promise<unknown | null>;
   /// The account's usage limits, for agents that can read them. `fresh` reads them now, where the
   /// agent would otherwise answer with a recent read it keeps.
   limits?(options?: LimitsRead): Promise<UsageLimits | null>;
@@ -460,14 +496,15 @@ export interface AgentDriver {
   queryResets?(): Promise<void>;
   login?(): Promise<AgentLogin | null>;
   startLogin?(): Promise<LoginFlow>;
-  commands?(cwd: string): Promise<AgentCommand[]>;
+  /// `lent`: those a session for another machine has (`AgentDriver.lends`).
+  commands?(cwd: string, options?: { lent?: true }): Promise<AgentCommand[]>;
   generate?(input: GenerateInput): Promise<string>;
   contextLimit?(model: string | null, cwd: string): Promise<ContextLimit | null>;
   directory?(): Promise<string>;
   memoryFolder?(cwd: string): Promise<string | null>;
   /// Whether its sessions here read and write that memory by themselves, as Claude Code's auto
   /// memory does; otherwise they are told of it as the other agents are. Taken as yes when absent.
-  readsMemory?(): boolean;
+  readsMemory?(state?: unknown): boolean;
   readonly program?: AgentProgram;
   /// Whether it is signed in here, or set up to reach a model without one; null when it cannot tell.
   /// Only reads: no sign-in starts.
@@ -477,15 +514,23 @@ export interface AgentDriver {
   /// whose compactions are not reported (`capabilities.silentCompaction`), in words another agent
   /// can read; null when none can be had. May ask the model, so it can take a while and fail;
   /// `timeoutMs` caps how long the caller can wait.
-  compactionSummary?(nativeId: string, cwd: string, options?: { timeoutMs?: number }): Promise<string | null>;
+  compactionSummary?(nativeId: string, cwd: string, options?: SummaryOptions): Promise<string | null>;
   branch?(input: BranchInput): Promise<BranchResult>;
   listSessions?(options: SessionListing): Promise<NativeSessionSummary[]>;
   readSession?(nativeId: string, options?: HistoryReadOptions): Promise<NativeHistory>;
-  sessionMetadata?(nativeId: string): Promise<NativeSessionMetadata | null>;
+  /// Of its own sessions, not those it runs for another machine, but for the one of a folder kept
+  /// for one (`cwd`).
+  sessionMetadata?(nativeId: string, options?: { cwd?: string }): Promise<NativeSessionMetadata | null>;
   historyAttachments?: true;
-  deleteSession?(nativeId: string, cwd: string): Promise<void>;
+  /// 'kept': it stays where it is, as whose it is cannot be told there.
+  deleteSession?(nativeId: string, cwd: string): Promise<void | 'kept'>;
   moveSession?(nativeId: string, from: string, to: string): Promise<string>;
   readonly nativeConfig?: NativeConfig;
   /// Stops processes the driver shares between sessions, after the sessions have closed.
   stop?(): Promise<void>;
+}
+
+/// The agent that has a session (`AgentDriver.forSession`).
+export async function sessionAgent(driver: AgentDriver, state: unknown, nativeId?: string): Promise<AgentDriver> {
+  return (await driver.forSession?.(state, nativeId)) ?? driver;
 }

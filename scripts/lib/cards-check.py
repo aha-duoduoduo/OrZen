@@ -32,7 +32,8 @@ for name in [*front, "平铺", "平铺到底", "回到叠放"]:
     if not step["tiled"] and not cards[0]["shadow"]:
         wrong.append(f"{name}：前面的卡片没有阴影")
     print(f"{name}：最前面“{cards[0]['title']}”，{len(cards)} 张，" + "、".join(f"{w}×{h}" for w, h in sorted(sizes)))
-if "写了没发的字" not in steps.get("写了字收起再打开", {"cards": [{"draft": ""}]})["cards"][0]["draft"]:
+kept = steps.get("写了字收起再打开", {"cards": [{"draft": ""}]})["cards"][0]["draft"]
+if "写了没发的字" not in kept or "第二段引用" not in kept:
     wrong.append("写了没发的字没有留住")
 for line in wrong:
     print("不对：" + line)

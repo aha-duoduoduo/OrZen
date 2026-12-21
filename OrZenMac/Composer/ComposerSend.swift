@@ -7,19 +7,9 @@ extension ComposerView {
     }
 
     func tiles(_ refs: [AttachmentRef], host: HostModel) -> [PendingAttachment] {
-        let store = ImageStore.shared
-        return refs.map { ref in
-            let key = ImageStore.attachmentKey(host: host.id, id: ref.id)
-            let tile = PendingAttachment(name: ref.name, type: ref.mimeType, preview: store.image(key))
-            tile.state = .ready(ref)
-            if ref.isImage, tile.preview == nil {
-                store.request(key, fetch: { [weak host] in try await host?.attachment(ref.id) ?? Data() }) { [weak self, weak tile] in
-                    guard let self, let tile, let image = store.image(key) else { return }
-                    tile.preview = image
-                    self.tray.show(self.attachments)
-                }
-            }
-            return tile
+        PendingAttachment.tiles(refs, host: host) { [weak self] in
+            guard let self else { return }
+            tray.show(attachments)
         }
     }
 
@@ -137,7 +127,7 @@ extension ComposerView {
         if let local { land?(local) }
         Task { [weak self] in
             guard let self else { return }
-            let sent = isNew ? await self.app.start(text: message, attachments: files, open: !queue, draft: draft) { host, id in
+            let sent = isNew ? await self.app.start(text: message, attachments: files, open: { !queue }, draft: draft) { host, id in
                     land?(host.open(id).showSending(message, attachments: refs))
                 }
                 : await self.app.send(text: message, attachments: files, queue: queue, to: target)

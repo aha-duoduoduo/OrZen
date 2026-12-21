@@ -11,6 +11,8 @@ export interface Identity {
   urlScheme: string;
   claudeEntrypoint: string;
   claudeEntrypointLabel: string;
+  /// ORZEN_SERVER_MAC_IMAGE, which only an edition that installs Hosts on Macs sets.
+  serverMacImage: string | null;
 }
 
 export const IDENTITY_FILE = 'identity.xcconfig';
@@ -49,7 +51,8 @@ export function loadIdentity(path: string): Identity {
     pushService: `https://${value('ORZEN_PUSH_HOST')}`,
     urlScheme: value('ORZEN_URL_SCHEME'),
     claudeEntrypoint: value('ORZEN_CLAUDE_ENTRYPOINT'),
-    claudeEntrypointLabel: value('ORZEN_CLAUDE_ENTRYPOINT_LABEL')
+    claudeEntrypointLabel: value('ORZEN_CLAUDE_ENTRYPOINT_LABEL'),
+    serverMacImage: values.ORZEN_SERVER_MAC_IMAGE?.trim() ? `https://${values.ORZEN_SERVER_MAC_IMAGE.trim()}` : null
   };
 }
 

@@ -484,6 +484,34 @@ test('a conversation starts a new project on another machine, its folder made th
   await waitFor(() => a.claude.latest.sent.some(input => input.text === '服务写好了'), 10_000);
 });
 
+// 2026-12-19: machines with no projects, and those offline, were missing from the list, so an
+// agent did not know of them; and a new conversation on another machine had to be in a project.
+test('the list names every machine, with no projects or offline, and a plain conversation starts on any', async () => {
+  const [a, b, c, d] = [await machine('A'), await machine('B'), await machine('C'), await machine('D')];
+  enrollMachines([a.host, b.host, c.host, d.host]);
+  const hosts = [a, b, c, d].map(entry => entry.host);
+  await waitFor(() => hosts.every(one => hosts.every(other => one === other || one.machines.find(other.info.id)?.online)), 10_000);
+  await d.host.close();
+  running.delete(d.host);
+  await waitFor(() => !a.host.machines.find(d.host.info.id)?.online, 10_000);
+  await b.host.service.send({ requestId: 'b1', from: user, create: { agent: 'claude', kind: 'project', cwd: folder('server') }, text: '服务端' });
+  await a.host.service.send({ requestId: 'a1', from: user, create: { agent: 'claude', kind: 'project', cwd: folder('app') }, text: '客户端' });
+  const sender = a.claude.latest;
+  const listed = JSON.parse((await callTool(sender, 'project_conversations')).text) as { machines: Array<{ name: string; online: boolean; projects?: number | string }> };
+  assert.deepEqual(listed.machines.map(entry => [entry.name, entry.online, entry.projects]).sort(),
+    [['A', true, 1], ['B', true, 1], ['C', true, 'none'], ['D', false, undefined]]);
+
+  assert.equal((await callTool(sender, 'conversation_send', { text: 'x', machine: 'C', role: '测试' })).isError, true, '角色属于项目');
+  const away = await callTool(sender, 'conversation_send', { text: '甲乙丙', machine: 'C', title: '普通对话' });
+  assert.equal(away.isError, false, away.text);
+  const there = await waitFor(() => c.host.store.conversations().find(entry => entry.title === '普通对话'));
+  assert.equal(there.kind, 'chat');
+  const here = await callTool(sender, 'conversation_send', { text: '丁戊', title: '这里的普通对话' });
+  assert.equal(here.isError, false, here.text);
+  assert.equal(a.host.store.conversations().find(entry => entry.title === '这里的普通对话')?.kind, 'chat');
+  assert.equal((await callTool(sender, 'conversation_send', { text: 'x' })).isError, true, '没有对象也没有标题');
+});
+
 async function chatWithFile(a: { host: Host; claude: FakeDriver }) {
   const sent = await a.host.service.send({ requestId: 'c', from: user, create: { agent: 'claude', kind: 'chat' }, text: '写点东西' });
   const chatFolder = a.host.store.conversation(sent.conversationId)!.cwd;

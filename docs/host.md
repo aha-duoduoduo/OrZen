@@ -291,7 +291,7 @@ WebSocket 地址 `ws://<主机>:8765/v2/socket`，令牌放在 `Authorization: B
 - 推送 `{"type": "host", "host", "methods"}`：扩展增删或重新加载、Host 不重启换上新版本之后，发给所有连接，内容同 `hello` 里的这两项。
 - 推送 `{"type": "requests", "requests": [...]}`：这台主机自己的请求（不属于任何对话，见下面的“主机自己的请求”）有增减时，把现在的全部发给所有连接；连上时用 `requests.list` 取一次。
 
-条目里超过 16 KB 的文字在推送时截断，条目的 `truncated` 列出被截断的字段，客户端需要时用 `item.get` 取完整内容。客户端忽略不认识的字段。
+条目里超过 16 KB 的文字在推送时截断，条目的 `truncated` 列出被截断的字段，客户端需要时用 `item.get` 取完整内容。客户端忽略不认识的字段。截取文字（对话的 `preview`、推送时的截断）不切开占两个 UTF-16 单位的字（如“𝕏”、表情）；仍带半个字的文字（库里已存的、Agent 给的）在发给客户端前换成替代符号：Swift 的 JSON 解码器遇到半个字就判整条消息无效，客户端会丢掉这条推送或回答，2026-12-19 一个对话的预览截在“𝕏”中间，手机上那一轮一直显示在运行。
 
 `protocol/fixtures/` 是客户端收到的消息样例（`hello`、`agents.list`、`message.send`、`conversation.watch`、`item.get` 的结果，`changes` 与 `delta` 推送，错误回复），覆盖每种条目与请求；另有扩展部分（`test/protocol-extensions.test.ts`）：扩展列表与设置说明、扩展推送与通知、带 `display` 的四种扩展条目、子代理树、团队、改动、文件、额度、用量、标题、偏好、搜索、定时、命令、已归档的结果，以及 Host 发给 Webhook 的两种事件。Host 的测试按同样的流程生成并逐个比对，协议变化会先在这里失败；确认改动后用 `UPDATE_FIXTURES=1` 重新生成，再改客户端。Swift 客户端的测试解析同一组文件。
 
@@ -584,19 +584,19 @@ OpenCode 和 DeepSeek Harness 能接几百个模型，用户在 Mac 设置的 Ha
 
 ### handoff
 
-对话换 Agent 或原生会话没有看过之前的内容时，把缺少的部分交给它。支持写入历史的 Agent（Claude Code、Codex、Pi，能力 `history`）在会话打开前写进去；其他 Agent，或写入失败、设置里关掉（`replay`）时，用文字交接。来回切换时每个原生会话只补自己没看过的部分（`seenPosition`）。
+对话换 Agent 或原生会话没有看过之前的内容时，把缺少的部分交给它。支持写入历史的 Agent（Claude Code、Codex、Pi、DeepSeek、OpenCode，能力 `history`）在会话打开前写进去；其他 Agent（Antigravity），或写入失败、设置里关掉（`replay`）、借给别的主机的会话，用文字交接。两种交接用同一条上限（下面的写入规则），每条记录与工具输出也按写入时的放宽。来回切换时每个原生会话只补自己没看过的部分（`seenPosition`）。
 
-写入（`handoff/replay.ts`，`sessionOpen` 钩子）：缺少的部分从最新的往前，不超过距离压缩阈值剩余空间的一半（`driver.contextLimit`，减去这个原生会话已用的），也不超过 `replayTokens`（默认 200,000），至少 4,000；这样写入本身不会引发压缩，还留出同样多的空间工作。全部放得下就全部写入；放不下时七成留给原样写入，其余给摘要和文字。按原来的样子写：用户消息、回答、工具调用与结果（单个输出不超过 `replayOutput`，默认 20,000 字符，保留头尾）。放不下的旧内容，用其中最后一次压缩的摘要代替，压缩之后到写入范围之前的部分写成一段文字（不超过 `budget`）。开头与每换一个 Agent 有一条说明：这些是记录不是请求，调用是谁做的，修改文件前重新读取。隐藏思考不跨 Agent。常见的凭据（`Bearer`、`sk-`、GitHub 令牌）换成 `[redacted]`，文字交接也一样。
+写入（`handoff/replay.ts`，`sessionOpen` 钩子）：缺少的部分从最新的往前，不超过距离压缩阈值剩余空间的一半（`driver.contextLimit`，减去这个原生会话已用的），也不超过 `replayTokens`（默认 200,000），至少 4,000；这样写入本身不会引发压缩，还留出同样多的空间工作。全部放得下就全部写入；放不下时七成留给原样写入，其余给摘要和文字。按原来的样子写：用户消息、回答、工具调用与结果（单个输出不超过 `replayOutput`，默认 20,000 字符，保留头尾）。放不下的旧内容，用其中最后一次压缩的摘要代替（剩下的空间不够 500 Token 就不用），压缩之后到写入范围之前的部分写成一段文字（占剩下的空间）。开头与每换一个 Agent 有一条说明：这些是记录不是请求，调用是谁做的，修改文件前重新读取。这些说明、摘要的标题都算在上限之内。隐藏思考不跨 Agent。常见的凭据（`Bearer`、`sk-`、GitHub 令牌）换成 `[redacted]`，文字交接也一样。
 
 - 原生会话给了却没被读到的消息（`unread`，目前只有 Claude Code 会说明）夹在它看过的内容中间，`seenPosition` 分不出来，所以单独记。缺的只有这些消息时，不写进历史（历史的说明是“只是记录”，会被当成不用管），而是整条随下一条消息用文字带上，写明发件人；`/compact` 单独发，留给它后面那条。
 - 内核只负责转交：扩展从钩子返回 `history: {entries, through}`，内核把 `entries` 交给 `driver.open`（`OpenSessionOptions.history`），适配器写好后发 `historyWritten`，内核才把 `seenPosition` 推进到 `through`。没写成时不推进，下面的文字交接自然接手。
-- Codex：官方的 `thread/inject_items`，会话打开之后写入。Claude Code：追加到会话记录，接在主线最后一条之后；还没有会话时新建记录再续接。Pi：追加到会话文件，并补一条 `model_change` 留在原来的模型上。后两者的进程只在启动时读文件，所以写在 `driver.open` 启动进程之前（换 Agent 时运行器已经关掉了原来的进程）。Claude Code 的记录格式不是公开承诺的接口，写入失败时退回文字。
-- 上下文上限与压缩阈值（`driver.contextLimit(model, cwd)`）都从 Harness 自己的设置读取，以后按模型调整阈值不用改这里：Pi 是模型的 `contextWindow`（没写时 128,000）减 `reserveTokens`，`compaction.modelOverrides` 里这个模型的优先，项目的 `.pi/settings.json` 优先于用户的，`compaction.enabled` 为假时没有阈值；Codex 取 `config/read` 的 `model_context_window`、`model_auto_compact_token_limit`，没设时用它获取的模型目录（`models_cache.json`）：窗口按 `effective_context_window_percent` 折算（`gpt-6.1-sol` 50 万 × 95% = 47.5 万，与运行中的线程报告的一致），阈值默认按窗口的 90% 估算；Claude Code 用不发消息的进程问 `getContextUsage`（`autoCompactThreshold`）。读不到时按 10 万估算。写入的条目用量记为 0，Pi 算上下文时会跳过，改用估算，所以它判断压缩的依据不受影响。
+- Codex：官方的 `thread/inject_items`，会话打开之后写入。Claude Code：追加到会话记录，接在主线最后一条之后；还没有会话时新建记录再续接。Pi：追加到会话文件，并补一条 `model_change` 留在原来的模型上。DeepSeek（`acp/deepseek-replay.ts`）：在会话记录 `session.v4.jsonl.zstd` 后面追加一帧，按它自己写一轮的样子（每条用户消息开一轮，每个回答、工具调用一步，序号接着最后一条，模型看的消息标 `surfaceOp: "append"`，工具结果指向它的调用）；只在拿到它自己的写锁（对 `session.lock` 的非阻塞 `flock`，Node 做不到，由 perl 持有；它运行期间一直持有，实测）、存储是它默认的压缩格式和目录（`dsh --dump-config`）、记录完整（最后一帧写完、没有空行、序号连续、第一条模型看的消息是系统提示词、没有未结束的轮次、步骤或压缩）时才写，写到一半失败截回原来的长度，有一条不满足就走文字交接；新会话的头单独一帧，第一条必须是系统提示词，所以先放一条占位的，它下一轮换成自己的（0.3.0-rc.4 实测，系统提示词排在别的消息后面它就拒绝读这份记录）。OpenCode（`acp/opencode-replay.ts`）：用它自己的 `session export` 与 `session import`，原有内容加上历史导入成一个新会话（导入不能往已有会话里加），每条消息换成它格式的新编号；旧会话不删也不改（删除会连带子会话、正在跑的回答和撤销位置），新会话读回来每条编号与顺序都对上、进程用它启动成功后，对话才改用新会话，有一步失败就照旧用旧会话、走文字交接。这几家的进程只在启动时读，所以写在 `driver.open` 启动进程之前（换 Agent 时运行器已经关掉了原来的进程）。Claude Code、DeepSeek 的记录格式不是公开承诺的接口，写入失败时退回文字。Antigravity 1.6.1 写不进去：官方接口只有新建、打开并回放、续接、分叉、列出、关闭会话，本机存储是不公开格式的数据库。
+- 上下文上限与压缩阈值（`driver.contextLimit(model, cwd)`）都从 Harness 自己的设置读取，以后按模型调整阈值不用改这里：Pi 是模型的 `contextWindow`（没写时 128,000）减 `reserveTokens`，`compaction.modelOverrides` 里这个模型的优先，项目的 `.pi/settings.json` 优先于用户的，`compaction.enabled` 为假时没有阈值；Codex 取 `config/read` 的 `model_context_window`、`model_auto_compact_token_limit`，没设时用它获取的模型目录（`models_cache.json`）：窗口按 `effective_context_window_percent` 折算（`gpt-6.1-sol` 50 万 × 95% = 47.5 万，与运行中的线程报告的一致），阈值默认按窗口的 90% 估算；Claude Code 用不发消息的进程问 `getContextUsage`（`autoCompactThreshold`）；DeepSeek、OpenCode、Antigravity 每轮在 ACP 的 `usage_update` 里报模型的窗口（`size`），适配器按模型记下（存在 `acp/<agent>.json`），以窗口当阈值，在这台主机上跑过一轮之前读不到（2026-12-21：DeepSeek 100 万，OpenCode 免费模型 20 万，Antigravity 1,048,576）。读不到时按 10 万估算。写入的条目用量记为 0，Pi 算上下文时会跳过，改用估算，所以它判断压缩的依据不受影响。
 - 压缩摘要（`driver.compactionSummary`，存在对话的扩展状态里复用）：Claude Code 取记录里 `isCompactSummary` 的正文，去掉它给自己的“不用询问就继续”和记录路径；Pi 取 `compaction` 条目的 `summary`；Codex 的压缩结果是加密的，用临时分叉（`thread/fork` 的 `ephemeral`，不保存，原会话不变）让模型写一份；Antigravity 不通知压缩（能力 `silentCompaction`），交接时旧的部分放不下就用 `session/fork` 分到内部目录 `acp/antigravity-summary`（设询问模式、拒绝全部工具权限、低思考档位、不传 MCP），让它把上下文复述一遍，原会话不变，副本不列入导入，用过子代理不能分支时照旧回退到截短文字。复述只用这一轮交接剩余时限减去新会话打开预留后的时间，超时或失败在后台清理并按同一键记下跳过，当轮和重试都直接退回截短文字交接。原生会话里在这次压缩之后有已回退轮次的，不用它的摘要。
 - 回退：Claude Code 与 Codex 分到保留的最后一轮，Pi 分支时把紧接在被丢弃一轮之前的写入一起去掉（条目带 `orzenHistory` 标记），剩下的再写一次。
-- 用真实 Agent 与现造的对话验证（`scripts/replay-e2e.ts`），问题里不含答案：首次接手、切回、双方压缩后切换、回退、带签名思考、图片、约 7 万 Token 的历史、Pi 按模型设的低阈值。Claude Code 续接时跟的是记录里主线最后一条带编号的条目（可能是系统条目），接在更早的条目后面会成为被忽略的分支。
+- 用真实 Agent 与现造的对话验证（`scripts/replay-e2e.ts`），问题里不含答案：首次接手、切回、双方压缩后切换、回退、带签名思考、图片、约 7 万 Token 的历史、Pi 按模型设的低阈值。DeepSeek、OpenCode、Antigravity 用 `scripts/acp-replay-e2e.ts`：八万多字的对话分别切过去，不省略、不压缩、跨一次工具调用接着做，切回只补离开期间的部分；DeepSeek、OpenCode 的会话放在临时目录。Claude Code 续接时跟的是记录里主线最后一条带编号的条目（可能是系统条目），接在更早的条目后面会成为被忽略的分支。
 
-文字交接：一轮开始时（`turnStart` 钩子），如果这一轮的原生会话没有看过之前的某些内容（对话换了 Agent，或 Agent 的会话无法续接而新开），把这些内容整理成一段上下文放在消息前面：用户与其他 Agent 的消息、回答、命令与输出摘要、改动的文件、读取与搜索、子代理、待办、失败，各带上是哪个 Agent 做的。从最新的往前取，总长不超过预算（默认 48,000 字），更早的写明省略了几条。交进去的用户消息带的附件（最新的至多 6 个）随这一轮的消息一起给它，像用户重新附上一样：图片它看得到，其他文件它按路径读取；文字里注明每条消息带了哪些附件。对话里记一条 `x.handoff.context`（含 `attachments` 个数）。同一个 Agent 接着做时没有新内容，不交接。换模型不需要交接，原生会话照常续接。没交接进去的较早内容，Agent 用 MCP 工具 `conversation_history({before?, limit?})` 按位置往前读。
+文字交接：一轮开始时（`turnStart` 钩子），如果这一轮的原生会话没有看过之前的某些内容（对话换了 Agent，或 Agent 的会话无法续接而新开），把这些内容整理成一段上下文放在消息前面：用户与其他 Agent 的消息、回答、命令与输出摘要、改动的文件、读取与搜索、子代理、待办、失败，各带上是哪个 Agent 做的。从最新的往前取，总长按写入的上限（一个 Token 算一个字，开头的说明也算在内）；第一条放不下的保留头尾截短到剩下的空间（不够 500 字才省略），更早的写明省略了几条。一轮的提示只装得下一定字节数的 Agent（`AgentCapabilities.promptBytes`）还要给这条消息留出位置：Antigravity 1.6.1 超过约 20 万字节就从末尾截掉，用户的消息被截掉后它什么也不答（按字节，不按 Token）：这条消息完整放进去，摘要和记录按剩下的字节取（一个字最多算 3 字节）。最后组装提示时（`acp/session.ts` 的 `fitted`）再按实际字节核对一次，其他扩展加的文字、附件说明也算在内，超出就从最长的一段中间截短；消息和附件本身就超过时这一轮报错，不交给它截断。交进去的用户消息带的附件（最新的至多 6 个）随这一轮的消息一起给它，像用户重新附上一样：图片它看得到，其他文件它按路径读取；文字里注明每条消息带了哪些附件。对话里记一条 `x.handoff.context`（含 `attachments` 个数）。同一个 Agent 接着做时没有新内容，不交接。换模型不需要交接，原生会话照常续接。没交接进去的较早内容，Agent 用 MCP 工具 `conversation_history({before?, limit?})` 按位置往前读。
 
 ### delegate
 
@@ -679,15 +679,15 @@ OpenCode 和 DeepSeek Harness 能接几百个模型，用户在 Mac 设置的 Ha
 - 本机没装 Claude Code：位置照样按它的规则算（它的文件夹下按工作目录命名的项目文件夹里的 `memory/`），Codex、Pi 照常读写；用到时才建。
 - 之后装了 Claude Code：它的默认位置就是这里，直接看到已有的记忆。
 - 卸载 Claude Code：Host 不删这个文件夹，记忆还在，Codex、Pi 继续用。
-- 借用另一台主机的 Claude Code（`ClaudeChoice` 选了别的主机）：那台主机上运行的 Claude 关掉自己的 auto memory（会话设置 `autoMemoryEnabled: false`），改为和 Codex、Pi 一样在会话打开时收到这台主机上的文件夹位置与索引，用这台主机的文件工具读写。`AgentDriver.readsMemory` 表示这个 Agent 在这台主机的会话会不会自己读记忆，借用时为否。
-- “使用的主机”在本机和另一台之间切换：两边用的是同一个文件夹，不分叉。
+- 借用另一台主机的 Claude Code（这台没装或没登录，`agents/remote/choice.ts`）：那台主机上运行的 Claude 关掉自己的 auto memory（会话设置 `autoMemoryEnabled: false`），改为和 Codex、Pi 一样在会话打开时收到这台主机上的文件夹位置与索引，用这台主机的文件工具读写。`AgentDriver.readsMemory` 表示这个 Agent 在这台主机的会话会不会自己读记忆，借用时为否。
+- 这台后来装好 Claude Code、不再借用：两边用的是同一个文件夹，不分叉。
 - 以前借用时 Claude 在运行它的主机上给这个项目记的那份（那台主机 Claude 文件夹里给远端工作区的项目文件夹），第一次能连上时合进来：没有的文件照写，同名同内容的跳过，同名不同内容的另存为 `名字-2.md`，索引补上缺的行并改指新名字；合完删掉那边的文件。那台主机连不上或还是旧版 Host 时下次再试。
 
 ### harness-config
 
 这台主机上各 Harness 自己的用户级 MCP 服务与 Skill（Mac 设置的“MCP 与 Skill”页）。写进 Harness 自己的配置，所以在终端里运行同一个 Harness 也生效；新会话读到，已打开的会话不变。Host 之间不知道彼此：App 连着每台主机，从一处读、向另一处写，所以同一台主机的 Harness 之间和不同主机之间是同一种操作。
 
-各 Harness 怎样读写在适配器里（`AgentDriver.nativeConfig`，`agents/*/config.ts`），这个扩展不认识具体的 Harness。没有这个字段的（一般的 ACP Agent、服务器上转发到 Mac 的 Claude Code）不出现；装了但还没有模型的会出现。
+各 Harness 怎样读写在适配器里（`AgentDriver.nativeConfig`，`agents/*/config.ts`），这个扩展不认识具体的 Harness。没有这个字段的（一般的 ACP Agent、服务器上转发到 Mac 的 Claude Code）不出现；装了但还没有模型的会出现。除此之外，每台主机始终多出一项“借用的 Harness”（`borrowed`，`contracts/borrowed-config.ts`），哪怕这台主机一个 Harness 都没装，用来管理它借用别的主机 Agent 时使用的本机 MCP 与 Skill。
 
 | Harness | MCP | Skill 文件夹 | 插件带来的 Skill |
 |---|---|---|---|
@@ -697,6 +697,9 @@ OpenCode 和 DeepSeek Harness 能接几百个模型，用户在 Mac 设置的 Ha
 | Antigravity | 读 `~/.gemini/config/mcp_config.json`；写用它自己的 `agy mcp add` / `remove`（`add` 整条替换并启用，原来停用的再 `disable`；不支持 SSE） | `~/.gemini/config/skills/`，共用 `~/.agents/skills`（1.5.19 在家目录之外运行也读这里） | 无 |
 | OpenCode | 全局配置的 `mcp`：有 `opencode.jsonc` 用它，否则 `opencode.json`（`$XDG_CONFIG_HOME/opencode`）；命令和参数合成一个数组，超时是毫秒，停用是 `enabled: false`。1.4.11 以前的版本不认识工作目录 `cwd`，写了整个程序就打不开，所以不带这一项，并告诉用户；它自己的 `opencode mcp add` 是问答式的，用不了；文件里有注释时只读不写 | `skills/`，共用 `~/.agents/skills`（1.19.3 也读 `~/.claude/skills`，那是 Claude Code 的，不列在这里） | 无 |
 | DeepSeek | 补丁文件里它的 MCP 客户端插件（`@deepseek-ai/dsh-mcp-client`）在 `insert` 列表里的条目：接入配置的 `profiles/acp/cordis.patch.yml` 和家目录的 `cordis.patch.yml`（后者对所有配置生效）。新加的写进家目录那份，不碰接入配置那份（那里还有它的服务地址）；已有的在原文件里改，注释和其余条目原样，写入前核对 MCP 以外的内容读出来和原来一样。文件删到没有条目时写 `[]`（空文件会让它起不来）；不支持 SSE；服务名最多 32 个字符 | `$DSH_HOME/skills/`，共用 `~/.agents/skills`（`DSH_AGENTS_HOME` 可改） | 无 |
+| 借用的 Harness | Host 数据目录下的 `borrowed-mcp.json`（权限 600，损坏时拒绝覆盖，不支持 SSE，覆盖时保留原有超时）；禁止使用 `machine` 与 `orzen` | Host 数据目录下的 `borrowed-skills/`（独立存放，不与本地 Harness 共用） | 无 |
+
+- `borrowed_mcp({action, name?, command?, args?, env?, cwd?, url?, headers?, toolTimeoutSeconds?})`：给 Agent 用的工具，用来查看、登记或移除本机“借用的 Harness”里的 MCP。`list` 只返回名称、类型与脱敏后的命令名或主机地址，不返回参数与密钥；`set` 和 `remove` 按当前对话权限处理，非完全放开模式弹出确认卡列出命令（含参数与非密钥环境变量值）或脱敏后的地址由用户确认，排队期间取消则不改配置，只对新开的会话生效。
 
 - `harness-config.list()`：`{agents: [{id, name}], items: [{kind, name, agent, hash, detail, origin, plugin?, broken?, disabled?, size?, modified?, description?}]}`。`kind` 是 `mcp` 或 `skill`；`origin` 是 `own`、`shared`（共用文件夹）或 `plugin`；`broken` 是目标已不存在的链接；`hash` 跨 Harness、跨主机可比，不含密钥。
 - `harness-config.read({kind, agent, name, cursor?})`：`{value}`。MCP 是共有字段的形式；Skill 是一页 `{chunks: [{path, mode, offset, data}], next}`，一页最多 4 MB，大文件分段，`next` 传回 `cursor` 取下一页。
@@ -707,9 +710,9 @@ OpenCode 和 DeepSeek Harness 能接几百个模型，用户在 Mac 设置的 Ha
 约定：
 
 - **MCP 的比较与复制：** 只看命令、参数、环境变量、工作目录、地址、请求头。超时不算不同（各家默认值不同），只有来源设了才写，否则目标保留自己的。只有一家才有的字段（Pi 的 `exposure`、Codex 的 `env_vars`、`enabled`）留在目标原来的条目里，不随复制带走。家目录写成 `~` 比较和传输，写入时换成目标主机的。不检查目标主机上有没有这个命令，用户自己决定装不装。
-- **共用文件夹：** Skill 总是写进这个 Harness 自己的文件夹，让选择只影响它一个。一个 Harness 离开 `~/.agents/skills` 里的 Skill（移除或覆盖）时，还在读它的 Harness（共用这个文件夹的，或用链接指向它的）各得到一份真实文件夹，然后共用的那份删除。
-- **Host 自带的 Skill：** `Host/skills/` 里是我们自己写的 Skill（现在只有 `project-icon`），跟着 Host 进 Mac App、服务器的安装包和更新包，也在开源导出里；别人的 Skill 不放进来，要用的由自带的 Skill 在第一次用到时从原仓库装（`project-icon` 用的 `logo-design`）。Host 把它们装进这台主机上装了的每个 Harness（`bundled.ts`）：没有的放进它自己的文件夹；Host 装过的，内容不同就地换成 Host 带的这份（在共用文件夹里的换那一份，读它的 Harness 一起更新）；从没装过而已有同名的，是用户自己的，不动。装过的记在扩展的状态里；装过又不见了，是用户删的，以后不再装回；用户自己装回来，又照常跟着更新。
-- **UCU：** 只有这台 Mac 的正式主机（数据在平常的文件夹里；测试主机和别的数据目录里的主机不做）在这台 Mac 有 UCU 时，给每个还没有 `ucu` 的 Harness 加上 UCU 的 MCP，和 UCU 自己的“连接”一样：名字 `ucu`，它的程序加 `mcp`；Pi、OpenCode、DeepSeek 的工具调用默认一分钟超时，会切断交给用户的一步，所以给 660 秒（UCU 给 Pi 的也是这个）。已有的不动；记录同 Skill，用户删了的不再加回。
+- **共用文件夹：** Skill 总是写进这个 Harness 自己的文件夹，让选择只影响它一个。一个 Harness 离开 `~/.agents/skills` 里的 Skill（移除或覆盖）时，还在读它的 Harness（共用这个文件夹的，或用链接指向它的）各得到一份真实文件夹，然后共用的那份删除。“借用的 Harness”使用自己独立的 `borrowed-skills/` 目录，不参与共用文件夹。
+- **Host 自带的 Skill：** `Host/skills/` 里是我们自己写的 Skill（现在只有 `project-icon`），跟着 Host 进 Mac App、服务器的安装包和更新包，也在开源导出里；别人的 Skill 不放进来，要用的由自带的 Skill 在第一次用到时从原仓库装（`project-icon` 用的 `logo-design`）。Host 把它们装进这台主机上装了的每个 Harness 以及“借用的 Harness”（`bundled.ts`）：没有的放进它自己的文件夹（目标位置已有同名文件夹或文件时跳过，不覆盖）；Host 装过的，内容不同就地换成 Host 带的这份（在共用文件夹里的换那一份，读它的 Harness 一起更新）；从没装过而已有同名的，是用户自己的，不动。装过的记在扩展的状态里；装过又不见了，是用户删的，以后不再装回；用户自己装回来，又照常跟着更新。
+- **UCU：** 只有正式主机（数据在平常的文件夹里；测试主机、别的数据目录里的主机以及没有图形界面的 Linux 服务器与群晖不做）在找得到 UCU 时，给每个还没有 `ucu` 的 Harness 以及“借用的 Harness”加上 UCU 的 MCP：名字 `ucu`，它的程序加 `mcp`；Mac 找 `~/.local/bin/ucu` 或 `UCU.app/Contents/MacOS/ucu`，Windows 的 WSL 只查当前 Windows 用户的注册表项、`%LOCALAPPDATA%` 和当前 WSL 用户的 `~/.local/bin/ucu`（不扫描其他账户，经 `wslpath -u` 换算路径，写入前试运行 `version` 确认 WSL 能启动 Windows 程序，并缓存结果避免反复拉起 Windows 程序）。Pi、OpenCode、DeepSeek 和“借用的 Harness”默认给 660 秒超时，避免切断等用户处理的一步。已有的不动；记录同 Skill，用户删了的不再加回。
 - **什么时候装：** 每次启动（所以也是每次更新后），之后每分钟看一次装了的 Harness 和 UCU 有没有变，变了就再装一遍；Mac 首次启动装好 UCU 后调用 `harness-config.bundle()` 马上装。启动后的 `list` 等第一遍做完再列。
 - **内容不同：** App 不自动选，列出各版本的位置、修改时间和大小，由用户选一份。插件带来的只能复制出去，不能在这里移除。
 

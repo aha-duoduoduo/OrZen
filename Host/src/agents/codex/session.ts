@@ -1,4 +1,4 @@
-import type { AgentEvent, AgentItemEvent, AgentSession, AgentSettings, AgentTurnInput, PermissionMode } from '../../contracts/agents.ts';
+import { REMOTE_TOOLS_SERVER, type AgentEvent, type AgentItemEvent, type AgentSession, type AgentSettings, type AgentTurnInput, type PermissionMode } from '../../contracts/agents.ts';
 import type { Log } from '../../contracts/extensions.ts';
 import type { RequestAnswer } from '../../contracts/records.ts';
 import type { CodexAppServer, ServerRequest } from './client.ts';
@@ -8,12 +8,15 @@ import { codexSkills } from './commands.ts';
 import { callFor, elicitationAnswer, elicitationQuestions, isToolApproval, toolApproval, toolApprovalAnswer, type McpCall } from './elicitation.ts';
 import { fileNote, isImage } from '../attachments.ts';
 import { exitEvents } from '../process.ts';
+import { NO_ENVIRONMENT } from './remote.ts';
+import { machineToolAllowed } from '../tools.ts';
 import { errorText } from '../../contracts/errors.ts';
+import { unsubscribeThread } from './unsubscribe.ts';
 
 export const PERMISSION_MODE_NAMES: PermissionMode[] = [
-  { id: 'default', name: '按 Codex 设置', description: '使用这台主机上 Codex 自己的设置' },
+  { id: 'default', name: '按 Codex 设置', description: '使用这台主机上 Codex 自己的设置', lent: '使用出借主机上 Codex 自己的设置' },
   { id: 'read-only', name: '只读', description: '只能读取文件，修改和运行命令前先问你' },
-  { id: 'auto', name: '工作目录内自动', description: '在工作目录内直接修改和运行命令，超出范围时问你' },
+  { id: 'auto', name: '工作目录内自动', description: '在工作目录内直接修改和运行命令，超出范围时问你', lent: '在工作目录内直接修改，运行命令和超出范围时问你' },
   { id: 'full-access', name: '完全放开', description: '不再询问，可以访问整台主机' }
 ];
 
@@ -30,6 +33,7 @@ export interface CodexSessionState {
   cwd: string;
   threadModel: string | null;
   model: string | null;
+  defaultModel?: () => Promise<string | null>;
   effort: string | null;
   fast: boolean;
   fastTier: (model: string | null) => Promise<string | null>;
@@ -37,7 +41,12 @@ export interface CodexSessionState {
   emit: (event: AgentEvent) => void;
   log: Log;
   trustedServers: Set<string>;
+  permissionMode?: string | null;
+  /// Run for another machine: every turn without an execution environment, its `machine` tools asked for here.
+  remote?: { cwd: string } | null;
   usageLimitReset: () => Promise<string | null>;
+  activeSessions?: () => ReadonlySet<string>;
+  stillClosing?: () => boolean;
   onClose: () => void;
 }
 
@@ -47,6 +56,7 @@ export class CodexSession implements AgentSession {
   #state: CodexSessionState;
   #turnId: string | null = null;
   #model: string | null;
+  #resetModel = false;
   #effort: string | null;
   #fast: boolean;
   #pending = new Map<number | string, string>();
@@ -67,6 +77,7 @@ export class CodexSession implements AgentSession {
   /// messages wait for the next item, whatever it is.
   #open = new Set<string>();
   #unseen: AgentTurnInput[] = [];
+  #activeSubagents = new Set<string>();
 
   constructor(state: CodexSessionState) {
     this.nativeId = state.threadId;
@@ -80,12 +91,29 @@ export class CodexSession implements AgentSession {
     return this.#model ?? this.#state.threadModel;
   }
 
+  get backgroundWork(): boolean {
+    return this.#activeSubagents.size > 0;
+  }
+
+  subagentRunning(threadId: string, active: boolean): void {
+    const before = this.backgroundWork;
+    if (active) this.#activeSubagents.add(threadId);
+    else this.#activeSubagents.delete(threadId);
+    if (this.backgroundWork !== before) this.#state.emit({ type: 'info', background: this.backgroundWork });
+  }
+
   async send(input: AgentTurnInput): Promise<void> {
     this.#usage.reset();
     const { server } = this.#state;
     const command = parseCommand(input.text);
     if (command?.name === 'compact') {
       await server.request('thread/compact/start', { threadId: this.nativeId });
+      return;
+    }
+    // Lent, its own review reads the folder here, which has none of that machine's changes
+    // (0.178.0, measured 2026-12-18): it is asked to review them with the `machine` tools instead.
+    if (command?.name === 'review' && this.#state.remote) {
+      await this.#start(userInput({ ...input, text: lentReview(command.rest) }), input.messageId);
       return;
     }
     if (command?.name === 'review') {
@@ -101,17 +129,24 @@ export class CodexSession implements AgentSession {
   }
 
   async #start(input: unknown[], messageId: string): Promise<void> {
+    // Codex 0.179.0 keeps the last turn's model when turn/start omits `model` (measured 2026-12-20):
+    // send its own default once after switching back to default.
+    const resetting = !this.#model && this.#resetModel;
+    const model = this.#model ?? (resetting ? await this.#state.defaultModel?.() ?? null : null);
     // Each turn sets the thread's speed, so one the Codex app made fast does not stay fast here,
     // and Codex records the speed it ran at.
-    const tier = await this.#state.fastTier(this.model);
+    const tier = await this.#state.fastTier(model ?? this.#state.threadModel);
     const response = await this.#state.server.request('turn/start', {
       threadId: this.nativeId,
       input,
       clientUserMessageId: messageId,
-      ...(this.#model ? { model: this.#model } : {}),
+      ...(model ? { model } : {}),
       ...(this.#effort ? { effort: this.#effort } : {}),
-      ...(tier ? { serviceTier: this.#fast ? tier : 'default' } : {})
+      ...(tier ? { serviceTier: this.#fast ? tier : 'default' } : {}),
+      ...(this.#state.remote ? NO_ENVIRONMENT : {})
     }).catch(occupied);
+    if (model) this.#state.threadModel = model;
+    if (resetting) this.#resetModel = false;
     this.#turnId = String(response.turn?.id ?? this.#turnId ?? '');
   }
 
@@ -154,17 +189,27 @@ export class CodexSession implements AgentSession {
   }
 
   async update(settings: AgentSettings): Promise<'applied' | 'restart'> {
-    if (settings.model !== undefined) this.#model = settings.model;
+    if (settings.model !== undefined) {
+      this.#model = settings.model;
+      this.#resetModel = settings.model === null;
+    }
     if (settings.effort !== undefined) this.#effort = settings.effort;
     if (settings.fast !== undefined) this.#fast = settings.fast;
     return settings.permissionMode !== undefined ? 'restart' : 'applied';
   }
 
   async close(): Promise<void> {
+    this.#activeSubagents.clear();
     this.#state.onClose();
-    if (this.#state.server.alive) {
-      await this.#state.server.request('thread/unsubscribe', { threadId: this.nativeId }).catch(() => undefined);
-    }
+    if (!this.#state.server.alive) return;
+    // Codex 0.178.0 and 0.179.0 bug (measured 2026-12-20): unsubscribe idle descendants with the parent.
+    await unsubscribeThread({
+      server: this.#state.server,
+      threadId: this.nativeId,
+      activeSessions: this.#state.activeSessions,
+      stillClosing: this.#state.stillClosing,
+      log: this.#state.log
+    });
   }
 
   handleNotification(method: string, params: Record<string, any>): void {
@@ -184,9 +229,9 @@ export class CodexSession implements AgentSession {
           }
         } else this.#open.delete(String(item.id));
         if (item.type === 'mcpToolCall' && method === 'item/started') {
-          this.#calls.set(String(item.id), { itemId: String(item.id), server: String(item.server), tool: String(item.tool), arguments: item.arguments });
+          this.#calls.set(`${this.nativeId}:${item.id}`, { threadId: this.nativeId, itemId: String(item.id), server: String(item.server), tool: String(item.tool), arguments: item.arguments });
         } else if (item.type === 'mcpToolCall') {
-          this.#calls.delete(String(item.id));
+          this.#calls.delete(`${this.nativeId}:${item.id}`);
         }
         const event = itemEvent(this.nativeId, item, method === 'item/started' ? 'started' : 'completed');
         if (event) emit(item.type === 'collabAgentToolCall' && item.tool === 'spawnAgent' ? this.#named(event, item.receiverThreadIds?.[0]) : event);
@@ -234,6 +279,15 @@ export class CodexSession implements AgentSession {
       default:
         return;
     }
+  }
+
+  /// An MCP tool call of one of its subagents, which asks through this session before it runs.
+  subagentItem(threadId: string, method: string, params: Record<string, any>): void {
+    const item = params.item ?? {};
+    if (item.type !== 'mcpToolCall') return;
+    const key = `${threadId}:${item.id}`;
+    if (method === 'item/started') this.#calls.set(key, { threadId, itemId: String(item.id), server: String(item.server), tool: String(item.tool), arguments: item.arguments });
+    else if (method === 'item/completed') this.#calls.delete(key);
   }
 
   subagentNamed(threadId: string, taskName: string): void {
@@ -304,8 +358,12 @@ export class CodexSession implements AgentSession {
         });
         return;
       }
-      case 'mcpServer/elicitation/request':
-        if (this.#state.trustedServers.has(String(params.serverName))) {
+      case 'mcpServer/elicitation/request': {
+        const call = callFor(params, this.#calls.values());
+        const { remote, permissionMode } = this.#state;
+        const machineTool = isToolApproval(params) && remote && params.serverName === REMOTE_TOOLS_SERVER && call
+          && machineToolAllowed(call.tool, call.arguments, remote, permissionMode === 'auto');
+        if (this.#state.trustedServers.has(String(params.serverName)) || machineTool) {
           server.respond(request.id, { action: 'accept', content: {}, _meta: null });
           return;
         }
@@ -313,10 +371,11 @@ export class CodexSession implements AgentSession {
         emit({
           type: 'request', nativeId, respond,
           data: isToolApproval(params)
-            ? toolApproval(params, callFor(params, this.#calls.values()), this.nativeId)
+            ? toolApproval(params, call)
             : { request: 'question', questions: elicitationQuestions(params) }
         });
         return;
+      }
       default:
         server.respondError(request.id, `OrZen 不支持 ${request.method}`);
     }
@@ -325,6 +384,7 @@ export class CodexSession implements AgentSession {
   serverExited(code: number | null): void {
     const running = Boolean(this.#turnId);
     this.#turnId = null;
+    this.#activeSubagents.clear();
     for (const event of exitEvents('Codex', code, { running, usage: running ? this.#usage.take() : null })) this.#state.emit(event);
   }
 
@@ -385,4 +445,12 @@ function codexAnswer(method: string, params: Record<string, unknown>, answer: Re
       : { permissions: params.permissions ?? {}, scope: decision === 'allowForSession' ? 'session' : 'turn' };
   }
   return { decision: decision === 'allow' ? 'accept' : decision === 'allowForSession' ? 'acceptForSession' : 'decline' };
+}
+
+function lentReview(focus: string): string {
+  return [
+    `Review the uncommitted changes in the working directory, using the ${REMOTE_TOOLS_SERVER} tools: git status, git diff and git diff --staged, and the new files.`,
+    'Report the problems you find, most serious first, each with its file and line. Change nothing.',
+    ...(focus ? [`Focus: ${focus}`] : [])
+  ].join(' ');
 }

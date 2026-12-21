@@ -64,7 +64,7 @@ final class HostModel: Identifiable {
     @ObservationIgnored private var commandLists: [String: (at: Date, commands: [AgentCommand])] = [:]
     @ObservationIgnored private let renew: (@MainActor () async throws -> String)?
 
-    init(id: String, name: String, routes: [URL], hostId: String? = nil, token readToken: @escaping @Sendable () -> String?,
+    init(id: String, name: String, routes: [URL], hostId: String? = nil, knownId: (@Sendable () -> String?)? = nil, token readToken: @escaping @Sendable () -> String?,
          renew: (@MainActor () async throws -> String)? = nil) {
         self.id = id
         self.name = name
@@ -86,6 +86,7 @@ final class HostModel: Identifiable {
             return read
         })
         connection.hostId = hostId
+        connection.knownId = knownId
         preferences = HostPreferences(hostKey: id, connection: connection)
         let store = self.store
         loading = Pending { store.loadConversations().map(LoadedList.init) }
@@ -135,6 +136,7 @@ final class HostModel: Identifiable {
             if self?.machineRequests != requests { self?.machineRequests = requests }
             self?.onRequests?()
         }
+        connection.onInstalls = { [weak self] in self?.onInstalls?() }
         connection.onHost = { [weak self] host in
             self?.named(host.name)
             self?.hostVersion = host.version
@@ -210,6 +212,7 @@ final class HostModel: Identifiable {
     @ObservationIgnored private var tunnelWatch: Task<Void, Never>?
     @ObservationIgnored var onTunnelRoute: ((String) -> Void)?
     @ObservationIgnored var onMachines: ((MachineState) -> Void)?
+    @ObservationIgnored var onInstalls: (() -> Void)?
 
     @ObservationIgnored var onName: ((String) -> Void)?
 
@@ -398,6 +401,7 @@ final class HostModel: Identifiable {
                     machineRequests = listed.requests
                 }
                 onRequests?()
+                onInstalls?()
                 if let watching { await watch(watching) }
                 if let watchingBeside, watchingBeside != watching { await watchBeside(watchingBeside) }
                 for id in watchingPages where id != watching && id != watchingBeside { await watchPage(id) }

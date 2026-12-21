@@ -20,7 +20,7 @@ extension TranscriptBuilder {
         _ = feed.take(inside: turnId, before: typed.position)
         let after = group.filter { $0.position >= typed.position }
         appendItems(after.filter { $0.kind != "error" }, turnId: turnId, turn: turn, defaultAgent: defaultAgent, children: children, from: typed.position,
-                    previousAgent: &previousAgent, into: &rows)
+                    alerted: told(whole) != nil, previousAgent: &previousAgent, into: &rows)
         guard !whole.hidesEnd else { return }
         let model = turn?.model.map { modelName($0, turn?.agent ?? defaultAgent) ?? $0 }
         for failure in whole.failures {
@@ -127,12 +127,26 @@ extension TranscriptBuilder {
         push(&rows, TranscriptRow(id: "reply:\(turnId)", gap: .item, content: .notice(answered), turnId: turnId))
     }
 
+    /// What the turn has to tell the user, with the line an answer has under it: the user reads it
+    /// out of the turn, folded or not, and it reaches them as the turn ends.
     func appendAlert(_ parts: TurnParts, turnId: String, into rows: inout [TranscriptRow]) {
         guard let turn = parts.turn, let alert = told(parts) else { return }
         var data: [String: JSONValue] = ["text": .string(alert)]
         if let media = turn.alertMedia { data["media"] = media }
-        appendText(Item(id: "alert:\(turnId)", conversationId: turn.conversationId, turnId: turnId, position: Int.max, kind: "assistant",
+        let id = Self.alertId(turnId)
+        appendText(Item(id: id, conversationId: turn.conversationId, turnId: turnId, position: Int.max, kind: "assistant",
                         status: "completed", data: .object(data)), turnId: turnId, into: &rows)
+        guard !parts.running else { return }
+        var actions = AnswerActions(turnId: turnId, itemId: id, time: turn.completedAt)
+        actions.branching = branching.contains(turnId)
+        push(&rows, TranscriptRow(id: "actions:\(turnId)", gap: .item, content: .actions(actions), turnId: turnId))
+    }
+
+    public static func alertId(_ turnId: String) -> String { "alert:\(turnId)" }
+
+    /// The turn whose words to the user an answer line's `itemId` names, which is no item of its own.
+    public static func alertTurn(of itemId: String) -> String? {
+        itemId.hasPrefix("alert:") ? String(itemId.dropFirst("alert:".count)) : nil
     }
 
     func told(_ parts: TurnParts) -> String? {

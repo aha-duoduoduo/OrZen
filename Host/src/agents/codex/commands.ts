@@ -1,6 +1,9 @@
 import { tmpdir } from 'node:os';
 import type { AgentCommand, GenerateInput } from '../../contracts/agents.ts';
+import type { Log } from '../../contracts/extensions.ts';
+import { errorText } from '../../contracts/errors.ts';
 import type { CodexAppServer } from './client.ts';
+import type { OneShot } from './remote.ts';
 
 const GENERATE_TIMEOUT_MS = 90_000;
 
@@ -34,20 +37,22 @@ const SUMMARY_PROMPT = [
 
 /// One answer in a thread Codex never saves, read-only and without approvals. `listen` routes the
 /// thread's notifications here until the returned function is called.
-export async function generateOnce(server: CodexAppServer, input: GenerateInput, listen: Listen): Promise<string> {
+export async function generateOnce(server: CodexAppServer, input: GenerateInput, listen: Listen, more: OneShot = NONE, log?: Log): Promise<string> {
   const started = await server.request('thread/start', {
-    cwd: tmpdir(), ephemeral: true, approvalPolicy: 'never', sandbox: 'read-only', ...(input.model ? { model: input.model } : {})
+    cwd: tmpdir(), ephemeral: true, approvalPolicy: 'never', sandbox: 'read-only', ...(input.model ? { model: input.model } : {}), ...more.thread
   });
-  return answerOnce(server, String(started.thread.id), input.prompt, {}, listen);
+  return answerOnce(server, String(started.thread.id), input.prompt, more.turn, listen, GENERATE_TIMEOUT_MS, log);
 }
 
 /// A summary of a thread from a copy of it Codex never saves, leaving the thread as it is.
-export async function summarizeThread(server: CodexAppServer, threadId: string, cwd: string, listen: Listen, timeoutMs = GENERATE_TIMEOUT_MS): Promise<string> {
-  const forked = await server.request('thread/fork', { threadId, cwd, ephemeral: true, excludeTurns: true, approvalPolicy: 'never', sandbox: 'read-only' });
-  return answerOnce(server, String(forked.thread.id), SUMMARY_PROMPT, { effort: 'low' }, listen, timeoutMs);
+export async function summarizeThread(server: CodexAppServer, threadId: string, cwd: string, listen: Listen, timeoutMs = GENERATE_TIMEOUT_MS, more: OneShot = NONE, log?: Log): Promise<string> {
+  const forked = await server.request('thread/fork', { threadId, cwd, ephemeral: true, excludeTurns: true, approvalPolicy: 'never', sandbox: 'read-only', ...more.thread });
+  return answerOnce(server, String(forked.thread.id), SUMMARY_PROMPT, { effort: 'low', ...more.turn }, listen, timeoutMs, log);
 }
 
-async function answerOnce(server: CodexAppServer, threadId: string, prompt: string, settings: Record<string, unknown>, listen: Listen, timeoutMs = GENERATE_TIMEOUT_MS): Promise<string> {
+const NONE: OneShot = { thread: {}, turn: {} };
+
+async function answerOnce(server: CodexAppServer, threadId: string, prompt: string, settings: Record<string, unknown>, listen: Listen, timeoutMs = GENERATE_TIMEOUT_MS, log?: Log): Promise<string> {
   let stop = () => {};
   let timer: NodeJS.Timeout | undefined;
   try {
@@ -68,6 +73,8 @@ async function answerOnce(server: CodexAppServer, threadId: string, prompt: stri
   } finally {
     clearTimeout(timer);
     stop();
-    void server.request('thread/unsubscribe', { threadId }).catch(() => undefined);
+    void server.request('thread/unsubscribe', { threadId }).catch(error => {
+      log?.('codex.unsubscribe.failed', { threadId, error: errorText(error) });
+    });
   }
 }

@@ -4,7 +4,7 @@ import type { NativeSessionSource } from '../../contracts/records.ts';
 import type { AgentItemEvent } from '../../contracts/agents.ts';
 import { fileLines, parseObject } from '../jsonl.ts';
 import { textParts } from '../tools.ts';
-import { sessionFile } from './session-files.ts';
+import { sessionFile, sessionPlace } from './session-files.ts';
 
 /// A step of the conversation as the record keeps it: a message, one the user sent while Claude
 /// worked, the report of a subagent that worked in the background, or the point where the context
@@ -33,7 +33,7 @@ interface RecordedMessage {
 }
 
 interface SessionRecord {
-  cwd: string;
+  folder: string;
   entries: AsyncIterable<RecordedEntry>;
   source: NativeSessionSource | null;
 }
@@ -45,15 +45,15 @@ interface Link {
   boundary: boolean;
 }
 
-export async function sessionRecord(home: string, nativeId: string): Promise<SessionRecord | null> {
-  const file = await sessionFile(home, nativeId);
-  if (!file) return null;
-  const { lines, cwd, source } = await mainLines(file);
-  return { cwd, entries: entries(file, lines), source };
+export async function sessionRecord(home: string, nativeId: string, folder?: string): Promise<SessionRecord | null> {
+  const place = await sessionPlace(home, nativeId, folder);
+  if (!place) return null;
+  const { lines, source } = await mainLines(place.file);
+  return { folder: place.folder, entries: entries(place.file, lines), source };
 }
 
-export async function recordedCwd(home: string, nativeId: string): Promise<string> {
-  const file = await sessionFile(home, nativeId);
+export async function recordedCwd(home: string, nativeId: string, cwd?: string): Promise<string> {
+  const file = await sessionFile(home, nativeId, cwd);
   if (!file) return '';
   let read = 0;
   for await (const record of records(file)) {
@@ -63,9 +63,9 @@ export async function recordedCwd(home: string, nativeId: string): Promise<strin
   return '';
 }
 
-export async function recordedSource(home: string, nativeId: string): Promise<NativeSessionSource | null> {
+export async function recordedSource(home: string, nativeId: string, cwd?: string): Promise<NativeSessionSource | null> {
   if (!/^[\w-]+$/.test(nativeId)) return null;
-  const file = await sessionFile(home, nativeId);
+  const file = await sessionFile(home, nativeId, cwd);
   if (!file) return null;
   let seen = 0;
   for await (const record of records(file)) {
@@ -84,8 +84,8 @@ function launchSource(record: Record<string, unknown>): NativeSessionSource | nu
 const COST_STATE = Buffer.from('"type":"cost-state"');
 const COST_STATE_SEARCH_BYTES = 8 * 1024 * 1024;
 
-export async function recordedUsage(home: string, nativeId: string): Promise<Record<string, unknown> | null> {
-  const file = await sessionFile(home, nativeId);
+export async function recordedUsage(home: string, nativeId: string, cwd?: string): Promise<Record<string, unknown> | null> {
+  const file = await sessionFile(home, nativeId, cwd);
   const handle = file ? await open(file, 'r').catch(() => null) : null;
   if (!handle) return null;
   try {
@@ -103,16 +103,14 @@ export async function recordedUsage(home: string, nativeId: string): Promise<Rec
   }
 }
 
-async function mainLines(file: string): Promise<{ lines: Set<number>; cwd: string; source: NativeSessionSource | null }> {
+async function mainLines(file: string): Promise<{ lines: Set<number>; source: NativeSessionSource | null }> {
   const links = new Map<string, Link>();
   const main: { line: number; uuid: string }[] = [];
   let leaf: string | null = null;
-  let cwd = '';
   let source: NativeSessionSource | null = null;
   let line = -1;
   for await (const record of records(file)) {
     line += 1;
-    if (!cwd && typeof record.cwd === 'string') cwd = record.cwd;
     source ??= launchSource(record);
     const uuid = typeof record.uuid === 'string' ? record.uuid : null;
     if (!uuid) continue;
@@ -141,7 +139,7 @@ async function mainLines(file: string): Promise<{ lines: Set<number>; cwd: strin
     const named = link.logical ? links.get(link.logical) : undefined;
     at = named && named.line < link.line ? link.logical : lastBefore(main, link.line);
   }
-  return { lines, cwd, source };
+  return { lines, source };
 }
 
 function lastBefore(main: { line: number; uuid: string }[], line: number): string | null {

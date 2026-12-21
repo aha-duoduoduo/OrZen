@@ -12,10 +12,10 @@ import type { AcpHistorySource } from './session.ts';
 /// one JSON record a line, compressed a frame at a time. Its ACP server offers no `session/load`,
 /// so its sessions are read here. A log it cannot read is left out of the list; when there are
 /// sessions and none of them can be read, the format is said to have changed, not that there are none.
-const LOG = 'session.v4.jsonl.zstd';
+export const LOG = 'session.v4.jsonl.zstd';
 const FORMAT_CHANGED = 'DeepSeek Harness 的会话格式变了，暂时读不了旧会话';
 
-interface DshRecord { type: string; time?: number; data?: Record<string, any>; [key: string]: unknown }
+export interface DshRecord { type: string; time?: number; data?: Record<string, any>; [key: string]: unknown }
 
 interface Found { id: string; file: string | null }
 
@@ -81,7 +81,7 @@ async function sessionFolders(home: string): Promise<Found[]> {
   return found;
 }
 
-async function sessionFolder(home: string, nativeId: string): Promise<Found | null> {
+export async function sessionFolder(home: string, nativeId: string): Promise<Found | null> {
   const root = join(home, 'sessions');
   for (const folder of await directories(root)) {
     const kept = await logOf(join(root, folder, nativeId), nativeId);
@@ -104,7 +104,7 @@ async function directories(path: string): Promise<string[]> {
   return entries.filter(entry => entry.isDirectory()).map(entry => entry.name);
 }
 
-async function readLog(file: string): Promise<DshRecord[]> {
+export async function readLog(file: string): Promise<DshRecord[]> {
   // Decompressed here rather than on the thread pool: a frame is one write, and 300 logs of 400
   // frames each took 3 s that way against 2 s here, blocking up to 182 ms against 75 (2026-12-04).
   const records = zstdFrames(await readFile(file)).map(frame => zstdDecompressSync(frame).toString('utf8')).join('').split('\n').filter(Boolean).map(line => JSON.parse(line) as DshRecord);

@@ -2,6 +2,7 @@ import AppKit
 
 /// Passages quoted into the composer, above the text: each a card with the passage (two lines at
 /// most, beside a gray bar), a field under it for the note on it, and a button to take it out.
+/// Without `notes` (a side question's), the passage alone: the field below is what is asked about it.
 @MainActor
 final class QuoteTray: NSView, NSTextFieldDelegate {
     @MainActor private final class Card {
@@ -17,6 +18,7 @@ final class QuoteTray: NSView, NSTextFieldDelegate {
     private(set) var quotes: [QuoteDraft] = []
     var onChange: (([QuoteDraft]) -> Void)?
     var onReturn: (() -> Void)?
+    var notes = true
     private static let gap: CGFloat = 6
     private static var noteHeight: CGFloat { max(22, (22 * Theme.fontScale).rounded()) }
 
@@ -24,10 +26,10 @@ final class QuoteTray: NSView, NSTextFieldDelegate {
 
     var height: CGFloat {
         guard !cards.isEmpty else { return 0 }
-        return cards.reduce(0) { $0 + Self.cardHeight($1) } + Self.gap * CGFloat(cards.count - 1)
+        return cards.reduce(0) { $0 + cardHeight($1) } + Self.gap * CGFloat(cards.count - 1)
     }
 
-    private static func cardHeight(_ card: Card) -> CGFloat { 8 + card.quoteHeight + 4 + noteHeight + 8 }
+    private func cardHeight(_ card: Card) -> CGFloat { 8 + card.quoteHeight + (notes ? 4 + Self.noteHeight : 0) + 8 }
 
     func show(_ quotes: [QuoteDraft], width: CGFloat) {
         guard quotes.map(\.id) != self.quotes.map(\.id) || quotes.map(\.text) != self.quotes.map(\.text) else {
@@ -54,7 +56,7 @@ final class QuoteTray: NSView, NSTextFieldDelegate {
             card.remove.contentTintColor = Theme.t3
             card.remove.target = self
             card.remove.action = #selector(removeCard(_:))
-            for view in [card.bar, card.passage, card.note, card.remove] { card.box.addSubview(view) }
+            for view in ([card.bar, card.passage, card.remove] as [NSView]) + (notes ? [card.note] : []) { card.box.addSubview(view) }
             addSubview(card.box)
             return card
         }
@@ -88,7 +90,7 @@ final class QuoteTray: NSView, NSTextFieldDelegate {
         super.layout()
         var y: CGFloat = 0
         for card in cards {
-            let height = Self.cardHeight(card)
+            let height = cardHeight(card)
             card.box.frame = CGRect(x: 0, y: y, width: bounds.width, height: height)
             card.bar.frame = CGRect(x: 12, y: 8, width: 2, height: card.quoteHeight)
             card.passage.frame = CGRect(x: 12 + 10, y: 8, width: bounds.width - 22 - 32, height: card.quoteHeight)

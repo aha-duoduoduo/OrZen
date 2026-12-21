@@ -29,14 +29,14 @@ beforeEach(async () => {
   openLender = async () => {
     claude = new FakeDriver('claude-code');
     Object.assign(claude.capabilities, { history: true });
-    lender = await startHost({ config, agents: [claude], remote: { runs: claude }, log: () => undefined, version: packageVersion() });
+    lender = await startHost({ config, agents: [claude], remote: { runs: [claude] }, log: () => undefined, version: packageVersion() });
   };
   closeLender = () => lender.close();
   restart = async () => { await closeLender(); await openLender(); };
   await openLender();
-  const driver = new RemoteDriver({ runner: 'Mac', environment: async () => process.env, log: () => undefined });
+  const driver = new RemoteDriver({ agent: 'claude-code', name: 'Claude Code', environment: async () => process.env, log: () => undefined });
   borrower = await startHost({
-    config: await machineConfig(join(directory.path, 'borrower'), 'HK'), agents: [driver], remote: { uses: driver },
+    config: await machineConfig(join(directory.path, 'borrower'), 'HK'), agents: [driver], remote: { uses: [driver] },
     extensions: [automation({ afterRestartMs: 300 }), handoff(), relay()], log: () => undefined, version: packageVersion()
   });
   enrollMachines([lender, borrower]);

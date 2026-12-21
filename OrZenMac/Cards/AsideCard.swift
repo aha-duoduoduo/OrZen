@@ -36,6 +36,7 @@ final class AsideController: NSViewController, CardContent {
         root.onLayout = { [weak self] in self?.place() }
         expand.action = { [weak self] in self?.openInMain() }
         transcript.ownTurnsOnly = true
+        transcript.onQuote = { [weak self] in self?.ask(quote: $0) }
         transcript.scrollView.isHidden = true
         note.scaledFont = { Theme.meta() }
         note.textColor = Theme.t3
@@ -43,9 +44,13 @@ final class AsideController: NSViewController, CardContent {
         composer.placeholder = String(localized: "在旁边问一句")
         composer.onSend = { [weak self] text, done in self?.ask(text, done: done) }
         composer.text = question.draft
+        composer.quotes = question.quotes
         composer.onChange = { [weak self] in
             guard let self else { return }
-            if asideId == nil { question.draft = composer.text }
+            if asideId == nil {
+                question.draft = composer.text
+                question.quotes = composer.quotes
+            }
             view.needsLayout = true
         }
         for view in [transcript.scrollView, note, composer] as [NSView] { root.addSubview(view) }
@@ -79,7 +84,7 @@ final class AsideController: NSViewController, CardContent {
 
     func ask(quote: String) {
         _ = view
-        composer.text = AsideQuestion.quoting(quote, before: composer.text)
+        composer.quote(quote)
         focus()
     }
 
@@ -129,6 +134,7 @@ final class AsideController: NSViewController, CardContent {
 
     private func openInMain() {
         guard let asideId else { return }
+        composer.handOverEdit()
         app.selection = .conversation(host: host.id, id: asideId)
     }
 

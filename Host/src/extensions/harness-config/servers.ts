@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
-import type { NativeServer } from '../../contracts/agents.ts';
+import { REMOTE_TOOLS_SERVER, type NativeServer } from '../../contracts/agents.ts';
+import { BORROWED_AGENT_ID } from '../../contracts/borrowed-config.ts';
 import { HostError } from '../../contracts/errors.ts';
 import { MCP_SERVER_NAME } from '../../contracts/extensions.ts';
 import { stable } from '../shared/json.ts';
@@ -7,8 +8,9 @@ import { stable } from '../shared/json.ts';
 const IDENTITY: (keyof NativeServer)[] = ['command', 'args', 'env', 'cwd', 'url', 'headers'];
 const NAME = /^[A-Za-z0-9_-]+$/;
 
-export function checkServerName(name: string): void {
+export function checkServerName(name: string, agent?: string): void {
   if (!NAME.test(name) || name === MCP_SERVER_NAME) throw new HostError('invalid', `服务名只能包含字母、数字、- 与 _，且不能是 ${MCP_SERVER_NAME}`);
+  if (agent === BORROWED_AGENT_ID && name === REMOTE_TOOLS_SERVER) throw new HostError('invalid', `借用的 Harness 的服务名不能是 ${REMOTE_TOOLS_SERVER}`);
 }
 
 export function serverHash(server: NativeServer): string {

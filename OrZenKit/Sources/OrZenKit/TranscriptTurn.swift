@@ -190,9 +190,11 @@ extension TranscriptBuilder {
         for user in parts.joined where user.position > lastWork { appendUser(user, parts, turnId: turnId, into: &rows) }
     }
 
-    func appendAfterWork(_ parts: TurnParts, turnId: String, agent: String, children: [String: [Item]], into rows: inout [TranscriptRow]) {
+    /// `alerted`: what the turn has to tell the user follows, and the answer's line goes under that.
+    func appendAfterWork(_ parts: TurnParts, turnId: String, agent: String, children: [String: [Item]], alerted: Bool = false,
+                         into rows: inout [TranscriptRow]) {
         var actions: AnswerActions?
-        if let answer = parts.answer, answer.kind == "assistant", !parts.running {
+        if !alerted, let answer = parts.answer, answer.kind == "assistant", !parts.running {
             let time = parts.turn?.imported == true ? parts.turn?.completedAt : answer.completedAt ?? parts.turn?.completedAt ?? answer.createdAt
             var found = AnswerActions(turnId: turnId, itemId: answer.id, time: time)
             found.translatable = Self.mostlyEnglish(answer.text)

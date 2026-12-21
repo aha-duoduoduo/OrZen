@@ -15,21 +15,30 @@ struct InstallCommand: Decodable, Sendable, Equatable {
 }
 
 struct InstallStatus: Decodable, Sendable {
-    struct Joined: Decodable, Sendable {
-        var hostId: String
-        var name: String
-        var routes: [String]
-        var token: String
-    }
-
-    var joined: Joined?
+    var joined: InstalledMachine?
     var expired: Bool
+    /// The Host it installed, once an app added it before this panel did.
+    var added: String?
+    /// It was taken out of the owner's devices before, and its number does not join again.
+    var removed: Bool?
 }
 
 extension SettingsModel {
     func installCommand() async throws -> InstallCommand {
         guard let own = app.host(LocalHost.key) else { throw HostErrorBody(code: "offline", message: String(localized: "没有连接到这台 Mac 的 Host")) }
         return try await own.request("machines.install")
+    }
+
+    /// The name typed after the command was made: the machine takes it when the command runs.
+    func nameInstall(_ command: InstallCommand, _ name: String) async {
+        guard let own = app.host(LocalHost.key) else { return }
+        let _: JSONValue? = try? await own.request("machines.install", ["id": .string(command.id), "name": .string(name)])
+    }
+
+    /// The command no longer works, and what it reported is not added.
+    func cancelInstall(_ command: InstallCommand) async {
+        guard let own = app.host(LocalHost.key) else { return }
+        let _: JSONValue? = try? await own.request("machines.installCancel", ["id": .string(command.id)])
     }
 
     func tunnelOn() async -> Bool? {
@@ -51,19 +60,24 @@ extension SettingsModel {
 
     func completeInstall(_ command: InstallCommand, name: () -> String, step: @MainActor (String) -> Void) async -> String? {
         guard let own = app.host(LocalHost.key) else { return String(localized: "没有连接到这台 Mac 的 Host") }
-        var joined: InstallStatus.Joined?
-        while joined == nil {
+        var joined: InstalledMachine?
+        var added: String?
+        while joined == nil, added == nil {
             try? await Task.sleep(for: .seconds(2))
             if Task.isCancelled { return nil }
             guard let status: InstallStatus = try? await own.request("machines.installStatus", ["id": .string(command.id)]) else { continue }
             if status.expired { return String(localized: "命令已过期，请重新生成") }
+            if status.removed == true { return String(localized: "这台服务器以前被移除过，不能再加入") }
             joined = status.joined
+            added = status.added
         }
-        guard let joined else { return nil }
         let given = name().trimmingCharacters(in: .whitespacesAndNewlines)
-        step(String(localized: "正在添加 \(given.isEmpty ? joined.name : given)…"))
-        if let error = await addMachine(addresses: joined.routes.joined(separator: "\n"), token: joined.token) { return error }
-        guard !given.isEmpty, given != joined.name, let record = app.machines.first(where: { $0.hostId == joined.hostId }) else { return nil }
+        if let joined {
+            step(String(localized: "正在添加 \(given.isEmpty ? joined.name : given)…"))
+            if let error = await addMachine(addresses: joined.routes.joined(separator: "\n"), token: joined.token) { return error }
+        }
+        let hostId = joined?.hostId ?? added
+        guard !given.isEmpty, let record = app.machines.first(where: { $0.hostId == hostId }), given != record.name else { return nil }
         if let host = app.host(record.id) { for _ in 0..<30 where !host.isConnected { try? await Task.sleep(for: .seconds(1)) } }
         do {
             try await app.renameMachine(record.id, to: given)

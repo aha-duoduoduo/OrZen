@@ -22,10 +22,15 @@ export class PiRpc extends EventEmitter<{ event: [PiRecord]; exit: [number | nul
     return rpc;
   }
 
-  /// Sends a command and resolves with its response data; a failed command rejects.
-  command<T = any>(type: string, fields: Record<string, unknown> = {}): Promise<T> {
+  get alive(): boolean {
+    return this.#process.alive;
+  }
+
+  /// Sends a command and resolves with its response data; a failed command rejects. Pass `null`
+  /// for `timeoutMs` when the command runs a model call and should wait for Pi's own reply or exit.
+  command<T = any>(type: string, fields: Record<string, unknown> = {}, timeoutMs: number | null = REQUEST_TIMEOUT_MS): Promise<T> {
     const id = String(this.#next++);
-    return this.#process.call<T>(id, { id, type, ...fields }, type, REQUEST_TIMEOUT_MS);
+    return this.#process.call<T>(id, { id, type, ...fields }, type, timeoutMs);
   }
 
   send(record: Record<string, unknown>): void {

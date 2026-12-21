@@ -218,14 +218,16 @@ export class ConversationRunner {
   }
 
   /// The native session cannot go on, whatever is sent: the conversation's records stand, so the
-  /// same turn runs again in a new session handed them, once. The turn ends with the first failure
+  /// same turn runs again, once: in that session where another machine has it, otherwise in a new
+  /// session handed them. The turn ends with the first failure
   /// when that cannot be done or the user stopped it meanwhile.
   async #rebuild(failed: Extract<AgentEvent, { type: 'turnEnded' }>): Promise<void> {
     const store = this.#deps.store;
     const turn = store.turn(this.#turnId!);
     const userItem = turn?.userItemId ? store.item(turn.userItemId) : null;
     const agent = this.#agent;
-    const model = this.#thread?.model ?? null;
+    const kept = this.#thread;
+    const model = kept?.model ?? null;
     this.#deps.log('runner.session.rebuild', { conversationId: this.conversationId, agent, error: failed.failure?.message });
     try {
       if (!turn || !userItem || !agent) throw new Error('这一轮没有可以重发的消息');
@@ -236,8 +238,10 @@ export class ConversationRunner {
       this.#agent = null;
       this.#thread = null;
       await session?.close();
+      const elsewhere = kept?.nativeId ? await this.#deps.driver(agent).sessionElsewhere?.(kept.nativeId, kept.state).catch(() => null) : null;
       if (this.#stoppedBy) return this.#turnEnded({ type: 'turnEnded', status: 'interrupted', failure: null, usage: null, durationMs: null });
-      this.#write(tx => {
+      if (elsewhere && kept) this.#write(tx => transitions.updateThread(tx, kept.id, { state: elsewhere }));
+      else this.#write(tx => {
         transitions.freshThread(tx, this.conversationId, agent, model);
         transitions.appendItem(tx, {
           conversationId: this.conversationId, turnId: turn.id, kind: 'notice', status: 'completed',
@@ -326,6 +330,7 @@ export class ConversationRunner {
     this.#session = null;
     this.#agent = null;
     this.#thread = null;
+    this.#threadPatch = {};
     await session?.close();
     this.#refreshBackground(null);
   }
@@ -356,6 +361,11 @@ export class ConversationRunner {
     const current = this.#conversation();
     if (current.agent === agent) this.#pendingSettings = null;
     const settings = current.agent === agent ? current : conversation;
+    // What the session says it keeps while it opens is its own, kept for the record it turns out to
+    // have: a new native session gets a record of its own, and one that fails to open leaves none.
+    const held = this.#thread;
+    this.#thread = null;
+    this.#threadPatch = {};
     const opening = driver.open({
       conversationId: this.conversationId,
       nativeId: resumed?.nativeId ?? null,
@@ -378,6 +388,8 @@ export class ConversationRunner {
     const session = await opening.catch(error => {
       // What was written stays in the native session: the next try must not write it again.
       if (written && previous?.nativeId) seen(previous.id);
+      this.#thread = held;
+      this.#threadPatch = {};
       throw error;
     });
     // An agent that cannot resume starts a new native session; it backs the conversation from now on.

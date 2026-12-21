@@ -2,6 +2,7 @@ import type { ChildProcess } from 'node:child_process';
 import { claudeCompactWindow } from '../compaction.ts';
 import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import type {
   CanUseTool, EffortLevel, Options, PermissionMode, Query, SDKRateLimitInfo, SDKUserMessage
 } from '@anthropic-ai/claude-agent-sdk';
@@ -21,6 +22,7 @@ import { ended, startedBy } from '../processes.ts';
 import { mcpServers, trustedPrefixes } from './mcp.ts';
 import { machineToolDecision, REMOTE_OWN_TOOLS } from './remote.ts';
 import { errorText } from '../../contracts/errors.ts';
+import { parseObject } from '../jsonl.ts';
 
 interface ClaudeSessionDependencies {
   query: (input: { prompt: AsyncIterable<SDKUserMessage>; options: Options }) => Query;
@@ -56,7 +58,9 @@ export class ClaudeSession implements AgentSession {
   #trace: AgentTrace | null;
   #rateLimit: ((info: SDKRateLimitInfo) => void) | null;
   #permissionMode: string;
-  #remote: boolean;
+  #cwd: string;
+  #environment: () => Promise<NodeJS.ProcessEnv>;
+  #remote: { cwd: string } | null;
   #turnOpen = false;
   #steered = false;
   #interrupted = false;
@@ -72,19 +76,22 @@ export class ClaudeSession implements AgentSession {
   /// task notification, is not the turn's end (2026-12-12: two senders got "no answer", and the work
   /// went on in a turn nobody waited for).
   #opening: string | null = null;
-  #unnamed: string | null;
+  #unnamed: { home: string; cwd: string } | null;
   #finished: Promise<void>;
   #exited: Promise<unknown>;
 
   private constructor(state: {
     nativeId: string; model: string | null; query: Query; input: InputQueue; emit: (event: AgentEvent) => void;
-    log: Log; usage: UsageTotals; trusted: string[]; trace: AgentTrace | null; permissionMode: string; remote: boolean;
-    rateLimit: ((info: SDKRateLimitInfo) => void) | null; record: string | null; unnamed: string | null; exited: Promise<unknown>;
+    log: Log; usage: UsageTotals; trusted: string[]; trace: AgentTrace | null; permissionMode: string; cwd: string;
+    environment: () => Promise<NodeJS.ProcessEnv>; remote: { cwd: string } | null;
+    rateLimit: ((info: SDKRateLimitInfo) => void) | null; record: string | null; unnamed: { home: string; cwd: string } | null; exited: Promise<unknown>;
   }) {
     this.#unnamed = state.unnamed;
     const record = state.record;
     this.#mapper = new ClaudeMessageMapper(taskId => record ? subagentCall(record, taskId) : null);
     this.#rateLimit = state.rateLimit;
+    this.#cwd = state.cwd;
+    this.#environment = state.environment;
     this.#remote = state.remote;
     this.nativeId = state.nativeId;
     this.model = state.model;
@@ -117,12 +124,17 @@ export class ClaudeSession implements AgentSession {
     const canUseTool: CanUseTool = (toolName, toolInput, context) =>
       session ? session.#permission(toolName, toolInput, context) : Promise.resolve({ behavior: 'deny', message: '会话尚未就绪' });
     const permissionMode = (options.permissionMode ?? 'default') as PermissionMode;
-    const model = options.model;
+    const model = namedModel(options.model);
+    const environment = await dependencies.environment();
+    // Resuming without a model leaves Claude Code 2.1.353 on the session's previous model; passing
+    // "default" or setModel(undefined) skips settings.json's model (including suffixes like [1m])
+    // and env.ANTHROPIC_MODEL (measured 2026-12-20).
+    const launchModel = model ?? (options.nativeId ? await defaultClaudeModel(environment, options.cwd, Boolean(options.remote)) : null);
     const sdkOptions: Options = {
       cwd: options.cwd,
       pathToClaudeCodeExecutable: dependencies.claudePath,
       env: {
-        ...(await dependencies.environment()), [CONVERSATION_VARIABLE]: options.conversationId,
+        ...environment, [CONVERSATION_VARIABLE]: options.conversationId,
         ...(options.remote ? { ENABLE_TOOL_SEARCH: 'false' } : {})
       },
       ...(options.remote ? {
@@ -150,7 +162,7 @@ export class ClaudeSession implements AgentSession {
       },
       mcpServers: mcpServers(options.mcpServers),
       stderr: line => dependencies.log('claude.stderr', { nativeId, line: line.slice(0, 2000) }),
-      ...(model ? { model } : {}),
+      ...(launchModel ? { model: launchModel } : {}),
       ...(options.effort ? { effort: options.effort as EffortLevel } : {}),
       ...(options.compactAt || options.remote ? {
         settings: {
@@ -161,10 +173,10 @@ export class ClaudeSession implements AgentSession {
       ...(options.nativeId ? { resume: options.nativeId } : { sessionId: nativeId })
     };
     const saved = (options.state as SavedState | null)?.usage;
-    const usage = saved ?? (options.nativeId ? (await recordedUsage(claudeHome(sdkOptions.env ?? {}), options.nativeId)) as UsageTotals | null : null) ?? {};
+    const usage = saved ?? (options.nativeId ? (await recordedUsage(claudeHome(sdkOptions.env ?? {}), options.nativeId, options.cwd)) as UsageTotals | null : null) ?? {};
     // Its record, where Claude Code notes which call started each subagent: one started before
     // this process may be sent a message and work again.
-    const record = options.nativeId ? await sessionFile(claudeHome(sdkOptions.env ?? {}), options.nativeId) : null;
+    const record = options.nativeId ? await sessionFile(claudeHome(sdkOptions.env ?? {}), options.nativeId, options.cwd) : null;
     const { result: query, child } = startedBy(() => dependencies.query({ prompt: input, options: sdkOptions }));
     if (child) dependencies.onProcess?.(child);
     else dependencies.log('claude.process.unknown', { nativeId });
@@ -174,15 +186,17 @@ export class ClaudeSession implements AgentSession {
       trace: dependencies.trace ?? null,
       rateLimit: dependencies.rateLimit ?? null,
       permissionMode,
-      remote: options.remote === true,
+      cwd: options.cwd,
+      environment: dependencies.environment,
+      remote: options.remote ?? null,
       record,
-      unnamed: options.nativeId ? null : claudeHome(sdkOptions.env ?? {})
+      unnamed: options.nativeId ? null : { home: claudeHome(sdkOptions.env ?? {}), cwd: options.cwd }
     });
     return session;
   }
 
   async send(input: AgentTurnInput): Promise<void> {
-    const message = await userMessage(input, this.#remote);
+    const message = await userMessage(input, Boolean(this.#remote));
     this.#turnOpen = true;
     this.#steered = false;
     this.#interrupted = false;
@@ -196,7 +210,7 @@ export class ClaudeSession implements AgentSession {
   async steer(input: AgentTurnInput): Promise<void> {
     if (!this.#turnOpen) throw new Error('当前没有正在运行的一轮');
     // Read first: an attachment that cannot be read leaves the turn as it was, not waiting on it.
-    const message = await userMessage(input, this.#remote);
+    const message = await userMessage(input, Boolean(this.#remote));
     if (!this.#turnOpen) throw new Error('当前没有正在运行的一轮');
     this.#steered = true;
     this.#joined.add(message, input.fromUser === true, this.#compactTurn || this.#mapper.compacting);
@@ -214,7 +228,8 @@ export class ClaudeSession implements AgentSession {
 
   async update(settings: AgentSettings): Promise<'applied' | 'restart'> {
     if (settings.model !== undefined) {
-      await this.#query.setModel(namedModel(settings.model) ?? undefined);
+      const chosen = namedModel(settings.model) ?? await defaultClaudeModel(await this.#environment(), this.#cwd, Boolean(this.#remote));
+      await this.#query.setModel(chosen);
     }
     if (settings.effort === null) return 'restart';
     if (settings.effort !== undefined) await this.#query.applyFlagSettings({ effortLevel: settings.effort as EffortLevel });
@@ -331,7 +346,7 @@ export class ClaudeSession implements AgentSession {
           this.#calls.clear();
           this.#emit({ type: 'state', state: { usage: totals } satisfies SavedState });
           // Before the turn ends, which is when the Host titles it otherwise.
-          if (this.#unnamed) await this.#ownTitle(this.#unnamed);
+          if (this.#unnamed) await this.#ownTitle(this.#unnamed.home, this.#unnamed.cwd);
           this.#emit({
             type: 'turnEnded', ...ended, usage, durationMs: null, nativeTurnId: this.#mapper.lastEntryId
           });
@@ -361,9 +376,9 @@ export class ClaudeSession implements AgentSession {
 
   /// The name Claude Code gave the session from its first message, with its own small model, as it
   /// does in the terminal (2.1.318: an "ai-title" line in its record, written as the turn starts).
-  async #ownTitle(home: string): Promise<void> {
+  async #ownTitle(home: string, cwd: string): Promise<void> {
     this.#unnamed = null;
-    const title = await aiTitle(home, this.nativeId).catch(error => {
+    const title = await aiTitle(home, this.nativeId, cwd).catch(error => {
       this.#log('claude.title.failed', { nativeId: this.nativeId, error: errorText(error) });
       return null;
     });
@@ -385,7 +400,7 @@ export class ClaudeSession implements AgentSession {
     context: Parameters<CanUseTool>[2]
   ): Promise<Awaited<ReturnType<CanUseTool>>> {
     if (this.#trusted.some(prefix => toolName.startsWith(prefix))) return Promise.resolve({ behavior: 'allow', updatedInput: input });
-    const decided = this.#remote ? machineToolDecision(toolName, this.#permissionMode) : null;
+    const decided = this.#remote ? machineToolDecision(toolName, input, this.#permissionMode, this.#remote) : null;
     if (decided === 'allow') return Promise.resolve({ behavior: 'allow', updatedInput: input });
     if (decided === 'deny') return Promise.resolve({ behavior: 'deny', message: '先出计划的模式下不能修改文件或运行命令' });
     const refusal = refusedWhenBypassed(this.#permissionMode, context);
@@ -421,6 +436,28 @@ export class ClaudeSession implements AgentSession {
 
 export function namedModel(model: string | null | undefined): string | null {
   return model && model !== 'default' ? model : null;
+}
+
+/// The model a fresh "default" session runs, matching Claude Code 2.1.353's precedence: process
+/// ANTHROPIC_MODEL, then env.ANTHROPIC_MODEL and `model` across local, project and user settings
+/// (user only when lent, matching settingSources), else "default".
+async function defaultClaudeModel(environment: NodeJS.ProcessEnv, cwd: string, remote: boolean): Promise<string> {
+  const nonEmpty = (value: unknown) => typeof value === 'string' && value.trim() ? value.trim() : null;
+  const fromProcess = nonEmpty(environment.ANTHROPIC_MODEL);
+  if (fromProcess) return fromProcess;
+  const files = remote
+    ? [join(claudeHome(environment), 'settings.json')]
+    : [join(cwd, '.claude', 'settings.local.json'), join(cwd, '.claude', 'settings.json'), join(claudeHome(environment), 'settings.json')];
+  const layers = await Promise.all(files.map(file => readFile(file, 'utf8').then(parseObject, () => null)));
+  for (const layer of layers) {
+    const fromEnv = nonEmpty((layer?.env as Record<string, unknown> | undefined)?.ANTHROPIC_MODEL);
+    if (fromEnv) return fromEnv;
+  }
+  for (const layer of layers) {
+    const fromModel = nonEmpty(layer?.model);
+    if (fromModel) return fromModel;
+  }
+  return 'default';
 }
 
 async function userMessage(input: AgentTurnInput, remote: boolean): Promise<SDKUserMessage> {

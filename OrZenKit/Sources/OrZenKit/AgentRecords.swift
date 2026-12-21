@@ -79,6 +79,13 @@ public struct AgentInfo: Codable, Sendable, Equatable, Hashable, Identifiable {
     public var options: [SettingSpec]?
     public var login: AgentLogin?
     public var setup: AgentSetup?
+    /// Borrowed from another machine: its own name and that machine's. `name` has both.
+    public var borrowed: Borrowed?
+
+    public struct Borrowed: Codable, Sendable, Equatable, Hashable {
+        public var name: String
+        public var machine: String
+    }
 
     public var defaultPermission: String? {
         options?.first { $0.key == "defaultPermissionMode" }?.value?.string ?? permissionModes.first?.id

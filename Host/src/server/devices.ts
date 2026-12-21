@@ -28,6 +28,11 @@ export class Devices {
     this.#ownerToken = ownerToken;
   }
 
+  /// No owner token: every connection is taken as the owner's.
+  get open(): boolean {
+    return !this.#ownerToken;
+  }
+
   authenticate(presented: string): Access | null {
     if (!this.#ownerToken) return { kind: 'owner' };
     if (equal(presented, this.#ownerToken)) return { kind: 'owner' };

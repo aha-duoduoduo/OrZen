@@ -49,7 +49,7 @@ export class CodexAppServer extends EventEmitter<{
     try {
       const initialized = await server.request<{ userAgent?: string }>('initialize', {
         clientInfo: { name: 'orzen-host', title: 'OrZen', version: options.hostVersion },
-        capabilities: { experimentalApi: false, optOutNotificationMethods: OPT_OUT }
+        capabilities: { experimentalApi: true, optOutNotificationMethods: OPT_OUT }
       });
       server.version = /\/(\S+)/.exec(initialized.userAgent ?? '')?.[1] ?? null;
     } catch (error) {

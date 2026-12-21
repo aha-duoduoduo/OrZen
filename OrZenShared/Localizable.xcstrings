@@ -398,6 +398,16 @@
         }
       }
     },
+    "%@（%@）": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ (%2$@)"
+          }
+        }
+      }
+    },
     "%@（默认）": {
       "localizations": {
         "en": {
@@ -3219,6 +3229,16 @@
         }
       }
     },
+    "这台服务器以前被移除过，不能再加入": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This server was removed before and can't join again."
+          }
+        }
+      }
+    },
     "和": {
       "localizations": {
         "en": {
@@ -5799,6 +5819,16 @@
           "stringUnit": {
             "state": "new",
             "value": "新版本没能启动，已回到 %1$@：%2$@"
+          }
+        }
+      }
+    },
+    "新版本的端侧模型": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "On-Device Model for the Update"
           }
         }
       }

@@ -10,6 +10,7 @@ public final class VoiceCustomRuntime: @unchecked Sendable {
     private var resident: Resident?
     private var idleTimer: DispatchWorkItem?
     private var teardownAfterActive = false
+    private var afterUtterance: [@Sendable () -> Void] = []
 
     private struct JSBox: @unchecked Sendable {
         let value: JSValue
@@ -109,7 +110,31 @@ public final class VoiceCustomRuntime: @unchecked Sendable {
             self.teardownAfterActive = false
             self.resident?.dispose(interruptReason: reason)
             self.resident = nil
+            self.runAfterUtterance()
         }
+    }
+
+    /// Runs `work` once nothing is being listened to (at once, or as the utterance going on ends)
+    /// with the service unloaded, so the next press loads what `work` put in place: an utterance
+    /// begun with a version's script never reads the next version's files.
+    public func replaceWhenIdle(_ work: @escaping @Sendable () -> Void) {
+        jsQueue.async { [weak self] in
+            guard let self else { return }
+            if self.resident?.utteranceActive == true {
+                self.afterUtterance.append(work)
+                return
+            }
+            self.cancelIdleTimer()
+            self.resident?.dispose()
+            self.resident = nil
+            work()
+        }
+    }
+
+    private func runAfterUtterance() {
+        let works = afterUtterance
+        afterUtterance = []
+        for work in works { work() }
     }
 
     /// Disposes immediately when idle, or defers disposal until the current utterance settles
@@ -237,11 +262,12 @@ public final class VoiceCustomRuntime: @unchecked Sendable {
         res.finishGuard = nil
         res.activeEmit = nil
         res.utteranceActive = false
-        let disposeNow = !keepAlive || teardownAfterActive
+        let disposeNow = !keepAlive || teardownAfterActive || !afterUtterance.isEmpty
         teardownAfterActive = false
         if disposeNow {
             res.dispose()
             resident = nil
+            runAfterUtterance()
         } else {
             scheduleIdleTimer()
         }

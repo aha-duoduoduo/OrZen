@@ -1,6 +1,6 @@
-import type { AgentEvent, AgentItemEvent } from '../../contracts/agents.ts';
+import { REMOTE_TOOLS_SERVER, type AgentEvent, type AgentItemEvent } from '../../contracts/agents.ts';
 import type { Failure, FailureClass, ItemKind, ItemStatus, ModelUsage, Question } from '../../contracts/records.ts';
-import { inlineMedia, withoutInlineData } from '../tools.ts';
+import { classifyTool, inlineMedia, withoutInlineData } from '../tools.ts';
 
 type CodexItem = Record<string, any> & { id: string; type: string };
 
@@ -51,6 +51,12 @@ export function itemEvent(threadId: string, value: unknown, phase: 'started' | '
       });
     }
     case 'mcpToolCall':
+      if (item.server === REMOTE_TOOLS_SERVER) {
+        const { kind, data } = classifyTool(String(item.tool), item.arguments ?? {});
+        return withMedia(tool(nativeId, kind, item.status, done, {
+          ...data, ...(item.result != null ? { output: textOf(item.result) } : {}), ...(item.error != null ? { output: textOf(item.error) } : {})
+        }), item.result);
+      }
       return withMedia(tool(nativeId, 'tool', item.status, done, {
         tool: `${item.server}/${item.tool}`, server: item.server, name: item.tool, input: item.arguments ?? {},
         ...(item.result != null ? { output: textOf(item.result) } : {}),

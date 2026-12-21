@@ -36,10 +36,10 @@ function app(port: number) {
 test('apps that connect again while the Host closes do not hold it open', { timeout: 20_000 }, async () => {
   const claude = new FakeDriver('claude-code');
   const config = await machineConfig(join(directory.path, 'runner'), 'Mac');
-  const start = () => startHost({ config, agents: [claude], remote: { runs: claude }, log: () => undefined, version: packageVersion() });
+  const start = () => startHost({ config, agents: [claude], remote: { runs: [claude] }, log: () => undefined, version: packageVersion() });
   let runner = await start();
-  const driver = new RemoteDriver({ runner: 'Mac', environment: async () => process.env, log: () => undefined });
-  const user = await startHost({ config: await machineConfig(join(directory.path, 'user'), 'HK'), agents: [driver], remote: { uses: driver }, log: () => undefined, version: packageVersion() });
+  const driver = new RemoteDriver({ agent: 'claude-code', name: 'Claude Code', environment: async () => process.env, log: () => undefined });
+  const user = await startHost({ config: await machineConfig(join(directory.path, 'user'), 'HK'), agents: [driver], remote: { uses: [driver] }, log: () => undefined, version: packageVersion() });
   const apps = app(runner.port);
   const client = await connect(user.port);
   let closing: Promise<void> | null = null;

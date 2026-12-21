@@ -1,0 +1,154 @@
+{
+ "info": {
+  "id": "ses_d69b01defffe7RsTdRrER13tmu",
+  "projectID": "4a312f4b891a662fabaeca5862c2c39b237c0826",
+  "model": {
+   "id": "deepseek-v4.1-flash-free",
+   "providerID": "opencode",
+   "variant": "default"
+  },
+  "cost": 0,
+  "tokens": {
+   "input": 20909,
+   "output": 64,
+   "reasoning": 70,
+   "cache": {
+    "read": 4608,
+    "write": 0
+   }
+  },
+  "outcome": "succeeded",
+  "time": {
+   "created": 1797818147367,
+   "updated": 1797818151485,
+   "busy": 1797818147720,
+   "idle": 1797818151498
+  },
+  "title": "Read note.txt contents",
+  "location": {
+   "directory": "/work"
+  }
+ },
+ "messages": [
+  {
+   "id": "msg_2964fe22f001Fg1tW9Oid9CJGw",
+   "time": {
+    "created": 1797818147747
+   },
+   "text": "Run the shell command: cat note.txt and tell me what it printed.",
+   "files": [],
+   "type": "user"
+  },
+  {
+   "id": "msg_2964fe3b6001hiDCLGWac7hp5h",
+   "time": {
+    "created": 1797818147770,
+    "firstToken": 1797818149207,
+    "streamed": 1797818149466,
+    "completed": 1797818149825
+   },
+   "type": "assistant",
+   "agent": "build",
+   "model": {
+    "id": "deepseek-v4.1-flash-free",
+    "providerID": "opencode",
+    "variant": "default"
+   },
+   "content": [
+    {
+     "type": "reasoning",
+     "text": "The user wants me to run `cat note.txt` and report what it printed. Let me do that.\n\n",
+     "native": {
+      "reasoningField": "reasoning_content"
+     },
+     "time": {
+      "created": 1797818149208,
+      "completed": 1797818149460
+     }
+    },
+    {
+     "type": "tool",
+     "id": "call_b02daa2783d34bd996c255af",
+     "name": "shell",
+     "executed": false,
+     "state": {
+      "status": "completed",
+      "input": {
+       "command": "cat note.txt"
+      },
+      "content": [
+       {
+        "type": "text",
+        "text": "zorp-frindle-42\n"
+       }
+      ],
+      "metadata": {
+       "status": "completed",
+       "truncated": false,
+       "exit": 0
+      }
+     },
+     "time": {
+      "created": 1797818149386,
+      "ran": 1797818149464,
+      "completed": 1797818149823
+     }
+    }
+   ],
+   "finish": "tool-calls",
+   "rawFinish": "tool_calls",
+   "cost": 0,
+   "tokens": {
+    "input": 10686,
+    "output": 39,
+    "reasoning": 23,
+    "cache": {
+     "read": 1792,
+     "write": 0
+    }
+   }
+  },
+  {
+   "id": "msg_2964febcd001ACluKGu2bWRth2",
+   "time": {
+    "created": 1797818149842,
+    "firstToken": 1797818151419,
+    "streamed": 1797818151482,
+    "completed": 1797818151485
+   },
+   "type": "assistant",
+   "agent": "build",
+   "model": {
+    "id": "deepseek-v4.1-flash-free",
+    "providerID": "opencode",
+    "variant": "default"
+   },
+   "content": [
+    {
+     "type": "text",
+     "text": "`cat note.txt` 输出的内容是：\n\n```\nzorp-frindle-42\n```"
+    }
+   ],
+   "finish": "stop",
+   "rawFinish": "stop",
+   "cost": 0,
+   "tokens": {
+    "input": 9999,
+    "output": 20,
+    "reasoning": 1,
+    "cache": {
+     "read": 2560,
+     "write": 0
+    }
+   }
+  },
+  {
+   "id": "msg_2964ff24a001HWmE4zRVu46vOj",
+   "time": {
+    "created": 1797818151498
+   },
+   "type": "idle",
+   "outcome": "succeeded"
+  }
+ ]
+}

@@ -5,6 +5,8 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, test } from 'node:test';
 import { antigravityFlavor, antigravityProgram, antigravitySignedIn } from '../src/agents/acp/antigravity.ts';
 import { AcpDriver } from '../src/agents/acp/driver.ts';
+import { fitted, type AcpAgentConfig } from '../src/agents/acp/session.ts';
+import type { AgentEvent } from '../src/contracts/agents.ts';
 import type { Host } from '../src/app.ts';
 import type { Extension } from '../src/contracts/extensions.ts';
 import type { Question } from '../src/contracts/records.ts';
@@ -15,15 +17,21 @@ let directory: ReturnType<typeof temporaryDirectory>;
 let host: Host;
 let driver: AcpDriver;
 
-function antigravity(env: Record<string, string> = {}, ignoreHistoryFolders: string[] = []): AcpDriver {
+function config(env: Record<string, string> = {}, ignoreHistoryFolders: string[] = []): AcpAgentConfig {
   const path = join(directory.path, 'agy');
   writeFileSync(path, `#!/bin/sh\nexec node --disable-warning=ExperimentalWarning ${join(import.meta.dirname, 'fake-agy.ts')} "$@"\n`);
   chmodSync(path, 0o755);
-  return new AcpDriver({
+  return {
     id: 'antigravity', name: 'Antigravity', command: path, args: ['acp'],
     env: { FAKE_AGY_LOG: join(directory.path, 'agy.log'), ...env }, flavor: antigravityFlavor,
     ...(ignoreHistoryFolders.length ? { ignoreHistoryFolders } : {})
-  }, { environment: async () => process.env, hostVersion: 'test', dataDirectory: directory.path, log: () => undefined });
+  };
+}
+
+const driverOptions = () => ({ environment: async () => process.env, hostVersion: 'test', dataDirectory: directory.path, log: () => undefined });
+
+function antigravity(env: Record<string, string> = {}, ignoreHistoryFolders: string[] = []): AcpDriver {
+  return new AcpDriver(config(env, ignoreHistoryFolders), driverOptions());
 }
 
 const probe: Extension = {
@@ -160,6 +168,40 @@ test('完全放开 is OrZen\'s own mode beside its four: the session asks as in 
   assert.equal(texts(open.conversationId, 'assistant').at(-1)?.data.text, '审批：deny');
 });
 
+test('lent to another machine, it runs as an agent of none of its own tools with the user-wide rules, reads there unasked, changes files there where its mode allows, and asks for commands', async () => {
+  const home = join(directory.path, 'home');
+  mkdirSync(join(home, '.gemini', 'config'), { recursive: true });
+  writeFileSync(join(home, '.gemini', 'config', 'AGENTS.md'), 'RULE-OF-THE-USER\n');
+  const lent = new AcpDriver({ ...config(), rulesFile: async () => join(home, '.gemini', 'config', 'AGENTS.md') }, driverOptions());
+  assert.equal(lent.lends, true);
+  const folder = join(directory.path, 'lent');
+  mkdirSync(folder);
+  for (const [mode, expected] of [['default', 'Read=allow，Write=deny，Bash=deny'], ['accept-edits', 'Read=allow，Write=allow，Bash=deny']] as const) {
+    const events: AgentEvent[] = [];
+    const asked: string[] = [];
+    const session = await lent.open({
+      conversationId: `c-${mode}`, nativeId: null, state: null, cwd: folder, model: null, effort: null, permissionMode: mode,
+      instructions: 'ORZEN-SAYS', mcpServers: [], attachmentDirectory: folder, remote: { cwd: '/b/p' }
+    }, event => {
+      events.push(event);
+      if (event.type === 'request' && event.data.request === 'permission') {
+        asked.push(`${String(event.data.tool)} ${String(event.data.action)} ${JSON.stringify(event.data.input)}`);
+        event.respond({ decision: 'deny' });
+      }
+    });
+    await session.send({ messageId: 'm', text: '借用方的工具', attachments: [], context: [] });
+    await waitFor(() => events.some(event => event.type === 'turnEnded') || undefined);
+    const said = events.flatMap(event => event.type === 'item' && event.kind === 'assistant' ? [String(event.data.text)] : []).join('');
+    assert.equal(said, `审批：${expected}`, mode);
+    assert.equal(asked.at(-1), 'mcp__machine__Bash command {"command":"ls"}', '问的是借用方的命令');
+    await session.close();
+  }
+  assert.match(readFileSync(join(folder, '.agents', 'agents', 'orzen-remote.md'), 'utf8'), /excludeDefaultComponents: true/);
+  const opened = readFileSync(join(directory.path, 'agy.log'), 'utf8').split('\n').filter(line => line.includes('"newSession"') && line.includes('ORZEN-SAYS')).map(line => JSON.parse(line));
+  assert.deepEqual(opened[0].args.slice(-2), ['--agent', 'orzen-remote']);
+  assert.match(JSON.stringify(opened[0].newSession._meta), /ORZEN-SAYS\\n\\nRULE-OF-THE-USER/);
+});
+
 test('back to its default from 完全放开, it asks again', async () => {
   const open = await send('写文件');
   await finished(open.turnId);
@@ -291,4 +333,56 @@ test('ACP history import lists newest first, decodes %20 paths, skips internal f
   } finally {
     client.socket.close();
   }
+});
+
+test('lent to another machine, a file sent with a message is named by its path there, to be read with that machine\'s tools', async () => {
+  const lent = new AcpDriver(config(), driverOptions());
+  const folder = join(directory.path, 'lent');
+  mkdirSync(folder);
+  const events: AgentEvent[] = [];
+  const session = await lent.open({
+    conversationId: 'c-file', nativeId: null, state: null, cwd: folder, model: null, effort: null, permissionMode: 'default',
+    instructions: null, mcpServers: [], attachmentDirectory: folder, remote: { cwd: '/b/p' }
+  }, event => events.push(event));
+  await session.send({ messageId: 'm', text: '看看这个', attachments: [{ id: 'a1', name: 'notes.pdf', mimeType: 'application/pdf', path: '/b/attachments/a1.pdf' }], context: [] });
+  await waitFor(() => events.some(event => event.type === 'turnEnded') || undefined);
+  const turns = JSON.parse(readFileSync(`${join(directory.path, 'agy.log')}.sessions`, 'utf8')) as Record<string, { text: string }[]>;
+  assert.match(turns[session.nativeId]![0]!.text, /\[Attached file: notes\.pdf at \/b\/attachments\/a1\.pdf\]/);
+  await session.close();
+});
+
+test('history written into a session of a new id is taken only once that session starts; otherwise the old one goes on, to be handed the history as text', async () => {
+  const folder = join(directory.path, 'project');
+  mkdirSync(folder);
+  const open = (unknown: string, writeHistory: AcpAgentConfig['writeHistory']) => {
+    const events: AgentEvent[] = [];
+    const agent = new AcpDriver({ ...config({ FAKE_AGY_UNKNOWN: unknown }), writeHistory }, driverOptions());
+    return agent.open({
+      conversationId: 'c-history', nativeId: 'agy-chat', state: null, cwd: folder, model: null, effort: null, permissionMode: 'default',
+      instructions: null, mcpServers: [], attachmentDirectory: folder, history: [{ type: 'user', text: 'lorem' }]
+    }, event => events.push(event)).then(session => ({ session, written: events.some(event => event.type === 'historyWritten') }));
+  };
+  for (const [unknown, write, nativeId, written] of [
+    ['agy-imported', async () => 'agy-imported', 'agy-chat', false],
+    ['none', async () => 'agy-imported', 'agy-imported', true],
+    ['none', async () => { throw new Error('导入失败'); }, 'agy-chat', false]
+  ] as const) {
+    const { session, written: was } = await open(unknown, write);
+    assert.deepEqual([session.nativeId, was], [nativeId, written]);
+    await session.close();
+  }
+});
+
+// 2026-12-21: Antigravity 1.6.1 cuts a prompt past 200,000 bytes from its end, the message first,
+// and answers nothing; what other extensions and attachments add counts too.
+test('what goes before the message is shortened until the prompt fits the bytes the agent takes, never the message', () => {
+  const context = [`交接 ${'字'.repeat(70_000)}`, 'a short note'];
+  const kept = fitted(context, Buffer.byteLength('你来'.repeat(300)), 200_000);
+  assert.ok(kept.reduce((sum, part) => sum + Buffer.byteLength(part), Buffer.byteLength('你来'.repeat(300))) <= 200_000);
+  assert.match(kept[0]!, /^交接 字+\n…\[\d+ characters left out\]…\n字+$/);
+  assert.equal(kept[1], 'a short note');
+  assert.deepEqual(fitted(context, 10, undefined), context);
+  assert.ok(fitted([`${'字'.repeat(10_000)}`], 0, 15_000)[0]!.length > 4_000, '按字节截，不多删');
+  assert.throws(() => fitted([], 200_001, 200_000), /超过/);
+  assert.ok(!/[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/.test(fitted(['😀'.repeat(5_000)], 0, 10_001)[0]!), '不切开一个字');
 });

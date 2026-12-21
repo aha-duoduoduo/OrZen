@@ -49,7 +49,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             return
         }
         #endif
-        app = AppModel(own: HostModel(id: LocalHost.key, name: String(localized: "这台 Mac"), routes: [LocalHost.url], token: { LocalHost.token() }))
+        app = AppModel(own: HostModel(id: LocalHost.key, name: String(localized: "这台 Mac"), routes: [LocalHost.url], knownId: { LocalHost.hostId() }, token: { LocalHost.token() }))
         window = MainWindowController(app: app)
         // A Mac that had OrZen before the first start asked about the owner makes the owner's key,
         // as it did then; a new one asks in the first start (docs/connection.md).
@@ -85,6 +85,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             }
             #if ORZEN_TEST_HOOKS
             startMotionProbe()
+            UseProbe.startIfRequested(app, window)
             ScaleProbe.startIfRequested(app)
             CardsCheck.startIfRequested(app: app, cards: window.cards)
             DistributedNotificationCenter.default().addObserver(forName: .init("orzen.test.appearance"), object: nil, queue: .main) { note in
@@ -107,6 +108,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             watch = ConnectionWatch(app: app)
             DispatchQueue.global(qos: .utility).async { PreviewLoader.clearCopies() }
             ImageStore.tidy()
+            Diagrams.tidy()
         }
     }
 

@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { SDKControlInitializeResponse, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
-import type {
+import type { HistoryReadOptions,
   AgentCapabilities, AgentCommand, AgentDriver, AgentLogin, AgentProgram, AgentEvent, AgentSession, AgentStatus, AgentTrace, BranchInput, BranchResult,
   ContextLimit, GenerateInput, LimitsRead, LoginFlow, NativeConfig, NativeHistory, NativeSessionSummary, OpenSessionOptions, ResetOutcome, SessionListing, UsageLimits
 } from '../../contracts/agents.ts';
@@ -16,11 +16,10 @@ import { claudeNativeConfig } from './config.ts';
 import { SESSION_VARIABLES } from './mcp.ts';
 import { claudeLogin, startClaudeLogin } from './login.ts';
 import { claudeProgram, findClaude } from './program.ts';
-import { REMOTE_WORKSPACES } from '../../contracts/remote-channel.ts';
 import { claudeTurns, sessionSummary } from './history.ts';
 import { appendToRecord, lastCompactionSummary } from './replay.ts';
 import { writeHistory } from '../replay.ts';
-import { claudeHome, deleteSessionRecord, moveSessionRecord, projectFolder } from './session-files.ts';
+import { claudeHome, deleteSessionRecord, moveSessionRecord, projectFolder, sessionPlace } from './session-files.ts';
 import { recordedCwd, recordedSource, sessionRecord } from './transcript.ts';
 import { CLAUDE_PERMISSION_MODES, defaultPermissionOption } from '../permissions.ts';
 import { CLAUDE_IDLE_COMPACTION, compactionOptions } from '../compaction.ts';
@@ -61,6 +60,8 @@ export class ClaudeDriver implements AgentDriver {
   readonly id = 'claude-code';
   readonly name = 'Claude Code';
   readonly askingMode = 'default';
+  readonly lends = true;
+  readonly projectRules = ['CLAUDE.md', join('.claude', 'CLAUDE.md')];
   readonly capabilities: AgentCapabilities = { history: true, declineReason: true, compactAt: true, idleCompaction: CLAUDE_IDLE_COMPACTION, titles: true, tellsRead: true };
   readonly options = OPTIONS;
   readonly nativeConfig: NativeConfig;
@@ -71,7 +72,7 @@ export class ClaudeDriver implements AgentDriver {
   #options: ClaudeDriverOptions;
   #sdk: Sdk | null = null;
   #claudePath: string | null = null;
-  #status = new ProbeCache(() => this.#probe(), status => status.available);
+  #status = new ProbeCache(() => this.#probe(), status => status.available, { gone: () => this.program.version().then(version => !version, () => true) });
   #account: ClaudeAccount;
   #plan: { at: number; value: Promise<UsageLimits | null> } | null = null;
   #known: UsageLimits | null = null;
@@ -204,26 +205,27 @@ export class ClaudeDriver implements AgentDriver {
   async listSessions({ limit, cwd, archived }: SessionListing): Promise<NativeSessionSummary[]> {
     if (archived) return [];
     const { sdk } = await this.#resolve();
-    const others = join(this.#options.dataDirectory, REMOTE_WORKSPACES);
-    const sessions = (await sdk.listSessions({ limit, ...(cwd ? { dir: cwd } : {}) })).filter(info => cwd || !info.cwd?.startsWith(others));
+    const sessions = await sdk.listSessions({ limit, ...(cwd ? { dir: cwd } : {}) });
     const home = await this.#home();
-    return Promise.all(sessions.map(async info => ({ ...sessionSummary(info), cwd: info.cwd || await recordedCwd(home, info.sessionId) })));
+    return Promise.all(sessions.map(async info => ({ ...sessionSummary(info), cwd: info.cwd || await recordedCwd(home, info.sessionId, cwd ?? undefined) })));
   }
 
-  async readSession(nativeId: string): Promise<NativeHistory> {
+  async readSession(nativeId: string, options?: HistoryReadOptions): Promise<NativeHistory> {
     const { sdk } = await this.#resolve();
-    const info = await sdk.getSessionInfo(nativeId);
-    const record = info ? await sessionRecord(await this.#home(), nativeId) : null;
-    if (!info || !record) throw new Error('找不到这个 Claude Code 会话');
+    const record = await sessionRecord(await this.#home(), nativeId, options?.cwd);
+    const info = record && await sdk.getSessionInfo(nativeId, { dir: record.folder });
+    if (!record || !info) throw new Error('找不到这个 Claude Code 会话');
     const { turns, model } = await claudeTurns(record.entries);
-    return { ...sessionSummary(info), cwd: info.cwd || record.cwd, model, turns, named: Boolean(info.customTitle?.trim()), ...(record.source ? { source: record.source } : {}) };
+    return { ...sessionSummary(info), cwd: record.folder, model, turns, named: Boolean(info.customTitle?.trim()), ...(record.source ? { source: record.source } : {}) };
   }
 
-  async sessionMetadata(nativeId: string) {
+  async sessionMetadata(nativeId: string, options?: { cwd?: string }) {
+    const place = await sessionPlace(await this.#home(), nativeId, options?.cwd);
+    if (!place) return null;
     const { sdk } = await this.#resolve();
-    const info = await sdk.getSessionInfo(nativeId);
+    const info = await sdk.getSessionInfo(nativeId, { dir: place.folder });
     if (!info) return null;
-    const source = await recordedSource(await this.#home(), nativeId);
+    const source = await recordedSource(await this.#home(), nativeId, place.folder);
     return { named: Boolean(info.customTitle?.trim()), ...(source ? { source } : {}) };
   }
 
@@ -236,16 +238,16 @@ export class ClaudeDriver implements AgentDriver {
     this.#status.forget();
   }
 
-  async compactionSummary(nativeId: string): Promise<string | null> {
-    return lastCompactionSummary(await this.#home(), nativeId);
+  async compactionSummary(nativeId: string, cwd?: string): Promise<string | null> {
+    return lastCompactionSummary(await this.#home(), nativeId, cwd);
   }
 
-  async deleteSession(nativeId: string, _cwd?: string): Promise<void> {
-    await deleteSessionRecord(await this.#home(), nativeId);
+  async deleteSession(nativeId: string, cwd?: string): Promise<void> {
+    await deleteSessionRecord(await this.#home(), nativeId, cwd);
   }
 
-  async moveSession(nativeId: string, _from: string, to: string): Promise<string> {
-    await moveSessionRecord(await this.#home(), nativeId, to);
+  async moveSession(nativeId: string, from: string, to: string): Promise<string> {
+    await moveSessionRecord(await this.#home(), nativeId, to, from);
     return nativeId;
   }
 

@@ -12,7 +12,7 @@ const FALLBACK_VERSION = '2.1.0';
 
 export async function appendToRecord(home: string, nativeId: string | null, cwd: string, entries: HistoryEntry[]): Promise<string> {
   const sessionId = nativeId ?? randomUUID();
-  const existing = nativeId ? await sessionFile(home, nativeId) : null;
+  const existing = nativeId ? await sessionFile(home, nativeId, cwd) : null;
   if (nativeId && !existing) throw new Error('找不到这个 Claude Code 会话');
   if (nativeId) await settled(nativeId);
   const folder = projectFolder(home, await realpath(cwd).catch(() => cwd));
@@ -66,8 +66,8 @@ function recordLines(sessionId: string, cwd: string, end: { leaf: string | null;
   });
 }
 
-export async function lastCompactionSummary(home: string, nativeId: string): Promise<string | null> {
-  const file = await sessionFile(home, nativeId);
+export async function lastCompactionSummary(home: string, nativeId: string, cwd?: string): Promise<string | null> {
+  const file = await sessionFile(home, nativeId, cwd);
   if (!file) return null;
   let last: string | null = null;
   for await (const text of fileLines(file)) {

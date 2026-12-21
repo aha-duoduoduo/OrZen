@@ -55,6 +55,29 @@ test('a watching client sees a conversation start, stream and finish, and its me
   client.socket.close();
 });
 
+// A preview cut through "𝕏" left half of it, which the apps' decoder refuses: they dropped every
+// change of that conversation, and its turn looked running on the phone for good (2026-12-19).
+test('text cut through a character that takes two code units still reaches the apps whole', async () => {
+  const client = await connect(host.port);
+  await client.call('sync', { since: 0 });
+  const sent = await client.call('message.send', { requestId: 'r1', create: { agent: 'fake', kind: 'chat' }, text: '开始' });
+  await waitFor(() => driver.sessions[0]?.sent.length === 1);
+  await client.call('conversation.watch', { id: sent.conversationId });
+  driver.latest.emit({ type: 'item', nativeId: 'a0', kind: 'assistant', status: 'completed', data: { text: 'c\ud835' } });
+  driver.latest.emit({ type: 'item', nativeId: 'a2', kind: 'assistant', status: 'completed', data: { text: `${'a'.repeat(16 * 1024 - 1)}𝕏b` } });
+  driver.latest.emit({ type: 'item', nativeId: 'a1', kind: 'assistant', status: 'completed', data: { text: `${'a'.repeat(199)}𝕏b` } });
+  driver.latest.end();
+  await waitFor(() => client.pushed.some(message => message.type === 'changes' && message.turns.some((turn: { status: string }) => turn.status === 'completed')));
+  const opened = await client.call('conversation.open', { id: sent.conversationId });
+  const halves = (value: unknown, path: string): string[] =>
+    typeof value === 'string' ? (value.isWellFormed() ? [] : [path])
+      : value && typeof value === 'object' ? Object.entries(value).flatMap(([key, entry]) => halves(entry, `${path}.${key}`)) : [];
+  assert.deepEqual(halves(client.pushed, 'pushed'), []);
+  assert.deepEqual(halves(opened, 'opened'), []);
+  assert.equal(opened.conversation.preview, 'a'.repeat(199));
+  client.socket.close();
+});
+
 test('older history comes with the turns of its items', async () => {
   const client = await connect(host.port);
   await client.call('sync', { since: 0 });

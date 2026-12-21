@@ -74,6 +74,22 @@ test('a moved chat works in the project with its native sessions there; its fold
   assert.equal(existsSync(folder), false);
 });
 
+// 2026-12-19: a session that could not go along (its records refused to move, as the folder had a
+// copy of it already) left the conversation in the new folder, where it went on without it.
+test('a conversation whose session cannot be moved stays where it was, with the sessions moved before it moved back', async () => {
+  const target = project('B');
+  const started = await host.service.send({ requestId: 'a', from: user, create: { agent: 'claude', kind: 'project', cwd: project('A') }, text: '你好' });
+  answered(claude);
+  await host.service.update(started.conversationId, { agent: 'codex' });
+  await host.service.send({ requestId: 'b', from: user, conversationId: started.conversationId, text: '接着' });
+  answered(codex);
+  const before = host.store.conversation(started.conversationId)!.cwd;
+  codex.moveSession = async () => { throw new Error('要移去的文件夹里已经有这个会话'); };
+  await assert.rejects(host.service.move(started.conversationId, target), /已经有这个会话/);
+  assert.equal(host.store.conversation(started.conversationId)!.cwd, before);
+  assert.deepEqual(claude.moves.map(move => move.to), [target, before]);
+});
+
 test('a chat\'s agent is told how to use the folder of its own, and a project\'s is not', async () => {
   await host.service.send({ requestId: 'a', from: user, create: { agent: 'claude', kind: 'chat' }, text: '你好' });
   assert.match(claude.latest.options.instructions ?? '', /chat without a project/);

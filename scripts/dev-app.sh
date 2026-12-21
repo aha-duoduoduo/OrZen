@@ -21,10 +21,12 @@ app="$root/DerivedData.noindex/dev/Build/Products/Release/OrZen.app"
 lease="$HOME/Library/Caches/orzen-test-copy"
 lease_minutes=30
 
+# By the identifier the system keeps of a running app, not its file: a copy opened from a worktree
+# removed since has none, and ran on for a day unseen (2026-12-20).
 running() {
   ps -axo pid=,comm= | while read -r pid path; do
     [[ "$path" == */OrZen.app/Contents/MacOS/OrZen ]] || continue
-    [ "$(defaults read "${path%/Contents/MacOS/OrZen}/Contents/Info" CFBundleIdentifier 2>/dev/null)" = "$test_id" ] && echo "$pid"
+    lsappinfo info -only bundleid "$pid" 2>/dev/null | grep -qF "bundleID=\"$test_id\"" && echo "$pid"
   done
   return 0
 }
@@ -33,6 +35,8 @@ quit() {
   osascript -e "tell application id \"$test_id\" to quit" >/dev/null 2>&1 || true
   for _ in $(seq 1 40); do [ -n "$(running)" ] || return 0; sleep 0.25; done
   for pid in $(running); do kill "$pid" 2>/dev/null || true; done
+  for _ in $(seq 1 20); do [ -n "$(running)" ] || return 0; sleep 0.25; done
+  echo "测试副本没有退出（进程 $(running | paste -sd ' ' -)）" >&2; return 1
 }
 host_id="$(identity ORZEN_HOST_ID)"
 test_host() { launchctl print "gui/$(id -u)/$host_id" 2>/dev/null | grep "parent bundle identifier = $test_id\$" >/dev/null; }
@@ -45,14 +49,14 @@ remove_test_host() {
     quit
   fi
   if test_host; then
-    echo "测试副本装的主机还在运行（$host_id）：运行 scripts/dev-app.sh -OrZenUninstallHost YES 卸掉" >&2; return 1
+    echo "测试副本装的主机还在运行（${host_id}）：运行 scripts/dev-app.sh -OrZenUninstallHost YES 卸掉" >&2; return 1
   fi
-  echo "测试副本装的主机已卸掉（$host_id）"
+  echo "测试副本装的主机已卸掉（${host_id}）"
 }
 holder() {
   [ -f "$lease/owner" ] && [ -n "$(running)" ] || return 0
   local since; since=$(stat -f %m "$lease/owner")
-  [ $(( $(date +%s) - since )) -lt $((lease_minutes * 60)) ] && cat "$lease/owner"
+  [ $(( $(date +%s) - since )) -lt $((lease_minutes * 60)) ] && [ -d "$(cat "$lease/owner")" ] && cat "$lease/owner"
   return 0
 }
 # Taking it and opening it are one step, so two waiting at once do not both open theirs.

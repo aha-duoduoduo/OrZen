@@ -11,15 +11,15 @@ import {
   type SessionModeState, type SessionNotification
 } from '@agentclientprotocol/sdk';
 import {
-  CONVERSATION_VARIABLE, type AgentEvent, type AgentSession, type AgentSettings, type AgentTrace, type AgentTurnInput, type McpServer, type OpenSessionOptions
+  CONVERSATION_VARIABLE, REMOTE_TOOLS_SERVER, type AgentEvent, type AgentSession, type AgentSettings, type AgentTrace, type AgentTurnInput, type McpServer, type OpenSessionOptions
 } from '../../contracts/agents.ts';
-import type { AgentProgram, HistoryReadOptions, LimitsRead, NativeConfig, NativeHistory, NativeSessionSummary, SessionListing, UsageLimits } from '../../contracts/agents.ts';
+import type { AgentProgram, HistoryEntry, HistoryReadOptions, LimitsRead, NativeConfig, NativeHistory, NativeSessionSummary, SessionListing, UsageLimits } from '../../contracts/agents.ts';
 import type { Log } from '../../contracts/extensions.ts';
 import type { ModelUsage, RequestAnswer } from '../../contracts/records.ts';
-import { permissionAction } from '../tools.ts';
-import { AcpUpdateMapper } from './mapping.ts';
+import { machineToolAllowed, permissionAction } from '../tools.ts';
+import { AcpUpdateMapper, mcpCall } from './mapping.ts';
 import type { AcpFlavor, FlavorQuestion } from './flavor.ts';
-import { isImage } from '../attachments.ts';
+import { fileNote, isImage } from '../attachments.ts';
 import { AcpExit } from './exit.ts';
 import { exitEvents, withTimeout } from '../process.ts';
 import { errorText } from '../../contracts/errors.ts';
@@ -47,7 +47,11 @@ export interface AcpAgentConfig {
   isInternalHistoryFolder?: (cwd: string) => Promise<boolean>;
   deleteSession?: (sessionId: string) => Promise<void>;
   history?: AcpHistorySource;
+  /// Writes what a session has not seen into it (`OpenSessionOptions.history`), as its own messages
+  /// and tool calls, and gives the session to resume: the one given, or a new one.
+  writeHistory?: (session: { nativeId: string | null; cwd: string; model: string | null }, history: HistoryEntry[]) => Promise<string>;
   rulesFile?: () => Promise<string>;
+  projectRules?: string[];
 }
 
 export interface AcpSessionInfo {
@@ -55,6 +59,8 @@ export interface AcpSessionInfo {
   modes: SessionModeState | null;
   commands: { name: string; description: string }[];
   ownModel?: string | null;
+  /// Each model's context window, as the agent reports it with a turn's usage (`usage_update`).
+  windows?: Record<string, number>;
 }
 
 interface AcpSessionDependencies {
@@ -132,7 +138,7 @@ async function launchInstructions(config: AcpAgentConfig, options: OpenSessionOp
   const file = join(folder, `${config.id}-${options.conversationId}${way.extension}`);
   await mkdir(folder, { recursive: true });
   await writeFile(file, way.content(options.instructions));
-  const { args = [], env = {} } = way.launch(file);
+  const { args = [], env = {} } = way.launch(file, config.env);
   return { ...config, args: [...config.args, ...args], env: { ...config.env, ...env } };
 }
 
@@ -171,15 +177,20 @@ export class AcpSession implements AgentSession {
   #flavor: AcpFlavor | undefined;
   #unnamed: boolean;
   #cwd: string;
+  #remote: { cwd: string } | null;
+  #mode: string | null;
   #transform: ((update: SessionNotification['update']) => SessionNotification['update'] | null) | null;
 
   private constructor(state: {
     nativeId: string; child: ChildProcessWithoutNullStreams; connection: ClientSideConnection; exit: AcpExit;
     initialized: InitializeResponse; emit: (event: AgentEvent) => void; dependencies: AcpSessionDependencies;
     mapper: AcpUpdateMapper; flavor: AcpFlavor | undefined; created: boolean; cwd: string;
+    remote: { cwd: string } | null; mode: string | null;
   }) {
     this.nativeId = state.nativeId;
     this.#cwd = state.cwd;
+    this.#remote = state.remote;
+    this.#mode = state.mode;
     this.#flavor = state.flavor;
     this.#unnamed = state.created && state.flavor?.namesSessions === 'list';
     this.#transform = state.flavor?.updates?.() ?? null;
@@ -262,7 +273,8 @@ export class AcpSession implements AgentSession {
     }
     session = new AcpSession({
       nativeId, child, connection, exit, initialized, emit, dependencies,
-      mapper: new AcpUpdateMapper(randomBytes(4).toString('hex')), flavor, created: !options.nativeId, cwd: options.cwd
+      mapper: new AcpUpdateMapper(randomBytes(4).toString('hex')), flavor, created: !options.nativeId, cwd: options.cwd,
+      remote: options.remote ?? null, mode: options.permissionMode ?? null
     });
     session.#configOptions = configOptions;
     dependencies.onInfo({ configOptions, modes, ...(options.nativeId ? {} : { ownModel: session.model }) });
@@ -300,13 +312,14 @@ export class AcpSession implements AgentSession {
   }
 
   async send(input: AgentTurnInput): Promise<void> {
+    const prompt = await this.#prompt(input);
     this.#prompting = true;
     this.#cancelled = false;
     this.#lastMessage = null;
     this.#prompts = 0;
     this.#said = [];
     this.#mapper.beginTurn();
-    this.#run(await this.#prompt(input));
+    this.#run(prompt);
   }
 
   /// The message joins the running turn: by the steering extension, whose `session/prompt`
@@ -408,6 +421,7 @@ export class AcpSession implements AgentSession {
   }
 
   permissionNow(permissionMode: string | null): void {
+    this.#mode = permissionMode;
     const full = this.#flavor?.fullAccess;
     if (full) this.#allowAll = permissionMode === full.mode.id;
   }
@@ -424,6 +438,7 @@ export class AcpSession implements AgentSession {
     const full = this.#flavor?.fullAccess;
     const allowAll = full?.mode.id === permissionMode;
     const mode = allowAll ? full!.native : permissionMode;
+    this.#mode = permissionMode;
     // Asking again starts at once; allowing everything only once the agent runs in its mode.
     if (!allowAll) this.#allowAll = false;
     this.#enteringAllowAll = allowAll;
@@ -459,15 +474,23 @@ export class AcpSession implements AgentSession {
   }
 
   async #prompt(input: AgentTurnInput): Promise<ContentBlock[]> {
-    const blocks: ContentBlock[] = input.context.map(text => ({ type: 'text', text }));
+    const files: ContentBlock[] = [];
     for (const attachment of input.attachments) {
       if (isImage(attachment) && this.supportsImages) {
-        blocks.push({ type: 'image', mimeType: attachment.mimeType, data: await readFile(attachment.path, 'base64') });
+        files.push({ type: 'image', mimeType: attachment.mimeType, data: await readFile(attachment.path, 'base64') });
+      } else if (this.#remote && !isImage(attachment)) {
+        // A file stays on the machine that borrows it, read there with the `machine` tools; a
+        // picture comes here with the message.
+        files.push({ type: 'text', text: fileNote(attachment) });
       } else {
-        blocks.push({ type: 'resource_link', name: attachment.name, mimeType: attachment.mimeType, uri: pathToFileURL(attachment.path).href });
+        files.push({ type: 'resource_link', name: attachment.name, mimeType: attachment.mimeType, uri: pathToFileURL(attachment.path).href });
       }
     }
     const text = this.#flavor?.compactAlone && /^\/compact(\s|$)/.test(input.text.trim()) ? '/compact' : input.text;
+    const fixed = Buffer.byteLength(text) + files.reduce((sum, block) => sum + Buffer.byteLength(
+      block.type === 'text' ? block.text : block.type === 'resource_link' ? block.name + block.uri : ''
+    ), 0);
+    const blocks: ContentBlock[] = [...fitted(input.context, fixed, this.#flavor?.promptBytes).map(part => ({ type: 'text' as const, text: part })), ...files];
     if (text.trim()) blocks.push({ type: 'text', text });
     return blocks;
   }
@@ -482,6 +505,7 @@ export class AcpSession implements AgentSession {
     const update = this.#transform ? this.#transform(notification.update) : notification.update;
     if (!update) return;
     for (const event of this.#mapper.map(update)) {
+      if (event.type === 'info' && event.permissionMode && !this.#allowAll && !this.#enteringAllowAll) this.#mode = event.permissionMode;
       if (event.type === 'commands') this.#dependencies.onInfo({ commands: event.commands });
       else if (event.type === 'info' && (this.#allowAll || this.#enteringAllowAll) && event.permissionMode === this.#flavor?.fullAccess?.native) {
         this.#out({ ...event, permissionMode: this.#flavor!.fullAccess!.mode.id });
@@ -500,6 +524,11 @@ export class AcpSession implements AgentSession {
     if (asked) return this.#question(nativeId, asked);
     if (this.#allowAll) return Promise.resolve(permissionResponse(params.options, { decision: 'allow' }));
     const toolCall = params.toolCall;
+    const call = mcpCall(this.#mapper.call(toolCall));
+    const machine = this.#remote && call?.server === REMOTE_TOOLS_SERVER ? call : null;
+    if (machine && machineToolAllowed(machine.tool, machine.input, this.#remote!, Boolean(this.#flavor?.remote?.edits.includes(this.#mode)))) {
+      return Promise.resolve(permissionResponse(params.options, { decision: 'allow' }));
+    }
     return new Promise(resolve => {
       this.#pending.set(nativeId, resolve);
       this.#emit({
@@ -508,8 +537,8 @@ export class AcpSession implements AgentSession {
         data: {
           request: 'permission',
           action: permissionAction(this.#mapper.tool(toolCall).kind),
-          tool: toolCall.title || toolCall.kind || 'tool',
-          input: toolCall.rawInput ?? {},
+          tool: machine ? `mcp__${machine.server}__${machine.tool}` : toolCall.title || toolCall.kind || 'tool',
+          input: machine?.input ?? toolCall.rawInput ?? {},
           ...(toolCall.title ? { title: toolCall.title } : {}),
           canAllowForSession: params.options.some(option => option.kind === 'allow_always'),
           toolItemId: this.#mapper.toolId(toolCall.toolCallId)
@@ -590,4 +619,43 @@ function permissionResponse(options: PermissionOption[], answer: RequestAnswer):
     if (option) return { outcome: { outcome: 'selected', optionId: option.optionId } };
   }
   return { outcome: { outcome: 'cancelled' } };
+}
+
+/// What goes before the message, shortened in the middle of its longest part for as long as the
+/// prompt holds more bytes than the agent takes (`AcpFlavor.promptBytes`): past that it cuts the
+/// prompt from its end, the message first. A message that does not fit by itself is refused.
+export function fitted(context: string[], message: number, limit: number | undefined): string[] {
+  if (!limit) return context;
+  if (message > limit) throw new Error(`这条消息和附件有 ${message} 字节，超过了这个 Agent 一轮能收的 ${limit} 字节`);
+  const parts = [...context];
+  for (;;) {
+    const over = parts.reduce((sum, part) => sum + Buffer.byteLength(part), message) - limit;
+    if (over <= 0 || !parts.length) return parts;
+    const longest = parts.reduce((most, part, index) => (Buffer.byteLength(part) > Buffer.byteLength(parts[most]!) ? index : most), 0);
+    const part = parts[longest]!;
+    const marker = (left: number) => `\n…[${left} characters left out]…\n`;
+    const half = Math.floor((Buffer.byteLength(part) - over - Buffer.byteLength(marker(part.length))) / 2);
+    if (half <= 0) {
+      parts.splice(longest, 1);
+      continue;
+    }
+    const head = fits(part, half, false);
+    const tail = fits(part.slice(head), half, true);
+    parts[longest] = `${part.slice(0, head)}${marker(part.length - head - tail)}${part.slice(part.length - tail)}`;
+  }
+}
+
+/// How many characters from the start, or the end, of `text` take at most `bytes` of UTF-8.
+function fits(text: string, bytes: number, fromEnd: boolean): number {
+  let low = 0;
+  let high = text.length;
+  while (low < high) {
+    const middle = Math.ceil((low + high) / 2);
+    const size = Buffer.byteLength(fromEnd ? text.slice(text.length - middle) : text.slice(0, middle));
+    if (size <= bytes) low = middle;
+    else high = middle - 1;
+  }
+  // Not between the two halves of a character outside the Basic Multilingual Plane.
+  const edge = fromEnd ? text.charCodeAt(text.length - low) : text.charCodeAt(low - 1);
+  return low && (fromEnd ? edge >= 0xdc00 && edge <= 0xdfff : edge >= 0xd800 && edge <= 0xdbff) ? low - 1 : low;
 }

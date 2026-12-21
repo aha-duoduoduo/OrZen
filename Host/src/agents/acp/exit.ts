@@ -1,6 +1,6 @@
 import type { ChildProcessWithoutNullStreams } from 'node:child_process';
-import { homedir } from 'node:os';
 import type { Log } from '../../contracts/extensions.ts';
+import { sanitizeDiagnosticLine } from '../../contracts/sanitize.ts';
 import { packageVersion } from '../program.ts';
 import type { AcpAgentConfig } from './session.ts';
 
@@ -96,13 +96,6 @@ export function cleaner(): (line: string) => string | null {
       return null;
     }
     if (part === 'input' || (part === 'errors' && !/^\w+ at line \d+, column \d+$/.test(line))) return null;
-    return line
-      .replace(/^(↳ Expected .*?), got .* (\S+)$/, '$1 $2')
-      .replaceAll(homedir(), '~')
-      .replace(/\b(Bearer|Basic) \S+/gi, '$1 …')
-      .replace(/(\/\/)[^/\s@]+@/g, '$1…@')
-      .replace(/((?:key|token|secret|password)["']?\s*[:=]\s*)("[^"]*"|'[^']*'|[^\s,;&}]+)/gi, '$1…')
-      .replace(/\b(sk|pk|ghp|xox[a-z])[-_][\w-]{8,}/g, '…')
-      .replace(/(?<![\w/.-])(?=[\w-]*\d)(?=[\w-]*[a-z])[\w-]{32,}(?![\w/.-])/gi, '…') || null;
+    return sanitizeDiagnosticLine(line.replace(/^(↳ Expected .*?), got .* (\S+)$/, '$1 $2'));
   };
 }

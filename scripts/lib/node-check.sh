@@ -33,6 +33,7 @@ node_check() {
   [ -z "$types" ] || { npx tsc --noEmit > "$types_log" 2>&1 & }
   local checking=$!
   [ -z "$tests" ] || node --disable-warning=ExperimentalWarning --test \
+    --test-timeout="${ORZEN_TEST_TIMEOUT_MS:-180000}" \
     ${pattern:+--test-name-pattern="$pattern"} \
     --test-reporter=tap --test-reporter-destination="$log" \
     --test-reporter="$lib/node-test-summary.mjs" --test-reporter-destination=stdout \

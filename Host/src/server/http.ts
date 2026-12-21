@@ -7,6 +7,7 @@ import { createReadStream } from 'node:fs';
 import { stat } from 'node:fs/promises';
 import { pipeline } from 'node:stream';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
+import { createServer as createTcpServer, type Server as TcpServer } from 'node:net';
 import { WebSocketServer, type WebSocket } from 'ws';
 import type { HostInfo, Log, PushTarget } from '../contracts/extensions.ts';
 import type { ChangeSet } from '../contracts/records.ts';
@@ -24,6 +25,8 @@ import { BUNDLE_PATH, sourceBundle } from './updates.ts';
 import { INSTALL_JOINED_PATH, INSTALL_SCRIPT_PATH, type Installs } from './machines/install.ts';
 
 export const SOCKET_PATH = '/v2/socket';
+/// In the data folder: this Host's id, for the Mac app beside it (OrZenMac/Model/LocalHost.swift).
+export const HOST_ID_FILE = 'host-id';
 export const MCP_PATH = '/v2/mcp';
 export const REMOTE_MCP_PATH = '/v2/remote-mcp';
 const ATTACHMENTS_PATH = '/v2/attachments';
@@ -33,6 +36,8 @@ const MAX_SMALL_BODY_BYTES = 8192;
 const PING_INTERVAL_MS = 30_000;
 /// How long apps told that the Host closes have to close their side.
 const GOODBYE_MS = 500;
+/// How often a Host listening on every address tries again to hold 127.0.0.1 another program has.
+const LOOPBACK_RETRY_MS = 10_000;
 
 export interface HostServerOptions {
   remote?: RemoteRunner;
@@ -61,6 +66,9 @@ export class HostServer {
   #ping: NodeJS.Timeout | null = null;
   #open = false;
   #closed: Promise<void> | null = null;
+  #loopback: TcpServer | null = null;
+  #loopbackRetry: NodeJS.Timeout | null = null;
+  #loopbackTaken = false;
 
   constructor(options: HostServerOptions) {
     this.#options = options;
@@ -100,6 +108,26 @@ export class HostServer {
     // pongs waiting on the sockets, and every client looked gone (2026-12-10).
     this.#ping = setInterval(() => setImmediate(() => this.#checkAlive()), PING_INTERVAL_MS);
     this.#ping.unref();
+    if (process.platform === 'darwin' && ['0.0.0.0', '::'].includes(this.#options.bindAddress)) this.#holdLoopback();
+  }
+
+  /// macOS lets another program listen on 127.0.0.1 at the port a Host listens on every address
+  /// at, and connections to 127.0.0.1 then go to it: the app's and every conversation's tools
+  /// (2026-12-19, Grok Build forwarding a cloud machine's Host to this Mac's 8765). Listening there
+  /// too keeps it; one that holds it already is logged, and the Host takes it once it is let go.
+  /// Linux refuses the narrower listen while the wider one is there.
+  #holdLoopback(): void {
+    const loopback = createTcpServer(socket => this.#http.emit('connection', socket));
+    loopback.once('error', (error: NodeJS.ErrnoException) => {
+      if (!this.#loopbackTaken) this.#options.log('server.loopback.taken', { port: this.port, error: error.code ?? errorText(error) });
+      this.#loopbackTaken = true;
+      if (!this.#closed) this.#loopbackRetry = setTimeout(() => this.#holdLoopback(), LOOPBACK_RETRY_MS).unref();
+    });
+    loopback.listen(this.port, '127.0.0.1', () => {
+      if (this.#closed) return void loopback.close();
+      this.#loopback = loopback;
+      if (this.#loopbackTaken) this.#options.log('server.loopback.held', { port: this.port });
+    });
   }
 
   open(): void {
@@ -139,7 +167,13 @@ export class HostServer {
     if (this.#closed) return;
     if (this.#ping) clearInterval(this.#ping);
     this.#open = false;
-    this.#closed = new Promise(resolve => this.#http.close(() => resolve()));
+    if (this.#loopbackRetry) clearTimeout(this.#loopbackRetry);
+    // Each server's close waits for its own connections only; the loopback's are not the http's.
+    const loopback = this.#loopback;
+    this.#closed = Promise.all([
+      new Promise<void>(resolve => this.#http.close(() => resolve())),
+      new Promise<void>(resolve => loopback ? loopback.close(() => resolve()) : resolve())
+    ]).then(() => undefined);
     for (const connection of this.#connections) connection.close(1001, 'Host 正在关闭');
   }
 
@@ -187,6 +221,12 @@ export class HostServer {
       }
       if (!this.#open) return sendJson(response, 503, { error: 'Host 正在启动' });
       if (url.pathname.startsWith(`${MCP_PATH}/`)) {
+        // The Host the conversation is on, in its tools' address: another Host here means another
+        // program took the port on 127.0.0.1 (#holdLoopback), and the agent is told which it reached.
+        const meant = url.searchParams.get('host');
+        if (meant && meant !== this.#options.host.id) {
+          return sendJson(response, 421, { error: `这个地址连到了另一台主机“${this.#options.host.name}”，不是这个对话所在的主机：那台主机的本机端口被别的程序占用了` });
+        }
         return await this.#options.mcp.handle(request, response, url.pathname.slice(MCP_PATH.length + 1));
       }
       if (url.pathname.startsWith(`${REMOTE_MCP_PATH}/`) && this.#options.remote) {
@@ -205,6 +245,8 @@ export class HostServer {
       if (url.pathname === INSTALL_JOINED_PATH && request.method === 'POST') {
         const body = await readBody(request, MAX_SMALL_BODY_BYTES).catch(() => null);
         this.#options.installs.join(bearer(request), JSON.parse(body || '{}'));
+        // No secret in it: an app with the owner's key asks machines.installs and adds the machine.
+        this.deliver({ all: true }, { type: 'installs' });
         return sendJson(response, 200, {});
       }
       if (!url.pathname.startsWith(ATTACHMENTS_PATH)) return sendJson(response, 404, { error: '没有这个地址' });

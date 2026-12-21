@@ -35,8 +35,8 @@ export async function piSessions(directory: string, limit: number, cwd: string |
 /// The session's active branch, from its root to the last entry, turned into turns through the
 /// mapping live events take. A turn starts at each user message, whose entry is the turn's anchor,
 /// as it is live; a tool call with no result was cut off.
-export async function piHistory(directory: string, nativeId: string): Promise<NativeHistory> {
-  const path = await find(directory, nativeId);
+export async function piHistory(directory: string, nativeId: string, cwd?: string): Promise<NativeHistory> {
+  const path = await find(directory, nativeId, cwd);
   const [header, ...entries] = entriesOf(await readFile(path, 'utf8'));
   if (header?.type !== 'session') throw new Error('Pi 会话文件格式不对');
   const byId = new Map(entries.filter(entry => entry.id).map(entry => [entry.id!, entry]));
@@ -87,8 +87,8 @@ function liveEvents(message: PiRecord): PiRecord[] {
   return [];
 }
 
-async function find(directory: string, nativeId: string): Promise<string> {
-  const path = await findSession(directory, nativeId);
+async function find(directory: string, nativeId: string, cwd?: string): Promise<string> {
+  const path = await findSession(directory, nativeId, cwd);
   if (!path) throw new Error('找不到这个 Pi 会话');
   return path;
 }

@@ -1,7 +1,9 @@
 // The last step of a one-line install (src/server/machines/install.ts): once the new Host runs and
 // its tunnel serves, tells the machine that gave the command where it answers and its owner token,
-// so the app there adds and enrolls it. Uses no package: it runs from the downloaded copy.
+// so an app connected there adds and enrolls it. Uses no package: it runs from the downloaded copy.
 //   node install-join.ts --port=8765 --token-file="$HOME/.config/orzen-host/token" --to=http://127.0.0.1:4xxxx --ticket=… --relay=host:port…
+// With --check (start.sh of install-detached.sh) it only waits for the Host and its tunnel and
+// says whether it is connected and its name.
 // Each value joined by "=": a ticket may start with "-", which parseArgs takes for an option.
 import { readFileSync, realpathSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -15,7 +17,8 @@ export function parseJoinArgs(args: string[] = process.argv.slice(2)) {
       'token-file': { type: 'string' },
       to: { type: 'string' },
       ticket: { type: 'string' },
-      relay: { type: 'string' }
+      relay: { type: 'string' },
+      check: { type: 'boolean' }
     }
   }).values;
 }
@@ -68,6 +71,17 @@ async function main(): Promise<void> {
   });
 
   const hello = await call('hello', { client: 'install' });
+  if (values.check) {
+    let serving = false;
+    while (!serving && Date.now() < deadline) {
+      serving = (await call('tunnel.status').catch(() => null))?.state === 'serving';
+      if (!serving) await sleep(2_000);
+    }
+    socket.close();
+    if (!serving) fail(`没有连上：${hello.host.name} 的隧道没有启动`);
+    console.log(`已连上：${hello.host.name}`);
+    return;
+  }
   const relay = values.relay ?? '';
   if (relay) await call('extensions.configure', { name: 'tunnel', values: { relay } });
   let route: string | null = null;
@@ -84,7 +98,12 @@ async function main(): Promise<void> {
     headers: { 'content-type': 'application/json', authorization: `Bearer ${values.ticket}` },
     body: JSON.stringify({ hostId: hello.host.id, name: hello.host.name, routes: [route], token })
   });
-  if (!response.ok) fail(`告诉那台 Mac 时出错：${(await response.text()).slice(0, 200)}`);
+  if (!response.ok) {
+    const text = await response.text();
+    let said = text.slice(0, 200);
+    try { said = String(JSON.parse(text).error ?? said); } catch {}
+    fail(`那台 Mac 没有接受：${said}`);
+  }
 }
 
 if (isMain()) await main();

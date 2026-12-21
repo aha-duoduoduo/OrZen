@@ -65,7 +65,7 @@ struct TranscriptBuilderTests {
 
     @Test func aCoordinatorsExchangesFoldIntoTheirLine() throws {
         func exchangeTurn(alert: String?) throws -> Turn {
-            var turn = try JSONDecoder().decode(Turn.self, from: Data(#"{"id":"t1","conversationId":"c1","position":0,"status":"completed","agent":"claude-code","model":"opus","durationMs":34000,"createdAt":"2026-01-01T00:00:00.000Z","ext":{"relay":{"kind":"message","from":"role"}}}"#.utf8))
+            var turn = try JSONDecoder().decode(Turn.self, from: Data(#"{"id":"t1","conversationId":"c1","position":0,"status":"completed","agent":"claude-code","model":"opus","durationMs":34000,"createdAt":"2026-01-01T00:00:00.000Z","completedAt":"2026-01-01T00:00:34.000Z","ext":{"relay":{"kind":"message","from":"role"}}}"#.utf8))
             turn.alert = alert
             return turn
         }
@@ -80,9 +80,13 @@ struct TranscriptBuilderTests {
         let folded = built.rows(items: items, turns: ["t1": try exchangeTurn(alert: nil)], defaultAgent: "claude-code")
         #expect(folded.map(\.id) == ["from:u1"], "收起时只有来源一行")
         let told = built.rows(items: items, turns: ["t1": try exchangeTurn(alert: "用户体验的改动已合并，等你装")], defaultAgent: "claude-code")
-        #expect(told.map(\.id) == ["from:u1", "alert:t1#0"], "写给用户的话留在外面")
+        #expect(told.map(\.id) == ["from:u1", "alert:t1#0", "actions:t1"], "写给用户的话留在外面，时间和按钮在它下面")
+        guard case .actions(let actions) = told.last?.content else { return #expect(Bool(false)) }
+        #expect(actions.itemId == "alert:t1" && actions.time == "2026-01-01T00:00:34.000Z")
         var opened = built
         opened.openedSteps = ["u1"]
+        let openTold = opened.rows(items: items, turns: ["t1": try exchangeTurn(alert: "用户体验的改动已合并，等你装")], defaultAgent: "claude-code").map(\.id)
+        #expect(openTold.suffix(3) == ["a1#0", "alert:t1#0", "actions:t1"] && openTold.filter { $0.hasPrefix("actions") }.count == 1, "展开后只有一行按钮：\(openTold)")
         let open = opened.rows(items: items, turns: ["t1": try exchangeTurn(alert: nil)], defaultAgent: "claude-code")
         #expect(open.map(\.id).filter { !$0.hasPrefix("actions") } == ["from:u1", "u1", "header:t1", "reply:t1", "a1#0"])
         guard case .notice(let reply) = open.first(where: { $0.id == "reply:t1" })?.content else { return #expect(Bool(false)) }
@@ -152,6 +156,8 @@ struct TranscriptBuilderTests {
         built.foldsExchanges = true
         let folded = built.rows(items: items, turns: turns, defaultAgent: "claude-code").map(\.id).filter { !$0.hasPrefix("actions") }
         #expect(folded == ["exchanges:t1", "alert:t3#0", "from:u4", "a4#0", "alert:t4#0"])
+        let ends = built.rows(items: items, turns: turns, defaultAgent: "claude-code").map(\.id).filter { $0.hasPrefix("alert") || $0.hasPrefix("actions") }
+        #expect(ends == ["alert:t3#0", "actions:t3", "alert:t4#0", "actions:t4"], "定时消息也一样：\(ends)")
         guard case .step(let line) = built.rows(items: items, turns: turns, defaultAgent: "claude-code")[0].content else { return #expect(Bool(false)) }
         #expect(line.what == "对话正文, Host 与对话协作 · 3 messages" && line.link == nil)
         built.openedSteps = ["exchanges:t1", "u2"]
@@ -177,7 +183,7 @@ struct TranscriptBuilderTests {
         let ended = started + [item("c2", "command", position: 3, ["command": "pwd"]), item("a1", "assistant", position: 4, ["text": "己庚"])]
         let told = ["t1": try turn("t1", position: 0, alert: "辛壬")]
         let shown = built.rows(items: ended, turns: told, defaultAgent: "claude-code").map(\.id)
-        #expect(shown == ["from:u1", "u2", "header:t1", "a1#0", "actions:t1", "alert:t1#0"], "回答不收起，写给用户的话在后面：\(shown)")
+        #expect(shown == ["from:u1", "u2", "header:t1", "a1#0", "alert:t1#0", "actions:t1"], "回答不收起，写给用户的话在后面，按钮跟着它：\(shown)")
         #expect(!shown.contains("replied:t1"))
         built.openedSteps = ["u1"]
         let opened = built.rows(items: ended, turns: told, defaultAgent: "claude-code").map(\.id)
@@ -331,5 +337,26 @@ struct TranscriptBuilderTests {
         #expect(rows.first?.gap == RowGap.none)
         #expect(rows.contains { if case .notice(let notice) = $0.content { return notice.tone == .failure }; return false })
         #expect(Set(rows.map(\.id)).count == rows.count)
+    }
+
+    /// Extension confirmation (`host.ask({ title, confirm })`) sends the details in `description`;
+    /// the card must surface that body directly without duplicating it in `why`.
+    @Test func extensionConfirmPermissionShowsDescriptionAsBody() throws {
+        let body = "将 MCP 服务“demo”登记到本机“借用的 Harness”：\n命令：npx -y @demo/mcp --api-key …\n环境变量：NODE_OPTIONS=--require /tmp/x.js、API_KEY=…"
+        let req = item("r1", "request", turn: "t1", position: 1, [
+            "request": "permission",
+            "action": "tool",
+            "tool": "登记借用主机的 MCP：demo",
+            "description": .string(body),
+            "input": [:],
+            "canAllowForSession": false
+        ])
+        let card = builder().requestCard(req)
+        guard case .permission(_, let shownBody, let why, _, _, _) = card.kind else {
+            Issue.record("expected permission card")
+            return
+        }
+        #expect(shownBody == body)
+        #expect(why.isEmpty)
     }
 }

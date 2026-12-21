@@ -49,6 +49,10 @@ final class SubagentController: NSViewController, CardContent {
             composer.placeholder = String(localized: "给子代理发消息")
             composer.onSend = { [weak self] text, done in self?.send(text, to: besideId, done: done) }
             composer.onChange = { [weak root] in root?.needsLayout = true }
+            transcript.onQuote = { [weak composer] in
+                composer?.quote($0)
+                composer?.focus()
+            }
             root.addSubview(composer)
             self.composer = composer
         }

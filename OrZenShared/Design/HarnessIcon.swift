@@ -5,7 +5,8 @@ import UIKit
 #endif
 
 /// The mark of each harness, one solid color: Claude Code's spark, Codex's own mark (not
-/// OpenAI's), Pi's pixel π, Antigravity's arch, OpenCode's frame, DeepSeek's whale. Drawn from vector paths, sized to the place they go. The spark and the Codex mark are MonoCode's paths (MIT,
+/// OpenAI's), Pi's pixel π, Antigravity's arch, OpenCode's frame, DeepSeek's whale, and opposing
+/// arrows for harnesses borrowed from another machine. Drawn from vector paths, sized to the place they go. The spark and the Codex mark are MonoCode's paths (MIT,
 /// 参考/monocode/src/assets/providers); Pi's grid is its logo in `pi-logo.ts`; Antigravity's is
 /// the outline of its own mark, from the site's icon (antigravity.google/favicon.svg, its colors left
 /// out), in place of an even arch drawn from memory (2026-11-25).
@@ -18,6 +19,7 @@ enum HarnessIcon {
         let image = NSImage(size: NSSize(width: size, height: size), flipped: true) { rect in
             guard let context = Drawing.context else { return false }
             context.setFillColor(color.cgColor)
+            context.setStrokeColor(color.cgColor)
             draw(agent: agent, in: rect, context: context)
             return true
         }
@@ -31,6 +33,7 @@ enum HarnessIcon {
         if let cached = cache[key] { return cached }
         let image = UIGraphicsImageRenderer(size: CGSize(width: size, height: size)).image { context in
             context.cgContext.setFillColor(UIColor.black.cgColor)
+            context.cgContext.setStrokeColor(UIColor.black.cgColor)
             draw(agent: agent, in: context.format.bounds, context: context.cgContext)
         }.withRenderingMode(.alwaysTemplate)
         image.accessibilityLabel = agent
@@ -55,6 +58,8 @@ enum HarnessIcon {
             openCodeMark(in: rect.insetBy(dx: rect.width * 0.06, dy: rect.height * 0.06), context: context)
         case "deepseek":
             fill(deepSeekMark, in: rect, context: context)
+        case "borrowed":
+            borrowedMark(in: rect.insetBy(dx: rect.width * 0.08, dy: rect.height * 0.1), context: context)
         default:
             context.fillEllipse(in: rect.insetBy(dx: rect.width * 0.22, dy: rect.height * 0.22))
         }
@@ -84,6 +89,34 @@ enum HarnessIcon {
         context.saveGState()
         context.setAlpha(0.45)
         context.fill(CGRect(x: inner.minX, y: inner.minY + 64 * unit, width: inner.width, height: 128 * unit))
+        context.restoreGState()
+    }
+
+    private static func borrowedMark(in rect: CGRect, context: CGContext) {
+        let stroke = max(1.2, min(rect.width, rect.height) * 0.13)
+        let inset = stroke / 2
+        let left = rect.minX + inset
+        let right = rect.maxX - inset
+        let topY = rect.minY + rect.height * 0.28
+        let bottomY = rect.minY + rect.height * 0.72
+        let head = min(rect.width, rect.height) * 0.24
+        context.saveGState()
+        context.setLineWidth(stroke)
+        context.setLineCap(.round)
+        context.setLineJoin(.round)
+        // Upper arrow pointing right
+        context.move(to: CGPoint(x: left, y: topY))
+        context.addLine(to: CGPoint(x: right, y: topY))
+        context.move(to: CGPoint(x: right - head, y: topY - head))
+        context.addLine(to: CGPoint(x: right, y: topY))
+        context.addLine(to: CGPoint(x: right - head, y: topY + head))
+        // Lower arrow pointing left
+        context.move(to: CGPoint(x: right, y: bottomY))
+        context.addLine(to: CGPoint(x: left, y: bottomY))
+        context.move(to: CGPoint(x: left + head, y: bottomY - head))
+        context.addLine(to: CGPoint(x: left, y: bottomY))
+        context.addLine(to: CGPoint(x: left + head, y: bottomY + head))
+        context.strokePath()
         context.restoreGState()
     }
 

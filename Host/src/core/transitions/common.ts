@@ -1,7 +1,7 @@
 import type { Conversation, Thread, Turn } from '../../contracts/records.ts';
 import type { Writer } from '../../store/writer.ts';
 import { newId } from '../../store/ids.ts';
-import { truncateStrings } from '../text.ts';
+import { cut, truncateStrings } from '../text.ts';
 import { HostError } from '../../contracts/errors.ts';
 import { withoutImagePaths } from '../../contracts/media-types.ts';
 
@@ -52,5 +52,5 @@ export function newThread({ conversationId, agent, nativeId, model, ...given }: 
 }
 
 export function previewOf(text: string): string {
-  return withoutImagePaths(text).trim().slice(0, PREVIEW_LENGTH);
+  return cut(withoutImagePaths(text).trim(), PREVIEW_LENGTH);
 }

@@ -197,8 +197,10 @@ export function turnOutcome(client: Client, turnId: string): string {
   return `${turn?.status ?? '未知'}${turn?.failure ? `：${turn.failure.class} ${turn.failure.message}` : ''}`;
 }
 
-export function pendingRequest(client: Client, request: string): Message | undefined {
-  return latest(client, 'items').find(item => item.kind === 'request' && item.data.request === request && item.status === 'pending');
+/// The first open request of that kind; of that turn and for that action when they are given.
+export function pendingRequest(client: Client, request: string, of: { turnId?: string; actions?: string[] } = {}): Message | undefined {
+  return latest(client, 'items').find(item => item.kind === 'request' && item.data.request === request && item.status === 'pending'
+    && (!of.turnId || item.turnId === of.turnId) && (!of.actions || of.actions.includes(String(item.data.action))));
 }
 
 export function assistantTexts(client: Client, turnId: string): string[] {

@@ -1,3 +1,4 @@
+import { isAbsolute, relative, resolve } from 'node:path';
 import { REMOTE_TOOLS_SERVER } from '../contracts/agents.ts';
 import type { InlineMedia } from '../contracts/agents.ts';
 import type { ItemKind } from '../contracts/records.ts';
@@ -104,4 +105,20 @@ function todos(value: unknown): { text: string; status: string }[] {
     text: String(entry?.content ?? entry?.text ?? ''),
     status: String(entry?.status ?? 'pending')
   }));
+}
+
+/// The `machine` tools marked read-only (`readOnlyHint`, agents/remote/tools.ts).
+const READING = new Set(['Read', 'Glob', 'Grep']);
+
+/// Whether a `machine` tool call a lent agent asks for goes ahead without asking the user: one that
+/// only reads, and, where the conversation's mode lets the agent change files in its working
+/// directory (`edits`), a change to a file there. A command is always asked for: no sandbox holds
+/// it in on the borrowing machine.
+export function machineToolAllowed(tool: string, input: unknown, remote: { cwd: string }, edits: boolean): boolean {
+  if (READING.has(tool)) return true;
+  if (!edits || (tool !== 'Write' && tool !== 'Edit')) return false;
+  const path = (input as { file_path?: unknown } | null)?.file_path;
+  if (typeof path !== 'string' || !path) return false;
+  const inside = relative(remote.cwd, resolve(remote.cwd, path));
+  return !inside.startsWith('..') && !isAbsolute(inside);
 }

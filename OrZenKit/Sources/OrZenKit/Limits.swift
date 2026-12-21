@@ -96,18 +96,87 @@ public struct AgentLimits: Codable, Sendable, Equatable, Hashable {
 public struct LimitsEntry: Codable, Sendable, Equatable, Hashable {
     public var agent: String
     public var limits: AgentLimits?
+
+    public init(agent: String, limits: AgentLimits?) {
+        self.agent = agent
+        self.limits = limits
+    }
+}
+
+public struct HostLimits<Host> {
+    public var host: Host
+    public var entry: LimitsEntry
+    public var borrowed: Bool
+    /// Identifies which machine owns the underlying account when `entry.limits?.account` is nil:
+    /// the host itself when locally installed, or the lender machine when borrowed.
+    public var source: String
+
+    public init(host: Host, entry: LimitsEntry, borrowed: Bool, source: String) {
+        self.host = host
+        self.entry = entry
+        self.borrowed = borrowed
+        self.source = source
+    }
+}
+
+public struct AccountLimits<Host> {
+    public var key: String
+    public var host: Host
+    public var entry: LimitsEntry
+    public var borrowed: Bool
+
+    public init(key: String, host: Host, entry: LimitsEntry, borrowed: Bool) {
+        self.key = key
+        self.host = host
+        self.entry = entry
+        self.borrowed = borrowed
+    }
 }
 
 extension LimitsEntry {
+    public var accountKey: String {
+        let windows = (limits?.windows ?? []).map { "\($0.id) \($0.resetsAt ?? "")" }.sorted()
+        return limits?.account.map { "\(agent) \($0.id)" } ?? "\(agent) \(limits?.plan ?? "") \(windows)"
+    }
+
     public static func perAccount(_ entries: [LimitsEntry]) -> [LimitsEntry] {
         var latest: [String: LimitsEntry] = [:]
+        var order: [String] = []
         for entry in entries {
-            let windows = (entry.limits?.windows ?? []).map { "\($0.id) \($0.resetsAt ?? "")" }.sorted()
-            let key = entry.limits?.account.map { "\(entry.agent) \($0.id)" } ?? "\(entry.agent) \(entry.limits?.plan ?? "") \(windows)"
+            let key = entry.accountKey
+            if latest[key] == nil { order.append(key) }
             if let kept = latest[key], kept.limits?.checkedAt ?? "" >= entry.limits?.checkedAt ?? "" { continue }
             latest[key] = entry
         }
-        return latest.values.sorted { ($0.agent, $0.limits?.checkedAt ?? "") < ($1.agent, $1.limits?.checkedAt ?? "") }
+        return order.compactMap { latest[$0] }.sorted { $0.agent < $1.agent }
+    }
+
+    /// Combines limit readings across machines by account: when `account` is present, merges by
+    /// account id; when absent (such as Antigravity), merges by `source` (the machine where the
+    /// harness actually runs) rather than window reset times. Keeps the freshest numbers and picks
+    /// the owning machine stably—preferring the first local installation, never flipping on
+    /// `checkedAt`.
+    public static func perAccountByHost<Host>(_ reports: [HostLimits<Host>]) -> [AccountLimits<Host>] {
+        var grouped: [String: AccountLimits<Host>] = [:]
+        var order: [String] = []
+        for report in reports {
+            let key = report.entry.limits?.account.map { "\(report.entry.agent) \($0.id)" }
+                ?? "\(report.entry.agent) @\(report.source)"
+            if var kept = grouped[key] {
+                if (report.entry.limits?.checkedAt ?? "") > (kept.entry.limits?.checkedAt ?? "") {
+                    kept.entry = report.entry
+                }
+                if kept.borrowed && !report.borrowed {
+                    kept.host = report.host
+                    kept.borrowed = false
+                }
+                grouped[key] = kept
+            } else {
+                order.append(key)
+                grouped[key] = AccountLimits(key: key, host: report.host, entry: report.entry, borrowed: report.borrowed)
+            }
+        }
+        return order.compactMap { grouped[$0] }
     }
 }
 

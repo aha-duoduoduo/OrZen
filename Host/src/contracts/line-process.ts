@@ -35,7 +35,7 @@ export class LineProcess {
   #child: ChildProcessWithoutNullStreams;
   #label: string;
   #trace: AgentTrace | null;
-  #pending = new Map<string, { resolve: (value: any) => void; reject: (error: Error) => void; timer: NodeJS.Timeout }>();
+  #pending = new Map<string, { resolve: (value: any) => void; reject: (error: Error) => void; timer: NodeJS.Timeout | null }>();
   #exited = false;
 
   private constructor(child: ChildProcessWithoutNullStreams, options: {
@@ -62,7 +62,7 @@ export class LineProcess {
     child.once('exit', code => {
       this.#exited = true;
       for (const pending of this.#pending.values()) {
-        clearTimeout(pending.timer);
+        if (pending.timer) clearTimeout(pending.timer);
         pending.reject(new Error(`${this.#label} 已退出`));
       }
       this.#pending.clear();
@@ -87,11 +87,11 @@ export class LineProcess {
     return !this.#exited;
   }
 
-  call<T>(id: string | number, message: Record<string, unknown>, what: string, timeoutMs: number): Promise<T> {
+  call<T>(id: string | number, message: Record<string, unknown>, what: string, timeoutMs: number | null): Promise<T> {
     if (this.#exited) return Promise.reject(new Error(`${this.#label} 已退出`));
     const key = String(id);
     return new Promise<T>((resolve, reject) => {
-      const timer = setTimeout(() => {
+      const timer = timeoutMs === null ? null : setTimeout(() => {
         this.#pending.delete(key);
         reject(new Error(`${this.#label} 没有响应 ${what}`));
       }, timeoutMs);
@@ -104,7 +104,7 @@ export class LineProcess {
     const pending = this.#pending.get(String(id));
     if (!pending) return false;
     this.#pending.delete(String(id));
-    clearTimeout(pending.timer);
+    if (pending.timer) clearTimeout(pending.timer);
     if ('error' in outcome) pending.reject(outcome.error);
     else pending.resolve(outcome.value);
     return true;

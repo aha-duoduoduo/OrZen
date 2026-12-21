@@ -108,15 +108,21 @@ export function relay(): Extension {
         description: [
           'Lists the conversations you can reach with conversation_send, on this machine and the user\'s other connected ones: this conversation\'s project first, with each conversation\'s name (and former names), role, agent, model, effort and whether it is running; those unused for three days by name and id only.',
           'Other projects give only their coordinator, how many conversations they have (`count`) and how many run now. `query` finds what is not listed: it gives the conversations, of any project, whose name, role or project has these words.',
-          'conversation_send reaches any of them by name or id, listed or not. `agents`: true gives instead the agents, models and efforts a new conversation can run on here.'
+          '`machines` names every machine of the user\'s, with whether it is online and how many projects it has (none, or not answering). conversation_send reaches any conversation by name or id, listed or not, and starts one on any machine connected now, in a project or as a plain conversation. `agents`: true gives instead the agents, models and efforts a new conversation can run on here.'
         ].join(' '),
         inputSchema: { type: 'object', properties: { query: { type: 'string', description: 'One name or phrase, not several keywords.' }, agents: { type: 'boolean' } } },
         async call(args, context) {
           if (args.agents === true) return JSON.stringify({ agents: await agentChoices(host) });
           const query = String(args.query ?? '');
           const self = host.read.requireConversation(context.conversationId);
-          const others = await Promise.all(host.machines.list().filter(machine => machine.online).map(machine =>
-            within(host.machines.call<unknown[]>(machine.id, 'projects', { query }), ASK_MS).catch(() => [])));
+          // Every machine of the user's, so that one with no projects, offline or slow to answer
+          // is known to be there: a new conversation can start on any that is connected.
+          const others = await Promise.all(host.machines.list().map(async machine => {
+            if (!machine.online) return { machine: { name: machine.name, online: false }, projects: [] };
+            const listed = await within(host.machines.call<unknown[]>(machine.id, 'projects', { query }), ASK_MS).catch(() => null);
+            return { machine: { name: machine.name, online: true, ...(listed ? { projects: listed.length || 'none' } : { answered: false }) }, projects: listed ?? [] };
+          }));
+          const here = await projects(host, names, self, query, cwd => own.releaseEntry(cwd));
           const role = standing(self);
           return JSON.stringify({
             this: {
@@ -124,7 +130,8 @@ export function relay(): Extension {
               ...(role ? { role: role.role, ...(role.coordinator ? { coordinator: true } : {}) } : {})
             },
             agents: 'agents: true lists what a new conversation can run on',
-            projects: [...await projects(host, names, self, query, cwd => own.releaseEntry(cwd)), ...others.flat()]
+            machines: [{ name: host.info.name, online: true, this: true, projects: here.length || 'none' }, ...others.map(other => other.machine)],
+            projects: [...here, ...others.flatMap(other => other.projects)]
           });
         }
       });
@@ -135,7 +142,7 @@ export function relay(): Extension {
         // Short enough for agents that drop a tool of over about 1,280 bytes (Antigravity).
         description: [
           'Sends a message to another conversation of the user, on any agent or machine: work its role covers, a question, or what it needs to know.',
-          'Name it with `to`, or give `project` with `title` and `role` to start a new one there.',
+          'Name it with `to`, or give `project` with `title` and `role` to start a new one there; `title` alone starts a plain conversation outside projects, as the app does. `machine` for another machine.',
           'It sees nothing of this conversation, so say all it needs and how it fits with your work.',
           'Send scripts, saves and other files with `files`, never their content written into the text.',
           'Returns at once; a running one gets it in its turn. Its answer comes back to you as a message.'
@@ -145,7 +152,7 @@ export function relay(): Extension {
           properties: {
             text: { type: 'string', description: 'The message.' },
             to: { type: 'string', description: 'Its name, a former name, or its id.' },
-            project: { type: 'string', description: 'A project path, or a new folder (a name in ~/Documents or a full path).' },
+            project: { type: 'string', description: 'A project path, or a new folder (a name in ~/Documents or a full path). Left out for a plain conversation.' },
             machine: { type: 'string', description: 'As project_conversations names it.' },
             title: { type: 'string', description: 'A short name.' },
             role: { type: 'string', description: 'What it is responsible for.' },

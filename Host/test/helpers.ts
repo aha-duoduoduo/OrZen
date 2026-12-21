@@ -34,7 +34,7 @@ export async function waitFor<T>(check: () => T | null | undefined | false | Pro
 
 export function testConfig(dataDirectory: string): Config {
   return {
-    claudeMachine: null, bindAddress: '127.0.0.1', port: 0, token: TOKEN, routes: [], hostName: 'test-mac', dataDirectory,
+    bindAddress: '127.0.0.1', port: 0, token: TOKEN, routes: [], hostName: 'test-mac', dataDirectory,
     chatRoot: join(dataDirectory, 'chats'), defaultDirectory: dataDirectory, claudePath: null, codexPath: null, piPath: null,
     acpAgents: [], trace: false, disabledExtensions: [], parentPid: null, onlyAgents: [], updateSource: null
   };
@@ -206,6 +206,8 @@ export class FakeDriver implements AgentDriver {
   /// Set, `limits()` fails with it.
   limitsFailure: Error | undefined;
   readonly capabilities: AgentCapabilities = {};
+  readonly lends = true;
+  readonly projectRules = ['CLAUDE.md'];
   models: AgentModel[] = [{ id: 'small', name: 'Small', efforts: ['low', 'high'] }];
   readonly sessions: FakeSession[] = [];
   readonly branches: { from: string; keep: number }[] = [];

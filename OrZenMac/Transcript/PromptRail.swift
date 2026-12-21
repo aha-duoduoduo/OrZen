@@ -161,6 +161,16 @@ final class PromptRail: NSView {
         CATransaction.commit()
     }
 
+    /// Taken away while its marks move, it gets no more frames: the link, which holds it, would
+    /// never be ended by the last one.
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        guard window == nil else { return }
+        link?.invalidate()
+        link = nil
+        motion.settle()
+    }
+
     private func move() {
         if window == nil || isHiddenOrHasHiddenAncestor { motion.settle() }
         place()

@@ -1,5 +1,5 @@
 import type { SessionUpdate, ToolCallContent, ToolCallStatus, ToolCallUpdate } from '@agentclientprotocol/sdk';
-import type { AgentEvent } from '../../contracts/agents.ts';
+import { REMOTE_TOOLS_SERVER, type AgentEvent } from '../../contracts/agents.ts';
 import type { ItemStatus } from '../../contracts/records.ts';
 import { classifyTool, withoutInlineData, type ToolItem } from '../tools.ts';
 
@@ -27,8 +27,13 @@ export class AcpUpdateMapper {
     return `${this.#prefix}:${toolCallId}`;
   }
 
+  /// A call as known so far: a permission request may name only its id (DeepSeek Harness 0.3).
+  call(call: ToolCallUpdate): ToolCallUpdate {
+    return { ...this.#tools.get(call.toolCallId)?.call, ...defined(call) };
+  }
+
   tool(call: ToolCallUpdate): ToolItem {
-    return toolItem({ ...this.#tools.get(call.toolCallId)?.call, ...defined(call) });
+    return toolItem(this.call(call));
   }
 
   map(update: SessionUpdate): AcpMapped[] {
@@ -96,8 +101,11 @@ function toolItem(call: ToolCallUpdate): ToolItem {
   const title = call.title ?? '';
   const input = (call.rawInput ?? {}) as Record<string, unknown>;
   const native = (call._meta as { claudeCode?: { toolName?: unknown } } | null | undefined)?.claudeCode?.toolName;
-  if (typeof native === 'string') {
-    const item = classifyTool(native, input);
+  const machine = mcpCall(call);
+  const named = typeof native === 'string' ? { tool: native, input }
+    : machine?.server === REMOTE_TOOLS_SERVER ? { tool: `mcp__${machine.server}__${machine.tool}`, input: machine.input } : null;
+  if (named) {
+    const item = classifyTool(named.tool, named.input);
     return { kind: item.kind, data: { ...item.data, title } };
   }
   const base = { tool: title || 'tool', input, title };
@@ -118,6 +126,19 @@ function toolItem(call: ToolCallUpdate): ToolItem {
     default:
       return { kind: 'tool', data: base };
   }
+}
+
+/// An MCP tool call: as agy 1.6.0 shows it, titled "MCP Tool", its input naming the server, the
+/// tool and the tool's own input; as DeepSeek Harness 0.3.0-rc.4 does, titled `mcp__<server>__<tool>`
+/// (2026-12-18).
+export function mcpCall(call: Pick<ToolCallUpdate, 'rawInput' | 'title'>): { server: string; tool: string; input: Record<string, unknown> } | null {
+  const raw = call.rawInput as { ServerName?: unknown; ToolName?: unknown; Arguments?: unknown } | null | undefined;
+  if (typeof raw?.ServerName === 'string' && typeof raw.ToolName === 'string') {
+    const input = raw.Arguments && typeof raw.Arguments === 'object' ? raw.Arguments as Record<string, unknown> : {};
+    return { server: raw.ServerName, tool: raw.ToolName, input };
+  }
+  const [, server, tool] = /^mcp__(.+?)__(.+)$/.exec(call.title ?? '') ?? [];
+  return server && tool ? { server, tool, input: (raw ?? {}) as Record<string, unknown> } : null;
 }
 
 function defined(update: ToolCallUpdate): ToolCallUpdate {
