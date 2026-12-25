@@ -125,6 +125,18 @@ final class GroundController: NSViewController {
     }
 }
 
+extension NSWindow {
+    /// The desktop shows through what the window draws. Not wholly clear: over a clear background
+    /// the system takes the window's shadow from its contents, and again with every frame anything
+    /// in it moves, a turning mark alone: half of an M3's graphics on a 4K screen, the pointer
+    /// stuttering with it. Over this one, too faint for any screen to show, it takes the frame's
+    /// shape once (macOS 27.2, 2026-12-22, scripts/mac-cards-hover.sh).
+    func showDesktopThrough() {
+        isOpaque = false
+        backgroundColor = NSColor(white: 0, alpha: 0.001)
+    }
+}
+
 struct GroundPicture {
     var snapshot: DesktopPicture.Snapshot?
     var screen: CGRect

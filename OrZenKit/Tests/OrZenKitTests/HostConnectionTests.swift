@@ -37,6 +37,23 @@ struct HostConnectionTests {
         connection.disconnect()
     }
 
+    /// A permission allowed on the lock screen reached the Host, and the phone, moving to a better
+    /// route it found on waking, said it had not (2026-12-22).
+    @Test func aBetterRouteWaitsForWhatIsUnderWay() async throws {
+        let better = try FakeHost(), used = try FakeHost(replyDelay: 2)
+        better.restart(for: 1)
+        let connection = HostConnection(routes: [better.route, used.route], clientName: "测试", token: { "t" })
+        connection.hostId = FakeHost.id
+        connection.connect()
+        try await until(seconds: 10) { connection.state == .connected }
+        #expect(connection.url == used.route)
+        try await Task.sleep(for: .seconds(1))
+        connection.recheck()
+        try await connection.send("request.respond")
+        try await until(seconds: 10) { connection.url == better.route && connection.state == .connected }
+        connection.disconnect()
+    }
+
     private final class States { var value: [ConnectionState] = [] }
 
     private func connect(_ host: FakeHost) -> (HostConnection, States) {

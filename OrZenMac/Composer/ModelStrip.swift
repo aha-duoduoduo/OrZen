@@ -311,12 +311,16 @@ final class ModelStrip: NSView {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.6, execute: done)
     }
 
+    private var pressed: Part?
+
     override func mouseDown(with event: NSEvent) {
         window?.makeFirstResponder(self)
+        pressed = part(at: convert(event.locationInWindow, from: nil))
     }
 
     override func mouseUp(with event: NSEvent) {
-        guard let part = part(at: convert(event.locationInWindow, from: nil)) else { return }
+        defer { pressed = nil }
+        guard let part = part(at: convert(event.locationInWindow, from: nil)), part == pressed else { return }
         take(part)
     }
 

@@ -17,6 +17,7 @@ final class DraftStore {
     }
 
     private var drafts: [String: Draft]
+    var recalls = PromptRecalls()
     private let url: URL
     private var pending: DispatchWorkItem?
 

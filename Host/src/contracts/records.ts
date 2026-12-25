@@ -171,6 +171,9 @@ export interface Turn {
   stoppedBy: Sender | null;
   alert?: string;
   alertMedia?: MediaRef[];
+  /// The position of the message the user wrote into the turn after `alert`: what the turn comes
+  /// to is its answer to that, and `alert` stays before it.
+  alertBefore?: number;
   quiet?: boolean;
   noAnswer?: number;
   /// On a completed turn another conversation wrote to: the conversations it answered, at once or

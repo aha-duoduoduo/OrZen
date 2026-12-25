@@ -151,67 +151,66 @@ extension TranscriptRows {
         }
         shown[at, default: []] += MediaGallery.items(of: own, host: host.id, scope: scope, webAllowed: web)
         let here = shown.first { $0.value.contains { $0.id == item.id } }?.key ?? at, held = model.records.held
-        let initial = shown
-        gallery.more = { [weak self] found in
+        var run = MediaRun(shown: shown, here: here, waiting: model.records.outline.map(\.start).filter { !held.contains($0) }, opening: item)
+        let initial = run.items()
+        guard let start = initial.firstIndex(where: { $0.id == item.id }) else { return gallery }
+        (gallery.items, gallery.start) = (initial, start)
+        gallery.more = { [weak self, run] found in
             Task { @MainActor in
-                var shown = initial
-                func currentAll() -> [MediaItem] {
-                    var seen = Set<String>()
-                    return shown.keys.sorted().flatMap { shown[$0]! }.filter { seen.insert($0.id).inserted }
-                }
+                var run = run
                 @MainActor func waitForRetry() async -> Bool {
                     try? await Task.sleep(for: .seconds(2))
-                    guard self?.model === model, found(currentAll()) else { return false }
+                    guard self?.model === model, found(run.items(), true) else { return false }
                     while !host.isConnected {
                         try? await Task.sleep(for: .seconds(1))
-                        guard self?.model === model, found(currentAll()) else { return false }
+                        guard self?.model === model, found(run.items(), true) else { return false }
                     }
                     return true
                 }
                 let openIds = Array(model.openedSteps.filter { !$0.contains(":") && !$0.contains("#") })
-                var waiting: [Int]
                 var fetched: Set<Int> = []
                 while true {
                     guard let self, self.model === model else { return }
                     if host.isConnected,
                        let media = await host.sections(showingMediaIn: model),
                        let open = await host.sections(of: openIds, in: model) {
-                        waiting = Set(media + open).filter { !held.contains($0) }.sorted { abs($0 - here) < abs($1 - here) }
+                        run.waiting = Set(media + open).filter { !held.contains($0) }.sorted { abs($0 - here) < abs($1 - here) }
                         break
                     }
                     guard await waitForRetry() else { return }
                 }
+                guard found(run.items(), run.waiting.isEmpty) else { return }
                 var missingAttempts: [Int: Int] = [:]
-                while !waiting.isEmpty, let self, self.model === model {
-                    let starts = Array(waiting.prefix(Self.batch))
+                while !run.waiting.isEmpty, let self, self.model === model {
+                    let starts = Array(run.waiting.prefix(Self.batch))
                     let (contents, complete, gap) = await host.wholeSections(starts, of: model)
                     let built = await self.build(contents, of: model)
-                    for (start, rows) in built { shown[start] = MediaGallery.items(of: rows, host: host.id, scope: scope, webAllowed: web) }
+                    for (start, rows) in built { run.shown[start] = MediaGallery.items(of: rows, host: host.id, scope: scope, webAllowed: web) }
                     let done = Set(built.keys)
                     if complete {
                         fetched.formUnion(starts)
-                        waiting.removeAll { starts.contains($0) }
+                        run.waiting.removeAll { starts.contains($0) }
                         for start in starts { missingAttempts[start] = nil }
                     } else {
                         fetched.formUnion(done)
-                        waiting.removeAll { done.contains($0) }
+                        run.waiting.removeAll { done.contains($0) }
                         for start in done { missingAttempts[start] = nil }
                         if gap {
                             host.refreshOutline(of: model)
                             for start in starts where !done.contains(start) {
                                 let count = (missingAttempts[start] ?? 0) + 1
                                 missingAttempts[start] = count
-                                if count >= ConversationModel.maxSectionGaps { waiting.removeAll { $0 == start } }
+                                if count >= ConversationModel.maxSectionGaps { run.waiting.removeAll { $0 == start } }
                             }
                         }
                     }
-                    guard found(currentAll()) else { return }
-                    if !complete, !waiting.isEmpty {
+                    guard found(run.items(), run.waiting.isEmpty) else { return }
+                    if !complete, !run.waiting.isEmpty {
                         guard await waitForRetry() else { return }
                         if gap, host.isConnected,
                            let media = await host.sections(showingMediaIn: model),
                            let open = await host.sections(of: openIds, in: model) {
-                            waiting = Set(media + open)
+                            run.waiting = Set(media + open)
                                 .filter { !held.contains($0) && !fetched.contains($0) && (missingAttempts[$0] ?? 0) < ConversationModel.maxSectionGaps }
                                 .sorted { abs($0 - here) < abs($1 - here) }
                         }

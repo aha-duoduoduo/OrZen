@@ -3,11 +3,11 @@ import Testing
 @testable import OrZenKit
 
 struct LimitsTests {
-    private func entry(_ agent: String, account: String?, used: Double, checkedAt: String, resetsAt: String? = "2026-12-20T00:00:00Z") -> LimitsEntry {
+    private func entry(_ agent: String, account: String?, label: String? = nil, used: Double, checkedAt: String, resetsAt: String? = "2026-12-20T00:00:00Z") -> LimitsEntry {
         LimitsEntry(
             agent: agent,
             limits: AgentLimits(
-                account: account.map { LimitsAccount(id: $0, label: $0) },
+                account: account.map { LimitsAccount(id: $0, label: label) },
                 plan: account == nil ? nil : "pro",
                 windows: [LimitWindow(id: "primary", label: "5小时", usedPercent: used, resetsAt: resetsAt, windowMinutes: 300, model: nil)],
                 extraUsage: nil, credits: nil, resets: nil, resetsQuery: nil,
@@ -114,5 +114,41 @@ struct LimitsTests {
         let combined = LimitsEntry.perAccountByHost([mac, studio])
         #expect(combined.count == 2)
         #expect(combined.map(\.host) == ["Mac", "Studio"])
+    }
+
+    @Test func sameHashedAccountAcrossLocalAndBorrowedHostsMergesIntoOne() {
+        let mac = HostLimits(
+            host: "Mac",
+            entry: entry("antigravity", account: "sha256-same", used: 10, checkedAt: "2026-12-25T01:00:00Z", resetsAt: "2026-12-25T06:00:00Z"),
+            borrowed: false,
+            source: "host:mac"
+        )
+        let studio = HostLimits(
+            host: "Studio",
+            entry: entry("antigravity", account: "sha256-same", used: 22, checkedAt: "2026-12-25T01:05:00Z", resetsAt: "2026-12-25T06:00:05Z"),
+            borrowed: false,
+            source: "host:studio"
+        )
+        let hk = HostLimits(
+            host: "HK",
+            entry: entry("antigravity", account: "sha256-same", used: 30, checkedAt: "2026-12-25T01:08:00Z", resetsAt: "2026-12-25T06:00:00Z"),
+            borrowed: true,
+            source: "host:mac"
+        )
+        let other = HostLimits(
+            host: "Linux",
+            entry: entry("antigravity", account: "sha256-other", used: 5, checkedAt: "2026-12-25T01:02:00Z"),
+            borrowed: false,
+            source: "host:linux"
+        )
+
+        let combined = LimitsEntry.perAccountByHost([hk, mac, studio, other])
+        #expect(combined.count == 2)
+        #expect(combined[0].host == "Mac")
+        #expect(combined[0].borrowed == false)
+        #expect(combined[0].entry.limits?.windows?.first?.usedPercent == 30)
+        #expect(combined[0].entry.limits?.account?.label == nil)
+        #expect(combined[1].host == "Linux")
+        #expect(combined[1].borrowed == false)
     }
 }

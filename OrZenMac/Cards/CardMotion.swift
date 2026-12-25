@@ -22,7 +22,9 @@ enum CardMotion {
             view.frame = start
             size = start.size
         }
-        let from = start == nil ? shown.position : layer.position
+        // From where it was going, not from where it shows: the springs under way go on and add what is
+        // left of them. Counted twice, cards swept to and fro slid hundreds of points off (2026-12-22).
+        let from = layer.position
         view.frame = frame
         CATransaction.commit()
         slide(layer, by: CGPoint(x: from.x - layer.position.x, y: from.y - layer.position.y), delay: delay, settle: settle)

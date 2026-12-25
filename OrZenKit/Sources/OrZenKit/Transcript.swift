@@ -221,13 +221,15 @@ public struct TranscriptBuilder {
             appendWork(parts, turnId: turnId, children: children, answered: exchange?.answered, into: &rows)
         } else if !parts.hidesEnd {
             appendPlan(parts, turnId: turnId, into: &rows)
-            if parts.answer?.kind != "assistant" { appendAnswerLine(exchange?.answered, turnId: turnId, into: &rows) }
-            if let answer = parts.answer { appendAnswer(answer, turnId: turnId, answered: exchange?.answered, into: &rows) }
+            if let before = parts.turn?.alertBefore, !own, before < parts.workEnd { appendAlertText(parts, turnId: turnId, into: &rows) }
+            let answer = own || !answersNoOne(parts) ? parts.answer : nil
+            if answer?.kind != "assistant" { appendAnswerLine(exchange?.answered, turnId: turnId, into: &rows) }
+            if let answer { appendAnswer(answer, turnId: turnId, answered: exchange?.answered, into: &rows) }
             appendStop(parts, turnId: turnId, into: &rows)
-            for user in parts.joined where user.position > parts.workEnd { appendUser(user, parts, turnId: turnId, into: &rows) }
+            for user in parts.joined where user.position > parts.workEnd { appendJoined(user, parts, turnId: turnId, into: &rows) }
         }
         guard !parts.hidesEnd else { return }
-        let tells = !own && told(parts) != nil
+        let tells = !own && tells(parts)
         appendAfterWork(parts, turnId: turnId, agent: agent, children: children, alerted: tells || alerted, into: &rows)
         if tells { appendAlert(parts, turnId: turnId, into: &rows) }
     }

@@ -9,7 +9,7 @@
 | Claude Code | SDK 的 `/usage`（claude.ai 的用量接口），重置另外问 | 每周窗口、模型自己的每周窗口（Fable）、额外用量、重置卡 |
 | Codex | `codex app-server` 的 `account/rateLimits/read` | 5 小时与每周窗口、积分、重置卡 |
 | Pi | `models.json` 里各提供方的网关（new-api 的 `/api/usage/token`） | 余额 |
-| Antigravity | `agy -p /usage --output-format json` | 各组模型的 5 小时与每周窗口 |
+| Antigravity | `agy -p /usage --output-format json`、`agy login --status`（账号做不可逆哈希，不存不传原邮箱） | 各组模型的 5 小时与每周窗口 |
 | OpenCode | Go 订阅的 `https://opencode.ai/inference/go/v1/usage`，密钥取自它登录时保存的 `$XDG_DATA_HOME/opencode/auth.json`（默认 `~/.local/share/opencode/auth.json`，`opencode-go` 或 `opencode`），没有时取 `OPENCODE_API_KEY` | 5 小时、每周、每月窗口；没有 Go 订阅时没有 |
 | DeepSeek | 密钥在 `$DSH_HOME/.env`，接口地址在 ACP 配置档的补丁（`llm-deepseek` 的 `baseURL`）；官方地址读 `/user/balance`，网关读 `/api/usage/token` | 余额 |
 

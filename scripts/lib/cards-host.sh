@@ -27,12 +27,15 @@ trap finish EXIT
 mkdir -p "$data/projects/.chats"
 printf '#!/bin/sh\nexec node --disable-warning=ExperimentalWarning "%s/Host/test/fake-pi.ts" "$@"\n' "$root" > "$data/pi"
 chmod +x "$data/pi"
-(cd "$root/Host" && ORZEN_TOKEN=test ORZEN_DATA_DIR="$data/host" ORZEN_CHAT_ROOT="$data/projects/.chats" ORZEN_DEFAULT_CWD="$data/projects" \
-  ORZEN_HOST_NAME="卡片测试机" ORZEN_PORT=$port ORZEN_PI_PATH="$data/pi" ORZEN_ONLY_AGENTS=pi \
-  ORZEN_DISABLED_EXTENSIONS="webhooks,relay,ucu,keep-awake,automation,import,handoff,limits,usage,tunnel,titles" \
-  exec node --disable-warning=ExperimentalWarning src/main.ts > "$data/host.log" 2>&1) &
-host_pid=$!
-for _ in $(seq 1 300); do curl -sf "http://127.0.0.1:$port/healthz" > /dev/null && break; sleep 0.2; done
+start_host() {
+  (cd "$root/Host" && ORZEN_TOKEN=test ORZEN_DATA_DIR="$data/host" ORZEN_CHAT_ROOT="$data/projects/.chats" ORZEN_DEFAULT_CWD="$data/projects" \
+    ORZEN_HOST_NAME="卡片测试机" ORZEN_PORT=$port ORZEN_PI_PATH="$data/pi" ORZEN_ONLY_AGENTS=pi \
+    ORZEN_DISABLED_EXTENSIONS="webhooks,relay,ucu,keep-awake,automation,import,handoff,limits,usage,tunnel,titles" \
+    exec node --disable-warning=ExperimentalWarning src/main.ts > "$data/host.log" 2>&1) &
+  host_pid=$!
+  for _ in $(seq 1 300); do curl -sf "http://127.0.0.1:$port/healthz" > /dev/null && break; sleep 0.2; done
+}
+start_host
 
 call() { ORZEN_PORT=$port ORZEN_TOKEN=test node "$root/scripts/host-call.mjs" "$@"; }
 new_id() { python3 -c 'import json,sys; print(json.load(sys.stdin)["conversationId"])'; }
@@ -55,6 +58,11 @@ open_copy() {
   [ "${1:-}" = "--perf" ] && { perf=--perf; shift; }
   defaults write "$test_id" orzen.appearance "$look"
   defaults write "$test_id" orzen.selection -data "$(printf '{"conversation":{"id":"%s","host":"local"}}' "$chat" | xxd -p | tr -d '\n')"
+  # On a screen of its own: under someone's full-screen app the window is on another desktop, where
+  # accessibility finds nothing and nothing is composited. ORZEN_WINDOW="width height" for a size.
+  # The space in front keeps a place left of the main screen, -1080, from being read as an option.
+  local room; room=$("$tools/stage" room ${ORZEN_WINDOW:-1440 900})
+  [ -z "$room" ] || set -- "$@" "-NSWindow Frame main" " $room 0 0 0 0"
   "$root/scripts/dev-app.sh" $perf -ApplePersistenceIgnoreState YES -orzen.firstLaunchDone YES -OrZenLocalHost "ws://127.0.0.1:$port/v2/socket" "$@" > /dev/null || { echo "测试副本没有编过或打开" >&2; exit 1; }
   pid="" window=""
   for _ in $(seq 1 40); do

@@ -4,6 +4,7 @@ import { chmodSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, test } from 'node:test';
 import { antigravityFlavor, antigravityProgram, antigravitySignedIn } from '../src/agents/acp/antigravity.ts';
+import { AntigravityQuota } from '../src/agents/acp/antigravity-quota.ts';
 import { AcpDriver } from '../src/agents/acp/driver.ts';
 import { fitted, type AcpAgentConfig } from '../src/agents/acp/session.ts';
 import type { AgentEvent } from '../src/contracts/agents.ts';
@@ -385,4 +386,57 @@ test('what goes before the message is shortened until the prompt fits the bytes 
   assert.ok(fitted([`${'字'.repeat(10_000)}`], 0, 15_000)[0]!.length > 4_000, '按字节截，不多删');
   assert.throws(() => fitted([], 200_001, 200_000), /超过/);
   assert.ok(!/[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/.test(fitted(['😀'.repeat(5_000)], 0, 10_001)[0]!), '不切开一个字');
+});
+
+// 2026-12-25: Several machines signed into the same Antigravity account showed one usage ring per
+// machine because quota readings carried account: null. The Host must derive an irreversible id
+// from `agy login --status` without keeping or exposing the email.
+test('Antigravity quota derives a stable irreversible account id from `agy login --status`, never exposing the email', async () => {
+  const makeAgy = (name: string, statusLine: string, statusExit = 0) => {
+    const bin = join(directory.path, name);
+    const usage = JSON.stringify({
+      command: { name: 'usage', data: { groups: [{ name: 'Gemini Models', buckets: [{ window: '5h', remaining_fraction: 0.8, reset_time: '2026-12-26T00:00:00Z' }] }] } }
+    });
+    writeFileSync(bin, `#!/bin/sh
+[ "$AGY_CLI_DISABLE_AUTO_UPDATE" = true ] || exit 9
+if [ "$1" = "login" ] && [ "$2" = "--status" ]; then
+  printf '%s\\n' ${JSON.stringify(statusLine)}
+  exit ${statusExit}
+fi
+printf '%s\\n' ${JSON.stringify(usage)}
+`, { mode: 0o755 });
+    return bin;
+  };
+  const logs: unknown[] = [];
+  const log = (event: string, details?: Record<string, unknown>) => logs.push({ event, details });
+
+  const dataA = join(directory.path, 'data-a');
+  const dataB = join(directory.path, 'data-b');
+  const dataC = join(directory.path, 'data-c');
+  const dataFail = join(directory.path, 'data-fail');
+
+  // Pre-seed stale cache with account: null to ensure upgrade refreshes account id immediately.
+  mkdirSync(join(dataA, 'acp'), { recursive: true });
+  writeFileSync(join(dataA, 'acp', 'antigravity-limits.json'), JSON.stringify({
+    account: null, plan: null, windows: [{ id: 'gemini-5h', label: '5 小时', usedPercent: 5, resetsAt: null, windowMinutes: 300 }], checkedAt: '2026-12-25T00:00:00.000Z'
+  }));
+
+  const quotaA = new AntigravityQuota({ command: makeAgy('agy-a', 'Signed in as Alice.Test@Example.COM (Google OAuth).'), dataDirectory: dataA, environment: async () => process.env, log });
+  const quotaB = new AntigravityQuota({ command: makeAgy('agy-b', 'Signed in as alice.test@example.com (Google OAuth).'), dataDirectory: dataB, environment: async () => process.env, log });
+  const quotaC = new AntigravityQuota({ command: makeAgy('agy-c', 'Signed in as bob@example.com (Google OAuth).'), dataDirectory: dataC, environment: async () => process.env, log });
+  const quotaFail = new AntigravityQuota({ command: makeAgy('agy-fail', 'Error: not signed in as secret@example.com', 1), dataDirectory: dataFail, environment: async () => process.env, log });
+
+  const [a, b, c, fail] = await Promise.all([quotaA.limits(), quotaB.limits(), quotaC.limits(), quotaFail.limits()]);
+  assert.ok(a?.account?.id, 'same account gets an id even when stale cache had account: null');
+  assert.equal(a?.account?.label, null, 'email is never passed as label');
+  assert.equal(a?.account?.id, b?.account?.id, 'case differences produce the same irreversible id');
+  assert.notEqual(a?.account?.id, c?.account?.id, 'different accounts stay distinct');
+  assert.equal(fail?.account, null, 'failed login status leaves account null while still returning quota');
+  assert.equal(fail?.windows.length, 1);
+
+  const saved = readFileSync(join(dataA, 'acp', 'antigravity-limits.json'), 'utf8');
+  for (const leak of ['alice.test', 'example.com', 'bob@', 'secret@']) {
+    assert.ok(!saved.toLowerCase().includes(leak), `saved cache must not leak ${leak}`);
+    assert.ok(!JSON.stringify([a, b, c, fail, logs]).toLowerCase().includes(leak), `output/logs must not leak ${leak}`);
+  }
 });

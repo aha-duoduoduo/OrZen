@@ -23,8 +23,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         window.titlebarAppearsTransparent = true
         window.toolbarStyle = .unified
         window.toolbar = NSToolbar(identifier: "OrZen.settings")
-        window.isOpaque = false
-        window.backgroundColor = .clear
+        window.showDesktopThrough()
         window.isReleasedWhenClosed = false
         window.isMovableByWindowBackground = true
         window.collectionBehavior = [.auxiliary, .fullScreenAuxiliary]

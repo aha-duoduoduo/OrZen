@@ -363,9 +363,13 @@ public final class HostConnection {
             for await answer in answers.stream {
                 guard let local = answer.local else { continue }
                 answers.cancel()
+                // The one in use works: what is under way on it is answered there first. Cut off, an
+                // answer the Host already had was told as not delivered (2026-12-22, a permission
+                // allowed on the lock screen). Still busy after ten seconds, the next check tries again.
+                for _ in 0..<100 where self?.pending.isEmpty == false { try? await Task.sleep(for: .milliseconds(100)) }
                 guard let self, !Task.isCancelled else { return }
                 self.probing = nil
-                if self.url == current { self.takeOver(answer.route, local) }
+                if self.url == current, self.pending.isEmpty || self.state != .connected { self.takeOver(answer.route, local) }
                 return
             }
             answers.cancel()

@@ -42,8 +42,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         window.titlebarAppearsTransparent = true
         window.titleVisibility = .hidden
         window.toolbarStyle = .unified
-        window.isOpaque = false
-        window.backgroundColor = .clear
+        window.showDesktopThrough()
         window.isRestorable = false
         window.isReleasedWhenClosed = false
         window.tabbingMode = .disallowed
@@ -262,7 +261,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         }
         split.view.addSubview(viewer)
         mediaViewer = viewer
-        gallery.more? { [weak viewer] items in viewer?.grow(to: items) ?? false }
+        gallery.more? { [weak viewer] items, settled in viewer?.grow(to: items, settled: settled) ?? false }
         NSAnimationContext.runAnimationGroup({ context in
             context.duration = Theme.quickDuration
             topBar.animator().alphaValue = 0

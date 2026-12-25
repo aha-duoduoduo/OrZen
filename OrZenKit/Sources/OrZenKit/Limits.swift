@@ -134,28 +134,10 @@ public struct AccountLimits<Host> {
 }
 
 extension LimitsEntry {
-    public var accountKey: String {
-        let windows = (limits?.windows ?? []).map { "\($0.id) \($0.resetsAt ?? "")" }.sorted()
-        return limits?.account.map { "\(agent) \($0.id)" } ?? "\(agent) \(limits?.plan ?? "") \(windows)"
-    }
-
-    public static func perAccount(_ entries: [LimitsEntry]) -> [LimitsEntry] {
-        var latest: [String: LimitsEntry] = [:]
-        var order: [String] = []
-        for entry in entries {
-            let key = entry.accountKey
-            if latest[key] == nil { order.append(key) }
-            if let kept = latest[key], kept.limits?.checkedAt ?? "" >= entry.limits?.checkedAt ?? "" { continue }
-            latest[key] = entry
-        }
-        return order.compactMap { latest[$0] }.sorted { $0.agent < $1.agent }
-    }
-
     /// Combines limit readings across machines by account: when `account` is present, merges by
-    /// account id; when absent (such as Antigravity), merges by `source` (the machine where the
-    /// harness actually runs) rather than window reset times. Keeps the freshest numbers and picks
-    /// the owning machine stably—preferring the first local installation, never flipping on
-    /// `checkedAt`.
+    /// account id; when absent, merges by `source` (the machine where the harness actually runs).
+    /// Keeps the freshest numbers and picks the owning machine stably—preferring the first local
+    /// installation, never flipping on `checkedAt`.
     public static func perAccountByHost<Host>(_ reports: [HostLimits<Host>]) -> [AccountLimits<Host>] {
         var grouped: [String: AccountLimits<Host>] = [:]
         var order: [String] = []

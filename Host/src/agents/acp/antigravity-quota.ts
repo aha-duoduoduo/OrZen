@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { stat } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
@@ -11,6 +12,7 @@ import { errorText } from '../../contracts/errors.ts';
 const FRESH_MS = 10 * 60_000;
 /// It loads them from Google's servers: some 4 seconds on 2026-12-03.
 const READ_TIMEOUT_MS = 90_000;
+const STATUS_TIMEOUT_MS = 15_000;
 
 const QUOTA_FOLDER = 'antigravity-quota';
 const QUOTA_MARK = '.orzen-antigravity-quota';
@@ -65,7 +67,7 @@ export class AntigravityQuota {
         return this.#kept;
       }).finally(() => { this.#reading = null; });
     }
-    if (options?.fresh && this.#reading) return this.#reading;
+    if (this.#reading && (options?.fresh || !this.#kept?.account)) return this.#reading;
     return this.#kept ? Promise.resolve(this.#kept) : this.#reading ?? Promise.resolve(null);
   }
 
@@ -83,13 +85,16 @@ export class AntigravityQuota {
       mkdirSync(this.#folder, { recursive: true });
       writeFileSync(join(this.#folder, QUOTA_MARK), '');
       const env = { ...(await this.#environment()), AGY_CLI_DISABLE_AUTO_UPDATE: 'true' };
-      const output = await new Promise<string>((resolve, reject) => {
-        execFile(this.#command, ['-p', '/usage', '--output-format', 'json'], { cwd: this.#folder, env, timeout: READ_TIMEOUT_MS }, (error, stdout, stderr) => {
-          if (error) reject(new Error(`agy 退出了：${lastLines(stderr || stdout) || error.message}`));
-          else resolve(stdout);
-        });
-      });
-      const limits = parseUsage(JSON.parse(output), new Date());
+      const [output, account] = await Promise.all([
+        new Promise<string>((resolve, reject) => {
+          execFile(this.#command, ['-p', '/usage', '--output-format', 'json'], { cwd: this.#folder, env, timeout: READ_TIMEOUT_MS }, (error, stdout, stderr) => {
+            if (error) reject(new Error(`agy 退出了：${lastLines(stderr || stdout) || error.message}`));
+            else resolve(stdout);
+          });
+        }),
+        antigravityAccount(this.#command, env)
+      ]);
+      const limits = parseUsage(JSON.parse(output), new Date(), account);
       if (!limits) throw new Error(`没有读到额度：${lastLines(output)}`);
       return limits;
     } catch (error) {
@@ -102,7 +107,7 @@ export class AntigravityQuota {
 interface UsageBucket { window?: string; remaining_fraction?: number; reset_time?: string }
 interface UsageGroup { name?: string; buckets?: UsageBucket[] }
 
-export function parseUsage(output: unknown, now: Date): UsageLimits | null {
+export function parseUsage(output: unknown, now: Date, account: UsageLimits['account'] = null): UsageLimits | null {
   const command = (output as { command?: { name?: string; data?: { groups?: UsageGroup[] } } } | null)?.command;
   if (command?.name !== 'usage') return null;
   const windows: UsageWindow[] = [];
@@ -126,7 +131,28 @@ export function parseUsage(output: unknown, now: Date): UsageLimits | null {
   }
   if (!windows.length) return null;
   windows.sort((left, right) => Number(Boolean(left.model)) - Number(Boolean(right.model)) || (left.windowMinutes ?? 0) - (right.windowMinutes ?? 0));
-  return { account: null, plan: null, windows, checkedAt: now.toISOString() };
+  return { account, plan: null, windows, checkedAt: now.toISOString() };
+}
+
+/// Derives an irreversible account id from `agy login --status` ("Signed in as <email> (Google OAuth).",
+/// measured on agy 1.6.4, 2026-12-25) so multiple machines signed into the same Google account merge
+/// their usage rings without ever storing, logging or sending the raw email.
+function antigravityAccount(command: string, env: NodeJS.ProcessEnv): Promise<UsageLimits['account']> {
+  return new Promise(resolve => {
+    const child = execFile(command, ['login', '--status'], { env, timeout: STATUS_TIMEOUT_MS }, (error, stdout) => {
+      if (error) return resolve(null);
+      const id = accountIdFromStatus(stdout);
+      resolve(id ? { id, label: null } : null);
+    });
+    child.stdin?.end();
+  });
+}
+
+function accountIdFromStatus(output: string): string | null {
+  const match = /^\s*Signed in as\s+([^\s()]+)(?:\s*\([^)]*\))?\.?\s*$/im.exec(output);
+  const raw = match?.[1]?.replace(/[.,;]+$/, '').trim().toLowerCase();
+  if (!raw) return null;
+  return createHash('sha256').update(`antigravity:${raw}`).digest('hex');
 }
 
 function lastLines(text: string): string {

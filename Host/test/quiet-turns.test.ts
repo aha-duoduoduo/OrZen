@@ -158,6 +158,30 @@ test('once the user writes into a turn another conversation started, it is their
   await waitFor(() => sender.session.sent.some(input => input.text.includes('庚辛')));
 });
 
+test('what the agent told the user before they wrote back stays before their message, and the end is told by its answer', async () => {
+  const sender = await open('甲');
+  const other = await open('乙');
+  other.session.end();
+  await waitFor(() => ended(other.id).length === 1);
+  await callTool(sender.session, 'conversation_send', { to: other.id, text: '丙丁' });
+  const work = claude.latest;
+  await waitFor(() => record(other.id).status === 'running');
+  assert.match((await callTool(work, 'notify_user', { message: '请你说三句话。' })).text, /will be notified/);
+  await host.service.send({ requestId: 'back', conversationId: other.id, from: { kind: 'user' }, text: '说完了' });
+  const refused = await callTool(work, 'notify_user', { message: '听到了。' });
+  assert.ok(refused.isError);
+  work.emit({ type: 'item', nativeId: 'a', kind: 'assistant', status: 'completed', data: { text: '三句都听到了。' } });
+  work.end();
+  await waitFor(() => record(other.id).status === 'idle' && ended(other.id).length === 2);
+  assert.equal(ended(other.id)[1]!.turn!.alert, null, '通知说的是回答，不是用户已经回过的话');
+  assert.equal(record(other.id).lastTurnAlert, undefined);
+  assert.equal(record(other.id).preview, '三句都听到了。');
+  const turn = host.store.conversationTurns(other.id).at(-1)!;
+  const back = host.store.turnItems(turn.id, 'user').find(item => item.data.text === '说完了')!;
+  assert.equal(turn.alert, '请你说三句话。');
+  assert.equal(turn.alertBefore, back.position);
+});
+
 test('waiting ends when the other conversation is stopped without answering, or is archived', async () => {
   const lead = await open('协调');
   const member = await open('成员');

@@ -12,6 +12,8 @@ final class ImageCell: TranscriptCell, MediaRow {
     private var shown: [ShownPicture] = []
     private var labels: [NSAttributedString] = []
     private var indent: CGFloat = 0
+    /// Kept: VoiceOver finds none of them when they are made anew for each question.
+    private var elements: [PictureElement] = []
 
     func configure(_ shown: [ShownPicture], indent: CGFloat = 0) {
         self.shown = shown
@@ -76,14 +78,16 @@ final class ImageCell: TranscriptCell, MediaRow {
     }
     override func accessibilityChildren() -> [Any]? {
         guard shown.count > 1 else { return super.accessibilityChildren() }
-        return shown.enumerated().map { index, item in
-            let element = PictureElement { [weak self] in self?.onOpen?(index) }
+        if elements.count != shown.count {
+            elements = shown.indices.map { index in PictureElement { [weak self] in self?.onOpen?(index) } }
+        }
+        for (element, item) in zip(elements, shown) {
             element.setAccessibilityParent(self)
             element.setAccessibilityRole(.button)
             element.setAccessibilityLabel(item.spoken)
             element.setAccessibilityFrameInParentSpace(box(item))
-            return element
         }
+        return elements
     }
 }
 

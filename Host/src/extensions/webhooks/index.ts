@@ -130,7 +130,7 @@ export function webhooks({ retryDelaysMs = RETRY_DELAYS_MS, attentionDelayMs = 2
       host.tasks.handle('deliver', task => deliver(task, service, registration, retryDelaysMs, host, current));
       host.on('turnEnded', (conversation, turn) => {
         if (host.read.pendingRequests(conversation.id).length) return;
-        const ended = { id: turn.id, status: turn.status, failure: turn.failure, quiet: conversation.lastTurnQuiet === true, alert: turn.alert ?? null };
+        const ended = { id: turn.id, status: turn.status, failure: turn.failure, quiet: conversation.lastTurnQuiet === true, alert: conversation.lastTurnAlert ?? null };
         if (turn.failure?.class !== 'usage_limit') {
           send('turn.ended', conversation, { turn: ended });
           return;

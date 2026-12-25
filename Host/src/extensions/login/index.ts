@@ -96,6 +96,7 @@ class Reminders {
       else await this.#finish(agent, await this.#begin(agent.id));
     } catch (error) {
       this.#host.log('remind.failed', { agent: agent.id, error: errorText(error) });
+      if (!this.#stopped) this.#host.notify({ title: `${agent.name} 没有登录成功`, body: errorText(error), level: 'error' });
     } finally {
       if (this.#shown.get(agent.id) === taken) this.#shown.delete(agent.id);
     }

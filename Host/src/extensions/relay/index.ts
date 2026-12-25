@@ -1,6 +1,6 @@
 import { isCompactCommand } from '../../contracts/agents.ts';
 import type { Extension, HostApi } from '../../contracts/extensions.ts';
-import type { Conversation, Turn } from '../../contracts/records.ts';
+import type { Conversation, Sender, Turn } from '../../contracts/records.ts';
 import { agentChoices, ASK_MS, lookup, lookupProject, Names, projects, standing, within } from './directory.ts';
 import { Messaging, type Delivery, type Reply } from './messaging.ts';
 import { registerOverview } from './overview.ts';
@@ -237,6 +237,9 @@ async function notifyTool(host: HostApi, messaging: Messaging, team: Team, args:
   const running = host.read.runningTurn(conversationId);
   if (!running) return { text: 'No turn of this conversation is running.', isError: true };
   if (running.from.kind === 'user') return 'The user started this turn: they are notified when it ends, and read its final answer.';
+  if (host.read.turnItems(running.id, 'user').some(item => (item.data.from as Sender | undefined)?.kind === 'user')) {
+    return { text: 'Not sent: the user wrote into this turn, so it is theirs. They are notified when it ends, and read its final answer: write this there.', isError: true };
+  }
   if (messaging.member(conversation, conversation.cwd)) {
     const coordinator = team.coordinatorOf(conversation.cwd)!;
     await messaging.tell(conversation, coordinator, `写给用户的话，由你决定告诉用户什么（用 notify_user）：\n\n${message}`);

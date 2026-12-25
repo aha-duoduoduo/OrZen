@@ -457,7 +457,7 @@ export class ConversationService {
         const context = params.from.kind === 'user' && this.#byOthers(running) ? [...(params.context ?? []), TAKEN_OVER] : params.context;
         const failure = await runner.steer(input, item, context, deadline).then(() => null, (error: unknown) => ({ error }));
         if (!failure) return { conversationId, turnId: running.id, delivery: 'steered' };
-        this.#write(tx => transitions.withdrawItem(tx, item.id));
+        this.#write(tx => transitions.withdrawSteered(tx, item));
         if (this.#stopping || this.#store.turn(running.id)?.failure?.class !== 'host_restart') throw failure.error;
       }
       const queued = this.#write(tx => {

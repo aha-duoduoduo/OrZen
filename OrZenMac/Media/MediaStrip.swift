@@ -25,95 +25,158 @@ final class RoundArrow: PressView {
     override var canPress: Bool { isEnabled }
 }
 
+/// Everything the viewer goes through, small. Only what is on screen, and a little past it, has a
+/// tile and asks for its picture, a few at a time.
 final class ThumbnailStrip: NSView {
     static let tile: CGFloat = 48
+    private static let pitch: CGFloat = tile + 6
+    private static let spare = 3
+    private static let atOnce = 6
     var onPick: ((Int) -> Void)?
     private let glass = NSGlassEffectView()
     private let scroll = NSScrollView()
     private let content = FlippedView()
-    private var tiles: [ThumbnailTile] = []
     private let context: MediaContext
-    private var selected = 0
+    private var items: [MediaItem]
+    private var selected: Int
+    private var tiles: [String: ThumbnailTile] = [:]
+    private var loading = 0
+    private var placed = false
 
-    init(items: [MediaItem], context: MediaContext) {
+    init(items: [MediaItem], at index: Int, context: MediaContext) {
+        self.items = items
         self.context = context
+        selected = index
         super.init(frame: .zero)
         glass.cornerRadius = 20
         addSubview(glass)
         scroll.drawsBackground = false
         scroll.hasHorizontalScroller = false
         scroll.documentView = content
+        scroll.contentView.postsBoundsChangedNotifications = true
+        NotificationCenter.default.addObserver(self, selector: #selector(scrolled), name: NSView.boundsDidChangeNotification, object: scroll.contentView)
         addSubview(scroll)
-        show(items)
     }
     required init?(coder: NSCoder) { fatalError() }
 
-    func show(_ items: [MediaItem]) {
-        let before = Dictionary(tiles.map { ($0.item.id, $0) }, uniquingKeysWith: { first, _ in first })
-        let kept = Set(items.map(\.id))
-        for tile in tiles where !kept.contains(tile.item.id) { tile.removeFromSuperview() }
-        tiles = []
-        for (index, item) in items.enumerated() {
-            let tile = before[item.id] ?? ThumbnailTile(item: item)
-            tile.action = { [weak self] in self?.onPick?(index) }
-            tiles.append(tile)
-            if tile.superview == nil { content.addSubview(tile) }
-        }
+    /// More of them, with the one at `index` the one selected already: it stays where it is.
+    func show(_ items: [MediaItem], at index: Int) {
+        let moved = CGFloat(index - selected) * Self.pitch
+        self.items = items
+        selected = index
         needsLayout = true
+        guard placed else { return }
+        let clip = scroll.contentView
+        content.frame.size.width = contentWidth
+        clip.setBoundsOrigin(CGPoint(x: clip.bounds.minX + moved, y: 0))
+        refresh()
     }
 
-    var fittingWidth: CGFloat { CGFloat(tiles.count) * (Self.tile + 6) - 6 + 20 }
+    private var contentWidth: CGFloat { CGFloat(items.count) * Self.pitch - 6 }
+    var fittingWidth: CGFloat { contentWidth + 20 }
 
     func select(_ index: Int) {
+        guard index != selected, items.indices.contains(index) else { return }
         selected = index
-        for (at, tile) in tiles.enumerated() {
-            tile.isCurrent = at == index
-            if abs(at - index) <= 8 { tile.load(context: context) }
-        }
-        guard tiles.indices.contains(index) else { return }
+        for (id, tile) in tiles { tile.isCurrent = id == items[index].id }
+        let clip = scroll.contentView, x = CGFloat(index) * Self.pitch
+        let shown = clip.bounds.minX...clip.bounds.maxX
+        let to = x - 60 < shown.lowerBound ? x - 60 : x + Self.tile + 60 > shown.upperBound ? x + Self.tile + 60 - clip.bounds.width : clip.bounds.minX
+        guard placed, inside(to) != clip.bounds.minX else { return }
         NSAnimationContext.runAnimationGroup { context in
             context.duration = 0.22
-            context.allowsImplicitAnimation = true
-            tiles[index].scrollToVisible(tiles[index].bounds.insetBy(dx: -60, dy: 0))
+            clip.animator().setBoundsOrigin(CGPoint(x: inside(to), y: 0))
         }
     }
+
+    private func inside(_ x: CGFloat) -> CGFloat { max(0, min(x, contentWidth - scroll.contentView.bounds.width)) }
 
     override func layout() {
         super.layout()
         glass.frame = bounds
         scroll.frame = bounds.insetBy(dx: 10, dy: 8)
-        content.frame = CGRect(x: 0, y: 0, width: fittingWidth - 20, height: Self.tile)
-        for (index, tile) in tiles.enumerated() {
-            tile.frame = CGRect(x: CGFloat(index) * (Self.tile + 6), y: 0, width: Self.tile, height: Self.tile)
+        content.frame = CGRect(x: 0, y: 0, width: contentWidth, height: Self.tile)
+        if !placed {
+            let clip = scroll.contentView
+            clip.setBoundsOrigin(CGPoint(x: inside(CGFloat(selected) * Self.pitch + Self.tile / 2 - clip.bounds.width / 2), y: 0))
+            placed = !isHidden && bounds.width > 20
+        }
+        refresh()
+    }
+
+    @objc private func scrolled() { refresh() }
+
+    private func refresh() {
+        let shown = scroll.contentView.bounds
+        let first = max(0, Int(shown.minX / Self.pitch) - Self.spare), last = min(items.count - 1, Int(shown.maxX / Self.pitch) + Self.spare)
+        guard shown.width > 0, first <= last else { return }
+        var kept: [String: ThumbnailTile] = [:]
+        for index in first...last {
+            let item = items[index]
+            let tile = tiles.removeValue(forKey: item.id) ?? make(item)
+            let frame = CGRect(x: CGFloat(index) * Self.pitch, y: 0, width: Self.tile, height: Self.tile)
+            if tile.frame != frame { tile.frame = frame }
+            tile.isCurrent = index == selected
+            kept[item.id] = tile
+        }
+        for tile in tiles.values { tile.removeFromSuperview() }
+        tiles = kept
+        load()
+    }
+
+    private func make(_ item: MediaItem) -> ThumbnailTile {
+        let tile = ThumbnailTile(item: item)
+        tile.action = { [weak self] in
+            guard let self, let index = items.firstIndex(where: { $0.id == item.id }) else { return }
+            onPick?(index)
+        }
+        content.addSubview(tile)
+        return tile
+    }
+
+    func retry() {
+        for tile in tiles.values where tile.state == .failed { tile.state = .waiting }
+        load()
+    }
+
+    private func load() {
+        guard loading < Self.atOnce else { return }
+        let middle = scroll.contentView.bounds.midX
+        let waiting = tiles.values.filter { $0.state == .waiting }.sorted { abs($0.frame.midX - middle) < abs($1.frame.midX - middle) }
+        for tile in waiting.prefix(Self.atOnce - loading) {
+            loading += 1
+            tile.state = .loading
+            Task { [weak self, weak tile, item = tile.item, context] in
+                let picture = await Thumbnails.load(item, context: context)
+                tile?.show(picture)
+                self?.loading -= 1
+                self?.load()
+            }
         }
     }
 }
 
 final class ThumbnailTile: PressView {
+    enum State { case waiting, loading, failed, done }
     var isCurrent = false { didSet { if isCurrent != oldValue { needsDisplay = true } } }
     let item: MediaItem
+    var state = State.waiting
     private var picture: NSImage?
-    private var asked = false
 
     init(item: MediaItem) {
         self.item = item
         super.init(frame: .zero)
         if case .picture(let image) = item.origin { picture = image }
-        picture = picture ?? ImageStore.shared.image(key)
+        picture = picture ?? Thumbnails.kept(item)
+        if picture != nil || item.isWeb && item.kind != .image { state = .done }
         setAccessibilityLabel(item.name)
     }
     required init?(coder: NSCoder) { fatalError() }
 
-    private var key: String { item.kind == .image ? item.id : item.posterKey }
-
-    func load(context: MediaContext) {
-        guard !asked, picture == nil, !item.isWeb || item.kind == .image else { return }
-        asked = true
-        ImageStore.shared.request(key, fetch: item.kind == .image ? context.bytes(item) : context.poster(item)) { [weak self] in
-            guard let self else { return }
-            self.picture = ImageStore.shared.image(self.key)
-            self.needsDisplay = true
-        }
+    func show(_ picture: NSImage?) {
+        self.picture = picture
+        state = picture == nil ? .failed : .done
+        needsDisplay = true
     }
 
     override func draw(_ dirtyRect: NSRect) {
@@ -135,5 +198,4 @@ final class ThumbnailTile: PressView {
             ring.stroke()
         }
     }
-
 }

@@ -147,7 +147,8 @@ struct TranscriptBuilderTests {
             item("u3", "user", turn: "t3", position: 4, ["text": "三", "from": ["kind": "agent", "conversationId": "other"]]),
             item("a3", "assistant", turn: "t3", position: 5, ["text": "收到三"]),
             item("u4", "user", turn: "t4", position: 6, ["text": "定时", "from": ["kind": "extension", "name": "automation"]]),
-            item("a4", "assistant", turn: "t4", position: 7, ["text": "汇总"])
+            item("n4", "tool", turn: "t4", position: 7, ["tool": "mcp__orzen__notify_user"]),
+            item("a4", "assistant", turn: "t4", position: 8, ["text": "已经通知你"])
         ]
         let turns = ["t1": try turn("t1", position: 0, relay: true), "t2": try turn("t2", position: 1, relay: true),
                      "t3": try turn("t3", position: 2, relay: true, alert: "装好了"), "t4": try turn("t4", position: 3, relay: false, alert: "今晚的安装汇总")]
@@ -155,11 +156,14 @@ struct TranscriptBuilderTests {
         built.senders = ["role": "OrZen · 对话正文", "other": "OrZen · Host 与对话协作"]
         built.foldsExchanges = true
         let folded = built.rows(items: items, turns: turns, defaultAgent: "claude-code").map(\.id).filter { !$0.hasPrefix("actions") }
-        #expect(folded == ["exchanges:t1", "alert:t3#0", "from:u4", "a4#0", "alert:t4#0"])
+        #expect(folded == ["exchanges:t1", "alert:t3#0", "from:u4", "header:t4", "alert:t4#0"], "写给用户的话之外，收尾那句收进这一轮")
         let ends = built.rows(items: items, turns: turns, defaultAgent: "claude-code").map(\.id).filter { $0.hasPrefix("alert") || $0.hasPrefix("actions") }
         #expect(ends == ["alert:t3#0", "actions:t3", "alert:t4#0", "actions:t4"], "定时消息也一样：\(ends)")
         guard case .step(let line) = built.rows(items: items, turns: turns, defaultAgent: "claude-code")[0].content else { return #expect(Bool(false)) }
         #expect(line.what == "对话正文, Host 与对话协作 · 3 messages" && line.link == nil)
+        built.toggled = ["t4"]
+        #expect(built.rows(items: items, turns: turns, defaultAgent: "claude-code").map(\.id).contains("a4#0"), "点开那一轮还能看到")
+        built.toggled = []
         built.openedSteps = ["exchanges:t1", "u2"]
         let open = built.rows(items: items, turns: turns, defaultAgent: "claude-code")
         #expect(Array(open.map(\.id).filter { !$0.hasPrefix("actions") }.prefix(8)) == ["exchanges:t1", "from:u1", "from:u2", "u2", "reply:t2", "a2#0", "from:u3", "alert:t3#0"])
@@ -185,6 +189,18 @@ struct TranscriptBuilderTests {
         let shown = built.rows(items: ended, turns: told, defaultAgent: "claude-code").map(\.id)
         #expect(shown == ["from:u1", "u2", "header:t1", "a1#0", "alert:t1#0", "actions:t1"], "回答不收起，写给用户的话在后面，按钮跟着它：\(shown)")
         #expect(!shown.contains("replied:t1"))
+        var goneOn = try turn("t1", position: 0, alert: "辛壬")
+        goneOn.alertBefore = 2
+        let passed = built.rows(items: ended, turns: ["t1": goneOn], defaultAgent: "claude-code").map(\.id)
+        #expect(passed == ["from:u1", "alert:t1#0", "u2", "header:t1", "a1#0", "actions:t1"], "用户接着它说的，留在用户的消息上面：\(passed)")
+        built.foldsExchanges = false
+        let plain = built.rows(items: ended, turns: ["t1": goneOn], defaultAgent: "claude-code").map(\.id)
+        #expect(plain.suffix(4) == ["header:t1", "alert:t1#0", "a1#0", "actions:t1"], "收起时用户的话在过程里，它在回答前面：\(plain)")
+        built.toggled = ["t1"]
+        let whole = built.rows(items: ended, turns: ["t1": goneOn], defaultAgent: "claude-code").map(\.id)
+        #expect(whole.firstIndex(of: "alert:t1#0").map { whole[$0 + 1] } == "u2" && whole.filter { $0.hasPrefix("alert") }.count == 1, "\(whole)")
+        built.toggled = []
+        built.foldsExchanges = true
         built.openedSteps = ["u1"]
         let opened = built.rows(items: ended, turns: told, defaultAgent: "claude-code").map(\.id)
         #expect(opened.prefix(4).elementsEqual(["from:u1", "u1", "steps:c1", "u2"]) || opened.prefix(4).elementsEqual(["from:u1", "u1", "c1", "u2"]), "\(opened)")

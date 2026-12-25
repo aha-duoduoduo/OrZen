@@ -100,7 +100,9 @@ struct MediaGallery {
     var items: [MediaItem]
     var start: Int
     var remove: ((MediaItem) -> Void)?
-    var more: ((_ found: @escaping @MainActor ([MediaItem]) -> Bool) -> Void)?
+    /// Looks through the rest of the conversation, handing over what is known so far: more each time,
+    /// always at the ends. `settled` once nothing more is on its way, all found or the Host away.
+    var more: ((_ found: @escaping @MainActor (_ items: [MediaItem], _ settled: Bool) -> Bool) -> Void)?
 }
 
 extension MediaGallery {
@@ -129,6 +131,34 @@ extension MediaGallery {
                 add(MediaItem(diagram: text))
             default:
                 break
+            }
+        }
+        return items
+    }
+}
+
+/// What is known of a conversation's media around the one opened, by the section showing it. Only the
+/// unbroken run is given out: past a section still to be read, what comes later would push its way in
+/// between what the viewer already shows.
+struct MediaRun {
+    var shown: [Int: [MediaItem]]
+    var waiting: [Int]
+    private let here: Int
+    /// The section each is given out in: one shown again further up stays where it was first given.
+    private var home: [String: Int]
+
+    init(shown: [Int: [MediaItem]], here: Int, waiting: [Int], opening item: MediaItem) {
+        (self.shown, self.here, self.waiting) = (shown, here, waiting)
+        home = [item.id: here]
+    }
+
+    mutating func items() -> [MediaItem] {
+        let low = waiting.filter { $0 < here }.max() ?? .min, high = waiting.filter { $0 > here }.min() ?? .max
+        var items: [MediaItem] = []
+        for start in shown.keys.sorted() where start > low && start < high {
+            for item in shown[start]! {
+                if home[item.id] == nil { home[item.id] = start }
+                if home[item.id] == start { items.append(item) }
             }
         }
         return items

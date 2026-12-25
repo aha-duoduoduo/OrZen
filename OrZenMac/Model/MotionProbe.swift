@@ -189,7 +189,7 @@ final class MotionProbe: NSObject {
 /// The main thread's busy time in each run loop pass: from waking until it goes back to sleep,
 /// after AppKit has laid out, drawn and committed the frame. Entries are [start, milliseconds].
 /// Each pass is also a signpost interval, for slicing a Time Profiler recording by pass.
-private final class PassRecorder {
+final class PassRecorder {
     private(set) var passes: [[Double]] = []
     private var woke: Double = 0
     private var interval: OSSignpostIntervalState?

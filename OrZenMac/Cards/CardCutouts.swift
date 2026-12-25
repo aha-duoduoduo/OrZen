@@ -25,7 +25,10 @@ final class CardCutouts {
         let turn = turn
         for (index, card) in deck.cards.enumerated() {
             guard let view = card.view else { continue }
-            let buried = (!moving || fanning) && !stack.tiled && index > CardStackController.behind
+            // One under the last that shows goes on lying there while others move: only one that
+            // comes out, or was out, is drawn. With thirty cards, every move drew thirty sheets of
+            // glass (2026-12-22).
+            let buried = (!moving || fanning || view.buried) && !stack.tiled && index > CardStackController.behind
             view.buried = buried
             view.lifted = !stack.tiled && !buried && (moving || index == 0)
         }

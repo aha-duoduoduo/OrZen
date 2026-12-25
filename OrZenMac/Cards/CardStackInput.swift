@@ -145,8 +145,11 @@ final class CardStackView: NSView {
     /// The cards moved: the resize cursors follow. A card behind names itself by rising under the
     /// pointer to show its title, so it has no tooltip (2026-11-30).
     func placed() {
+        guard controller?.frontFrame != cursorFrame else { return }
         window?.invalidateCursorRects(for: self)
     }
+
+    private var cursorFrame: CGRect?
 
     override func hitTest(_ point: NSPoint) -> NSView? {
         guard let controller else { return nil }
@@ -159,7 +162,8 @@ final class CardStackView: NSView {
     }
 
     override func resetCursorRects() {
-        guard let frame = controller?.frontFrame else { return }
+        cursorFrame = controller?.frontFrame
+        guard let frame = cursorFrame else { return }
         let header = CardView.headerHeight / 2
         addCursorRect(CGRect(x: frame.minX - 4, y: frame.minY + header, width: 8, height: frame.height - header - 4), cursor: .resizeLeftRight)
         addCursorRect(CGRect(x: frame.minX + 4, y: frame.maxY - 4, width: frame.width - 4, height: 8), cursor: .resizeUpDown)

@@ -182,8 +182,7 @@ final class ImageStore: @unchecked Sendable {
             let file = Self.file(key)
             let most = Self.rowPixels(key)
             var decoded = await Self.decode(file, most: most)
-            if decoded == nil, let data = try? await fetch() {
-                try? await Task.detached(priority: .userInitiated) { try data.write(to: file, options: .atomic) }.value
+            if decoded == nil, (try? await download(key, fetch: fetch)) != nil {
                 decoded = await Self.decode(file, most: most)
             }
             let callbacks: [@MainActor () -> Void] = lock.withLock {
@@ -202,12 +201,27 @@ final class ImageStore: @unchecked Sendable {
     }
 
     @MainActor
-    func file(_ key: String, fetch: @MainActor () async throws -> Data) async throws -> URL {
+    func file(_ key: String, fetch: @escaping @MainActor () async throws -> Data) async throws -> URL {
         let file = Self.file(key)
         if FileManager.default.fileExists(atPath: file.path) { return file }
-        let data = try await fetch()
-        try await Task.detached(priority: .userInitiated) { try data.write(to: file, options: .atomic) }.value
-        return file
+        return try await download(key, fetch: fetch)
+    }
+
+    @MainActor private var downloads: [String: Task<URL, any Error>] = [:]
+
+    /// Fetched again whatever is there; whoever asks meanwhile waits for the same fetch.
+    @MainActor @discardableResult
+    func download(_ key: String, fetch: @escaping @MainActor () async throws -> Data) async throws -> URL {
+        if let running = downloads[key] { return try await running.value }
+        let file = Self.file(key)
+        let task = Task { @MainActor in
+            defer { downloads[key] = nil }
+            let data = try await fetch()
+            try await Task.detached(priority: .userInitiated) { try data.write(to: file, options: .atomic) }.value
+            return file
+        }
+        downloads[key] = task
+        return try await task.value
     }
 
     /// Attachments and what is made from them never change, so they stay between launches, in a

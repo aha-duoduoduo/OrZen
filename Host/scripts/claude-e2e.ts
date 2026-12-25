@@ -65,7 +65,7 @@ await runE2E('claude', {
     const question = await client.until(() => pendingRequest(client, 'question'), '提问');
     await client.call('request.respond', { itemId: question.id, answer: { answers: { [question.data.questions[0].id]: ['blue'] } } });
     await client.until(() => turnStatus(client, asked.turnId) === 'completed', '提问这一轮完成');
-    assert.match(assistantTexts(client, asked.turnId).join(' ').toLowerCase(), /blue/);
+    assert.match(assistantTexts(client, asked.turnId).join(' '), /blue|蓝/i);
     console.log(`  回答：${assistantTexts(client, asked.turnId).at(-1)}`);
 
     await callsHostTool(client, conversationId, tool);

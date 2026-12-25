@@ -8,6 +8,9 @@
 //   stage press <pid> <label>        presses the first element with that title or description (a label
 //                                    ending in * matches any that starts with the rest)
 //   stage windows <pid>              that app's windows, front to back: number x y width height title
+//   stage room <width> <height>      where a window that big shows without covering anyone's: x y width
+//                                    height (points, bottom left) on the screen that fits the most of it,
+//                                    of those with no window filling them; nothing when all have one
 //   stage frontpid                   the front app's process number
 //   stage front <pid>                brings that running process forward. Never `open -b`: with two builds
 //                                    of the test copy on the Mac, it started the other one, without the
@@ -102,6 +105,19 @@ case "windows" where args.count == 2:
     for info in shown.isEmpty ? windows(.optionAll) : shown {
         let r = CGRect(dictionaryRepresentation: info[kCGWindowBounds as String] as! NSDictionary)!
         print(info[kCGWindowNumber as String] as! Int, Int(r.minX), Int(r.minY), Int(r.width), Int(r.height), info[kCGWindowName as String] as? String ?? "")
+    }
+case "room" where args.count == 3:
+    let primary = NSScreen.screens[0].frame.height
+    let filled = (CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? [])
+        .filter { $0[kCGWindowLayer as String] as? Int == 0 }
+        .compactMap { ($0[kCGWindowBounds as String] as? NSDictionary).flatMap { CGRect(dictionaryRepresentation: $0) } }
+        .map { CGRect(x: $0.minX, y: primary - $0.maxY, width: $0.width, height: $0.height) }
+    let fits = NSScreen.screens.filter { screen in !filled.contains { $0.contains(screen.frame) } }.map { screen in
+        let area = screen.visibleFrame, size = CGSize(width: min(Double(args[2])!, area.width), height: min(Double(args[3])!, area.height))
+        return CGRect(x: area.midX - size.width / 2, y: area.maxY - size.height, width: size.width, height: size.height).integral
+    }
+    if let best = fits.max(by: { $0.width * $0.height < $1.width * $1.height }) {
+        print(Int(best.minX), Int(best.minY), Int(best.width), Int(best.height))
     }
 case "frontpid" where args.count == 1:
     print(NSWorkspace.shared.frontmostApplication?.processIdentifier ?? 0)

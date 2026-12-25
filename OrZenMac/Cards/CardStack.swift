@@ -299,6 +299,7 @@ final class CardStackController: NSViewController {
             if view.superview == nil {
                 view.frame = slot(index)
                 CardMotion.set(view, alpha: 1)
+                view.buried = index > Self.behind
                 self.view.addSubview(view)
             }
             if animated, card === sinking {
@@ -306,7 +307,8 @@ final class CardStackController: NSViewController {
                 continue
             }
             var frame = slot(index)
-            if let lift, index >= lift.from { frame = frame.offsetBy(dx: 0, dy: -lift.by) }
+            // Those under the last that shows stay: rising with it, unseen, their glass was laid out again.
+            if let lift, index >= lift.from, index <= Self.behind { frame = frame.offsetBy(dx: 0, dy: -lift.by) }
             view.setDepth(index, peek: lift.flatMap { $0.from == index ? Self.step.height + $0.by : nil }, animated: animated)
             let z = Self.z(index)
             if animated, card === lifting {
@@ -314,7 +316,7 @@ final class CardStackController: NSViewController {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.5 * 0.42) { [weak view] in view?.layer?.zPosition = z }
             } else {
                 view.layer?.zPosition = z
-                if animated { CardMotion.move(view, to: frame) } else { view.frame = frame }
+                if animated, !view.buried { CardMotion.move(view, to: frame) } else if view.frame != frame { view.frame = frame }
             }
             if index == 0 {
                 attach(card, animated: animated, after: card === lifting ? 0.2 : 0.08)

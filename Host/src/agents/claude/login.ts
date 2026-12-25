@@ -60,7 +60,8 @@ export async function startClaudeLogin(claudePath: string, environment: NodeJS.P
   let url: string | null = null;
   let localUrl: string | null = null;
   while (Date.now() < deadline && !(url && localUrl) && child.exitCode === null) {
-    url ??= /visit: (https:\/\/\S+)/.exec(output)?.[1] ?? null;
+    // The address is on the line after "visit:" (2.1.345 to 2.1.354, 2026-12-22).
+    url ??= /visit:\s+(https:\/\/\S+)/.exec(output)?.[1] ?? null;
     localUrl ??= (await readFile(join(folder, 'url'), 'utf8').catch(() => '')).trim() || null;
     await new Promise(resolve => setTimeout(resolve, 100));
   }

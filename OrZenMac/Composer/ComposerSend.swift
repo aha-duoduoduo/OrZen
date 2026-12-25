@@ -54,7 +54,7 @@ extension ComposerView {
             let written = (key: draftKey, text: typed, pasted: attachments.filter { $0.pasted != nil })
             onSend?()
             hideSuggestions()
-            field.text = ""
+            field.text = recall.takeDraft() ?? ""
             attachments.removeAll { $0.pasted != nil }
             tray.show(attachments)
             clearQuotes()
@@ -104,7 +104,7 @@ extension ComposerView {
             guard let self, self.flying == fieldText else { return }
             self.flying = nil
             guard self.field.text == fieldText else { return }
-            self.field.text = ""
+            self.field.text = self.recall.takeDraft() ?? ""
             self.keepDraft()
             self.needsLayout = true
             self.reportHeight()
@@ -113,7 +113,7 @@ extension ComposerView {
         let refs = written.attachments.compactMap(\.ref)
         onSend?()
         hideSuggestions()
-        if land == nil { field.text = "" } else { flying = fieldText }
+        if land == nil { field.text = recall.takeDraft() ?? "" } else { flying = fieldText }
         attachments = []
         tray.show([])
         clearQuotes()
@@ -262,6 +262,7 @@ extension ComposerView {
         }
         if let target, editBanner.target != target {
             editBanner.target = target
+            recall.reset()
             let back = unsent?.target == target ? unsent : nil
             let left = editLeft?.target == target ? editLeft : nil
             (unsent, editLeft) = (nil, nil)
@@ -275,6 +276,7 @@ extension ComposerView {
         } else if target == nil, let shown = editBanner.target {
             editBanner.target = nil
             editBanner.isHidden = true
+            recall.reset()
             // Cancelled or sent here: the edited text goes, the draft from before the edit is back.
             // Another conversation keeps its own draft.
             if shown.conversationId == conversationId, let draftKey {

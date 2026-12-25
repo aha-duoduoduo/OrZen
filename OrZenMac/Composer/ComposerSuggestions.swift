@@ -9,7 +9,9 @@ extension ComposerView {
     /// before the caret is `@` and a path, the project's files and folders that match it.
     func updateSuggestions() {
         let text = field.text
-        if text.hasPrefix("/"), !text.contains(where: { $0 == " " || $0 == "\n" }), let host, let agentId {
+        if recall.shows(text) {
+            hideSuggestions()
+        } else if text.hasPrefix("/"), !text.contains(where: { $0 == " " || $0 == "\n" }), let host, let agentId {
             guard asked != text else { return }
             asked = text
             let cwd = folder
@@ -77,7 +79,7 @@ extension ComposerView {
     }
 
     func recallPrompt(up: Bool) -> Bool {
-        guard let model else { return false }
+        guard let model, field.text.isEmpty || field.text != flying else { return false }
         let prompts = host?.promptsSent(in: model, beyond: recall.reached) ?? []
         guard let text = recall.step(up: up, prompts: prompts, text: field.text, atEdge: field.caretOn(firstLine: up)) else { return false }
         field.text = text

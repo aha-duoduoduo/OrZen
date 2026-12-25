@@ -88,6 +88,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             UseProbe.startIfRequested(app, window)
             ScaleProbe.startIfRequested(app)
             CardsCheck.startIfRequested(app: app, cards: window.cards)
+            CardsHoverProbe.startIfRequested(cards: window.cards)
             DistributedNotificationCenter.default().addObserver(forName: .init("orzen.test.appearance"), object: nil, queue: .main) { note in
                 let look = (note.object as? String).flatMap(AppearanceMode.init(rawValue:))
                 MainActor.assumeIsolated { look?.apply() }
@@ -230,8 +231,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             return conversation != nil
         case #selector(deleteConversation(_:)): return conversation?.status == .idle
         case #selector(allowRequest(_:)):
-            guard let current = app.current, let request = current.host.open(current.id).pendingRequest else { return false }
-            return request.data["request"]?.string != "question"
+            guard let current = app.current else { return false }
+            return app.allowableRequest(in: current.id, on: current.host) != nil
         case #selector(openFolder(_:)):
             let target = OpenWith.folder(app) == nil ? nil : OpenWith.preferred
             item.title = target.map { String(localized: "用 \($0.name) 打开") } ?? String(localized: "打开文件夹")

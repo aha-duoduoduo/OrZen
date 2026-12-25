@@ -63,7 +63,7 @@ final class ComposerView: NSView {
     /// The words kept in the field under a message flying from it, until it shows: sent, they are
     /// no draft, here or where the field goes meanwhile.
     var flying: String?
-    var draftText: String { field.text == flying ? "" : field.text }
+    var draftText: String { recall.kept(field.text == flying ? "" : field.text) }
     var attachments: [PendingAttachment] = [] { didSet { morphNext = true } }
     var draftAttachments: [String: [PendingAttachment]] = [:]
     var takenBack: [(text: String, files: [PendingAttachment])] = []
@@ -217,7 +217,6 @@ final class ComposerView: NSView {
         let caughtUp = !switched && catchUp?.id == seenCatchUp?.id && catchUp?.count != seenCatchUp?.count
         seenCatchUp = catchUp
         if switched {
-            recall.reset()
             if let draftKey {
                 if let target = editBanner.target {
                     editLeft = (target, field.text, attachments, takenBack)
@@ -225,13 +224,16 @@ final class ComposerView: NSView {
                     (drafts[draftKey], draftAttachments[draftKey]) = (nil, nil)
                 } else {
                     (drafts[draftKey], draftAttachments[draftKey]) = (draftText, attachments)
+                    if flying == nil { DraftStore.shared.recalls.leave(draftKey, recall, showing: field.text) }
                 }
                 draftQuotes[draftKey] = quotes
             }
             flying = nil
+            recall.reset()
             draftKey = key
             let saved = DraftStore.shared.reopen(key, on: host)
             field.text = drafts[key] ?? saved?.text ?? ""
+            if let back = DraftStore.shared.recalls.resume(key, draft: field.text) { (recall, field.text) = (back.recall, back.text) }
             attachments = draftAttachments[key] ?? tiles(saved)
             (drafts[key], draftAttachments[key]) = (nil, nil)
             tray.show(attachments)

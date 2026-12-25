@@ -151,6 +151,8 @@ public struct Turn: Codable, Sendable, Equatable, Identifiable, Hashable {
     public var ext: JSONValue?
     public var alert: String?
     public var alertMedia: JSONValue?
+    /// The position of the message the user wrote into the turn after `alert`, which stays before it.
+    public var alertBefore: Int?
     /// The conversations the turn answered (`conversationId`, and `machine` for one on another
     /// machine), none when it answered no one; nil on one no other conversation wrote to, that did
     /// not complete, or from before the Host kept it (2026-12-13).
@@ -188,7 +190,7 @@ public struct Turn: Codable, Sendable, Equatable, Identifiable, Hashable {
 
     enum CodingKeys: String, CodingKey {
         case id, conversationId, position, status, reverted, agent, model, failure, durationMs, createdAt,
-             imported, startedAt, completedAt, userItemId, input, from, copiedFrom, seq, ext, alert, alertMedia, answeredTo, noAnswer
+             imported, startedAt, completedAt, userItemId, input, from, copiedFrom, seq, ext, alert, alertMedia, alertBefore, answeredTo, noAnswer
     }
 
     public init(from decoder: Decoder) throws {
@@ -218,6 +220,7 @@ public struct Turn: Codable, Sendable, Equatable, Identifiable, Hashable {
         self.ext = kept.isEmpty ? nil : .object(kept)
         alert = try c.decodeIfPresent(String.self, forKey: .alert)
         alertMedia = try? c.decodeIfPresent(JSONValue.self, forKey: .alertMedia)
+        alertBefore = try? c.decodeIfPresent(Int.self, forKey: .alertBefore)
         answeredTo = try? c.decodeIfPresent(JSONValue.self, forKey: .answeredTo)
         noAnswer = try? c.decodeIfPresent(JSONValue.self, forKey: .noAnswer)
     }

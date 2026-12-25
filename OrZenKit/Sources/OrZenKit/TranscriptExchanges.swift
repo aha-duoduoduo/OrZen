@@ -18,9 +18,10 @@ extension TranscriptBuilder {
                                previousAgent: inout (agent: String, model: String?)?, into rows: inout [TranscriptRow]) {
         let whole = TurnParts(group, turn: turn, builder: self)
         _ = feed.take(inside: turnId, before: typed.position)
+        appendAlert(whole, before: typed, turnId: turnId, into: &rows)
         let after = group.filter { $0.position >= typed.position }
         appendItems(after.filter { $0.kind != "error" }, turnId: turnId, turn: turn, defaultAgent: defaultAgent, children: children, from: typed.position,
-                    alerted: told(whole) != nil, previousAgent: &previousAgent, into: &rows)
+                    alerted: tells(whole), previousAgent: &previousAgent, into: &rows)
         guard !whole.hidesEnd else { return }
         let model = turn?.model.map { modelName($0, turn?.agent ?? defaultAgent) ?? $0 }
         for failure in whole.failures {
@@ -130,17 +131,30 @@ extension TranscriptBuilder {
     /// What the turn has to tell the user, with the line an answer has under it: the user reads it
     /// out of the turn, folded or not, and it reaches them as the turn ends.
     func appendAlert(_ parts: TurnParts, turnId: String, into rows: inout [TranscriptRow]) {
-        guard let turn = parts.turn, let alert = told(parts) else { return }
-        var data: [String: JSONValue] = ["text": .string(alert)]
-        if let media = turn.alertMedia { data["media"] = media }
-        let id = Self.alertId(turnId)
-        appendText(Item(id: id, conversationId: turn.conversationId, turnId: turnId, position: Int.max, kind: "assistant",
-                        status: "completed", data: .object(data)), turnId: turnId, into: &rows)
+        guard tells(parts), let turn = parts.turn else { return }
+        appendAlertText(parts, turnId: turnId, into: &rows)
         guard !parts.running else { return }
-        var actions = AnswerActions(turnId: turnId, itemId: id, time: turn.completedAt)
+        var actions = AnswerActions(turnId: turnId, itemId: Self.alertId(turnId), time: turn.completedAt)
         actions.branching = branching.contains(turnId)
         push(&rows, TranscriptRow(id: "actions:\(turnId)", gap: .item, content: .actions(actions), turnId: turnId))
     }
+
+    /// What the turn told the user before they wrote `user` into it, above that message.
+    func appendAlert(_ parts: TurnParts, before user: Item, turnId: String, into rows: inout [TranscriptRow]) {
+        guard parts.turn?.alertBefore == user.position else { return }
+        appendAlertText(parts, turnId: turnId, into: &rows)
+    }
+
+    func appendAlertText(_ parts: TurnParts, turnId: String, into rows: inout [TranscriptRow]) {
+        guard let turn = parts.turn, let alert = told(parts) else { return }
+        var data: [String: JSONValue] = ["text": .string(alert)]
+        if let media = turn.alertMedia { data["media"] = media }
+        appendText(Item(id: Self.alertId(turnId), conversationId: turn.conversationId, turnId: turnId, position: Int.max, kind: "assistant",
+                        status: "completed", data: .object(data)), turnId: turnId, into: &rows)
+    }
+
+    /// Whether the turn ends with its words to the user: once they wrote back, with its answer.
+    func tells(_ parts: TurnParts) -> Bool { told(parts) != nil && parts.turn?.alertBefore == nil }
 
     public static func alertId(_ turnId: String) -> String { "alert:\(turnId)" }
 
@@ -153,6 +167,16 @@ extension TranscriptBuilder {
         guard let alert = parts.turn?.alert?.trimmingCharacters(in: .whitespacesAndNewlines), !alert.isEmpty else { return nil }
         let typed = parts.users.first(where: { $0.position < parts.started }).map { RelaySource.of($0, turn: parts.turn, senders: senders) == nil } ?? false
         return typed ? nil : alert
+    }
+
+    /// The line an agent ends with after telling the user everything through `notify_user`, in a turn
+    /// a schedule started or whose answer goes to no conversation: Claude Code has it write one even
+    /// when told not to (2.1.354, 2026-12-23). It folds with the work; the words to the user stay.
+    func answersNoOne(_ parts: TurnParts) -> Bool {
+        guard let turn = parts.turn, turn.status == "completed", told(parts) != nil,
+              parts.answer?.kind == "assistant",
+              !turn.isExchange || turn.answeredTo?.array?.isEmpty == true else { return false }
+        return parts.users.allSatisfy { !Self.shows($0) || RelaySource.of($0, turn: turn, senders: senders) != nil }
     }
 
     func leading(_ parts: TurnParts) -> [(user: Item, source: RelaySource?)] {

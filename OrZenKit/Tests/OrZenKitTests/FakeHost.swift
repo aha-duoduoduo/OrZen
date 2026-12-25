@@ -8,13 +8,15 @@ final class FakeHost: @unchecked Sendable {
     var route: URL { URL(string: "ws://127.0.0.1:\(port)/v2/socket")! }
     private let listener: Int32
     private let helloDelay: TimeInterval
+    private let replyDelay: TimeInterval
     private let hello: String
     private let lock = NSLock()
     private var open: [Int32] = []
     private var down = false
 
-    init(helloDelay: TimeInterval = 0) throws {
+    init(helloDelay: TimeInterval = 0, replyDelay: TimeInterval = 0) throws {
         self.helloDelay = helloDelay
+        self.replyDelay = replyDelay
         hello = try String(contentsOf: ProtocolFixtureTests.fixtures.appendingPathComponent("hello.result.json"), encoding: .utf8)
         (listener, port) = try Self.listen()
         Thread.detachNewThread { [self] in
@@ -64,7 +66,7 @@ final class FakeHost: @unchecked Sendable {
             case 1:
                 guard let request = try? JSONSerialization.jsonObject(with: payload) as? [String: Any], let id = request["id"] as? Int else { continue }
                 let isHello = request["method"] as? String == "hello"
-                if isHello { Thread.sleep(forTimeInterval: helloDelay) }
+                Thread.sleep(forTimeInterval: isHello ? helloDelay : replyDelay)
                 Self.send(client, Self.frame(1, Data("{\"id\":\(id),\"result\":\(isHello ? hello : "null")}".utf8)))
             case 8: return
             default: continue

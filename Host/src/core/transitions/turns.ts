@@ -118,10 +118,20 @@ export function setAnsweredTo(tx: Writer, turnId: string, to: AnsweredTo[]): Tur
 
 export function steerTurn(tx: Writer, running: Turn, input: TurnInput, from: Sender, ext: Record<string, unknown> = {}): Item {
   tx.putConversation({ ...conversation(tx, running.conversationId), activityAt: now() });
-  return appendItem(tx, {
+  const item = appendItem(tx, {
     conversationId: running.conversationId, turnId: running.id, kind: 'user', status: 'completed',
     data: { text: input.text, attachments: input.attachments, from, delivery: 'steered', ...(Object.keys(ext).length ? { ext } : {}) }
   });
+  const current = turn(tx, running.id);
+  if (from.kind === 'user' && current.alert && current.alertBefore === undefined) tx.putTurn({ ...current, alertBefore: item.position });
+  return item;
+}
+
+/// Takes back a message the agent could not be given.
+export function withdrawSteered(tx: Writer, item: Item): void {
+  withdrawItem(tx, item.id);
+  const current = item.turnId ? tx.read.turn(item.turnId) : null;
+  if (current?.alertBefore === item.position) tx.putTurn({ ...current, alertBefore: undefined });
 }
 
 export type BackgroundWork = 'background' | 'wakeup' | null;
@@ -244,7 +254,7 @@ function told(tx: Writer, ended: Turn, owner: Conversation, time: string): Pick<
   const failed = ended.status === 'failed' && ended.failure?.class !== 'host_restart';
   const joined = tx.read.turnItems(ended.id, 'user').some(item => (item.data.from as Sender | undefined)?.kind === 'user');
   const quiet = !joined && (ended.answersSender === true || (byOthers && !ended.alert && !failed));
-  const alert = ended.alert ? { lastTurnAlert: ended.alert } : { lastTurnAlert: undefined };
+  const alert = ended.alert && ended.alertBefore === undefined ? { lastTurnAlert: ended.alert } : { lastTurnAlert: undefined };
   if (!quiet) return { ...alert, lastTurnQuiet: undefined, readAt: owner.readAt, noticedAt: time };
   // Read up to its last news, it stays read. The two empty values differ: null, it never had news,
   // so there is nothing unread; absent, a conversation from before `noticedAt`, whose news is

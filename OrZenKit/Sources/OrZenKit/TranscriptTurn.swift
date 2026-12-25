@@ -159,7 +159,7 @@ extension TranscriptBuilder {
             blanks(before: feed.position(item))
             if item.kind == "user" {
                 flush(live: false)
-                appendUser(item, parts, turnId: turnId, into: &rows)
+                appendJoined(item, parts, turnId: turnId, into: &rows)
             } else if item.kind == "assistant" || item.id == parts.answer?.id {
                 flush(live: false)
                 if item.id == parts.answer?.id { appendAnswer(item, turnId: turnId, answered: answered, into: &rows) } else { appendText(item, turnId: turnId, into: &rows) }
@@ -187,7 +187,12 @@ extension TranscriptBuilder {
         if parts.answer?.kind != "assistant" { appendAnswerLine(answered, turnId: turnId, into: &rows) }
         appendPlan(parts, turnId: turnId, into: &rows)
         appendStop(parts, turnId: turnId, into: &rows)
-        for user in parts.joined where user.position > lastWork { appendUser(user, parts, turnId: turnId, into: &rows) }
+        for user in parts.joined where user.position > lastWork { appendJoined(user, parts, turnId: turnId, into: &rows) }
+    }
+
+    func appendJoined(_ user: Item, _ parts: TurnParts, turnId: String, into rows: inout [TranscriptRow]) {
+        appendAlert(parts, before: user, turnId: turnId, into: &rows)
+        appendUser(user, parts, turnId: turnId, into: &rows)
     }
 
     /// `alerted`: what the turn has to tell the user follows, and the answer's line goes under that.

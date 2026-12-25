@@ -30,6 +30,8 @@ final class MediaViewer: NSView {
     private let previous = RoundArrow(symbol: "chevron.left", label: String(localized: "上一个"))
     private let next = RoundArrow(symbol: "chevron.right", label: String(localized: "下一个"))
     private let strip: ThumbnailStrip
+    /// The most it takes, once it shows.
+    private var stripWidth: CGFloat?
     private var chrome: [NSView] { [titleLabel, countLabel, actionsGlass, previous, next, strip] }
     private var chromeShown = true
     private var hideTimer: Timer?
@@ -47,7 +49,7 @@ final class MediaViewer: NSView {
         self.gallery = gallery
         self.context = context
         index = min(gallery.start, gallery.items.count - 1)
-        strip = ThumbnailStrip(items: gallery.items, context: context)
+        strip = ThumbnailStrip(items: gallery.items, at: index, context: context)
         super.init(frame: .zero)
         appearance = NSAppearance(named: .darkAqua)
         wantsLayer = true
@@ -80,20 +82,23 @@ final class MediaViewer: NSView {
     required init?(coder: NSCoder) { fatalError() }
     override var isFlipped: Bool { true }
 
-    private var coming: [MediaItem]?
+    private var coming: (items: [MediaItem], settled: Bool)?
 
-    func grow(to items: [MediaItem]) -> Bool {
+    func grow(to items: [MediaItem], settled: Bool) -> Bool {
         guard !closing else { return false }
         let shown = gallery.items[index].id
-        guard items.count != gallery.items.count, let at = items.firstIndex(where: { $0.id == shown }) else { return true }
+        guard items.count != gallery.items.count, let at = items.firstIndex(where: { $0.id == shown }) else {
+            showStrip(settled: settled)
+            return true
+        }
         guard !swiping, track.layer?.animationKeys()?.isEmpty != false, !track.isHidden else {
             let waits = coming != nil
-            coming = items
+            coming = (items, settled)
             if !waits {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
-                    guard let self, let items = coming else { return }
-                    coming = nil
-                    _ = grow(to: items)
+                    guard let self, let coming else { return }
+                    self.coming = nil
+                    _ = grow(to: coming.items, settled: coming.settled)
                 }
             }
             return true
@@ -106,14 +111,32 @@ final class MediaViewer: NSView {
         coming = nil
         gallery.items = items
         index = at
-        strip.show(items)
+        strip.show(items, at: index)
         show(animated: false)
+        showStrip(settled: settled)
         return true
     }
+
+    /// The strip waits until its width is final: as wide as it gets, or nothing more on its way. What
+    /// comes later goes past its ends.
+    private func showStrip(settled: Bool) {
+        guard stripWidth == nil, gallery.items.count > 1, settled || strip.fittingWidth >= stripRoom else { return }
+        stripWidth = strip.fittingWidth >= stripRoom ? .infinity : strip.fittingWidth
+        needsLayout = true
+        strip.alphaValue = 0
+        guard chromeShown else { return }
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = 0.2
+            strip.animator().alphaValue = 1
+        }
+    }
+
+    private var stripRoom: CGFloat { bounds.width - 120 }
 
     func open() {
         watchKeys()
         window?.makeFirstResponder(self)
+        showStrip(settled: gallery.more == nil)
         layoutSubtreeIfNeeded()
         show(animated: false)
         guard let page = pages[index], let source = sourceFrame?(gallery.items[index]), let picture = thumbnail(of: gallery.items[index]) else {
@@ -420,7 +443,7 @@ final class MediaViewer: NSView {
     override func magnify(with event: NSEvent) {}
 
     private var roomInsets: NSEdgeInsets {
-        NSEdgeInsets(top: 56, left: 72, bottom: gallery.items.count > 1 ? 84 : 28, right: 72)
+        NSEdgeInsets(top: 56, left: 72, bottom: gallery.items.count > 1 || gallery.more != nil ? 84 : 28, right: 72)
     }
 
     private func setChrome(alpha: CGFloat) {
@@ -430,6 +453,7 @@ final class MediaViewer: NSView {
     private func showChrome() {
         if !chromeShown {
             chromeShown = true
+            strip.retry()
             NSAnimationContext.runAnimationGroup { context in
                 context.duration = 0.16
                 for view in chrome { view.animator().alphaValue = 1 }
@@ -440,6 +464,9 @@ final class MediaViewer: NSView {
 
     private func scheduleHide() {
         hideTimer?.invalidate()
+        #if ORZEN_TEST_HOOKS
+        if UserDefaults.standard.bool(forKey: "OrZenMediaControls") { return }
+        #endif
         hideTimer = Timer.scheduledTimer(withTimeInterval: 2, repeats: false) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self, !self.closing, !self.pointerOnChrome else { return }
@@ -486,12 +513,13 @@ final class MediaViewer: NSView {
         titleLabel.frame = CGRect(x: left, y: 17, width: titleWidth, height: 20)
         countLabel.frame = CGRect(x: left + titleWidth + 10, y: 18, width: countWidth, height: 18)
         let single = gallery.items.count < 2
-        for view in [previous, next, strip] as [NSView] { view.isHidden = single }
+        for view in [previous, next] { view.isHidden = single }
+        strip.isHidden = stripWidth == nil
         // Beside what shows, in the middle of its room.
         let middle = (roomInsets.top + bounds.height - roomInsets.bottom) / 2
         previous.frame = CGRect(x: 16, y: middle - 20, width: 40, height: 40)
         next.frame = CGRect(x: bounds.width - 56, y: middle - 20, width: 40, height: 40)
-        let stripWidth = min(bounds.width - 120, strip.fittingWidth)
-        strip.frame = CGRect(x: bounds.midX - stripWidth / 2, y: bounds.height - 64 - 12, width: stripWidth, height: 64)
+        let width = min(stripRoom, strip.fittingWidth, stripWidth ?? .infinity)
+        strip.frame = CGRect(x: bounds.midX - width / 2, y: bounds.height - 64 - 12, width: width, height: 64)
     }
 }

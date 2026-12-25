@@ -243,10 +243,7 @@ private final class AgentRow: PressView {
         return Self.padding + Self.head + (said > 0 ? 4 + said : 0) + Self.padding
     }
 
-    override func hoverChanged() {
-        fill.fill = hovering ? Theme.sel : .clear
-        needsDisplay = true
-    }
+    override func hoverChanged() { fill.fill = hovering ? Theme.sel : .clear }
 
     override func layout() {
         super.layout()
