@@ -29,8 +29,8 @@ enum MessageMenu {
     /// Goes back to before the turn, sending `text` in its place when given.
     static func startOver(app: AppModel, host: HostModel, target: MessageTarget, text: String?, attachments: [String], in window: NSWindow?,
                           going: @escaping @MainActor () -> Void = {}, went: @escaping @MainActor (Bool) -> Void = { _ in }) {
-        app.startOver(target, text: text, attachments: attachments, ask: { files in
-            await RewindReview.present(host: host, target: target, files: files, window: window)
+        app.startOver(target, text: text, attachments: attachments, ask: { preview in
+            await RewindReview.present(host: host, target: target, preview: preview, window: window)
         }, going: going, went: went)
     }
 }

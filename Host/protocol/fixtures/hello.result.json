@@ -6,7 +6,7 @@
     "protocol": 1,
     "platform": "darwin"
   },
-  "seq": 0,
+  "seq": 2,
   "methods": [
     "hello",
     "host.update",

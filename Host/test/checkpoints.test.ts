@@ -243,3 +243,92 @@ test('snapshots go 30 days after their turn, or 7 days after their conversation 
 test('git that fails before reading what is written to it fails its call, and does not stop the Host', async () => {
   await assert.rejects(gitWithInput(['no-such-command'], 10_000, 'delete refs/orzen/x\n'.repeat(20_000)));
 });
+
+// 2026-12-26: found by a review; going back in one conversation took away what another's command
+// in the background had written meanwhile.
+test('files changed while another conversation\'s work in the background ran are not taken for this one\'s', async () => {
+  const client = await connect(host.port);
+  const turn = async (text: string, conversationId?: string) => {
+    const sent = await host.service.send({ requestId: text, from: { kind: 'user' }, ...(conversationId ? { conversationId } : { create: { agent: 'fake', kind: 'project', cwd: repository } }), text });
+    return { ...sent, session: driver.sessions.find(session => session.sent.some(input => input.text === text))! };
+  };
+  const files = async (entry: { conversationId: string; turnId: string }) =>
+    (await client.call('checkpoints.restore', { conversationId: entry.conversationId, turnId: entry.turnId })).files.map((file: { path: string }) => file.path);
+  const first = await turn('甲');
+  first.session.backgroundWork = true;
+  // Stopped: what it runs in the background goes on all the same.
+  await host.service.interrupt(first.conversationId, { kind: 'user' });
+  await turnItem(first.conversationId, first.turnId);
+  const during = await turn('乙');
+  writeFileSync(join(repository, 'theirs.txt'), '戊己\n');
+  during.session.end();
+  await turnItem(during.conversationId, during.turnId);
+  assert.deepEqual(await files(during), []);
+
+  first.session.backgroundWork = false;
+  assert.deepEqual(await files(during), [], '没有说一声就结束的也一样');
+  await turn('丁', first.conversationId);
+  first.session.end();
+  await waitFor(() => host.store.conversation(first.conversationId)!.status === 'idle');
+  assert.deepEqual(await files(during), [], '后台工作结束以后也一样');
+
+  const gone = await turn('戊');
+  gone.session.backgroundWork = true;
+  await host.service.interrupt(gone.conversationId, { kind: 'user' });
+  await turnItem(gone.conversationId, gone.turnId);
+  gone.session.backgroundWork = false;
+  await host.service.update(gone.conversationId, { archived: true });
+  const later = await turn('丙');
+  writeFileSync(join(repository, 'a.txt'), '庚辛\n');
+  later.session.end();
+  await turnItem(later.conversationId, later.turnId);
+  assert.deepEqual(await files(later), ['a.txt']);
+});
+
+// 2026-12-27: found by a review; a command in the background is no turn, so files went back under
+// it with no word, and it could write them again.
+test('files go back beside another conversation\'s work in the background only once the person was told whose it is', async () => {
+  const client = await connect(host.port);
+  const start = async (text: string) => {
+    const sent = await host.service.send({ requestId: text, from: { kind: 'user' }, create: { agent: 'fake', kind: 'project', cwd: repository }, text });
+    return { ...sent, session: driver.latest };
+  };
+  const mine = await start('甲');
+  writeFileSync(join(repository, 'a.txt'), 'changed\n');
+  mine.session.end();
+  await turnItem(mine.conversationId, mine.turnId);
+  const other = await start('乙');
+  await host.service.update(other.conversationId, { title: '编译' });
+  other.session.backgroundWork = true;
+  other.session.end();
+  await turnItem(other.conversationId, other.turnId);
+
+  const at = { conversationId: mine.conversationId, turnId: mine.turnId };
+  const preview = await client.call('checkpoints.restore', at);
+  assert.deepEqual(preview.background, [{ id: other.conversationId, title: '编译' }]);
+  const paths = ['a.txt'];
+  await assert.rejects(client.call('checkpoints.startOver', { ...at, paths }), /编译/);
+  await assert.rejects(client.call('checkpoints.restore', { ...at, confirm: true, paths }), /编译/);
+  assert.equal(readFileSync(join(repository, 'a.txt'), 'utf8'), 'changed\n');
+  assert.ok(!host.store.turn(mine.turnId)!.reverted);
+
+  // Alone, the restore leaves the conversation's own work running; starting over ends it first.
+  mine.session.backgroundWork = true;
+  const background = [other.conversationId];
+  await assert.rejects(client.call('checkpoints.restore', { ...at, confirm: true, paths, background }), { code: 'busy' });
+  // Nothing to write: nothing to ask of anyone.
+  assert.deepEqual((await client.call('checkpoints.restore', { ...at, confirm: true, paths: [] })).files, []);
+  // One that began while the conversation's session closed was not told of.
+  const late = await start('丙');
+  late.session.end();
+  await turnItem(late.conversationId, late.turnId);
+  mine.session.close = async () => { late.session.backgroundWork = true; };
+  await assert.rejects(client.call('checkpoints.startOver', { ...at, paths, background }), { code: 'busy' });
+  assert.equal(readFileSync(join(repository, 'a.txt'), 'utf8'), 'changed\n');
+  assert.ok(!host.store.turn(mine.turnId)!.reverted);
+  late.session.backgroundWork = false;
+  await client.call('checkpoints.startOver', { ...at, paths, background });
+  assert.equal(readFileSync(join(repository, 'a.txt'), 'utf8'), 'one\n');
+  assert.ok(host.store.turn(mine.turnId)!.reverted);
+  assert.equal(other.session.closed, false);
+});

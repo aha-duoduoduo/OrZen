@@ -140,6 +140,10 @@ final class HostModel: Identifiable {
         connection.onHost = { [weak self] host in
             self?.named(host.name)
             self?.hostVersion = host.version
+            #if os(iOS)
+            // Pushes turned on again there: the phone's key may be new since.
+            self?.followPush()
+            #endif
         }
         connection.onExtension = { [weak self] name, event, data in
             guard let self else { return }
@@ -314,10 +318,10 @@ final class HostModel: Identifiable {
     #if os(iOS)
     func followPush() {
         guard !PushService.disabledForTest, connection.hello?.methods.contains("webhooks.follow") == true else { return }
-        let key = PushService.key
         Task {
-            guard Owner.joinedDeviceID == membership else { return }
-            try? await connection.send("webhooks.follow", ["key": .string(key)])
+            // The key as it is when sent: of two of these, the later must not carry the older one.
+            guard Owner.joinedDeviceID == membership, let id = connection.hello?.host.id, let seal = PushSealKey.hex(for: id) else { return }
+            try? await connection.send("webhooks.follow", ["key": .string(PushService.key), "seal": .string(seal), "language": .string(HostConnection.language)])
         }
     }
     #endif

@@ -73,7 +73,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         // delegate there is by then, and none was set yet after the first frame.
         notifier = Notifier(app: app, asks: firstLaunch == nil) { [weak self] in self?.window.showWindow(nil) }
         NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.app.markRead() }
+            MainActor.assumeIsolated {
+                self?.app.markRead()
+                VoiceUpdateCheck.shared.checkDaily()
+            }
         }
         DispatchQueue.main.async { [self] in
             Perf.firstFrame()
@@ -254,6 +257,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
     @objc func showUpdates(_ sender: Any?) {
         showSettings(at: .machine)
+    }
+
+    @objc func showVoiceUpdates(_ sender: Any?) {
+        showSettings(at: .general)
     }
 
     @objc func checkForUpdates(_ sender: Any?) {

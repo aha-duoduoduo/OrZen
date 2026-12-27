@@ -440,3 +440,61 @@ printf '%s\\n' ${JSON.stringify(usage)}
     assert.ok(!JSON.stringify([a, b, c, fail, logs]).toLowerCase().includes(leak), `output/logs must not leak ${leak}`);
   }
 });
+
+test('Antigravity compaction options and AGY_CLI_AUTO_COMPACT_OVERRIDE activate from 1.5.32 on, stay hidden before 1.5.32, and apply across restarts and forks', async () => {
+  await host.close();
+  const readLog = () => readFileSync(join(directory.path, 'agy.log'), 'utf8').split('\n').filter(Boolean).map(line => JSON.parse(line));
+
+  // 1.5.31: options hidden, capability off, env var never set.
+  const oldDriver = antigravity({ FAKE_AGY_VERSION: '1.5.31' });
+  host = await testHost(directory.path, [oldDriver]);
+  const oldStatus = await oldDriver.status();
+  assert.equal(oldStatus.capabilities.compactAt, undefined);
+  assert.deepEqual(oldDriver.options?.map(option => option.key), ['defaultPermissionMode']);
+  const oldTurn = await send('你好');
+  await finished(oldTurn.turnId);
+  assert.equal(readLog().findLast(entry => entry.newSession)?.compactAt, null);
+  await host.close();
+
+  // 1.6.4: options shown (regular default 0, coordinator default 250000), env var passed on open/reopen/fork.
+  const modernDriver = antigravity({ FAKE_AGY_VERSION: '1.6.4' });
+  host = await testHost(directory.path, [modernDriver]);
+  const modernStatus = await modernDriver.status();
+  assert.equal(modernStatus.capabilities.compactAt, true);
+  assert.deepEqual(modernDriver.options?.map(option => [option.key, option.default]), [
+    ['defaultPermissionMode', 'bypassPermissions'],
+    ['compactAt', '0'],
+    ['coordinatorCompactAt', '250000']
+  ]);
+
+  const client = await connect(host.port);
+  try {
+    const first = await send('甲');
+    await finished(first.turnId);
+    assert.equal(readLog().findLast(entry => entry.newSession)?.compactAt, null);
+
+    await client.call('agents.configure', { agent: 'antigravity', values: { compactAt: '150000' } });
+    const second = await send('乙', first.conversationId);
+    await finished(second.turnId);
+    assert.equal(readLog().findLast(entry => entry.resumeSession)?.compactAt, '150000');
+
+    // Forking a conversation with compactAt starts a fresh process carrying AGY_CLI_AUTO_COMPACT_OVERRIDE.
+    const forked = await host.service.send({
+      requestId: crypto.randomUUID(), from: { kind: 'user' },
+      fork: { conversationId: first.conversationId, throughTurnId: second.turnId },
+      answerWhenRecorded: true, text: '记得什么'
+    });
+    await finished(forked.turnId);
+    const forkLog = readLog();
+    const forkCall = forkLog.findLast(entry => entry.forkSession);
+    const forkResume = forkLog.findLast(entry => entry.resumeSession);
+    assert.equal(forkResume?.compactAt, '150000');
+    assert.notEqual(forkResume?.pid, forkCall?.pid, 'does not reuse the fork process started without the threshold env var');
+  } finally {
+    client.socket.close();
+  }
+
+  // Persisted version lets a fresh driver after restart honor compactAt before status() is probed.
+  const afterRestart = antigravity({ FAKE_AGY_VERSION: '1.6.4' });
+  assert.equal(afterRestart.capabilities.compactAt, true);
+});

@@ -1,6 +1,7 @@
 import CryptoKit
 import Darwin
 import Foundation
+@testable import OrZenKit
 
 final class FakeHost: @unchecked Sendable {
     static let id = "id-1"
@@ -13,6 +14,15 @@ final class FakeHost: @unchecked Sendable {
     private let lock = NSLock()
     private var open: [Int32] = []
     private var down = false
+    private var presented: [String] = []
+    private var shown: (token: String, key: Data)?
+    /// The token it knows and the TLS key it is reached by.
+    var shows: (token: String, key: Data)? {
+        get { lock.withLock { shown } }
+        set { lock.withLock { shown = newValue } }
+    }
+    /// The tokens it was given.
+    var tokens: [String] { lock.withLock { presented } }
 
     init(helloDelay: TimeInterval = 0, replyDelay: TimeInterval = 0) throws {
         self.helloDelay = helloDelay
@@ -54,6 +64,21 @@ final class FakeHost: @unchecked Sendable {
             let body = "{\"id\":\"\(Self.id)\"}"
             Self.send(client, Data("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: \(body.utf8.count)\r\nConnection: close\r\n\r\n\(body)".utf8))
             return
+        }
+        if head.hasPrefix("POST /v2/prove") {
+            struct Asked: Decodable { var nonce: String; var token: String }
+            let length = head.lowercased().components(separatedBy: "content-length: ").last.flatMap { Int($0.prefix { $0.isNumber }) } ?? 0
+            guard let shows, let asked = Self.read(client, length).flatMap({ try? JSONDecoder().decode(Asked.self, from: $0) }),
+                  asked.token == HostTrust.tokenId(shows.token) else { return }
+            let digest = SHA256.hash(data: Data(shows.token.utf8)).map { String(format: "%02x", $0) }.joined()
+            let code = HMAC<SHA256>.authenticationCode(for: Data("orzen-token/1\n\(Self.id)\n\(asked.nonce)\n\(InviteSeal.base64url(shows.key))".utf8),
+                                                       using: SymmetricKey(data: Data(digest.utf8)))
+            let body = "{\"hostId\":\"\(Self.id)\",\"proof\":\"\(InviteSeal.base64url(Data(code)))\"}"
+            Self.send(client, Data("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: \(body.utf8.count)\r\nConnection: close\r\n\r\n\(body)".utf8))
+            return
+        }
+        if let bearer = head.components(separatedBy: "\r\n").first(where: { $0.lowercased().hasPrefix("authorization: bearer ") }) {
+            lock.withLock { presented.append(String(bearer.dropFirst("authorization: bearer ".count))) }
         }
         let header = head.components(separatedBy: "\r\n").first { $0.lowercased().hasPrefix("sec-websocket-key:") }
         guard let key = header?.split(separator: ":", maxSplits: 1).last?.trimmingCharacters(in: .whitespaces) else { return }
@@ -102,6 +127,11 @@ final class FakeHost: @unchecked Sendable {
         var head = Data()
         while !head.suffix(4).elementsEqual("\r\n\r\n".utf8) {
             guard let byte = read(socket, 1), head.count < 16_384 else { return nil }
+            // TLS, which a Host answers so when it takes none.
+            if head.isEmpty, byte.first == 0x16 {
+                send(socket, Data("HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n".utf8))
+                return nil
+            }
             head.append(byte)
         }
         return String(decoding: head, as: UTF8.self)

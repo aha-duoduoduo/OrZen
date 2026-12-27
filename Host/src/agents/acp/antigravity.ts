@@ -24,6 +24,9 @@ export const antigravityFlavor: AcpFlavor = {
   forkAfter: messageId => ({ jetbrains: { air: { fork: { messageId } } } }),
   // 1.5.18 answered “/compact Keep the code word.” as a message, searching and all (2026-11-27).
   compactAlone: true,
+  // 1.5.32 fixed `agy acp` ignoring AGY_CLI_AUTO_COMPACT_OVERRIDE (1.5.18 ignored it; measured
+  // auto-compaction triggering at 70,000 and continuing cleanly on 1.6.4, 2026-12-26).
+  compactAt: { env: 'AGY_CLI_AUTO_COMPACT_OVERRIDE', since: [1, 5, 32] },
   silentCompaction: true,
   // 1.6.1 cut a prompt past about 200,000 bytes from its end, whatever its tokens, and answered
   // nothing to what was left, five times over (2026-12-21: 199,000 bytes of words and 180,000

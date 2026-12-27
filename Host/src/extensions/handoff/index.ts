@@ -1,10 +1,11 @@
 import { isCompactCommand, type AgentCapabilities } from '../../contracts/agents.ts';
 import type { Extension, HostApi, TurnAddition, TurnStartContext } from '../../contracts/extensions.ts';
 import type { Item, Sender } from '../../contracts/records.ts';
+import { redacted } from '../../contracts/sanitize.ts';
 import { ATTACHMENT_LIMIT, attachedTo, describe, headAndTail, missedBy, newestLines, onlyMessages, SHORT, turnAgents, unseen } from './items.ts';
 import { withContinued } from '../shared/conversations.ts';
 import {
-  asWritten, charactersFor, DEFAULT_SUMMARY_TIMING, historyFor, lastSummary, redacted, summaryHeading, tokenBudget,
+  asWritten, charactersFor, DEFAULT_SUMMARY_TIMING, historyFor, lastSummary, summaryHeading, tokenBudget,
   type Replayed, type ReplayLimits, type Summary, type SummaryTiming
 } from './replay.ts';
 

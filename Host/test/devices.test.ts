@@ -105,5 +105,8 @@ test('a Host tells only its addresses on the network it is on, not those of prox
     bridge100: [entry('192.168.64.1')],
     eth1: [entry('10.0.3.4')]
   });
-  assert.deepEqual(told, [`ws://${hostname()}:8766`, 'ws://192.168.0.12:8766', 'ws://10.0.3.4:8766']);
+  // Written down before a Host took TLS, or as a web address.
+  assert.deepEqual(routes(['ws://192.168.0.12:8766', 'HTTP://nas:8766', 'HTTPS://a.example', 'ws://127.evil.example', 'ws://127.0.0.1:9', 'tailcat://tunnel/x'], 8766, '0.0.0.0'),
+    ['wss://192.168.0.12:8766', 'wss://nas:8766', 'wss://a.example', 'wss://127.evil.example', 'ws://127.0.0.1:9', 'tailcat://tunnel/x']);
+  assert.deepEqual(told, [`wss://${hostname()}:8766`, 'wss://192.168.0.12:8766', 'wss://10.0.3.4:8766']);
 });

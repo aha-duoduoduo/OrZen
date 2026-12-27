@@ -16,7 +16,7 @@ function network(machines: MachineInfo[]) {
   let handlers: MachineHandlers = {};
   const listeners = new Map<string, ((machine: MachineInfo) => void)[]>();
   const machine: MachineNetwork = {
-    id: 'here', name: '这台', list: () => machines, find: id => machines.find(entry => entry.id === id) ?? null,
+    id: 'here', name: '这台', list: () => machines, find: id => machines.find(entry => entry.id === id) ?? null, named: id => machines.filter(entry => entry.id === id),
     ready: async () => true, call: async () => undefined as never, note: () => undefined, fetch: async () => new Response(),
     handle: (_namespace, given) => { handlers = given; return () => undefined; },
     on: (event, listener) => { listeners.set(event, [...listeners.get(event) ?? [], listener]); return () => undefined; }

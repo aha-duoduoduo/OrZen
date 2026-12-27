@@ -1,10 +1,11 @@
 import type { Item, Turn } from '../../contracts/records.ts';
 import type { Writer } from '../../store/writer.ts';
+import { commandTasks, tellsOfCommands } from '../command-tasks.ts';
 import { endedCopy } from './branches.ts';
 import { now } from './common.ts';
 import { refreshStatus } from './conversations.ts';
 import { resolveRequest } from './requests.ts';
-import { endTurn, holdQueue, refreshContinuation, requeueTurn, type TurnOutcome } from './turns.ts';
+import { endTurn, holdQueue, refreshContinuation, requeueTurn, withdrawTurn, type TurnOutcome } from './turns.ts';
 
 export function endLeftRunning(tx: Writer, conversationId?: string): Item[] {
   const time = now();
@@ -45,7 +46,13 @@ export function endUnfinished(tx: Writer, stateOf: (conversationId: string) => C
     const { waiting, ...state } = stateOf(running.conversationId);
     // Another conversation's or an extension's message goes as it is once the Host is back, its
     // one copy. The user's fails: their app gives them the words back as its connection drops.
-    if (waiting && !state.stoppedBy && running.from.kind !== 'user') {
+    // Killed, the Host left no word of it: a turn without a session yet had not gone either.
+    if ((waiting || !running.threadId) && !state.stoppedBy && running.from.kind !== 'user') {
+      // Its command's record sends it again, once the machine its agent runs on is there.
+      if (tellsOfCommands(running)) {
+        withdrawTurn(tx, running);
+        return [];
+      }
       requeueTurn(tx, running);
       requeued.push(running.conversationId);
       return [];
@@ -64,6 +71,8 @@ export function endUnfinished(tx: Writer, stateOf: (conversationId: string) => C
   const own = one ? tx.read.conversation(one) : null;
   for (const current of one ? (own ? [own] : []) : tx.read.conversations({ includeArchived: true })) {
     if (current.status !== 'idle') refreshStatus(tx, current.id);
+    // What its commands came to, or that this cut them, is still told: it goes on from there.
+    if (current.continues === 'background' && commandTasks(tx.read, current.id).length) continue;
     if (current.continues === 'background') quiet.push(...tx.read.conversationTurns(current.id).filter(turn => turn.status === 'completed').slice(-1));
     if (current.continues === 'background' || current.continues === 'wakeup') refreshContinuation(tx, current.id, null);
     else if (current.continues === 'reply') refreshContinuation(tx, current.id);

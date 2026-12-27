@@ -6,8 +6,7 @@ import UniformTypeIdentifiers
 enum MediaPoster {
     private static let maxPixels: CGFloat = 1600
 
-    static func video(_ url: URL, noteKey: String) async throws -> Data {
-        let asset = AVURLAsset(url: url)
+    static func video(_ asset: AVURLAsset, noteKey: String) async throws -> Data {
         let seconds = try await asset.load(.duration).seconds
         ImageStore.shared.setNote(seconds, for: noteKey)
         let generator = AVAssetImageGenerator(asset: asset)

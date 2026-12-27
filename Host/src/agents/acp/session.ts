@@ -61,6 +61,7 @@ export interface AcpSessionInfo {
   ownModel?: string | null;
   /// Each model's context window, as the agent reports it with a turn's usage (`usage_update`).
   windows?: Record<string, number>;
+  version?: string | null;
 }
 
 interface AcpSessionDependencies {
@@ -91,6 +92,11 @@ export interface AcpConnection {
 
 export function forConversation(config: AcpAgentConfig, conversationId: string): AcpAgentConfig {
   return { ...config, env: { ...config.env, [CONVERSATION_VARIABLE]: conversationId } };
+}
+
+function withCompactAt(config: AcpAgentConfig, compactAt: number | null | undefined): AcpAgentConfig {
+  const variable = compactAt && compactAt > 0 ? config.flavor?.compactAt?.env : undefined;
+  return variable ? { ...config, env: { ...config.env, [variable]: String(compactAt) } } : config;
 }
 
 export async function connectAgent(
@@ -228,7 +234,10 @@ export class AcpSession implements AgentSession {
       }
     };
     if (held) Object.assign(held.client, handlers);
-    const { child, connection, initialized, exit } = held ?? await connectAgent(forConversation(launched ?? config, options.conversationId), options.cwd, dependencies, () => handlers);
+    const { child, connection, initialized, exit } = held ?? await connectAgent(
+      forConversation(withCompactAt(launched ?? config, options.compactAt), options.conversationId),
+      options.cwd, dependencies, () => handlers
+    );
     const flavor = config.flavor;
     const capabilities = initialized.agentCapabilities ?? {};
     const sessionCapabilities = capabilities.sessionCapabilities ?? {};
@@ -277,8 +286,9 @@ export class AcpSession implements AgentSession {
       remote: options.remote ?? null, mode: options.permissionMode ?? null
     });
     session.#configOptions = configOptions;
-    dependencies.onInfo({ configOptions, modes, ...(options.nativeId ? {} : { ownModel: session.model }) });
-    if (initialized.agentInfo?.version) emit({ type: 'info', version: initialized.agentInfo.version });
+    const version = initialized.agentInfo?.version ?? null;
+    dependencies.onInfo({ configOptions, modes, ...(options.nativeId ? {} : { ownModel: session.model }), ...(version ? { version } : {}) });
+    if (version) emit({ type: 'info', version });
     const wantAllowAll = Boolean(flavor?.fullAccess && options.permissionMode === flavor.fullAccess.mode.id);
     if (wantAllowAll) session.#enteringAllowAll = true;
     try {

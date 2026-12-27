@@ -178,7 +178,7 @@ extension TranscriptController {
     /// back and the message sent anew.
     func retry(turnId: String?, window: NSWindow?) {
         guard let app, let host, let target = retryTarget(turnId: turnId) else { return }
-        app.retry(target) { files in await RewindReview.present(host: host, target: target, files: files, window: window) }
+        app.retry(target) { preview in await RewindReview.present(host: host, target: target, preview: preview, window: window) }
     }
 
     func modelMenu(turnId: String?, window: NSWindow?) -> NSMenu {
@@ -186,8 +186,8 @@ extension TranscriptController {
         guard let host, let model, let conversation = host.conversations[model.id] else { return menu }
         ModelMenu.add(to: menu, agents: host.agents, current: host.agent(conversation.agent), chosen: conversation.model) { [weak self] agent, chosen in
             guard let self, let app = self.app, let target = self.retryTarget(turnId: turnId) else { return }
-            app.retry(target, agent: agent, model: chosen) { files in
-                await RewindReview.present(host: host, target: target, files: files, window: window)
+            app.retry(target, agent: agent, model: chosen) { preview in
+                await RewindReview.present(host: host, target: target, preview: preview, window: window)
             }
         }
         return menu

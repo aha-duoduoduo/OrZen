@@ -2,9 +2,6 @@
   "sourceLanguage": "zh-Hans",
   "strings": {
     "": {},
-    " ": {
-      "shouldTranslate": false
-    },
     " · %@ 次请求": {
       "localizations": {
         "en": {
@@ -280,16 +277,6 @@
         }
       }
     },
-    "%@ 现在连不上": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Can’t reach %@ right now"
-          }
-        }
-      }
-    },
     "%@ 的“%@”内容不同": {
       "localizations": {
         "en": {
@@ -388,12 +375,12 @@
         }
       }
     },
-    "%@（Return）": {
+    "%@还在后台运行，可能再改动这些文件": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ (Return)"
+            "value": "%@: still running in the background, may change these files again"
           }
         }
       }
@@ -404,6 +391,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "%1$@ (%2$@)"
+          }
+        }
+      }
+    },
+    "%@（Return）": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ (Return)"
           }
         }
       }
@@ -556,9 +553,6 @@
           }
         }
       }
-    },
-    "%lld": {
-      "shouldTranslate": false
     },
     "%lld 个在运行": {
       "localizations": {
@@ -1699,16 +1693,6 @@
         }
       }
     },
-    "主机没有回应": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "The host isn’t responding"
-          }
-        }
-      }
-    },
     "主机离线": {
       "localizations": {
         "en": {
@@ -2264,6 +2248,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Select All"
+          }
+        }
+      }
+    },
+    "全选 %lld 个": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Select All %lld"
           }
         }
       }
@@ -3229,16 +3223,6 @@
         }
       }
     },
-    "这台服务器以前被移除过，不能再加入": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "This server was removed before and can't join again."
-          }
-        }
-      }
-    },
     "和": {
       "localizations": {
         "en": {
@@ -3265,6 +3249,26 @@
           "stringUnit": {
             "state": "translated",
             "value": "Duplicates “%@”"
+          }
+        }
+      }
+    },
+    "和右边一页换位置": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Swap with Page on the Right"
+          }
+        }
+      }
+    },
+    "和左边一页换位置": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Swap with Page on the Left"
           }
         }
       }
@@ -3335,6 +3339,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "The answer didn’t reach the host. Tap to handle it."
+          }
+        }
+      }
+    },
+    "回答没有送到，主机已不在列表里": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The answer wasn’t delivered. The host is no longer in your list."
           }
         }
       }
@@ -3736,96 +3750,6 @@
         }
       }
     },
-    "子代理“%1$@”在等你的回答\n%2$@": {
-      "comment": "Push notification text, sent by the push service as its key; no code uses it.",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Subagent “%1$@” is waiting for your answer\n%2$@"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "子代理“%1$@”在等你的回答\n%2$@"
-          }
-        }
-      }
-    },
-    "子代理“%1$@”需要你的确认\n%2$@": {
-      "comment": "Push notification text, sent by the push service as its key; no code uses it.",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Subagent “%1$@” needs your approval\n%2$@"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "子代理“%1$@”需要你的确认\n%2$@"
-          }
-        }
-      }
-    },
-    "子代理“%@”在等你的回答": {
-      "comment": "Push notification text, sent by the push service as its key; no code uses it.",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Subagent “%@” is waiting for your answer"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "子代理“%@”在等你的回答"
-          }
-        }
-      }
-    },
-    "子代理“%@”的计划等待确认": {
-      "comment": "Push notification text, sent by the push service as its key; no code uses it.",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Subagent “%@” has a plan waiting for approval"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "子代理“%@”的计划等待确认"
-          }
-        }
-      }
-    },
-    "子代理“%@”需要你的确认": {
-      "comment": "Push notification text, sent by the push service as its key; no code uses it.",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Subagent “%@” needs your approval"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "子代理“%@”需要你的确认"
-          }
-        }
-      }
-    },
     "子代理卡片": {
       "localizations": {
         "en": {
@@ -4174,18 +4098,34 @@
         }
       }
     },
-    "导入了 %lld 个，%lld 个没有成功": {
+    "导入了 %lld 个，%lld 个没有成功，可在设置的“导入旧会话”里重试": {
       "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Imported %lld, %lld failed"
-          }
-        },
         "zh-Hans": {
           "stringUnit": {
             "state": "new",
-            "value": "导入了 %1$lld 个，%2$lld 个没有成功"
+            "value": "导入了 %1$lld 个，%2$lld 个没有成功，可在设置的“导入旧会话”里重试"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Imported %1$lld; %2$lld failed. Retry in Settings under “Import Old Sessions”"
+          }
+        }
+      }
+    },
+    "导入了 %lld 个，%lld 个没有成功：%@": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "new",
+            "value": "导入了 %1$lld 个，%2$lld 个没有成功：%3$@"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Imported %1$lld; %2$lld failed: %3$@"
           }
         }
       }
@@ -4348,30 +4288,22 @@
         }
       }
     },
-    "已完成": {
-      "comment": "Push notification text, sent by the push service as its key; no code uses it.",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Done"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "已完成"
-          }
-        }
-      }
-    },
     "已导入": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
             "value": "Imported"
+          }
+        }
+      }
+    },
+    "已导入，可补回图片和文件": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Imported; images and files can be restored"
           }
         }
       }
@@ -4414,6 +4346,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Expanded"
+          }
+        }
+      }
+    },
+    "已录满五分钟，之后的话没有录入": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reached the five-minute limit; nothing said after it was recorded"
           }
         }
       }
@@ -5126,6 +5068,16 @@
         }
       }
     },
+    "拍照": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Take Photo"
+          }
+        }
+      }
+    },
     "拒绝": {
       "localizations": {
         "en": {
@@ -5580,6 +5532,16 @@
         }
       }
     },
+    "改到 %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Moved to %@"
+          }
+        }
+      }
+    },
     "改动写到 %@": {
       "localizations": {
         "en": {
@@ -5783,6 +5745,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "The new server reaches this Mac through it. No account, VPN or open ports needed."
+          }
+        }
+      }
+    },
+    "新模型未下载": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "New model not downloaded"
           }
         }
       }
@@ -6289,12 +6261,120 @@
         }
       }
     },
+    "有主机需要你的确认": {
+      "comment": "Push notification text, sent by the push service as its key; no code uses it.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A host needs your approval"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "有主机需要你的确认"
+          }
+        }
+      }
+    },
     "有冲突，没有合并：\n%@": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
             "value": "Not merged because of conflicts:\n%@"
+          }
+        }
+      }
+    },
+    "有对话在等你的回答": {
+      "comment": "Push notification text, sent by the push service as its key; no code uses it.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A conversation is waiting for your answer"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "有对话在等你的回答"
+          }
+        }
+      }
+    },
+    "有对话已完成": {
+      "comment": "Push notification text, sent by the push service as its key; no code uses it.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A conversation is done"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "有对话已完成"
+          }
+        }
+      }
+    },
+    "有对话提醒你": {
+      "comment": "Push notification text, sent by the push service as its key; no code uses it.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A conversation has something for you"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "有对话提醒你"
+          }
+        }
+      }
+    },
+    "有对话没有完成": {
+      "comment": "Push notification text, sent by the push service as its key; no code uses it.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A conversation didn’t finish"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "有对话没有完成"
+          }
+        }
+      }
+    },
+    "有对话需要你的确认": {
+      "comment": "Push notification text, sent by the push service as its key; no code uses it.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A conversation needs your approval"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "有对话需要你的确认"
           }
         }
       }
@@ -6335,6 +6415,24 @@
           "stringUnit": {
             "state": "translated",
             "value": "Update available"
+          }
+        }
+      }
+    },
+    "有计划等待确认": {
+      "comment": "Push notification text, sent by the push service as its key; no code uses it.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A plan is waiting for approval"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "有计划等待确认"
           }
         }
       }
@@ -6839,6 +6937,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "Installing…"
+          }
+        }
+      }
+    },
+    "正在导入 %lld / %lld": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "new",
+            "value": "正在导入 %1$lld / %2$lld"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Importing %1$lld / %2$lld"
           }
         }
       }
@@ -8152,37 +8266,11 @@
       }
     },
     "等待你的回答": {
-      "comment": "Push notification text, sent by the push service as its key; no code uses it.",
-      "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
             "value": "Waiting for your answer"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "等待你的回答"
-          }
-        }
-      }
-    },
-    "等待你的回答\n%@": {
-      "comment": "Push notification text, sent by the push service as its key; no code uses it.",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Waiting for your answer\n%@"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "等待你的回答\n%@"
           }
         }
       }
@@ -8527,24 +8615,6 @@
         }
       }
     },
-    "聊天 · %@": {
-      "comment": "Push notification text, sent by the push service as its key; no code uses it.",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Chat · %@"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "聊天 · %@"
-          }
-        }
-      }
-    },
     "聊天文件夹": {
       "localizations": {
         "en": {
@@ -8760,19 +8830,11 @@
       }
     },
     "计划等待确认": {
-      "comment": "Push notification text, sent by the push service as its key; no code uses it.",
-      "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
             "value": "Plan waiting for approval"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "计划等待确认"
           }
         }
       }
@@ -8847,6 +8909,16 @@
         }
       }
     },
+    "设置没有保存": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Settings weren’t saved"
+          }
+        }
+      }
+    },
     "设置窗口": {
       "localizations": {
         "en": {
@@ -8883,6 +8955,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Settings (⌘,)"
+          }
+        }
+      }
+    },
+    "识别服务列表无法读取": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn’t read the list of recognition services"
           }
         }
       }
@@ -9123,6 +9205,16 @@
         }
       }
     },
+    "读取失败": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn’t Read"
+          }
+        }
+      }
+    },
     "读取失败：%@": {
       "localizations": {
         "en": {
@@ -9305,42 +9397,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Run Command"
-          }
-        }
-      }
-    },
-    "运行失败\n%@": {
-      "comment": "Push notification text, sent by the push service as its key; no code uses it.",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Failed\n%@"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "运行失败\n%@"
-          }
-        }
-      }
-    },
-    "运行失败，原因不明": {
-      "comment": "Push notification text, sent by the push service as its key; no code uses it.",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Failed for an unknown reason"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "运行失败，原因不明"
           }
         }
       }
@@ -9689,6 +9745,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "This host has no agent yet"
+          }
+        }
+      }
+    },
+    "这台服务器以前被移除过，不能再加入": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This server was removed before and can't join again."
           }
         }
       }
@@ -10311,37 +10377,11 @@
       }
     },
     "需要你的确认": {
-      "comment": "Push notification text, sent by the push service as its key; no code uses it.",
-      "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
             "value": "Needs your approval"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "需要你的确认"
-          }
-        }
-      }
-    },
-    "需要你的确认\n%@": {
-      "comment": "Push notification text, sent by the push service as its key; no code uses it.",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Needs your approval\n%@"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "需要你的确认\n%@"
           }
         }
       }
@@ -10384,6 +10424,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Move Page Right"
+          }
+        }
+      }
+    },
+    "页面宽度": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Page Width"
           }
         }
       }
@@ -10456,42 +10506,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Extra Usage"
-          }
-        }
-      }
-    },
-    "额度已用完": {
-      "comment": "Push notification text, sent by the push service as its key; no code uses it.",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Usage limit reached"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "额度已用完"
-          }
-        }
-      }
-    },
-    "额度已用完，恢复后会自动继续": {
-      "comment": "Push notification text, sent by the push service as its key; no code uses it.",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Usage limit reached; continues automatically when it resets"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "额度已用完，恢复后会自动继续"
           }
         }
       }

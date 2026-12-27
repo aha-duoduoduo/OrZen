@@ -622,6 +622,16 @@
         }
       }
     },
+    "不能确认这是你的主机": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Can’t confirm this is your host"
+          }
+        }
+      }
+    },
     "不限": {
       "localizations": {
         "en": {
@@ -648,6 +658,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Wrong token"
+          }
+        }
+      }
+    },
+    "令牌不对，或者这不是你的主机": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wrong token, or this isn’t your host"
           }
         }
       }
@@ -799,6 +819,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Read Only"
+          }
+        }
+      }
+    },
+    "后台命令": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Background command"
           }
         }
       }

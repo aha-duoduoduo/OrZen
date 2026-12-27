@@ -254,6 +254,10 @@ export const ENGLISH: Record<string, string> = {
   '这台主机的隧道没有启动': 'This host’s tunnel isn’t running',
   '安装命令已失效': 'The install command is no longer valid',
   '新服务器的回报不完整': 'The new server’s report is incomplete',
+  '令牌不对': 'Wrong token',
+  '连接超时': 'The connection timed out',
+  '对方的 Host 需要更新：它还不接受加密的连接': 'The other Host needs an update: it takes no encrypted connections yet',
+  '不能确认这条路线上是你的主机': 'Can’t confirm that it is your host at this address',
   '这台主机没有隧道程序': 'This host has no tunnel program',
   '隧道没有启动': 'The tunnel didn’t start',
   '这个 Host 不是由启动器运行的，不能在使用中更新': 'This Host isn’t run by the launcher, so it can’t update while in use',
@@ -399,6 +403,7 @@ export const ENGLISH_PATTERNS: [string, string, true?][] = [
 
   ['改动了 {} 个文件', 'Changed {} files'],
   ['{} 等', '{} and more'],
+  ['“{}”还在后台运行，可能再改动这个目录里的文件', '“{}” is still running in the background and may change files in this folder again'],
   ['子代理：{}', 'Subagent: {}'],
   ['交接给 {}', 'Handed off to {}'],
   ['补交给 {}', 'Passed on to {}'],

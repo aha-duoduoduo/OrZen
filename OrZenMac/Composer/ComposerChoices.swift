@@ -43,17 +43,20 @@ extension ComposerView {
     var settings: ComposerSettings { ComposerSettings(app: app, host: host, conversation: isNew ? nil : conversation) }
 
     var permissionId: String? { settings.permissionId }
-    func nextPermission() { settings.nextPermission() }
-    func setPermission(_ id: String) { settings.setPermission(id) }
+    /// A conversation opened before the host has told of it has no settings yet: a choice made then
+    /// would go to the next new conversation.
+    private var takesChoices: Bool { isNew || conversation != nil }
+    func nextPermission() { if takesChoices { settings.nextPermission() } }
+    func setPermission(_ id: String) { if takesChoices { settings.setPermission(id) } }
     var modelId: String? { settings.modelId }
     var shownEffort: String? { settings.shownEffort }
     var efforts: [String]? { settings.efforts }
     var fastNote: String? { settings.fastNote }
     var fastOn: Bool { settings.fastOn }
-    func toggleFast() { settings.toggleFast() }
+    func toggleFast() { if takesChoices { settings.toggleFast() } }
 
-    func choose(agent: String, model: String?) { settings.choose(agent: agent, model: model) }
-    func choose(effort: String?) { settings.choose(effort: effort) }
+    func choose(agent: String, model: String?) { if takesChoices { settings.choose(agent: agent, model: model) } }
+    func choose(effort: String?) { if takesChoices { settings.choose(effort: effort) } }
 
     func refreshTopControls() {
         let controls = topControls

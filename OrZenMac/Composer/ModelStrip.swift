@@ -5,7 +5,8 @@ import OrZenKit
 /// harnesses as marks at the left, the models of the one in use beside them, a paperclip to add
 /// files or folders and the permission's shield at the right. A click on a mark switches the
 /// harness, on a model takes it; the shield puts the permissions where the models were. ← → step
-/// through them, Tab to the next harness, Return or Escape puts the composer back.
+/// through them, taking one once they rest on it; Tab to the next harness, Return takes where they
+/// went and puts the composer back, Escape puts it back without.
 @MainActor
 final class ModelStrip: NSView {
     struct Content {
@@ -17,7 +18,20 @@ final class ModelStrip: NSView {
         var modes: [PermissionMode]
         var mode: String?
         var folders: Bool
+        var place: Place
     }
+
+    /// Where a choice made in the strip goes: the conversation (none for a new one), its host and
+    /// its harness.
+    struct Place: Equatable {
+        var host: String?
+        var conversation: String?
+        var draft = 0
+        var agent: String?
+    }
+
+    /// The place on screen now, asked again as a choice the arrows made is taken.
+    var place: (() -> Place)?
 
     var onAgent: ((String) -> Void)?
     var onModel: ((_ agent: String, _ model: String?) -> Void)?
@@ -41,6 +55,11 @@ final class ModelStrip: NSView {
     private var showsOlder = false
     private var pills: [Pill] = []
     private var picked: Int?
+    /// Where the arrows went and nothing is taken yet: taking each model on the way would bill for
+    /// those that need extra usage.
+    private var moved: Pill?
+    private var rest: DispatchWorkItem?
+    private static let restBeforeTaking: TimeInterval = 1
     private var hovered: Part? { didSet { if hovered != oldValue { hoverMoved() } } }
     private var scroll: CGFloat = 0
     private var reveal: CGFloat = 1
@@ -90,6 +109,7 @@ final class ModelStrip: NSView {
     }
 
     func close() {
+        dropMoved()
         closeWhenLeft = false
         doneSoon?.cancel()
         link?.invalidate()
@@ -97,6 +117,10 @@ final class ModelStrip: NSView {
     }
 
     private func fill(_ content: Content) {
+        if self.content?.place != content.place {
+            dropMoved()
+            pressed = nil
+        }
         self.content = content
         let agent = content.currentAgent ?? content.agents.first { $0.id == content.current }
         if showsModes {
@@ -111,6 +135,7 @@ final class ModelStrip: NSView {
             let unlisted = content.currentAgent?.hiddenModels?.contains { $0.id == chosen } == true
             picked = pills.firstIndex { $0.model == chosen } ?? (pills.isEmpty || unlisted ? nil : 0)
         }
+        if let moved { picked = pills.firstIndex { $0.model == moved.model && $0.mode == moved.mode } ?? picked }
         for index in pills.indices {
             pills[index].width = ceil(LineText.width(LineText.string(pills[index].title, font: Theme.ui(), color: Theme.t1))) + Self.pillPadding * 2
         }
@@ -263,7 +288,8 @@ final class ModelStrip: NSView {
     }
 
     private func take(_ part: Part) {
-        guard let content else { return }
+        dropMoved()
+        guard let content, place?() == content.place else { return }
         switch part {
         case .agent(let index):
             guard agents[index].available, agents[index].id != content.current else { return }
@@ -344,7 +370,11 @@ final class ModelStrip: NSView {
             picked = next
             revealPicked()
             needsDisplay = true
-            if let mode = pills[next].mode { onMode?(mode) } else if let agent = content?.current { onModel?(agent, pills[next].model) }
+            moved = pills[next]
+            rest?.cancel()
+            let item = DispatchWorkItem { [weak self] in self?.takeMoved() }
+            rest = item
+            DispatchQueue.main.asyncAfter(deadline: .now() + Self.restBeforeTaking, execute: item)
         case 48:
             let available = agents.indices.filter { agents[$0].available }
             guard !available.isEmpty else { return }
@@ -356,11 +386,36 @@ final class ModelStrip: NSView {
             } else {
                 take(.agent(backward ? available[available.count - 1] : available[0]))
             }
-        case 36, 76, 53:
+        case 36, 76:
+            takeMoved()
+            onDone?()
+        case 53:
+            dropMoved()
             onDone?()
         default:
             super.keyDown(with: event)
         }
+    }
+
+    private func takeMoved() {
+        rest?.cancel()
+        rest = nil
+        guard let pill = moved, let content else { return }
+        moved = nil
+        // Left meanwhile, its choice is dropped: taken now it would change the conversation come to.
+        guard place?() == content.place else { return }
+        if let mode = pill.mode, mode != content.mode {
+            onMode?(mode)
+        } else if pill.mode == nil, pill.model != content.chosen, let agent = content.current {
+            onModel?(agent, pill.model)
+        }
+    }
+
+    /// Also as the strip begins to fold away: the choice must not be taken during the animation.
+    func dropMoved() {
+        rest?.cancel()
+        rest = nil
+        moved = nil
     }
 
     private var pointerArea: NSTrackingArea?

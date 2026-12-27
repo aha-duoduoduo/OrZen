@@ -1,12 +1,8 @@
 import Foundation
 
 extension HostConnection {
-    private func attachmentsURL(_ id: String? = nil) -> URL? {
-        guard var parts = URLComponents(url: address, resolvingAgainstBaseURL: false) else { return nil }
-        parts.scheme = parts.scheme == "wss" ? "https" : "http"
-        parts.path = "/v2/attachments" + (id.map { "/" + $0 } ?? "")
-        parts.query = nil
-        return parts.url
+    func attachmentsURL(_ id: String? = nil) -> URL? {
+        HostTrust.http(address, path: "/v2/attachments" + (id.map { "/" + $0 } ?? ""))
     }
 
     public func upload(_ data: Data, name: String, type: String, conversationId: String?) async throws -> AttachmentRef {
@@ -40,12 +36,6 @@ extension HostConnection {
             throw HostErrorBody(code: "invalid", message: message)
         }
         return try JSONDecoder().decode(UploadResult.self, from: body).attachment
-    }
-
-    public func playable(attachment id: String) -> URL? {
-        guard let address = attachmentsURL(id), let token = token(), var parts = URLComponents(url: address, resolvingAgainstBaseURL: false) else { return nil }
-        parts.queryItems = [URLQueryItem(name: "token", value: token)]
-        return parts.url
     }
 
     public func download(attachment id: String) async throws -> Data {

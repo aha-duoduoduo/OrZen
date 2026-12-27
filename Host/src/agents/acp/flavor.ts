@@ -31,6 +31,9 @@ export interface AcpFlavor {
   /// of `session/fork`. Such an agent's conversations are branched with it.
   forkAfter?(messageId: string): Record<string, unknown>;
   compactAlone?: boolean;
+  /// Environment variable carrying the auto-compaction threshold in tokens, and the first version
+  /// that honors it over ACP.
+  compactAt?: { env: string; since?: number[] };
   choosesModels?: boolean;
   silentCompaction?: boolean;
   promptBytes?: number;

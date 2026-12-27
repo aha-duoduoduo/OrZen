@@ -42,12 +42,17 @@ enum NotificationButton: String {
     }
 
     static func category(of request: Item) -> String? {
+        let offered = offered(by: request)
+        guard !offered.isEmpty else { return nil }
+        if request.data["choices"] != nil { return "ORZEN_CHOICE" }
+        return "ORZEN_PERMISSION\(offered.contains(.allowForSession) ? "_SESSION" : "")\(offered.contains(.open) ? "" : "_FORWARDED")"
+    }
+
+    private static func offered(by request: Item) -> [Self] {
         let data = request.data
-        guard data["request"]?.string == "permission" else { return nil }
-        if data["choices"] != nil { return data["quick"] == nil ? nil : "ORZEN_CHOICE" }
-        let session = data["canAllowForSession"]?.bool == true ? "_SESSION" : ""
-        let forwarded = data["forwardedFrom"] == nil ? "" : "_FORWARDED"
-        return "ORZEN_PERMISSION\(session)\(forwarded)"
+        guard data["request"]?.string == "permission" else { return [] }
+        if data["choices"] != nil { return data["quick"] == nil ? [] : [.allow, .deny] }
+        return [.allow, .deny] + (data["canAllowForSession"]?.bool == true ? [.allowForSession] : []) + (data["forwardedFrom"] == nil ? [.open] : [])
     }
 
     @MainActor static func lapsed(_ route: NotificationRoute, title: String, identifier: String) async {
@@ -61,16 +66,31 @@ enum NotificationButton: String {
     }
 
     @MainActor func answer(_ requestId: String, conversationId: String, on host: HostModel) async throws {
-        if self == .open {
-            let asked: ItemResult = try await host.connection.request("item.get", ["id": .string(requestId)])
-            guard asked.item.status == "pending" else { throw HostErrorBody(code: "expired", message: "") }
-            if let mode = await Self.openMode(conversationId, on: host) {
-                try await host.updated(conversationId, ["permissionMode": .string(mode)])
-            } else {
-                Perf.log.error("no open mode for \(conversationId, privacy: .public)")
-            }
+        // By the Host's word, not by the button: the push service names the buttons shown, and
+        // allowing a plan starts it.
+        let asked: Item
+        if conversationId.isEmpty {
+            let listed: MachineRequests = try await host.connection.request("requests.list")
+            guard let waiting = listed.requests.first(where: { $0.id == requestId }) else { throw HostErrorBody(code: "expired", message: "") }
+            asked = waiting
+        } else {
+            let found: ItemResult = try await host.connection.request("item.get", ["id": .string(requestId)])
+            asked = found.item
+            guard asked.conversationId == conversationId else { throw HostErrorBody(code: "invalid", message: "another conversation's request") }
         }
+        guard asked.status == "pending" else { throw HostErrorBody(code: "expired", message: "") }
+        guard Self.offered(by: asked).contains(self) else { throw HostErrorBody(code: "invalid", message: "\(rawValue) is not offered by this request") }
+        let mode = self == .open ? await Self.openMode(conversationId, on: host) : nil
         try await host.respond(to: requestId, answer)
+        guard self == .open else { return }
+        // Only once the answer is taken: one denied on another device meanwhile must not leave the
+        // conversation open.
+        do {
+            guard let mode else { throw CancellationError() }
+            try await host.updated(conversationId, ["permissionMode": .string(mode)])
+        } catch {
+            Perf.log.error("not opened \(conversationId, privacy: .public): \(error.localizedDescription, privacy: .public)")
+        }
     }
 
     @MainActor private static func openMode(_ conversationId: String, on host: HostModel) async -> String? {

@@ -320,14 +320,17 @@ export class Store {
     return this.#all('SELECT data, seq FROM items WHERE conversation_id = ? AND seq > ? ORDER BY position LIMIT ?', [conversationId, since, limit]);
   }
 
-  searchStretch(text: string, below: number | null, span: number, cwd?: string): { found: { item: Item; row: number }[]; next: number | null } {
+  searchStretch(text: string, below: number | null, span: number, { cwd, fromUser }: { cwd?: string; fromUser?: boolean } = {}): { found: { item: Item; row: number }[]; next: number | null } {
     const top = below ?? this.#scalar('SELECT COALESCE(MAX(rowid), 0) + 1 AS value FROM items', []);
     const floor = Math.max(1, top - span);
     const pattern = `%${text.replace(/[\\%_]/g, character => `\\${character}`)}%`;
     const project = cwd == null ? '' : ` AND json_extract(c.data, '$.kind') = 'project' AND json_extract(c.data, '$.cwd') = ?`;
+    const kinds = fromUser
+      ? `i.kind = 'user' AND json_extract(i.data, '$.data.from.kind') = 'user' AND json_extract(i.data, '$.data.from.client') IS NOT NULL`
+      : `i.kind IN ('user', 'assistant')`;
     const rows = this.#statement(
       `SELECT i.rowid AS row, i.data, i.seq FROM items i JOIN conversations c ON c.id = i.conversation_id
-       WHERE i.rowid >= ? AND i.rowid < ? AND i.kind IN ('user', 'assistant') AND i.deleted = 0
+       WHERE i.rowid >= ? AND i.rowid < ? AND ${kinds} AND i.deleted = 0
        AND json_extract(c.data, '$.deletedAt') IS NULL AND json_extract(i.data, '$.data.text') LIKE ? ESCAPE '\\'${project}
        ORDER BY i.rowid DESC`
     ).all(floor, top, pattern, ...(cwd == null ? [] : [cwd])) as Row[];

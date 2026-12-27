@@ -54,6 +54,15 @@ export class TaskRunner {
     return task;
   }
 
+  /// A task still waiting, with something else to do or at another time.
+  change(id: string, change: Pick<Task, 'input' | 'dueAt'>): void {
+    this.#store.write(tx => {
+      const task = tx.read.task(id);
+      if (task?.status === 'scheduled') tx.putTask({ ...task, ...change });
+    });
+    this.#arm();
+  }
+
   cancel(id: string): void {
     this.#store.write(tx => {
       const task = tx.read.task(id);

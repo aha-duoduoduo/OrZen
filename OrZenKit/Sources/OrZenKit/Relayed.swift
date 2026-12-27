@@ -30,6 +30,7 @@ public struct RelaySource: Sendable, Equatable {
             case "host_restart": String(localized: "自动继续 · Host 重启后", bundle: .module)
             case "usage_limit": String(localized: "自动继续 · 额度恢复后", bundle: .module)
             case "background": String(localized: "Host 重启", bundle: .module)
+            case "command": String(localized: "后台命令", bundle: .module)
             case "scheduled": String(localized: "定时消息", bundle: .module)
             default: String(localized: "自动继续", bundle: .module)
             }

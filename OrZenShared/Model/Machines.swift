@@ -1,4 +1,5 @@
 import Foundation
+import Network
 import OrZenKit
 
 /// A machine this app reaches besides its own Mac (`docs/connection.md`): its routes, tried in
@@ -36,7 +37,7 @@ struct MachineRecord: Codable, Equatable, Identifiable {
             let telling = now.compactMap(Route.url)
             let local = telling.filter { !HostConnection.isTunnel($0) }
             let ports = Set(local.compactMap(\.port))
-            let names = Set((told?.compactMap(Route.url) ?? urls.filter { $0.scheme == "ws" && $0.port.map(ports.contains) == true }).filter { !Route.isAddress($0) })
+            let names = Set((told?.compactMap(Route.url) ?? urls.filter { !HostConnection.isTunnel($0) && $0.port.map(ports.contains) == true }).filter { !Route.isAddress($0) })
             let seen = reached ?? [:]
             let last = { (url: URL) in seen[url.absoluteString] ?? .distantPast }
             var others = urls.filter { url in !HostConnection.isTunnel(url) && !telling.contains(url) && !names.contains(url) }
@@ -143,9 +144,14 @@ enum Route {
         default: return nil
         }
         if parts.port == nil, parts.scheme == "ws" { parts.port = Identity.hostPort }
+        // Another machine's Host takes TLS only; an address kept from before it did is asked so too.
+        if parts.scheme == "ws", !isHere(parts.host ?? "") { parts.scheme = "wss" }
         if parts.path.isEmpty || parts.path == "/" { parts.path = "/v2/socket" }
         return parts.url
     }
+
+    /// This device itself, where a connection stays plain.
+    private static func isHere(_ host: String) -> Bool { host == "localhost" || IPv4Address(host) != nil && host.hasPrefix("127.") || host == "::1" || host == "[::1]" }
 
     static func label(_ url: URL) -> String {
         if HostConnection.isTunnel(url) { return "Tailcat" }

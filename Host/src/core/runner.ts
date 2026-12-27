@@ -40,6 +40,8 @@ export interface RunnerDependencies {
   onDelta(delta: TextDelta): void;
   onTurnEnded(turn: Turn): void;
   onBackgroundEnded(conversation: Conversation): void;
+  /// Commands of its own run on this machine for an agent on another (`CommandResults`).
+  commandsUnderWay(conversationId: string): boolean;
   onCut(cut: CutConversation): void;
   onAgentTitled(conversation: Conversation, title: string): void;
   onAgentMode(conversationId: string): void;
@@ -112,12 +114,21 @@ export class ConversationRunner {
   }
 
   get backgroundWork(): boolean {
-    return Boolean(this.#session?.backgroundWork);
+    return this.#background !== null;
   }
 
   get #background(): BackgroundWork {
-    if (!this.#session?.backgroundWork) return null;
-    return this.#session.wakeupsOnly ? 'wakeup' : 'background';
+    if (this.#sessionTasks || this.#deps.commandsUnderWay(this.conversationId)) return 'background';
+    return this.#session?.backgroundWork ? 'wakeup' : null;
+  }
+
+  /// Work that ends with its session.
+  get #sessionTasks(): boolean {
+    return Boolean(this.#session?.backgroundWork && !this.#session.wakeupsOnly);
+  }
+
+  backgroundChanged(): void {
+    if (this.#turnId === null && !this.#settleTimer) this.#refreshBackground(this.#background);
   }
 
   get backgroundTasks(): boolean {
@@ -175,8 +186,8 @@ export class ConversationRunner {
 
   async #run(turn: Turn, userItem: Item): Promise<void> {
     await this.#applying;
-    if (this.#session && this.#revision !== this.#deps.extensionsRevision() && !this.backgroundTasks) await this.close();
-    if (this.#session && this.#deps.compactAt(this.#conversation()) !== this.#compactAt && !this.backgroundTasks) await this.close();
+    if (this.#session && this.#revision !== this.#deps.extensionsRevision() && !this.#sessionTasks) await this.close();
+    if (this.#session && this.#deps.compactAt(this.#conversation()) !== this.#compactAt && !this.#sessionTasks) await this.close();
     this.#handed = false;
     await this.#ensureSession(userItem.position);
     await this.#takeSettings(userItem.position);
@@ -332,7 +343,7 @@ export class ConversationRunner {
     this.#thread = null;
     this.#threadPatch = {};
     await session?.close();
-    this.#refreshBackground(null);
+    this.#refreshBackground(this.#background);
   }
 
   async #ensureSession(before: number | null = null): Promise<void> {
@@ -453,7 +464,7 @@ export class ConversationRunner {
             transitions.endLeftRunning(tx, this.conversationId);
             transitions.recordAgentStatus(tx, this.conversationId, null, null);
           });
-          this.#refreshBackground(null);
+          this.#refreshBackground(this.#background);
           if (event.error) this.#deps.log('runner.session.ended', { conversationId: this.conversationId, error: event.error });
           return;
       }

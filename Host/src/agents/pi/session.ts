@@ -393,8 +393,9 @@ async function message(input: AgentTurnInput): Promise<Record<string, unknown>> 
 /// files, whose files are here; of the tools, only the question and those of the MCP servers that
 /// machine gives (its `machine` tools for files and commands). Pi 1.10.0 then leaves out the tools
 /// of the MCP servers configured here as well, and the tools of extensions installed here
-/// (2026-12-18). Commands do not go to the background (`background-bash.ts` is not loaded). No
-/// extension installed here is loaded, their hooks and commands being this machine's: of its own,
+/// (2026-12-18). Pi's own background-bash extension (`background-bash.ts`) is not loaded; commands
+/// are run and managed by the borrowing machine's `machine` tools. No extension installed here is
+/// loaded, their hooks and commands being this machine's: of its own,
 /// only its MCP support (`builtin:mcp`), which `--no-extensions` turns off with the rest; those
 /// given with `-e` still load (1.10.0, measured 2026-12-18).
 export function remoteArguments(servers: OpenSessionOptions['mcpServers']): string[] {

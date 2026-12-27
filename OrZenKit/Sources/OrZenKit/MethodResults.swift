@@ -96,7 +96,19 @@ public struct CheckpointFile: Codable, Sendable, Equatable, Hashable {
 }
 
 public struct RestoreResult: Codable, Sendable {
+    /// A conversation whose work in the background may still write in the folder.
+    public struct Working: Codable, Sendable, Equatable {
+        public var id: String
+        public var title: String
+    }
+
     public var files: [CheckpointFile]
+    public var background: [Working]?
+
+    public init(files: [CheckpointFile], background: [Working]? = nil) {
+        self.files = files
+        self.background = background
+    }
 }
 
 public struct ProjectEntry: Codable, Sendable, Equatable, Hashable {

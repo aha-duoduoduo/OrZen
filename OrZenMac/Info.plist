@@ -8,7 +8,7 @@
 	<string>按住输入框说话时，在设备上把语音识别成文字。</string>
 	<key>NSAppTransportSecurity</key>
 	<dict>
-		<!-- Hosts are reached over the local network and Tailscale without TLS; the connection carries a token. -->
+		<!-- Hosts are reached over the local network and Tailscale with certificates of their own (OrZenKit's HostTrust), and this Mac's own without TLS. -->
 		<key>NSAllowsLocalNetworking</key>
 		<true/>
 	</dict>

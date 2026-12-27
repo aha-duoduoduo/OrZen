@@ -148,7 +148,7 @@ final class VideoStage: NSView {
         Task { [weak self] in
             guard let self else { return }
             do {
-                try await MediaPlayback.shared.play(self.item, context: self.context, file: self.given)
+                try await MediaPlayback.shared.play(self.item, context: self.context, asset: self.given.map { AVURLAsset(url: $0) })
                 self.take(playing: true)
             } catch {
                 self.note.stringValue = String(localized: "无法播放：\(error.localizedDescription)")

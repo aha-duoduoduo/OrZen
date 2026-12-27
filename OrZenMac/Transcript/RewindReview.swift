@@ -4,16 +4,16 @@ import SwiftUI
 
 /// Before going back to a turn whose files the Host would put back (it keeps snapshots of the
 /// folder): the turns that will fold away as rewound, and the files that would go back to before
-/// the turn, each opening to show how. A Host without the full list (`conversation.rewindPreview`)
+/// the turn, each opening to show how, with whose work in the background may change them again. A Host without the full list (`conversation.rewindPreview`)
 /// lists the turns this device has; one that cannot show a file's change says so.
 @MainActor
 enum RewindReview {
-    static func present(host: HostModel, target: MessageTarget, files: [CheckpointFile], window: NSWindow?) async -> Bool? {
+    static func present(host: HostModel, target: MessageTarget, preview: RestoreResult, window: NSWindow?) async -> Bool? {
         guard let parent = window ?? NSApp.keyWindow else { return nil }
         return await withCheckedContinuation { continuation in
             let sheet = NSWindow(contentRect: .zero, styleMask: [.titled], backing: .buffered, defer: false)
             sheet.isReleasedWhenClosed = false
-            let content = RewindReviewContent(host: host, target: target, files: files) { [weak parent] answer in
+            let content = RewindReviewContent(host: host, target: target, files: preview.files, working: preview.background ?? []) { [weak parent] answer in
                 parent?.endSheet(sheet)
                 sheet.orderOut(nil)
                 continuation.resume(returning: answer)
@@ -28,6 +28,7 @@ private struct RewindReviewContent: View {
     var host: HostModel
     var target: MessageTarget
     var files: [CheckpointFile]
+    var working: [RestoreResult.Working]
     var finish: (Bool?) -> Void
     @State private var turns: [RewoundTurn] = []
     @State private var restore = false
@@ -56,6 +57,9 @@ private struct RewindReviewContent: View {
             Toggle(isOn: $restore) {
                 Text("同时还原文件").font(.orzenUI).foregroundStyle(Color(Theme.t1))
             }.toggleStyle(CheckToggleStyle())
+            if let warning = working.warning {
+                Text(verbatim: warning).font(.orzenMeta).foregroundStyle(Color(Theme.warm)).fixedSize(horizontal: false, vertical: true)
+            }
             ScrollView {
                 VStack(alignment: .leading, spacing: 2) {
                     ForEach(files, id: \.path) { file in fileRow(file) }

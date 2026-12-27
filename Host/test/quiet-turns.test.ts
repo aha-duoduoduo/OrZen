@@ -6,7 +6,7 @@ import type { Host } from '../src/app.ts';
 import type { Conversation } from '../src/contracts/records.ts';
 import { relay } from '../src/extensions/relay/index.ts';
 import { webhooks } from '../src/extensions/webhooks/index.ts';
-import { answeredRegistration, callTool, FakeDriver, followingPhone, temporaryDirectory, testHost, waitFor } from './helpers.ts';
+import { answeredRegistration, callTool, FakeDriver, followingPhone, PHONE_KEY, temporaryDirectory, testHost, unsealed, waitFor } from './helpers.ts';
 
 // What another conversation started tells the user nothing unless its agent says so, and a
 // conversation waiting for another's answer goes on until it comes.
@@ -15,7 +15,7 @@ let directory: ReturnType<typeof temporaryDirectory>;
 let claude: FakeDriver;
 let host: Host;
 let receiver: Server;
-let events: { type: string; conversation?: { id: string; notifications: string | null }; turn?: { quiet: boolean; alert: string | null } }[];
+let events: { type: string; conversation?: { id: string; notifications: string | null }; turn?: { quiet: boolean; alert: boolean }; sealed?: Record<string, { notice: string }> }[];
 
 beforeEach(async () => {
   directory = temporaryDirectory();
@@ -51,6 +51,7 @@ const open = async (name: string) => {
 const record = (id: string): Conversation => host.store.conversation(id)!;
 const unread = (id: string) => { const c = record(id); return c.readAt === null || c.readAt < c.activityAt; };
 const ended = (id: string) => events.filter(event => event.type === 'turn.ended' && event.conversation?.id === id);
+const told = (id: string, event = ended(id).at(-1)!) => unsealed(event.sealed![PHONE_KEY]!.notice, ['notice', host.info.id, id, 'turn.ended', ''])?.body;
 const read = (id: string) => host.service.update(id, { read: true });
 
 test('a turn another conversation started is not news, unless its agent says so; the sender goes on until the answer comes', async () => {
@@ -92,7 +93,8 @@ test('a turn another conversation started is not news, unless its agent says so;
   assert.match(await callTool(second, 'notify_user', { message: forUser }).then(result => result.text), /will be notified/);
   second.end();
   await waitFor(() => ended(member.id).length === 3);
-  assert.deepEqual(ended(member.id)[2]!.turn, { ...ended(member.id)[2]!.turn, quiet: false, alert: forUser }, '写给用户的话整段带上');
+  assert.deepEqual(ended(member.id)[2]!.turn, { ...ended(member.id)[2]!.turn, quiet: false, alert: true });
+  assert.equal(told(member.id), '两版设计稿都好了，等你选一版。\nA 更紧凑，B 更舒展，各有截图。', '写给用户的话整段带上');
   assert.equal(record(member.id).lastTurnAlert, forUser);
   assert.ok(unread(member.id));
   assert.match((await callTool(member.session, 'notify_user', { message: 'x' })).text, /No turn|anyway/);
@@ -173,7 +175,7 @@ test('what the agent told the user before they wrote back stays before their mes
   work.emit({ type: 'item', nativeId: 'a', kind: 'assistant', status: 'completed', data: { text: '三句都听到了。' } });
   work.end();
   await waitFor(() => record(other.id).status === 'idle' && ended(other.id).length === 2);
-  assert.equal(ended(other.id)[1]!.turn!.alert, null, '通知说的是回答，不是用户已经回过的话');
+  assert.equal(ended(other.id)[1]!.turn!.alert, false, '通知说的是回答，不是用户已经回过的话');
   assert.equal(record(other.id).lastTurnAlert, undefined);
   assert.equal(record(other.id).preview, '三句都听到了。');
   const turn = host.store.conversationTurns(other.id).at(-1)!;
@@ -284,7 +286,7 @@ test('what the coordinator writes for the user in notify_user is the notificatio
   assert.match((await callTool(lead.session, 'notify_user', { message: forUser })).text, /will be notified/);
   lead.session.emit({ type: 'item', nativeId: 'l', kind: 'assistant', status: 'completed', data: { text: '收到，辛苦。' } });
   lead.session.end();
-  await waitFor(() => record(lead.id).status === 'idle' && ended(lead.id).some(event => event.turn?.alert === forUser));
+  await waitFor(() => record(lead.id).status === 'idle' && ended(lead.id).some(event => event.turn?.alert));
   assert.equal(record(lead.id).lastTurnAlert, forUser);
   assert.equal(record(lead.id).preview, '收到，辛苦。', '最后回答是给成员的');
   assert.ok(unread(lead.id));
@@ -325,4 +327,21 @@ test('a session opened before the extensions changed opens again for its next tu
   assert.equal(reopened.options.nativeId, first.nativeId, '接着原来的会话');
   assert.match(reopened.options.instructions ?? '', /notify_user/);
   reopened.end();
+});
+
+// 2026-12-27: found by a review; the commands of a stopped turn go on, but nothing showed it, and
+// the conversation could move to another machine from under them.
+test('a stopped turn whose commands still run in the background goes on until they end, and nothing else holds it', async () => {
+  const lead = await open('协调');
+  lead.session.backgroundWork = true;
+  await host.service.interrupt(lead.id, { kind: 'user' });
+  assert.deepEqual([record(lead.id).status, record(lead.id).lastTurnStatus, record(lead.id).continues], ['idle', 'interrupted', 'background']);
+  lead.session.backgroundWork = false;
+  lead.session.emit({ type: 'ended', error: null });
+  assert.equal(record(lead.id).continues ?? null, null);
+
+  await host.service.send({ requestId: 'again', from: { kind: 'user' }, conversationId: lead.id, text: '再来' });
+  Object.assign(claude.latest, { backgroundWork: true, wakeupsOnly: true });
+  await host.service.interrupt(lead.id, { kind: 'user' });
+  assert.equal(record(lead.id).continues ?? null, null);
 });

@@ -6,6 +6,7 @@ import type { Conversation } from '../../contracts/records.ts';
 import { errorText, HostError } from '../../contracts/errors.ts';
 import { optional } from '../../contracts/extensions.ts';
 import { folderPath, holdsFiles, inChats, MOVED_CHATS } from '../shared/files.ts';
+import { chosenMachine } from '../shared/machines.ts';
 import { transfers, type Transfers } from './transfer.ts';
 
 type PendingMove = { path: string; next: string; made: boolean } | { machine: string; folder: string; next: string };
@@ -43,7 +44,7 @@ export function moves(): Extension {
           properties: {
             folder: { type: 'string', description: "A name for a folder in ~/Documents, or a folder's full path." },
             next: { type: 'string', description: 'What to do in the folder: all you need to go on, as you will read it there.' },
-            machine: { type: 'string', description: 'Another machine of the user\'s, by name; this machine when omitted.' }
+            machine: { type: 'string', description: 'Another machine of the user\'s, by name, or by id when two have that name; this machine when omitted.' }
           },
           required: ['folder', 'next']
         },
@@ -54,12 +55,9 @@ export function moves(): Extension {
           const next = String(args.next ?? '').trim();
           if (!next) return { text: 'Say in next what to do in the folder.', isError: true };
           const folder = String(args.folder ?? '').trim();
-          const wanted = optional(args.machine);
-          const machine = wanted && !isHere(host, wanted) ? host.machines.find(wanted) : null;
-          if (wanted && !isHere(host, wanted) && !machine) {
-            const known = host.machines.list().map(entry => entry.name);
-            return { text: `There is no machine named ${wanted}.${known.length ? ` The machines: ${known.join(', ')}.` : ''}`, isError: true };
-          }
+          const on = chosenMachine(host, optional(args.machine));
+          if (on && 'error' in on) return { text: on.error, isError: true };
+          const machine = on?.machine ?? null;
           if (machine) {
             if (!folderPath(host.paths.home, folder)) return { text: 'Give the folder a name without slashes, or its full path.', isError: true };
             if (!await host.machines.ready(machine.id, READY_MS)) return { text: `${machine.name} cannot be reached now.`, isError: true };
@@ -113,10 +111,6 @@ async function movePending(host: HostApi, mover: Transfers, conversation: Conver
   host.log('moved.to.project', { conversationId: conversation.id, path: pending.path, ...(moved instanceof Error ? { error: moved.message } : { failed: moved.failed }) });
   await host.send({ requestId: `moves:${randomUUID()}`, conversationId: conversation.id, delivery: 'queue', text: said })
     .catch(error => host.log('moved.send.failed', { conversationId: conversation.id, error: errorText(error) }));
-}
-
-function isHere(host: HostApi, machine: string): boolean {
-  return machine === host.info.id || machine.toLowerCase() === host.info.name.toLowerCase();
 }
 
 export default moves;

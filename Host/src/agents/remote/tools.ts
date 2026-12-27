@@ -1,18 +1,20 @@
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { mkdir, readFile, realpath, rm, stat, writeFile, glob } from 'node:fs/promises';
+import { lstat, mkdir, readFile, readlink, rm, stat, writeFile, glob } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { basename, dirname, extname, isAbsolute, join, relative, resolve } from 'node:path';
+import { dirname, extname, isAbsolute, join, parse, relative, resolve, sep } from 'node:path';
 import { REMOTE_TOOLS_SERVER } from '../../contracts/agents.ts';
 import { errorText } from '../../contracts/errors.ts';
+import { alreadyRunningNote, BackgroundCommands, CUT_SHORT, movedNote } from '../background-commands.ts';
 import { shellQuote } from '../process.ts';
 
 const OUTPUT_LIMIT = 30_000;
 const READ_LINES = 2_000;
 const LINE_LIMIT = 2_000;
 const FOUND_LIMIT = 200;
-const DEFAULT_TIMEOUT_MS = 120_000;
-const MAX_TIMEOUT_MS = 600_000;
+const WAIT_MS = 120_000;
+const SEARCH_MS = 600_000;
+const MAX_SYMLINKS = 40;
 const IMAGE_TYPES: Record<string, string> = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp' };
 
 interface Result {
@@ -26,11 +28,11 @@ const done = (text: string): Result => ({ content: [{ type: 'text', text }] });
 const TOOLS = [
   {
     name: 'Bash',
-    description: 'Runs a shell command on the machine you work on. The working directory carries over between calls; other shell state does not. Output past 30000 characters is cut in the middle.',
+    description: 'Runs a shell command on the machine you work on. The working directory carries over between calls; other shell state does not. Output past 30000 characters is cut in the middle. A command still running after 120 seconds goes on in the background; with run_in_background it does from the start. Either way you are told when it ends, with its last output, also after your turn: never sleep or poll for it, and use no nohup.',
     annotations: { readOnlyHint: false },
     inputSchema: {
       type: 'object', required: ['command'],
-      properties: { command: { type: 'string' }, description: { type: 'string' }, timeout: { type: 'number', description: 'Milliseconds, at most 600000. By default 120000.' } }
+      properties: { command: { type: 'string' }, description: { type: 'string' }, run_in_background: { type: 'boolean', description: 'For what takes long: the call returns at once.' }, timeout: { type: 'number', description: 'Milliseconds to wait before it goes on in the background, at most and by default 120000. It is not stopped then.' } }
     }
   },
   {
@@ -81,11 +83,15 @@ export class MachineTools {
   #cwd: string;
   #root: string;
   #environment: () => Promise<NodeJS.ProcessEnv>;
+  #commands: BackgroundCommands;
+  #searchMs: number;
 
-  constructor(cwd: string, environment: () => Promise<NodeJS.ProcessEnv>) {
+  constructor(cwd: string, environment: () => Promise<NodeJS.ProcessEnv>, commands: BackgroundCommands, searchMs = SEARCH_MS) {
     this.#cwd = cwd;
     this.#root = cwd;
     this.#environment = environment;
+    this.#commands = commands;
+    this.#searchMs = searchMs;
   }
 
   async handle(message: { id?: unknown; method?: string; params?: Record<string, any> }, signal: AbortSignal): Promise<unknown> {
@@ -127,16 +133,37 @@ export class MachineTools {
   }
 
   async #bash(args: Record<string, any>, signal: AbortSignal): Promise<Result> {
+    const command = String(args.command ?? '');
+    const cwd = await stat(this.#cwd).then(info => info.isDirectory(), () => false) ? this.#cwd : this.#root;
+    const running = this.#commands.running(command, cwd);
+    if (running) return fail(alreadyRunningNote(running));
+    const background = args.run_in_background === true;
+    const waitMs = Math.min(Number(args.timeout) > 0 ? Number(args.timeout) : WAIT_MS, WAIT_MS);
+    // Where the shell ends up, while the call still waits to know: one that went to the background
+    // moves the directory for nobody.
     const place = join(tmpdir(), `orzen-cwd-${randomUUID()}`);
-    const timeout = Math.min(Number(args.timeout) > 0 ? Number(args.timeout) : DEFAULT_TIMEOUT_MS, MAX_TIMEOUT_MS);
-    const script = `cd ${shellQuote(this.#cwd)} 2>/dev/null || cd ${shellQuote(this.#root)}\n${String(args.command ?? '')}\n__orzen_status=$?\npwd > ${shellQuote(place)} 2>/dev/null\nexit $__orzen_status`;
-    const environment = await this.#environment();
-    const ran = await run(environment.SHELL || process.env.SHELL || '/bin/sh', ['-c', script], { cwd: this.#root, env: environment, timeout, signal });
-    const moved = await readFile(place, 'utf8').then(text => text.trim(), () => '');
-    await rm(place, { force: true });
-    if (moved) this.#cwd = moved;
-    const tail = ran.timedOut ? `\n[stopped after ${timeout} ms]` : ran.stopped ? '\n[stopped]' : ran.code ? `\n[exit code ${ran.code}]` : '';
-    return { content: [{ type: 'text', text: (clip(ran.output.trimEnd()) + tail).trim() || '(no output)' }], ...(ran.code || ran.timedOut || ran.stopped ? { isError: true } : {}) };
+    await writeFile(place, '');
+    const script = `${command}\n__orzen_status=$?\n[ -e ${shellQuote(place)} ] && pwd > ${shellQuote(place)} 2>/dev/null\nexit $__orzen_status`;
+    let output = '';
+    const said = (end: string, isError: boolean): Result => ({ content: [{ type: 'text', text: (clip(output.trimEnd()) + end).trim() || '(no output)' }], ...(isError ? { isError } : {}) });
+    try {
+      const environment = await this.#environment();
+      const ran = await this.#commands.run({ shell: environment.SHELL || process.env.SHELL || '/bin/sh', args: ['-c'] }, script, cwd, {
+        given: command, background, waitMs, env: environment, signal, onData: chunk => { output = taken(output, chunk); }
+      });
+      if (ran.already) return fail(alreadyRunningNote(ran.already));
+      if (ran.cutShort) return said(`\n[${CUT_SHORT}]`, false);
+      if (ran.moved) return said(`\n\n${movedNote(ran.moved, Math.round(waitMs / 1000), null)}`, false);
+      const moved = (await readFile(place, 'utf8')).trim();
+      if (moved) this.#cwd = moved;
+      return said(ran.exitCode ? `\n[exit code ${ran.exitCode}]` : '', ran.exitCode !== 0);
+    } catch (error) {
+      if (signal.aborted) return said('\n[stopped]', true);
+      if (errorText(error).startsWith('timeout:')) return said(`\n[stopped after ${waitMs} ms: a sleep does not go on in the background. You are told when your commands end; for a later check use schedule_followup]`, true);
+      throw error;
+    } finally {
+      await rm(place, { force: true });
+    }
   }
 
   async #read(args: Record<string, any>): Promise<Result> {
@@ -157,15 +184,22 @@ export class MachineTools {
   /// (`machineToolAllowed`): a relative one after the shell moved, or one that leaves it through a
   /// link, would lead elsewhere, so the agent is told to give the path itself.
   async #target(value: unknown): Promise<string> {
-    if (typeof value === 'string' && value && !isAbsolute(value) && this.#cwd !== this.#root) {
+    if (typeof value !== 'string' || !value) throw new Error('缺少路径');
+    if (endsWithSep(value)) throw new Error(`${value} 是目录路径，不能作为文件写入`);
+    if (!isAbsolute(value) && this.#cwd !== this.#root) {
       throw new Error(`The shell is in ${this.#cwd}, not the working directory ${this.#root}: give file_path as an absolute path.`);
     }
     const path = this.#path(value);
-    const root = await realpath(this.#root).catch(() => this.#root);
-    if (!within(this.#root, path)) return path;
-    const real = await realPath(path);
-    if (!within(root, real)) throw new Error(`${String(value)} leads through a link to ${real}, outside the working directory: give that path.`);
-    return path;
+    const root = await realPath(this.#root);
+    const inside = within(this.#root, path) || within(root, path);
+    // Resolve uncollapsed path in POSIX left-to-right order so `..` after a symlink (including a
+    // symlinked working directory) lands where the OS opens it, never collapsing across links first.
+    const raw = isAbsolute(value) ? value : `${this.#cwd}${sep}${value}`;
+    const real = await realPath(raw, { requireFile: true });
+    if (inside && !within(root, real)) {
+      throw new Error(`${value} leads through a link to ${real}, outside the working directory: give that path.`);
+    }
+    return real;
   }
 
   async #write(args: Record<string, any>): Promise<Result> {
@@ -206,10 +240,11 @@ export class MachineTools {
     const common = [...(args.case_insensitive ? ['-i'] : []), ...(args.files_only ? ['-l'] : ['-n'])];
     const ripgrep = ['--no-heading', '--color=never', ...common, ...(args.glob ? ['--glob', String(args.glob)] : []), '-e', String(args.pattern), target];
     const plain = ['-rE', '--exclude-dir=.git', '--exclude-dir=node_modules', ...common, ...(args.glob ? [`--include=${args.glob}`] : []), '-e', String(args.pattern), target];
-    const options = { cwd: this.#cwd, env: environment, timeout: MAX_TIMEOUT_MS, signal };
+    const options = { cwd: this.#cwd, env: environment, timeout: this.#searchMs, signal };
     let ran = await run('rg', ripgrep, options);
     if (ran.missing) ran = await run('grep', plain, options);
     if (ran.missing) return fail('这台主机没有 rg 和 grep');
+    if (ran.timedOut) return fail(`${clip(ran.output.trimEnd())}\n[stopped after ${this.#searchMs / 1000} seconds: what was found so far, not all. Search in a narrower path]`.trim());
     if (ran.code === 1 && !ran.output.trim()) return done('No matches found');
     return ran.code && ran.code !== 1 ? fail(clip(ran.output)) : done(clip(ran.output.trimEnd()));
   }
@@ -229,10 +264,7 @@ function run(command: string, args: string[], options: { cwd: string; env: NodeJ
     let output = '';
     let timedOut = false;
     let stopped = false;
-    const take = (chunk: Buffer) => {
-      output += chunk.toString('utf8');
-      if (output.length > OUTPUT_LIMIT * 4) output = `${output.slice(0, OUTPUT_LIMIT)}${output.slice(-OUTPUT_LIMIT)}`;
-    };
+    const take = (chunk: Buffer) => { output = taken(output, chunk); };
     const kill = () => {
       try {
         if (child.pid) process.kill(-child.pid, 'SIGKILL');
@@ -254,6 +286,11 @@ function run(command: string, args: string[], options: { cwd: string; env: NodeJ
   });
 }
 
+function taken(output: string, chunk: Buffer): string {
+  const all = output + chunk.toString('utf8');
+  return all.length > OUTPUT_LIMIT * 4 ? `${all.slice(0, OUTPUT_LIMIT)}${all.slice(-OUTPUT_LIMIT)}` : all;
+}
+
 function clip(text: string): string {
   if (text.length <= OUTPUT_LIMIT) return text;
   const part = OUTPUT_LIMIT / 2;
@@ -262,13 +299,74 @@ function clip(text: string): string {
 
 function within(folder: string, path: string): boolean {
   const inside = relative(folder, path);
-  return !inside.startsWith('..') && !isAbsolute(inside);
+  return inside !== '..' && !inside.startsWith(`..${sep}`) && !isAbsolute(inside);
 }
 
-/// Where a path leads, links followed, for one that may not be there yet: its nearest folder that is.
-async function realPath(path: string): Promise<string> {
-  const real = await realpath(path).catch(() => null);
-  if (real) return real;
-  const parent = dirname(path);
-  return parent === path ? path : join(await realPath(parent), basename(path));
+function endsWithSep(value: string): boolean {
+  return value.endsWith('/') || (sep === '\\' && value.endsWith('\\'));
+}
+
+/// Resolves every symlink component from left to right (POSIX order, without collapsing `..`
+/// across symlinks before following them), including dangling links whose target does not exist
+/// yet. Throws on symlink loops, unreadable components, or traversing through a non-directory.
+/// When `requireFile` is set, rejects paths (including resolved symlink targets) that denote a
+/// directory via a trailing separator or a final `.` / `..` segment.
+async function realPath(input: string, options: { requireFile?: boolean } = {}): Promise<string> {
+  const split = (value: string) => (sep === '\\' ? value.split(/[\\/]+/) : value.split('/')).filter(Boolean);
+  let current = parse(input).root;
+  const queue = split(input.slice(current.length));
+  let links = 0;
+  let missing = false;
+  let mustBeDir = endsWithSep(input);
+  while (queue.length) {
+    const segment = queue.shift()!;
+    if (segment === '.') {
+      if (missing) throw Object.assign(new Error(`ENOENT: no such file or directory, '${current}'`), { code: 'ENOENT' });
+      if (!queue.length) mustBeDir = true;
+      continue;
+    }
+    if (segment === '..') {
+      if (missing) throw Object.assign(new Error(`ENOENT: no such file or directory, '${current}'`), { code: 'ENOENT' });
+      current = dirname(current);
+      if (!queue.length) mustBeDir = true;
+      continue;
+    }
+    const next = join(current, segment);
+    if (missing) {
+      current = next;
+      continue;
+    }
+    let info;
+    try {
+      info = await lstat(next);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+        missing = true;
+        current = next;
+        continue;
+      }
+      throw error;
+    }
+    if (info.isSymbolicLink()) {
+      if (++links > MAX_SYMLINKS) throw new Error(`Too many symbolic links while resolving ${input}`);
+      const target = await readlink(next);
+      if (!queue.length && endsWithSep(target)) mustBeDir = true;
+      const targetRoot = parse(target).root;
+      if (targetRoot) {
+        current = targetRoot;
+        queue.unshift(...split(target.slice(targetRoot.length)));
+      } else {
+        queue.unshift(...split(target));
+      }
+      continue;
+    }
+    if (queue.length && !info.isDirectory()) {
+      throw Object.assign(new Error(`ENOTDIR: not a directory, '${next}'`), { code: 'ENOTDIR' });
+    }
+    current = next;
+  }
+  if (options.requireFile && mustBeDir) {
+    throw new Error(`${input} 是目录路径，不能作为文件写入`);
+  }
+  return current;
 }

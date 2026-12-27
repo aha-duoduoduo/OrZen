@@ -86,3 +86,23 @@ test('the next Host ends the processes a killed one left, and no other that has 
     other.kill('SIGKILL');
   }
 });
+
+/// Commands run for a borrowed agent are in groups of their own and outlive a Host that is killed:
+/// left running, they and what the agent then starts again would write the same files (2026-12-26).
+test('a command group left by a killed Host is ended whole while its first process is the one noted, and else left alone', async () => {
+  const folder = join(directory.path, 'agent-processes');
+  const inGroup = (command: string) => spawn('/bin/sh', ['-c', command], { detached: true, stdio: 'ignore' });
+  const alive = (child: ReturnType<typeof spawn>) => { try { return process.kill(-child.pid!, 0); } catch { return false; } };
+  const ours = inGroup('sleep 60 & wait'), orphaned = inGroup('sleep 60 & sleep 0.5');
+  try {
+    const last = new AgentProcesses(folder, () => undefined);
+    for (const child of [ours, orphaned]) last.trackGroup(child);
+    await waitFor(() => [ours, orphaned].every(child => existsSync(join(folder, String(child.pid)))));
+    await waitFor(() => orphaned.exitCode !== null);
+    await new AgentProcesses(folder, () => undefined).endLeftovers();
+    assert.ok(!alive(ours));
+    assert.ok(alive(orphaned));
+  } finally {
+    for (const child of [ours, orphaned]) try { process.kill(-child.pid!, 'SIGKILL'); } catch { /* ended */ }
+  }
+});

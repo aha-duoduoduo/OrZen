@@ -1,5 +1,7 @@
 # 标志与 App 图标
 
+管标志的图形、颜色、用法和 App 图标的生成；改标志或图标前先读，改了就更新这份。
+
 OrZen 读作 or Zen，意思是“或者，禅”：可以选择任何 Agent、任何主机，用的时候是简洁、专注的禅意。
 
 ![App 图标的四种外观：默认、深色、透明、着色](../Brand/app-icon-preview.png)
@@ -17,7 +19,7 @@ OrZen 读作 or Zen，意思是“或者，禅”：可以选择任何 Agent、�
 | 弯缝 | 宽 15；小尺寸版宽 22 |
 | 图标里的大小 | 1024 画布上宽 640 |
 
-改图形只改这几个数，然后运行 `uv run --with shapely python Brand/logo.py`，它会重写 `Brand/` 下的标志和 `OrZenMac/AppIcon.icon/Assets/` 下的两个图层。轮廓先按多边形算出，再拟合成三十多段三次贝塞尔曲线，文件在 1.5 KB 左右，可以直接在矢量软件里编辑。
+改图形只改这几个数，然后运行 `uv run --with shapely python Brand/logo.py`，它会重写 `Brand/` 下的标志和 `OrZenShared/AppIcon.icon/Assets/` 下的两个图层。轮廓先按多边形算出，再拟合成三十多段三次贝塞尔曲线，文件在 1.5 KB 左右，可以直接在矢量软件里编辑。
 
 ## 颜色
 
@@ -39,11 +41,11 @@ OrZen 读作 or Zen，意思是“或者，禅”：可以选择任何 Agent、�
 | `Brand/orzen-mark-black.svg`、`-white.svg` | 单色印刷、反白 |
 | `Brand/orzen-mark-small.svg` | 32 px 及以下（favicon、菜单栏），弯缝加宽，避免糊在一起 |
 | `Brand/app-icon-preview.png` | App 图标四种外观的预览（由 ictool 渲染） |
-| `OrZenMac/AppIcon.icon` | Icon Composer 文件，Mac App 的图标 |
+| `OrZenShared/AppIcon.icon` | Icon Composer 文件，App 的图标 |
 
 ## App 图标
 
-`OrZenMac/AppIcon.icon` 是 Xcode 26 的 Icon Composer 文件：底色一层，两半各一层，都开了玻璃效果，系统会加上高光和阴影。浅色外观是纸色底、墨色两半；深色外观是墨色底、纸色两半；透明与着色两种由系统按单色外观（`icon.json` 里的 `tinted`）生成，两半在单色外观里是白色，所以透明样式下和其他 App 的图形一样亮。用户在“系统设置 > 外观”里选的图标样式决定 Dock 里显示哪一种。
+`OrZenShared/AppIcon.icon` 是 Xcode 26 的 Icon Composer 文件：底色一层，两半各一层，都开了玻璃效果，系统会加上高光和阴影。浅色外观是纸色底、墨色两半；深色外观是墨色底、纸色两半；透明与着色两种由系统按单色外观（`icon.json` 里的 `tinted`）生成，两半在单色外观里是白色，所以透明样式下和其他 App 的图形一样亮。Dock 里显示哪一种由“系统设置 > 外观”决定。
 
 XcodeGen 给 App 目标默认设了 `ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon`，构建时 actool 按这个名字把它编译成 `AppIcon.icns` 和 `Assets.car`。XcodeGen 把 `.icon` 标成 `wrapper.icon`，Xcode 不认识这个类型，所以 `postGenCommand` 把它改成 Xcode 自己用的 `folder.iconcomposer.icon`，这样在 Xcode 里双击会用 Icon Composer 打开。构建本身不受这个类型影响。
 
@@ -53,7 +55,7 @@ XcodeGen 给 App 目标默认设了 `ASSETCATALOG_COMPILER_APPICON_NAME = AppIco
 
 ```bash
 "/Applications/Xcode.app/Contents/Applications/Icon Composer.app/Contents/Executables/ictool" \
-  OrZenMac/AppIcon.icon --export-image --output-file icon.png \
+  OrZenShared/AppIcon.icon --export-image --output-file icon.png \
   --platform macOS --rendition Default --width 1024 --height 1024 --scale 1
 ```
 

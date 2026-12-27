@@ -1,10 +1,12 @@
+import { randomUUID } from 'node:crypto';
 import type { HostApi } from '../../contracts/extensions.ts';
 import type { Conversation } from '../../contracts/records.ts';
 import { HostError } from '../../contracts/errors.ts';
 import { inheritedPermission } from '../shared/conversations.ts';
 import { optional } from '../../contracts/extensions.ts';
+import { heirOf } from './answers.ts';
 import { coordinatorFirst, find, keep, kept, project, reachable, standing, type Names, type Standing } from './directory.ts';
-import { inherited, type Messaging } from './messaging.ts';
+import type { Messaging } from './messaging.ts';
 import { chosenRun, runName, runOf, startingEffort, type Run } from './settings.ts';
 import { Board } from './board.ts';
 
@@ -12,7 +14,11 @@ export interface Release {
   conversationId: string;
   since: string;
   note: string;
+  /// Conversations whose release_begin it refused, told as it ends.
+  waiting?: string[];
 }
+
+const RELEASE_ENDED = '发布已经结束，之前被它挡住的合并现在可以做了：先调用 release_begin，合并后调用 release_end，再把结果告诉在等它的对话。已经不用合并的，不用回答。';
 
 export const COORDINATING = [
   'As the coordinator you keep the task board (team_tasks, team_task_add, team_task_update) and give each piece of work to the conversation whose role covers it.',
@@ -119,8 +125,26 @@ export class Team {
     if (!held) return null;
     const holder = this.#host.read.conversation(held.conversationId);
     if (holder && !holder.deletedAt && !holder.archivedAt) return held;
-    this.#host.state.set('release', null, project(cwd));
+    this.#endRelease(cwd, held);
     return null;
+  }
+
+  /// Wakes those it kept from merging, and only them: before, they slept and looked again and
+  /// again (1.1 hours on 2026-12-25).
+  #endRelease(cwd: string, held: Release): void {
+    const read = this.#host.read;
+    this.#host.state.set('release', null, project(cwd));
+    this.#changed(cwd);
+    const holder = read.conversation(held.conversationId);
+    for (const id of new Set((held.waiting ?? []).map(waiting => heirOf(this.#host, waiting)))) {
+      const target = read.conversation(id);
+      if (!target || target.archivedAt || target.deletedAt) continue;
+      // One deleted can send nothing any more.
+      const told = holder
+        ? this.#messaging.tell(holder, target, RELEASE_ENDED, { now: true })
+        : this.#host.send({ requestId: `release:${randomUUID()}`, conversationId: id, text: RELEASE_ENDED });
+      void told.catch(error => this.#host.log('release.wake.failed', { conversationId: id, error: String(error) }));
+    }
   }
 
   releaseEntry(cwd: string) {
@@ -144,17 +168,15 @@ export class Team {
     if (held && held.conversationId !== conversation.id) {
       const holder = host.read.conversation(held.conversationId);
       notes.push(`Conversation ${held.conversationId} ("${holder?.title ?? ''}") is releasing this project since ${held.since}${held.note ? ` (${held.note})` : ''}. ` +
-        'Until it calls release_end, do not merge into the main line and do not deploy; go on in your own branch.');
+        'Until it calls release_end, do not merge into the main line and do not deploy; go on in your own branch. ' +
+        'When your work is ready to merge, call release_begin all the same: it is refused, and you are woken as the release ends.');
     }
     return notes.length ? notes.join('\n\n') : null;
   }
 
   forget(conversation: Conversation): void {
     const held = this.#host.state.get<Release>('release', project(conversation.cwd));
-    if (held?.conversationId === conversation.id && (conversation.deletedAt || conversation.archivedAt)) {
-      this.#host.state.set('release', null, project(conversation.cwd));
-      this.#changed(conversation.cwd);
-    }
+    if (held?.conversationId === conversation.id && (conversation.deletedAt || conversation.archivedAt)) this.#endRelease(conversation.cwd, held);
   }
 
   register(): void {
@@ -199,22 +221,26 @@ export class Team {
       description: [
         'Hands this conversation\'s role to a new conversation in the project when this one has grown long: its tasks, its worktree, its release and its coordinating go with it, and this conversation is archived when this turn ends.',
         '`summary` is the new one\'s first message: what it needs to go on with the role, the state of the work, decisions, open questions and where things are, since it sees nothing of this conversation.',
-        'It runs on this conversation\'s agent and model unless given others, and with high effort unless given another, as project_conversations with agents: true lists them.'
+        'Archiving ends what still runs for this conversation in the background, and the new one hears nothing of it, so it is refused while something does: wait until you are told what it came to, or stop what is not needed, then hand over. With `end_background` it is ended with this conversation; say in the summary what the new one is to start again.',
+        'It runs on this conversation\'s agent, model and effort unless given others, as project_conversations with agents: true lists them.'
       ].join(' '),
       inputSchema: {
         type: 'object',
-        properties: { summary: { type: 'string' }, agent: { type: 'string' }, model: { type: 'string' }, effort: { type: 'string' } },
+        properties: { summary: { type: 'string' }, end_background: { type: 'boolean' }, agent: { type: 'string' }, model: { type: 'string' }, effort: { type: 'string' } },
         required: ['summary']
       },
       call: async (args, context) => {
         const self = host.read.requireConversation(context.conversationId);
         const summary = String(args.summary ?? '').trim();
         if (!summary) return { text: 'Give the summary the new conversation starts from.', isError: true };
+        if (args.end_background !== true && host.read.backgroundTasks(self.id)) {
+          return { text: 'Not handed over: work of this conversation still runs in the background, or what it came to is still to reach you, and both end when this conversation is archived. Wait for it, or stop what is not needed, then hand over again; or pass end_background to end it.', isError: true };
+        }
         const run = optional(args.agent) || optional(args.model) || optional(args.effort) ? await chosenRun(host, runOf(self), args) : null;
         if (run && 'error' in run) return { text: run.error, isError: true };
-        // Its effort is not this conversation's unless asked for, as with any conversation another
-        // starts; what is asked for holds also when it is what this conversation runs on.
-        if (run && !optional(args.effort)) run.effort = await startingEffort(host, run.agent, run.model);
+        // A role keeps the effort set for its work (2026-12-26 coordinator's rule), unless the agent
+        // or model it goes to cannot: then it starts as any conversation another one starts.
+        if (run && !optional(args.effort) && (run.agent !== self.agent || run.effort !== runOf(self).effort)) run.effort = await startingEffort(host, run.agent, run.model);
         const reached = await this.handover(self, summary, run);
         return `"${reached.title}" (${reached.id}) takes over the role "${standing(reached)?.role}", with what went with it, on ${runName(await host.agents(), runOf(reached))}. ` +
           'This conversation is archived when this turn ends: finish what you are doing and end your turn.';
@@ -223,15 +249,20 @@ export class Team {
 
     host.tool({
       name: 'release_begin',
-      description: "Says this conversation is releasing the project now (building, publishing, deploying what is on the main line). Until release_end, the project's other conversations are told not to merge into the main line or deploy.",
+      description: "Says this conversation is releasing the project now (building, publishing, deploying what is on the main line). Until release_end, the project's other conversations are told not to merge into the main line or deploy. Refused while another conversation is releasing; you are then woken when that release ends.",
       inputSchema: { type: 'object', properties: { note: { type: 'string', description: 'What is being released.' } } },
       call: async (args, context) => {
         const self = host.read.requireConversation(context.conversationId);
         const held = this.release(self.cwd);
         if (held && held.conversationId !== self.id) {
-          return { text: `Conversation ${held.conversationId} ("${host.read.conversation(held.conversationId)?.title ?? ''}") is releasing this project since ${held.since}. Wait for it to end, or ask it.`, isError: true };
+          host.state.set('release', { ...held, waiting: [...new Set([...held.waiting ?? [], self.id])] } satisfies Release, project(self.cwd));
+          return {
+            text: `Conversation ${held.conversationId} ("${host.read.conversation(held.conversationId)?.title ?? ''}") is releasing this project since ${held.since}. A message wakes you as it ends: ` +
+              'do not sleep or check for it. Go on with other work, or end your turn and say what is left to merge.',
+            isError: true
+          };
         }
-        host.state.set('release', { conversationId: self.id, since: new Date().toISOString(), note: String(args.note ?? '') } satisfies Release, project(self.cwd));
+        host.state.set('release', { ...held, conversationId: self.id, since: new Date().toISOString(), note: String(args.note ?? '') } satisfies Release, project(self.cwd));
         this.#changed(self.cwd);
         return 'The project is marked as being released by this conversation. Call release_end when the release is done or given up.';
       }
@@ -245,8 +276,7 @@ export class Team {
         const self = host.read.requireConversation(context.conversationId);
         const held = this.release(self.cwd);
         if (held && held.conversationId !== self.id) return { text: `Conversation ${held.conversationId} is releasing this project, not this one.`, isError: true };
-        host.state.set('release', null, project(self.cwd));
-        this.#changed(self.cwd);
+        if (held) this.#endRelease(self.cwd, held);
         return 'The release is ended.';
       }
     });
@@ -272,12 +302,13 @@ export class Team {
     });
   }
 
-  async handover(self: Conversation, summary: string, run: Run | null = null): Promise<Conversation> {
+  async handover(self: Conversation, summary: string, given: Run | null = null): Promise<Conversation> {
     const host = this.#host;
     const own = standing(self);
     if (!own) throw new HostError('invalid', '这个对话没有角色可以交接');
     const text = `${summary}\n\n你从对话「${self.title}」接手这个项目里“${own.role}”的角色${own.coordinator ? '，并负责协调项目里的对话' : ''}。`;
-    const reached = await host.createConversation({ ...(run ? { ...run, permissionMode: inheritedPermission(self, run.agent) } : await inherited(host, self, {})), kind: 'project', cwd: self.cwd }, own.role);
+    const run = given ?? runOf(self);
+    const reached = await host.createConversation({ ...run, permissionMode: inheritedPermission(self, run.agent), kind: 'project', cwd: self.cwd }, own.role);
     const worktree = kept(self).worktree;
     keep(host, self.id, { role: undefined, coordinator: undefined, duty: undefined, worktree: undefined });
     this.setStanding(reached.id, own.role, Boolean(own.coordinator), own.duty ?? null);

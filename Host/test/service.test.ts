@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, test } from 'node:test';
 import type { Host } from '../src/app.ts';
+import type { RequestAnswer } from '../src/contracts/records.ts';
 import type { SendParams } from '../src/core/service.ts';
 import { connect, FakeDriver, temporaryDirectory, testHost, waitFor } from './helpers.ts';
 
@@ -86,12 +87,41 @@ test('a request waits for its answer, which goes back to the agent and stays on 
   assert.equal(host.store.conversation(sent.conversationId)?.status, 'running');
 });
 
+test('a request refuses an answer it does not offer and goes on waiting', async () => {
+  const sent = await startChat();
+  const session = driver.latest;
+  const answers: unknown[] = [];
+  const respond = (answer: unknown) => { answers.push(answer); };
+  const pending = () => host.store.pendingRequests(sent.conversationId)[0]!;
+  const refused = (answer: RequestAnswer) => assert.throws(() => host.service.respond(pending().id, answer, user), /没有这个选项/);
+
+  session.emit({ type: 'request', nativeId: 'question', respond, data: { request: 'question', questions: [] } });
+  refused({ decision: 'allow' });
+  refused({ decision: 'allowForSession' });
+  assert.equal(pending().status, 'pending');
+  host.service.respond(pending().id, { decision: 'deny', message: '先不做' }, user);
+
+  session.emit({ type: 'request', nativeId: 'plan', respond, data: { request: 'plan', plan: '第一步' } });
+  refused({ decision: 'allowForSession' });
+  refused({ answers: {} });
+  host.service.respond(pending().id, { decision: 'allow', permissionMode: 'edits' }, user);
+
+  session.emit({ type: 'request', nativeId: 'command', respond, data: { request: 'permission', action: 'command', tool: 'Bash', input: {}, canAllowForSession: false } });
+  refused({ decision: 'allowForSession' });
+  refused({ decision: 'allow', permissionMode: 'edits' });
+  refused({ choice: 'allow' });
+  host.service.respond(pending().id, { decision: 'allow' }, user);
+  assert.deepEqual(answers, [{ decision: 'deny', message: '先不做' }, { decision: 'allow', permissionMode: 'edits' }, { decision: 'allow' }]);
+});
+
 test('switching agents keeps the conversation and opens the other agent its own native session', async () => {
   const sent = await startChat();
   driver.latest.end();
   await assert.rejects(host.service.update(sent.conversationId, { agent: 'missing' }), /没有 missing/);
   await host.service.update(sent.conversationId, { agent: 'other' });
   assert.equal(driver.latest.closed, true);
+  await assert.rejects(host.service.update(sent.conversationId, { forAgent: 'fake', permissionMode: 'open' }), /已换了 Agent/);
+  assert.notEqual(host.store.conversation(sent.conversationId)?.permissionMode, 'open');
   const second = await send({ conversationId: sent.conversationId, text: '换个 Agent' });
   const turn = host.store.turn(second.turnId)!;
   assert.equal(turn.agent, 'other');

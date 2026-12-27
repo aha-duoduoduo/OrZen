@@ -109,8 +109,10 @@ test('what the Host posts to webhooks matches the shared fixtures', async () => 
     await owner.call('sync', { since: 0 });
     await reportTurn(host, owner, claude);
     await waitFor(() => posts.some(post => post.includes('"request.opened"')) && posts.some(post => post.includes('"turn.ended"')), PROGRAMS_MS);
-    check('webhook.request-opened', keep(JSON.parse(posts.find(post => post.includes('"request.opened"'))!)));
-    check('webhook.turn-ended', keep(JSON.parse(posts.find(post => post.includes('"turn.ended"'))!)));
+    // Sealed with a nonce of its own each time: what it opens to is `push-seal`'s to show.
+    const bare = (type: string) => keep(JSON.parse(posts.find(post => post.includes(`"${type}"`))!.replace(/"1[A-Za-z0-9+/=]{40,}"/g, '"1sealed"')));
+    check('webhook.request-opened', bare('request.opened'));
+    check('webhook.turn-ended', bare('turn.ended'));
     owner.socket.close();
   } finally {
     await host.close();

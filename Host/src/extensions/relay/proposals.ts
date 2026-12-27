@@ -10,7 +10,7 @@ export function registerProposals(host: HostApi, messaging: Messaging): void {
     name: 'conversation_propose',
     description: [
       'Proposes a new conversation in this project for work no conversation covers: a card shows the user its title, the role it would take on, where it runs and your first message, and starts it when they choose to.',
-      'It runs on this conversation\'s agent and model unless others are given, and with high effort unless another is given. This returns at once; if the user starts it, it gets your message, and its answer comes back to you.'
+      'It runs on this conversation\'s agent and model unless others are given, and with medium effort unless another is given. This returns at once; if the user starts it, it gets your message, and its answer comes back to you.'
     ].join(' '),
     inputSchema: {
       type: 'object',

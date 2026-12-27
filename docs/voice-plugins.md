@@ -1,33 +1,44 @@
 # 语音输入与识别服务
 
-这份文档说明 OrZen 的客户端语音识别实现、三种识别方式、多自定义服务管理，以及通用端侧模型下载与运行接口；改语音识别通道、自定义服务运行时、模型下载器或设置界面时同步更新。
+管客户端的语音识别：三种识别方式、自定义识别服务的脚本格式与运行接口、端侧模型的下载和更新。改 `OrZenVoice/`、`OrZenKit` 的 `OrZenVoiceCore` 或语音设置前先读；接口、下载与更新规则、超时或默认值变了就同时更新这份。
 
-在 Mac 和手机客户端按住输入框说话，说的话边识别边进输入框，松开后写入定稿；设置里打开“说完直接发送”时，定稿随即发出。所有识别均由客户端本地或直连服务方完成，不经过 Host。
+按住输入框说话，边说边识别进输入框，松开后写入定稿；打开“说完直接发送”时，定稿随即发出。识别都在客户端本机完成，或由客户端直连服务方，不经过 Host。
 
 ## 三种识别方式
 
-设置“语音输入 › 语音识别”展开只有三个选项，每台设备独立设置：
+每台设备独立设置（“语音输入 › 语音识别”）：
 
-1. **内置（默认）**：用户不做任何设置时，开箱直接使用苹果系统自带的新一代端侧语音识别（macOS 26 / iOS 26 `SpeechAnalyzer` / `DictationTranscriber`，若当前语言不支持则回落到 `SpeechTranscriber`）。完全本机运行、零网络延迟、自动标点、离线可用，模型由系统管理；首次打开对话后会在后台预先准备模型，若模型仍在下载，界面会显示状态提示并完整缓存说话内容，不丢字。
-2. **OpenAI 格式**：兼容标准 OpenAI `/audio/transcriptions` 语音转写接口，可填接口地址（留空默认 `https://api.openai.com/v1`）、密钥（存进系统钥匙串）、模型（留空默认 `gpt-4o-mini-transcribe`）与可选语言。返回中缺少合法 `text` 字段时当作错误提示，不会把网页或错误报文插进输入框。
-3. **自定义**：可导入多个自定义识别服务脚本（支持选择本地文件，或从剪贴板粘贴脚本内容或 HTTPS 网址），在列表中单选当前在用的服务。每个服务拥有独立的目录、字段值、钥匙串密钥、持久化存储和端侧模型文件；移除一个服务时只删除它自己的这些数据，不影响其他服务。脚本在系统自带的 `JavaScriptCore` 沙盒中运行，只完成“音频进、文字出”的数据转换（可在端侧跑模型，或直连对应在线服务）；导入后若脚本声明了 `models`，设置页提供下载、暂停、继续、重新下载与清除入口；若声明了 `fields`，展示对应设置项；若均未声明，导入即用。
+1. **内置（默认）**：苹果系统自带的端侧识别（macOS 26 / iOS 26 的 `SpeechAnalyzer`、`DictationTranscriber`，当前语言不支持时用 `SpeechTranscriber`）。离线可用、自动标点，模型由系统管理。首次打开对话后在后台准备模型；还在下载时，说的话完整缓存，不丢字。
+2. **OpenAI 格式**：兼容 `/audio/transcriptions` 的接口。地址留空用 `https://api.openai.com/v1`，模型留空用 `gpt-4o-mini-transcribe`，语言可选，密钥存进系统钥匙串。返回中没有合法的 `text` 字段就当作错误，不会把网页或报错插进输入框。
+3. **自定义**：导入识别服务的脚本，可以导入多个，单选当前在用的。
+   - 从本地文件导入，或从剪贴板粘贴脚本内容或 HTTPS 网址。
+   - 每个服务有自己的目录、字段值、钥匙串密钥、存储和模型文件；移除时只删除它自己的。
+   - 脚本声明了 `models`，设置里就有下载、暂停、继续、重新下载与清除；声明了 `fields`，就有对应的设置项；都没有，导入即用。
 
-## 从链接导入与手动更新
+## 从链接导入与更新
 
-除了导入本地文件和直接粘贴脚本内容，也可以把托管在 HTTPS 地址上的单文件脚本（例如开源端侧模型脚本 `https://example.com/qwen3-asr-0.6b.js`）直接通过链接导入：
+- 只接受 `https://` 链接，重定向最多 5 次、也必须是 HTTPS；拒绝网页和超过 2 MB 的文件。下载用无缓存、无 Cookie 的临时会话。之后的校验和本地文件一样。
+- GitHub 的文件页链接（`/blob/`）改从 `raw.githubusercontent.com` 下载；文件夹页按导入失败处理。
+- 来源链接可能带私密参数，只存在系统钥匙串里，不写进配置文件、日志或错误提示，移除服务时一起清除。
+- **更新只在点“更新”后进行**。字段、密钥和本地存储都保留。拉取、校验或新模型下载失败时，原有的脚本与模型照常可用。
+- **有没有新版由 App 自己检查**（`VoiceUpdateCheck`，2026-12-26 改；以前完全不检查，一直用着旧脚本也不知道）：
+  - 取回链接里的脚本，只和本机最近取回的那份比较内容，不运行、不替换、不保存。
+  - App 回到前台时，每个服务约一天查一次，失败的一小时后可以再查；设置里列出这些服务时也查一次。只在识别方式是“自定义”时查，因为其他方式下设置里不列服务，标记点进去什么也看不到。
+  - 有新版时，设置入口出现更新用的暖色小点，服务名旁写“有更新”；更新或移除后消失。检查失败不提示，原来的标记不变。
+  - 本机只记哪些服务有新版、上次查到结果的时间，不记链接。从本地文件导入的不检查。
 
-1. **从剪贴板导入链接**：复制指向脚本文件的 `https://` 网址后，在 Mac 设置页点“从剪贴板导入”，或在 iPhone / iPad 设置页点“导入 › 粘贴”。App 会下载该脚本（GitHub 的文件页链接 `github.com/<用户>/<仓库>/blob/<分支>/<文件>` 按同一路径从 `raw.githubusercontent.com` 下载原始文件；文件夹页不是插件，按导入失败处理），并走与本地文件完全一致的语法与清单校验；若脚本声明了 `models`，导入后照现有流程手动点击下载。
-2. **协议与内容限制**：仅接受 `https://` 链接，拒绝 `http://`、`file://` 等其他协议及降级重定向（最多允许 5 次 HTTPS 重定向）；拒绝网页响应与超过 2 MB 的文件。下载使用无缓存、无 Cookie 的临时会话。
-3. **来源链接保密**：来源链接可能包含私密查询参数，仅保存在系统钥匙串中，与服务密钥一同隔离并在移除服务时一并清除，不写入明文配置文件、日志或错误提示。
-4. **仅手动更新**：从链接导入的服务在设置列表该行会显示“更新”按钮。OrZen 不会在后台自动更新，也不会定时检查；只有用户主动点击“更新”时才重新拉取并校验脚本：
-   - 校验通过后原子替换脚本，该服务已填写的字段、钥匙串密钥和本地状态存储全部保留不丢；
-   - 若新脚本声明的模型（`models`、`prepareVersion` 或含 `prepare` 时的脚本内容）发生变化，且旧版本也有模型：新脚本先放在服务目录的 `update-<模型签名>/` 里，随即把新模型下载到它下面；准备步骤用新版自己的字段值和一份本地状态副本，写坏了也碰不到旧版。这期间旧脚本和旧模型照常使用，设置里这一行显示“有更新”。新模型下载、校验、准备都完成，并且没有正在进行的听写时才换上：先把旧模型挪开、新模型挪进 `models/`，再换本地状态和脚本，这几步都只是改名，存储满也能完成；最后写服务清单、删掉旧模型和暂存目录。换到一半退出的，下次打开设置时接着做完；清单没写上的（存储满），下次读清单时补上，在此之前旧模型不删。新模型已就绪、只等换上时再点“更新”，不会重新下载。等下载的更新被后一次“更新”取消（上游退回到正在用的版本）时，它的下载随即停止。按模型签名分目录，是为了让被后一次更新取代的下载留下的同名文件不会被下一版当成已下好的；
-   - 若模型未变，或旧版本本来没有模型，直接换上新脚本，已就绪的本地模型保持不变（旧版本有、新版本不要模型的，旧模型随即清掉）；
-   - 若脚本拉取失败、新脚本校验不通过或新模型下载失败，原有脚本、密钥与本地模型原样不动、照常可用。
+**更新时模型有没有变**，看模型签名（`models`、`prepareVersion`，或含 `prepare` 时的脚本内容）：
+
+- 没变，或旧版本来没有模型：直接换上新脚本，已就绪的模型不动。新版不再要模型时，清掉旧模型。
+- 变了：
+  1. 新脚本和新模型先放在服务目录的 `update-<模型签名>/` 里。准备步骤用新版自己的字段值和一份存储的副本，写坏了也碰不到旧版。这期间旧版照常使用，设置里显示下载进度，没在下载时显示“新模型未下载”；“有更新”只指链接里还有没取回的新版。
+  2. 都就绪、并且没有正在进行的听写时才换上：旧模型挪开、新模型挪进 `models/`、再换存储和脚本。这几步都只是改名，存储满了也能完成；最后写服务清单，删掉旧模型和暂存目录。
+  3. 换到一半退出的，下次打开设置时接着做完；清单没写上的，下次读清单时补上，在此之前不删旧模型。
+- 按签名分目录，是为了不把被取代的下载留下的同名文件当成新版已下好的。后一次更新取代前一次时，前一次的下载随即停止。
 
 ## 自定义识别服务格式
 
-自定义服务是一份单文件脚本，通过 `defineVoiceService({ ... })` 或 `module.exports = { ... }` 导出定义对象。
+一份单文件脚本，用 `defineVoiceService({ ... })` 或 `module.exports = { ... }` 导出定义。
 
 ### 云端流式识别示例
 
@@ -39,7 +50,7 @@ defineVoiceService({
     { key: "apiKey", label: "密钥", type: "secret", required: true, placeholder: "输入密钥" },
     { key: "language", label: "语言", type: "text", default: "zh" }
   ],
-  // 期望客户端送入的音频格式
+  // 需要的音频格式
   audio: {
     format: "pcm",       // "pcm" | "opus" | "wav"
     sampleRate: 16000,   // 16000（默认）或 24000
@@ -48,9 +59,9 @@ defineVoiceService({
     leadSilenceMs: 0,    // 可选：起音前补静音毫秒数
     bitrate: 32000       // format 为 "opus" 时的目标码率
   },
-  keepAlive: true,       // 默认 true：空闲 2 分钟内保留上下文、模型会话与长连接以复用
+  keepAlive: true,       // 默认 true：空闲 2 分钟内保留上下文、模型会话与长连接
 
-  // 可选：按住输入框时提前预热建连或加载模型
+  // 可选：按住输入框时提前预先建立连接或加载模型
   async prewarm(ctx) {},
 
   // 开始录音时调用，返回本次会话处理器
@@ -85,54 +96,35 @@ defineVoiceService({
 });
 ```
 
-### 端侧模型声明与下载
+### 端侧模型示例
 
-脚本可在顶层声明 `models` 数组与可选的离线准备回调 `prepare(ctx)`：
-
-```js
-models: [
-  {
-    id: "asr-model",              // 可选，服务内唯一标识（默认取 path）
-    name: "模型名称",              // 可选，下载进度中显示的简称
-    url: "https://.../model.tar.bz2", // 仅允许 https（本机调试允许 127.0.0.1/localhost）
-    path: "model",                // 相对服务模型目录的落盘文件或解压目录，禁止路径穿越
-    size: 878702423,              // 可选，预期字节数，用于显示总大小与校验
-    sha256: "...",                // 可选，十六进制 SHA-256 完整性校验
-    md5: "...",                   // 可选，十六进制 MD5 完整性校验
-    extract: "tar.bz2"            // 可选："none"（默认）| "zip" | "tar.gz" | "tar.bz2"
-  }
-]
-```
-
-下载器行为：
-- 流式写入 `<服务目录>/models/.downloading/<id>.part`，支持 HTTP `Range` 与 `If-Range` 条件断点续传，同时记录并核对 `ETag` / `Last-Modified` / 总大小；若远端文件已更新则自动从头重下，不拼接新旧版本。
-- 自动拦截错误网页（`text/html` / HTML 或 XML 报错报文）与不匹配的压缩包头；校验 `size` / `sha256` / `md5` 不符时立即删除 `.part` 并报错，不留下损坏文件。
-- 归档解压内置路径安全校验（拒绝 `..`、绝对路径与符号链接），先解入临时目录再原子切换，支持随时取消。
-- 模型目录自动排除在 iCloud 备份之外；移除服务、清除或重下已就绪模型均需确认。
-- 所有资源校验并解压完成后，在**无网络桥接**沙盒中执行一次可取消的 `prepare(ctx)`（适合清理多余示例文件、转换权重布局等）；全部成功后写入就绪标记。可在顶层声明可选的 `prepareVersion`（字符串或数字）标明准备结果的版本；未声明时，含 `prepare` 的脚本每次内容变更都会触发重新准备。
-
-### 端侧模型脚本结构示例
-
-完整的社区端侧识别脚本在独立仓库 `voice-plugins` 维护；最小结构如下：
+完整的端侧识别脚本在独立仓库 `voice-plugins` 维护；最小结构如下：
 
 ```js
 defineVoiceService({
   name: "端侧识别示例",
   models: [
-    { id: "model-int8", name: "Model INT8", url: "https://example.com/model.tar.bz2",
-      path: "model", size: 123456789, sha256: "<64位十六进制>", extract: "tar.bz2" }
+    {
+      id: "asr-model",              // 可选，服务内唯一标识（默认取 path）
+      name: "模型名称",              // 可选，下载进度中显示的简称
+      url: "https://example.com/model.tar.bz2", // 仅允许 https（本机调试允许 127.0.0.1、localhost）
+      path: "model",                // 在服务模型目录里的文件或解压目录
+      size: 878702423,              // 可选，预期字节数，用于显示总大小与校验
+      sha256: "...",                // 可选，十六进制；也可以用 md5
+      extract: "tar.bz2"            // 可选："none"（默认）| "zip" | "tar.gz" | "tar.bz2"
+    }
   ],
-  audio: { format: "pcm", sampleRate: 16000, channels: 1, chunkMs: 100 },
-  prepareVersion: "1",
-  async prepare(ctx) { /* 可选：无网络沙盒中校验或转换模型权重 */ },
+  audio: { format: "pcm", sampleRate: 16000 },
+  prepareVersion: "1",              // 可选；不写时，含 prepare 的脚本每次改动都重新准备
+  async prepare(ctx) { /* 可选：不能访问网络，转换权重、清理多余文件 */ },
   async start(ctx) {
     const session = ctx.onnx.load("model/encoder.onnx", { threads: 4 });
     const chunks = [];
     return {
-      push(chunk) { chunks.push(chunk); },
+      onAudio(chunk) { chunks.push(chunk); },
       async finish() {
         // 提取声学特征（ctx.audio.whisperMel / createFbank）并执行 session.run(...)
-        ctx.emitFinal("识别结果");
+        return "识别结果";
       },
       cancel() { chunks.length = 0; }
     };
@@ -140,32 +132,51 @@ defineVoiceService({
 });
 ```
 
-### 运行时提供的通用能力
+- 收声音的方法必须叫 `onAudio`，其他名字收不到。
+- `finish` 返回的文字就是定稿；也可以在返回前调用 `ctx.emitFinal`，以先到的为准。两样都没有，定稿就是空的。
 
-所有能力均运行在专用后台串行队列的系统 `JavaScriptCore` 沙盒中，不触碰主线程、界面或系统敏感权限：
+### 模型下载
+
+- 流式写入 `models/.downloading/<id>.part`，断点续传带 `Range` 与 `If-Range`，并核对 `ETag`、`Last-Modified` 和总大小；远端文件变了就从头重下，不拼接新旧版本。
+- 拦截错误网页和类型不符的压缩包；`size`、`sha256`、`md5` 不符时删除并报错。
+- 解压拒绝 `..`、绝对路径与符号链接，先解到临时目录再换进去，随时可以取消。
+- 全部就绪后执行一次 `prepare(ctx)`，成功才写入就绪标记。
+- 模型目录不进 iCloud 备份；移除服务、清除或重下已就绪的模型都要确认。
+
+### 运行时的能力
+
+脚本在系统的 `JavaScriptCore` 沙盒里、专用的后台队列上运行，碰不到主线程、界面和系统权限。声学特征、张量和编码都由原生代码做，不要在脚本里逐点计算。
 
 | 能力 | 接口 | 说明 |
 |---|---|---|
-| 音频采集与编码 | `audio.format`: `pcm` / `opus` / `wav` | 采集、重采样与 16 kHz 原始 Opus 编码由系统原生 `AVAudioEngine`、`AVAudioConverter` 与 `AudioToolbox`（`kAudioFormatOpus`）完成 |
-| 原生声学特征 | `ctx.audio.createFbank(opts)`（流式 HTK 40 维 Fbank + 滑动减均值）、`ctx.audio.whisperMel(pcm, opts)`（Whisper / Qwen3 128 维对数梅尔频谱） | 基于 Accelerate / vDSP 原生实现，避免在脚本里逐点算 FFT |
-| 通用模型运行器 | `ctx.onnx.load(relPath, { threads, provider, optLevel })`、`session.run(feeds, { outputs, kv })`、`ctx.onnx.tensor(type, dims, data)`、`ctx.onnx.createKVCache({ layers, maxLen, kvHeads, headDim, dtype })`、`tensor.argmax(rowIndex)` | 内置 ONNX Runtime（默认 ARM64 CPU 优化，可选 `provider: "coreml"`）；支持零拷贝原位 KV 缓存更新与 F32/F16 快速 `argmax`，上下文释放时自动回收全部底层句柄 |
-| 模型目录沙盒 | `ctx.modelFiles`（`list`、`exists`、`stat`、`readBytes`、`readText`、`writeBytes`、`appendBytes`、`remove`、`copySlice`、`transposeInt8`、`extractZip`） | 严格限制在该服务自己的 `models/` 目录内，拦截 `..`、绝对路径与符号链接；提供原生文件切片拷贝与分块 `int8` 转置，方便在低内存设备上转换外部权重 |
-| 原生 HTTP | `ctx.http.request({ url, method, headers, body, timeoutMs })` | 基于 `URLSession`，无浏览器跨域限制，支持任意自定义请求头与二进制收发，取消时自动中止在途请求（`prepare` 阶段禁用） |
-| 原生 WebSocket | `ctx.ws.connect({ url, headers, protocols, timeoutMs })` | 基于 `URLSessionWebSocketTask`，支持自定义握手头与 `Sec-WebSocket-Protocol`，同时提供 `recv(timeoutMs)` 拉取与 `onMessage` 监听（`prepare` 阶段禁用） |
-| 通用编码与工具 | `ctx.encoding`（`utf8Encode/Decode`、`base64Encode/Decode`、`hexEncode/Decode`）、`TextEncoder`/`TextDecoder`、`setTimeout`/`clearTimeout`、`ctx.sleep`、`ctx.nowMs` | 原生直接拷贝 `Uint8Array`，避免逐字节转换 |
-| 标准摘要与压缩 | `ctx.crypto`（`hash` 支持 `sha256`/`sha1`/`md5`、`hmac` 支持 `sha256`/`sha1`、`randomBytes`、`randomUUID`）；`ctx.zlib`（`gzip`/`gunzip`/`deflate`/`inflate`/`zlibCompress`/`zlibDecompress`） | 基于系统 `CryptoKit` 与系统压缩库 |
-| 隔离存储与配置 | `ctx.config`（该服务的字段值）；`ctx.storage.get/set/remove` | 每个服务独立目录持久存储，移除服务时自动清理 |
-| 中止与回调 | `ctx.signal`（`aborted`、`onAbort`）、`ctx.emitPartial`、`ctx.emitFinal`、`ctx.emitError` | 松手后最多等 30 秒出定稿，期间每收到一次 `emitPartial` 改为从那时起再等 15 秒，超时报“识别超时”；滑开取消或按 Esc 立即中止 |
+| 音频 | `audio.format`：`pcm`、`opus`、`wav` | 采集、重采样与 Opus 编码由系统完成 |
+| 声学特征 | `ctx.audio.createFbank(opts)`、`ctx.audio.whisperMel(pcm, opts)` | 流式 HTK 40 维 Fbank（滑动减均值）；Whisper / Qwen3 的 128 维对数梅尔频谱 |
+| 模型运行 | `ctx.onnx.load(relPath, { threads, provider, optLevel })`、`session.run(feeds, { outputs, kv })`、`ctx.onnx.tensor(type, dims, data)`、`ctx.onnx.createKVCache({ layers, maxLen, kvHeads, headDim, dtype })`、`tensor.argmax(rowIndex)` | ONNX Runtime，默认 CPU，可选 `provider: "coreml"`；KV 缓存原位更新，不复制；上下文释放时回收全部句柄 |
+| 模型文件 | `ctx.modelFiles` 的 `list`、`exists`、`stat`、`readBytes`、`readText`、`writeBytes`、`appendBytes`、`remove`、`copySlice`、`transposeInt8`、`extractZip` | 只限该服务自己的 `models/`；切片复制与分块转置用于在内存小的设备上转换权重 |
+| HTTP | `ctx.http.request({ url, method, headers, body, timeoutMs })` | 没有跨域限制，可用任意请求头和二进制；取消时中止。`prepare` 里不能用 |
+| WebSocket | `ctx.ws.connect({ url, headers, protocols, timeoutMs })` | `recv(timeoutMs)` 或 `onMessage` 接收。`prepare` 里不能用 |
+| 编码与工具 | `ctx.encoding`（`utf8`、`base64`、`hex` 的 `Encode`、`Decode`）、`TextEncoder`、`TextDecoder`、`setTimeout`、`clearTimeout`、`ctx.sleep`、`ctx.nowMs` | |
+| 摘要与压缩 | `ctx.crypto`：`hash`（`sha256`、`sha1`、`md5`）、`hmac`（`sha256`、`sha1`）、`randomBytes`、`randomUUID`；`ctx.zlib`：`gzip`、`gunzip`、`deflate`、`inflate`、`zlibCompress`、`zlibDecompress` | |
+| 配置与存储 | `ctx.config`、`ctx.storage.get/set/remove` | 字段值；每个服务独立的持久存储 |
+| 中止与回调 | `ctx.signal`（`aborted`、`onAbort`）、`ctx.emitPartial`、`ctx.emitFinal`、`ctx.emitError` | 松手后最多等 30 秒，每收到一次 `emitPartial` 改为从那时起再等 15 秒，超时报“识别超时”；滑开或按 Esc 立即中止 |
 
 ## 性能与资源回收
 
-- **主线程零阻塞**：录音、重采样、Opus 编码、声学特征提取、ONNX 模型推理、脚本执行与网络收发全部在后台队列完成；主线程仅接收 30 Hz 节流的音量值与文字更新。
-- **低内存与自动释放**：单实例 `JSContext` 进程内运行，空闲 2 分钟、收到内存警告或空闲状态下退入后台时立即关闭连接、释放全部原生 ONNX 会话/张量/KV 缓存并销毁上下文；若在松手收尾途中锁屏或退入后台，手机端会申请短暂后台执行时间完成当前上传或定稿后再立即释放。导入时检查脚本在无网络、无存储、无模型目录的一次性沙盒中完成。
-- **依赖准备**：ONNX Runtime 静态库由 `scripts/fetch-onnxruntime.sh` 下载并按 SHA-256 校验后组装到 `OrZenKit/Vendor/onnxruntime.xcframework`（不提交进仓库，构建与测试脚本自动准备与复用）。
+- 录音、编码、特征、推理、脚本与网络都在后台队列；主线程只接收每秒最多 30 次的音量与文字更新。
+- 松手后先停止采集、通知识别结束，再关麦克风，让其他 App 的声音恢复：关麦克风要等系统，定稿不等它。
+- `onAudio` 一段一段地等：前一段处理完才给下一段。每段的处理（例如一次网络往返）比这段声音本身还长时，会越积越多，松手后先补完这些再调用 `finish`。
+- 每次说完，系统日志里（子系统 `OrZen`，类别 `voice`）写一行松手后各步的用时：通知识别、关麦克风、收到定稿、发出；自定义服务另有一行，写松手时还剩几段声音、多久收完。只记时间，不记说的话。
+- 空闲 2 分钟、收到内存警告，或空闲时退入后台，就关闭连接、释放模型并销毁上下文。松手后正在定稿时锁屏或退入后台，手机申请短暂的后台时间，做完再释放。
+- 导入时检查脚本用一次性的沙盒，没有网络、存储和模型目录。
+- ONNX Runtime 静态库由 `scripts/fetch-onnxruntime.sh` 下载并校验，放在 `OrZenKit/Vendor/onnxruntime.xcframework`，不提交进仓库，构建与测试脚本自动准备。
+
+## 验证更新检查
+
+测试构建允许本机的 HTTP 链接。用 `python3 -m http.server --bind 127.0.0.1` 提供一份脚本，打开 `scripts/dev-app.sh --fresh -OrZenVoicePaste http://127.0.0.1:<端口>/service.js`，“从剪贴板导入”读的就是这个链接，不动真正的剪贴板。改掉脚本后，加 `-orzen.voice.updates.checked '{}'` 重新打开，当作一天没查过。
 
 ## 代码位置
 
-- `OrZenKit/Sources/COrZenONNX/`：C++ 封装的 ONNX Runtime 运行器与流式 `libbz2` 解压接口。
-- `OrZenKit/Sources/OrZenVoiceCore/`：识别核心库（系统端侧识别、OpenAI 格式、原生音频与 Opus 编解码、原生声学特征、模型目录沙盒与安全解压、断点续传下载器、HTTPS 脚本拉取与安全校验、自定义识别服务沙盒与 ONNX/网络桥接），永久单元测试在 `OrZenKit/Tests/OrZenVoiceCoreTests/`。
-- `OrZenVoice/Shared/`：App 侧的按住听写状态（`VoiceDictation`）、路由与测试替身（`VoiceRecognition`）、录音（`VoiceRecorder`）、多服务隔离存储与钥匙串读写（`VoicePreferences`、`VoiceModelManager`、`VoiceSettingsModel`）、波纹图层（`VoiceWaveLayer`）。
-- `OrZenVoice/Mac/`：Mac 输入框按住与设置页。
+- `OrZenKit/Sources/COrZenONNX/`：ONNX Runtime 的 C++ 封装与 `libbz2` 流式解压。
+- `OrZenKit/Sources/OrZenVoiceCore/`：识别核心库；测试在 `OrZenKit/Tests/OrZenVoiceCoreTests/`，用 `scripts/test-kit.sh` 跑。
+- `OrZenVoice/Shared/`：App 侧的听写状态、录音、服务的存储与钥匙串、波纹。
+- `OrZenVoice/Mac/`：Mac 输入框按住说话与设置页。

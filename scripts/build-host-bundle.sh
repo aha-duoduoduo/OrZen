@@ -11,11 +11,7 @@ out="$root/DerivedData.noindex/host-bundle"
 cache="$HOME/Library/Caches/orzen-node"
 read -r version sum < "$root/Host/macos/node-version"
 
-if [ ! -e "$root/Host/tunnel/orzen-tunnel-darwin-arm64" ]; then
-  main="$(dirname "$(cd "$root" && git rev-parse --path-format=absolute --git-common-dir)")"
-  if [ -e "$main/Host/tunnel/orzen-tunnel-darwin-arm64" ] && [ "$main" != "$root" ]; then ln -s "$main/Host/tunnel" "$root/Host/tunnel"
-  else "$root/scripts/build-tunnel.sh" host >&2; fi
-fi
+"$root/scripts/build-tunnel.sh" host >&2
 
 stamp="$( (cd "$root" && git ls-files -co --exclude-standard -- Host Config/identity.xcconfig Host/macos/node-version \
   | grep -v -e '^Host/test/' -e '^Host/protocol/' -e '^Host/tunnel' | sort | git hash-object --stdin-paths; git hash-object Host/tunnel/*) | shasum | cut -c1-16)"

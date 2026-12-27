@@ -31,6 +31,15 @@ func setRelayOnly(on bool) {
 	envknob.Setenv("TS_DEBUG_ALWAYS_USE_DERP", strconv.FormatBool(on))
 }
 
+// RACK loss recovery stays off in both ends' TCP. With it on (Tailscale's default until December
+// 2026, then off, the second time it was switched), a link filled to its limit, as by a picture or
+// a video, dropped a few packets in a row and the sender then resent about two segments per
+// timeout (tailscale/tailscale#21946). Measured 2026-12-25 between two Linux containers, 40 Mbit/s
+// with a short queue and 40 ms there and back, 40 MB: 3 Mbit/s with it, 16 without, plain TCP 14.
+func init() {
+	envknob.Setenv("TS_NETSTACK_ENABLE_RACK", "false")
+}
+
 func ParseRelay(text string) (*tailcfg.DERPRegion, error) {
 	text = strings.TrimSpace(text)
 	if !strings.Contains(text, "://") {

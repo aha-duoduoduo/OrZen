@@ -34,6 +34,7 @@ export function hostApi(name: string, extensions: ExtensionHost, options: Extens
     conversations: options => store.conversations(options),
     conversationCatalog: () => store.conversationCatalog(),
     conversationIds: () => store.conversationIds(),
+    devices: () => store.states<{ id: string }>('host', 'devices').map(device => device.id),
     firstMessage: id => store.firstMessage(id),
     conversationEvidence: id => store.conversationEvidence(id),
     turn: id => store.turn(id),
@@ -50,9 +51,10 @@ export function hostApi(name: string, extensions: ExtensionHost, options: Extens
     conversationTurns: conversationId => store.conversationTurns(conversationId),
     turnItems: (turnId, kind) => store.turnItems(turnId, kind),
     nextTaskDue: () => store.nextScheduled(),
-    searchStretch: (text, below, span, cwd) => store.searchStretch(text, below, span, cwd),
+    searchStretch: (text, below, span, only) => store.searchStretch(text, below, span, only),
     task: id => store.task(id),
     openTasks: conversationId => store.openTasks(conversationId),
+    backgroundTasks: conversationId => service.backgroundTasks(conversationId),
     projectName: cwd => extensions.projectName(cwd) || basename(cwd)
   };
   /// The agent of a conversation's session, where one is given.
@@ -220,8 +222,9 @@ export function hostApi(name: string, extensions: ExtensionHost, options: Extens
     machines: {
       list: () => network().list(),
       find: idOrName => network().find(idOrName),
+      named: idOrName => network().named(idOrName),
       ready: (id, waitMs) => network().ready(id, waitMs),
-      call: (id, method, params) => network().call(id, prefix + method, params),
+      call: (id, method, params, signal) => network().call(id, prefix + method, params, signal),
       note: (id, method, params) => network().note(id, prefix + method, params),
       handle: handlers => undoable(network().handle(name, handlers)),
       on: (event, listener) => undoable(network().on(event, machine => {

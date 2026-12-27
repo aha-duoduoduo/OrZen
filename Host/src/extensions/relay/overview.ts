@@ -4,7 +4,7 @@ import type { HostApi } from '../../contracts/extensions.ts';
 import type { Conversation, Turn } from '../../contracts/records.ts';
 import { finalAnswer } from '../shared/conversations.ts';
 import { optional } from '../../contracts/extensions.ts';
-import { find, reachable, standing, type Names } from './directory.ts';
+import { findToDelete, reachable, standing, type Names } from './directory.ts';
 
 const REQUESTS = 5;
 const REQUEST_CHARS = 300;
@@ -36,31 +36,16 @@ export function registerOverview(host: HostApi, names: Names): void {
   });
 
   host.tool({
-    name: 'conversation_archive',
-    description: 'Archives a conversation (its name or id), or brings it back with archived false. Only when the user agreed to it.',
-    inputSchema: { type: 'object', properties: { conversation: { type: 'string' }, archived: { type: 'boolean' } }, required: ['conversation'] },
-    call: async (args, context) => {
-      const self = host.read.requireConversation(context.conversationId);
-      const found = find(host, names, self.cwd, String(args.conversation ?? ''));
-      if ('error' in found) return { text: found.error, isError: true };
-      if (found.conversation.id === self.id) return { text: 'That is this conversation.', isError: true };
-      const archived = args.archived !== false;
-      await host.archive(found.conversation.id, archived);
-      return `"${found.conversation.title}" is ${archived ? 'archived' : 'back from the archive'}.`;
-    }
-  });
-
-  host.tool({
     name: 'conversation_delete',
-    description: 'Deletes a conversation (its name or id) with everything in it. Only one the user named for deleting.',
+    description: 'Deletes a conversation on this machine with everything in it, for good: its id, or its whole name when no other has it. Only one the user named for deleting.',
     inputSchema: { type: 'object', properties: { conversation: { type: 'string' } }, required: ['conversation'] },
     call: async (args, context) => {
       const self = host.read.requireConversation(context.conversationId);
-      const found = find(host, names, self.cwd, String(args.conversation ?? ''));
+      const found = findToDelete(host, names, String(args.conversation ?? ''));
       if ('error' in found) return { text: found.error, isError: true };
       if (found.conversation.id === self.id) return { text: 'That is this conversation.', isError: true };
       await host.delete(found.conversation.id);
-      return `"${found.conversation.title}" is deleted.`;
+      return `"${found.conversation.title}" (${found.conversation.id}) is deleted.`;
     }
   });
 }

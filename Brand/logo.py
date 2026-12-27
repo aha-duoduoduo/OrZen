@@ -5,7 +5,7 @@ them (Zen). The S is symmetric about the centre, so each half is the other turne
 
     uv run --with shapely python Brand/logo.py
 
-writes the marks into Brand/ and the layers into OrZenMac/AppIcon.icon/Assets/. The outlines are
+writes the marks into Brand/ and the layers into OrZenShared/AppIcon.icon/Assets/. The outlines are
 worked out as polygons, then fitted with a few cubic Béziers so the files stay small and editable.
 """
 import math
@@ -15,7 +15,7 @@ from shapely.geometry import LineString, Polygon
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BRAND = os.path.join(ROOT, "Brand")
-ICON = os.path.join(ROOT, "OrZenMac", "AppIcon.icon", "Assets")
+ICON = os.path.join(ROOT, "OrZenShared", "AppIcon.icon", "Assets")
 
 # Geometry on a 256 canvas, centred at (128, 128).
 SIZE = 172            # the squircle's width

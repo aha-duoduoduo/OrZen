@@ -45,14 +45,15 @@ export async function chosenRun(host: HostApi, current: Run, asked: { agent?: un
   return { agent: agent.id, model, effort: kept && entry && !entry.efforts.includes(kept) ? null : kept };
 }
 
-/// What a conversation another one starts thinks with when no effort is asked for: high, when its
-/// model takes it, else the model's default. Not the starter's own (2026-11-28 user's rule: a
-/// coordinator on xhigh had its new members on xhigh too, which most work does not need).
+/// What a conversation another one starts thinks with when no effort is asked for: medium, when its
+/// model takes it, else the model's default (2026-12-26 user's rule: medium does for work with a
+/// clear goal, and whoever starts it names high for the hard). Not the starter's own (2026-11-28
+/// user's rule: a coordinator on xhigh had its new members on xhigh too).
 export async function startingEffort(host: HostApi, agent: string, model: string | null): Promise<string | null> {
   const entry = modelOf((await host.agents()).find(entry => entry.id === agent), model);
   return entry?.efforts.includes(STARTING_EFFORT) ? STARTING_EFFORT : null;
 }
-const STARTING_EFFORT = 'high';
+const STARTING_EFFORT = 'medium';
 
 export function sameRun(one: Run, other: Run): boolean {
   return one.agent === other.agent && one.model === other.model && one.effort === other.effort;

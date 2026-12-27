@@ -94,6 +94,40 @@ test('roles, a task board with notices, a release others are told of, and a role
   await waitFor(() => conversation(lead.id).archivedAt !== null);
 });
 
+// 2026-12-25: conversations kept from merging by a release slept and looked again for 1.1 hours in
+// all, since nothing told them it had ended.
+test('a release that ends, or whose conversation is archived or deleted, wakes those it refused, and no others', async () => {
+  const lead = await open('claude', 'ifn', '发版');
+  const web = await open('codex', 'ifn', '网页');
+  const app = await open('codex', 'ifn', '安卓');
+  app.session.end();
+  const woken = (id: string) => host.store.turnsSince(id, 0).filter(turn => turn.input.text.includes('发布已经结束')).length;
+
+  await call(lead.session, 'release_begin', { note: '1.0.21' });
+  assert.equal((await callTool(web.session, 'release_begin', {})).isError, true);
+  assert.equal((await callTool(web.session, 'release_begin', {})).isError, true);
+  answer(web.session, '等合并');
+  await call(lead.session, 'release_end');
+  await waitFor(() => woken(web.id) === 1);
+  const webSession = codex.sessions.find(session => session.sent.some(input => input.text.includes('发布已经结束')))!;
+  await call(webSession, 'release_begin');
+  answer(webSession, '合并了一半');
+
+  assert.equal((await callTool(lead.session, 'release_begin', {})).isError, true);
+  lead.session.end();
+  await host.service.update(web.id, { archived: true });
+  await waitFor(() => woken(lead.id) === 1);
+
+  const last = await open('claude', 'ifn', '再发版');
+  await call(last.session, 'release_begin');
+  assert.equal((await callTool(claude.sessions.find(session => session.options.conversationId === lead.id)!, 'release_begin', {})).isError, true);
+  answer(claude.sessions.filter(session => session.options.conversationId === lead.id).at(-1)!, '等合并');
+  answer(last.session, '发到一半');
+  await host.service.delete(last.id);
+  await waitFor(() => woken(lead.id) === 2);
+  assert.deepEqual([woken(web.id), woken(app.id)], [1, 0]);
+});
+
 test('a proposed conversation starts only when the user chooses it on the card', async () => {
   const a = await open('claude', 'ifn', '巡检');
   await call(a.session, 'conversation_propose', { title: 'Android 卡顿', role: 'Android 卡顿', text: '分析 App 的卡顿' });
@@ -188,4 +222,42 @@ test('the board lists what is not done and how it begins; one task is whole by i
   assert.equal(listed.includes('结尾'), false);
   assert.equal(JSON.parse(await call(lead.session, 'team_tasks', { id: second.id })).details, details);
   assert.deepEqual(JSON.parse(await call(lead.session, 'team_tasks', { done: true })).done.map((task: { title: string }) => task.title), ['甲']);
+});
+
+test('a conversation another one starts thinks at medium, or its model\'s default without one; a role handed over keeps its effort', async () => {
+  claude.models = [{ id: 'big', name: 'Big', efforts: ['low', 'medium', 'high', 'xhigh'] }];
+  codex.models = [{ id: 'flash', name: 'Flash', efforts: ['off', 'low', 'high', 'max'] }];
+  const started = async (args: Record<string, unknown>) => {
+    const title = `新开 ${host.store.conversations().length}`;
+    await call(lead.session, 'conversation_send', { text: '开始', project: project('ifn'), title, ...args });
+    return host.store.conversations().find(entry => entry.title === title)!.effort ?? null;
+  };
+  const lead = await open('claude', 'ifn', '协调', { model: 'big', effort: 'xhigh' });
+  assert.equal(await started({}), 'medium');
+  assert.equal(await started({ effort: 'high' }), 'high');
+  assert.equal(await started({ agent: 'codex', model: 'flash' }), null);
+
+  await call(lead.session, 'team_set_role', { role: '协调', coordinator: true });
+  await call(lead.session, 'role_handover', { summary: '接着做' });
+  const heir = host.store.conversations().find(entry => entry.id !== lead.id && entry.title === '协调')!;
+  assert.deepEqual([heir.model, heir.effort], ['big', 'xhigh']);
+  await waitFor(() => claude.sessions.find(session => /接手/.test(session.sent[0]?.text ?? '')));
+  lead.session.end();
+  await waitFor(() => conversation(lead.id).archivedAt !== null);
+});
+
+// 2026-12-26: found by a review; the conversation handed over is archived, which ends its commands,
+// and the new one waited for results that never came.
+test('a role is not handed over while work of the conversation runs in the background, unless that may end', async () => {
+  const lead = await open('claude', 'ifn', '协调');
+  await call(lead.session, 'team_set_role', { role: '协调', coordinator: true });
+  lead.session.backgroundWork = true;
+  const refused = await callTool(lead.session, 'role_handover', { summary: '接着做' });
+  assert.equal(refused.isError, true);
+  assert.match(refused.text, /background/);
+  assert.equal(host.store.conversations().length, 1);
+  await call(lead.session, 'role_handover', { summary: '接着做', end_background: true });
+  await waitFor(() => claude.sessions.find(session => /接手/.test(session.sent[0]?.text ?? '')));
+  lead.session.end();
+  await waitFor(() => conversation(lead.id).archivedAt !== null);
 });

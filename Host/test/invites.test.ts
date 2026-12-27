@@ -83,7 +83,7 @@ test('a lost invitation response can be read again only by its original claimant
 test('an invitation holds ten minutes, under an id long enough', async () => {
   let now = Date.now();
   const network: MachineNetwork = {
-    id: 'here', name: '这台', list: () => [], find: () => null, ready: async () => false, call: async () => undefined as never, note: () => undefined,
+    id: 'here', name: '这台', list: () => [], find: () => null, named: () => [], ready: async () => false, call: async () => undefined as never, note: () => undefined,
     handle: (_namespace: string, _handlers: MachineHandlers) => () => undefined, on: () => () => undefined, fetch: async () => new Response()
   };
   const invites = new Invites(network, () => now);

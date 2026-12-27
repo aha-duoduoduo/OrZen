@@ -40,6 +40,7 @@ struct VoiceSettingsRows: View {
                 }
                 .settingsMenu()
             }
+            .onAppear { model.appeared() }
             switch model.mode {
             case .builtIn:
                 EmptyView()
@@ -169,7 +170,8 @@ struct VoiceSettingsRows: View {
 
     private func customServiceRow(_ record: VoiceCustomServiceRecord) -> some View {
         let isSelected = model.selectedCustomService?.id == record.id
-        let statusText = serviceSummaryStatus(record)
+        let hasNewer = VoiceUpdateCheck.shared.hasNewer(record.id)
+        let statusText = hasNewer ? String(localized: "有更新") : serviceSummaryStatus(record)
         return HStack(spacing: 10) {
             Button {
                 model.selectCustomService(record.id)
@@ -185,7 +187,7 @@ struct VoiceSettingsRows: View {
                     if let statusText {
                         Text(statusText)
                             .font(.orzenMeta)
-                            .foregroundStyle(Color(Theme.t3))
+                            .foregroundStyle(Color(hasNewer ? Theme.warm : Theme.t3))
                             .lineLimit(1)
                     }
                     Spacer(minLength: 0)
@@ -378,7 +380,7 @@ struct VoiceSettingsRows: View {
     private func serviceSummaryStatus(_ record: VoiceCustomServiceRecord) -> String? {
         guard !record.manifest.models.isEmpty else { return nil }
         let state = model.modelState(for: record)
-        if record.pendingModels != nil, !state.isActive { return String(localized: "有更新") }
+        if record.pendingModels != nil, !state.isActive { return String(localized: "新模型未下载") }
         switch state {
         case .notNeeded: return nil
         case .notDownloaded: return String(localized: "未下载")
@@ -446,7 +448,11 @@ struct VoiceSettingsRows: View {
 
     private func pasteImport() {
         let pb = NSPasteboard.general
-        let raw = pb.string(forType: .string) ?? pb.string(forType: .URL)
+        var raw = pb.string(forType: .string) ?? pb.string(forType: .URL)
+        #if ORZEN_TEST_HOOKS
+        // A test leaves the user's clipboard alone.
+        raw = UserDefaults.standard.string(forKey: "OrZenVoicePaste") ?? raw
+        #endif
         guard let text = raw, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             model.importError = String(localized: "剪贴板里没有文本")
             return

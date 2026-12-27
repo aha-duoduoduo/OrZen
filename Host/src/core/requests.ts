@@ -29,6 +29,7 @@ export class ConversationRequests {
   respond(itemId: string, answer: RequestAnswer, by: Sender): void {
     const own = this.#machine.get(itemId);
     if (own) {
+      if (!offers(own.request.data, answer)) throw new HostError('invalid', '没有这个选项');
       const chosen = ownAnswer(own.request.data, answer);
       // Which device answered, and with what, for telling later where an answer came from; the
       // password itself never.
@@ -49,6 +50,7 @@ export class ConversationRequests {
       throw new HostError('expired', '该请求已失效');
     }
     const data = request.data as RequestData;
+    if (!offers(data, answer)) throw new HostError('invalid', '没有这个选项');
     if (data.request === 'question' && data.asMessage) {
       const text = answerText(data.questions, answer);
       const recorded = 'answers' in answer || !text ? answer : transitions.messageAnswer(data.questions, text);
@@ -154,6 +156,16 @@ function answerText(questions: Question[], answer: RequestAnswer): string {
   if (!('answers' in answer)) return ('message' in answer ? answer.message?.trim() : '') ?? '';
   const said = questions.map(question => ({ question, chosen: (answer.answers[question.id] ?? []).join('、') })).filter(entry => entry.chosen);
   return said.length === 1 && questions.length === 1 ? said[0]!.chosen : said.map(entry => `${entry.question.question}：${entry.chosen}`).join('\n');
+}
+
+/// Whether the request takes this kind of answer. Words instead of an answer to a question or a
+/// plan come as a denial. A request with choices of its own is checked by `ownAnswer`.
+function offers(data: RequestData, answer: RequestAnswer): boolean {
+  if (data.request === 'permission' && data.choices) return true;
+  if (data.request === 'question') return 'answers' in answer || ('decision' in answer && answer.decision === 'deny');
+  if (!('decision' in answer)) return false;
+  if (data.request === 'plan') return answer.decision !== 'allowForSession';
+  return !answer.permissionMode && (answer.decision !== 'allowForSession' || Boolean(data.canAllowForSession));
 }
 
 function ownAnswer(data: RequestData, answer: RequestAnswer): RequestAnswer {

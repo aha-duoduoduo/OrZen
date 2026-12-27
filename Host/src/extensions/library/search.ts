@@ -25,7 +25,7 @@ export async function scan(host: HostApi, query: string, options: { count: numbe
   const started = Date.now();
   let below = options.cursor;
   for (;;) {
-    const stretch = host.read.searchStretch(query, below, SPAN, options.cwd);
+    const stretch = host.read.searchStretch(query, below, SPAN, { cwd: options.cwd });
     for (const { item, row } of stretch.found) {
       found.push(item);
       if (found.length === options.count) return { found, cursor: row };

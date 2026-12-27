@@ -1,3 +1,6 @@
+import type { BackgroundLimits } from './agents/background-commands.ts';
+import { ConversationCommands } from './agents/remote/commands.ts';
+import { agentTold, CommandResults } from './core/command-results.ts';
 import { RemoteRunner } from './server/remote-runner.ts';
 import { EventEmitter } from 'node:events';
 import { mkdirSync, watch, writeFileSync } from 'node:fs';
@@ -58,7 +61,9 @@ export interface Host {
 /// the machine connections (docs/connection.md).
 export interface Lending {
   runs?: AgentDriver[];
-  uses?: { attach(machines: MachineNetwork): void }[];
+  uses?: { readonly id: string; attach(machines: MachineNetwork, commands: ConversationCommands, onChanged?: () => void): void; lenderOf(state: unknown): string | null }[];
+  commandLimits?: Partial<BackgroundLimits>;
+  commandResults?: { recheckMs: number; afterRestartMs: number };
   goneMs?: number;
 }
 
@@ -79,7 +84,9 @@ export async function startHost({ config, agents, extensions = [], log, version 
   const attachments = new AttachmentStore(join(config.dataDirectory, 'attachments'), store);
   const tasks: TaskRunner = new TaskRunner({ store, log, over: () => service.settleCut() });
   let extensionHost: ExtensionHost | null = null;
+  const commands = new ConversationCommands(join(config.dataDirectory, 'command-output'), remote?.commandLimits, processes ? child => processes.trackGroup(child) : undefined);
   const service: ConversationService = new ConversationService({
+    commands: { underWay: id => commandResults.underWay(id), stop: id => commandResults.stop(id) },
     store, agents: drivers, defaultPermission: agent => agentOptions.defaultPermission(agent), defaultModel: agent => modelChoices.defaultModel(agent), compactAt: agent => agentOptions.compactAt(agent), coordinatorCompactAt: agent => agentOptions.coordinatorCompactAt(agent), hostVersion: version, attachmentDirectory: attachments.directory, attachments, chatRoot: config.chatRoot, events, log,
     hooks: {
       sessionAdditions: context => extensionHost!.sessionAdditions(context),
@@ -100,6 +107,16 @@ export async function startHost({ config, agents, extensions = [], log, version 
       devices.revoke(id);
       server.disconnect(id);
       events.emit('deviceRevoked', id);
+    },
+    identified: () => server?.renewTls(),
+    // Nobody's now: a device that has not heard would come back with its token and give its push key
+    // again. Its connection ends after the answer to the one that took this Host out.
+    removed: () => {
+      for (const { id } of devices.list()) {
+        devices.revoke(id);
+        events.emit('deviceRevoked', id);
+        setImmediate(() => server.disconnect(id));
+      }
     }
   });
   const sessions = new DeviceSessions(machines.identity, devices);
@@ -110,7 +127,31 @@ export async function startHost({ config, agents, extensions = [], log, version 
     relay: () => String(extensionHost.settings('tunnel').relay ?? ''), macImage: identity.serverMacImage,
     settled: hostId => machines.list().some(machine => machine.id === hostId) ? 'added' : machines.state().revoked.includes(hostId) ? 'removed' : null
   });
-  for (const borrowed of remote?.uses ?? []) borrowed.attach(machines);
+  let closing = false;
+  let agentsQueued = false;
+  let deliverAgents = () => {};
+  // Coalesce burst peer events (e.g. a lender coming online with several borrowed agents) into one
+  // push so connected clients refresh `agents.list` right away instead of waiting up to 5 minutes.
+  const agentsChanged = () => {
+    if (closing || agentsQueued) return;
+    agentsQueued = true;
+    queueMicrotask(() => {
+      agentsQueued = false;
+      if (!closing) deliverAgents();
+    });
+  };
+  for (const borrowed of remote?.uses ?? []) borrowed.attach(machines, commands, agentsChanged);
+  const commandResults = new CommandResults({
+    commands, store, service, tasks, log,
+    away: id => {
+      const agent = agentTold(store, id);
+      const lender = agent && remote?.uses?.find(used => used.id === agent)?.lenderOf(store.latestThread(id, agent)?.state);
+      return Boolean(lender && machines.find(lender)?.online === false);
+    },
+    resumes: () => extensionHost.settings('automation').resumeOnRestart !== false, ...remote?.commandResults
+  });
+  void commands.sweep();
+  events.on('conversationDeleted', conversation => void commands.forget(conversation.id).catch(error => log('commands.forget.failed', { error: errorText(error) })));
   for (const driver of agents) driver.onLimits?.(limits => events.emit('limits', driver.id, limits));
   const runner = remote?.runs?.length
     ? new RemoteRunner({ drivers: remote.runs, dataDirectory: config.dataDirectory, localAddress: () => extensionHost.localAddress, machines, log, ...(remote.goneMs ? { goneMs: remote.goneMs } : {}) })
@@ -138,8 +179,8 @@ export async function startHost({ config, agents, extensions = [], log, version 
   });
   const methods = new Methods({
     info, store, service, agents: drivers, agentOptions, modelChoices,
-    // Every device reads the agents again: their models are listed otherwise now.
-    agentsChanged: () => server.deliver({ all: true }, { type: 'extension', name: 'agents', event: 'changed', data: null }),
+    // Every device reads the agents again: their models or borrowed options may have changed.
+    agentsChanged,
     extensions: extensionHost, tasks, devices, machines, installs, chatRoot: config.chatRoot,
     updates,
     invites,
@@ -168,6 +209,7 @@ export async function startHost({ config, agents, extensions = [], log, version 
     installs,
     methods
   });
+  deliverAgents = () => server.deliver({ all: true }, { type: 'extension', name: 'agents', event: 'changed', data: null });
   try {
     await server.listen();
   } catch (error) {
@@ -212,18 +254,19 @@ export async function startHost({ config, agents, extensions = [], log, version 
     }
   }
   server.open();
+  commandResults.interrupted();
   service.started();
   tasks.start();
   machines.start();
   updates.followApp();
   const pruning = setInterval(() => {
+    void commands.sweep();
     store.pruneReceipts(new Date(Date.now() - RECEIPT_LIFETIME_MS));
     store.pruneTasks(new Date(Date.now() - FINISHED_TASK_LIFETIME_MS));
     void attachments.sweep(new Date(Date.now() - UPLOAD_GRACE_MS), new Date(Date.now() - DRAFT_HOLD_MS))
       .catch(error => log('attachments.sweep.failed', { error: errorText(error) }));
   }, 60 * 60_000);
   pruning.unref();
-  let closing = false;
   setTimeout(() => void prepareSections(store, () => closing).catch(error => log('sections.prepare.failed', { error: errorText(error) })), 3_000).unref();
   return {
     info,
@@ -241,6 +284,7 @@ export async function startHost({ config, agents, extensions = [], log, version 
       server.refuse();
       machines.leave();
       await Promise.all([step('tasks', tasks.stop()), step('agents', service.shutdown()), step('remote', runner?.stop())]);
+      commands.close();
       await step('drivers', Promise.all(agents.map(agent => agent.stop?.().catch(() => undefined))));
       await step('processes', processes?.stop());
       await step('connections', server.close());

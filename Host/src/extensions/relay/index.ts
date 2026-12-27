@@ -1,6 +1,8 @@
 import { isCompactCommand } from '../../contracts/agents.ts';
 import type { Extension, HostApi } from '../../contracts/extensions.ts';
 import type { Conversation, Sender, Turn } from '../../contracts/records.ts';
+import { archiveHere, registerArchive } from './archive.ts';
+import { sharesName } from '../shared/machines.ts';
 import { agentChoices, ASK_MS, lookup, lookupProject, Names, projects, standing, within } from './directory.ts';
 import { Messaging, type Delivery, type Reply } from './messaging.ts';
 import { registerOverview } from './overview.ts';
@@ -96,6 +98,7 @@ export function relay(): Extension {
             : lookupProject(host, String(params?.project ?? ''), cwd => own.coordinatorOf(cwd));
           if (method === 'deliver' || method === 'deliverFiles') return messaging.deliver(from, params as Delivery);
           if (method === 'reply' || method === 'replyFiles') return messaging.received(from, params as Reply);
+          if (method === 'archive') return archiveHere(host, params);
           if (method === 'piece') return messaging.offers.piece(params);
           throw new Error(`不支持 relay.${method}`);
         }
@@ -108,19 +111,25 @@ export function relay(): Extension {
         description: [
           'Lists the conversations you can reach with conversation_send, on this machine and the user\'s other connected ones: this conversation\'s project first, with each conversation\'s name (and former names), role, agent, model, effort and whether it is running; those unused for three days by name and id only.',
           'Other projects give only their coordinator, how many conversations they have (`count`) and how many run now. `query` finds what is not listed: it gives the conversations, of any project, whose name, role or project has these words.',
-          '`machines` names every machine of the user\'s, with whether it is online and how many projects it has (none, or not answering). conversation_send reaches any conversation by name or id, listed or not, and starts one on any machine connected now, in a project or as a plain conversation. `agents`: true gives instead the agents, models and efforts a new conversation can run on here.'
+          '`machines` names every machine of the user\'s, with whether it is online and how many projects it has (none, or not answering); two with one name have their `id`, to give as `machine`. conversation_send reaches any conversation by name or id, listed or not, and starts one on any machine connected now, in a project or as a plain conversation. `agents`: true gives instead the agents, models and efforts a new conversation can run on here.'
         ].join(' '),
         inputSchema: { type: 'object', properties: { query: { type: 'string', description: 'One name or phrase, not several keywords.' }, agents: { type: 'boolean' } } },
         async call(args, context) {
           if (args.agents === true) return JSON.stringify({ agents: await agentChoices(host) });
           const query = String(args.query ?? '');
           const self = host.read.requireConversation(context.conversationId);
+          const idOf = (machine: { id: string; name: string }): { id?: string } => (sharesName(host, machine) ? { id: machine.id } : {});
+          const marked = <T extends object>(projects: T[], { id }: { id?: string }) => (id ? projects.map(entry => ({ ...entry, machineId: id })) : projects);
           // Every machine of the user's, so that one with no projects, offline or slow to answer
           // is known to be there: a new conversation can start on any that is connected.
           const others = await Promise.all(host.machines.list().map(async machine => {
-            if (!machine.online) return { machine: { name: machine.name, online: false }, projects: [] };
-            const listed = await within(host.machines.call<unknown[]>(machine.id, 'projects', { query }), ASK_MS).catch(() => null);
-            return { machine: { name: machine.name, online: true, ...(listed ? { projects: listed.length || 'none' } : { answered: false }) }, projects: listed ?? [] };
+            const id = idOf(machine);
+            if (!machine.online) return { machine: { name: machine.name, ...id, online: false }, projects: [] };
+            const listed = await within(host.machines.call<Record<string, unknown>[]>(machine.id, 'projects', { query }), ASK_MS).catch(() => null);
+            return {
+              machine: { name: machine.name, ...id, online: true, ...(listed ? { projects: listed.length || 'none' } : { answered: false }) },
+              projects: marked(listed ?? [], id)
+            };
           }));
           const here = await projects(host, names, self, query, cwd => own.releaseEntry(cwd));
           const role = standing(self);
@@ -130,8 +139,8 @@ export function relay(): Extension {
               ...(role ? { role: role.role, ...(role.coordinator ? { coordinator: true } : {}) } : {})
             },
             agents: 'agents: true lists what a new conversation can run on',
-            machines: [{ name: host.info.name, online: true, this: true, projects: here.length || 'none' }, ...others.map(other => other.machine)],
-            projects: [...here, ...others.flatMap(other => other.projects)]
+            machines: [{ name: host.info.name, ...idOf(host.info), online: true, this: true, projects: here.length || 'none' }, ...others.map(other => other.machine)],
+            projects: [...marked(here, idOf(host.info)), ...others.flatMap(other => other.projects)]
           });
         }
       });
@@ -156,9 +165,9 @@ export function relay(): Extension {
             machine: { type: 'string', description: 'As project_conversations names it.' },
             title: { type: 'string', description: 'A short name.' },
             role: { type: 'string', description: 'What it is responsible for.' },
-            agent: { type: 'string', description: "With model and effort, for a new one; this one's when omitted. project_conversations with agents: true lists them." },
+            agent: { type: 'string', description: "With model, for a new one; this one's when omitted. project_conversations with agents: true lists them." },
             model: { type: 'string' },
-            effort: { type: 'string' },
+            effort: { type: 'string', description: 'For a new one; when omitted medium, or the model\'s default when it has no medium.' },
             compact: { type: 'string', description: 'A new question for it: compact it first, keeping what this says.' },
             notice: { type: 'boolean', description: 'It only tells something: no answer comes back.' },
             files: FILES
@@ -186,6 +195,7 @@ export function relay(): Extension {
 
       own.register();
       registerOverview(host, names);
+      registerArchive(host, names);
       registerProposals(host, messaging);
       registerSettings(host, names);
       registerWorktrees(host);
@@ -201,13 +211,13 @@ function guidance(host: HostApi, conversation: Conversation, member: boolean): s
       (role ? ` Its role: ${role.role}.${role.coordinator ? ` It coordinates the project's conversations. ${COORDINATING}` : ''}` : ''),
     'Conversations reach each other only through OrZen: project_conversations finds them, conversation_send writes to one by its name or id, on any agent or machine. Work for another project, here or on another machine, goes to its coordinator when it has one (project_conversations names it); OrZen sends it there anyway.',
     'When something outside this conversation\'s line of work comes up, such as a problem on another branch or in another part of the project, find the conversation whose role or recent work covers it, send it there with what it needs to know, and tell the user which conversation it went to. When none covers it, propose a new conversation with conversation_propose (its title, role and first message); the user starts it from the card.',
-    'A new conversation, or one a role is handed to, runs on this conversation\'s agent and model with high reasoning effort unless the user or the coordinator names others; do not ask the user about these.',
+    'A new conversation, or one a role is handed to, runs on this conversation\'s agent and model. Choose a new one\'s reasoning effort by its work: medium, which it gets when you name none, when the goal is clear; high for a problem hard to track down, something built from scratch, or a change that could lose data. A role handed over keeps this conversation\'s effort. What the user or the coordinator names goes first; do not ask the user about these.',
     'Write what you send to another conversation, and your final answer to a turn another conversation started, plainly and without terms or code names, in the language of the message you answer, or of the user\'s messages to you when you start the exchange: the user reads these where they arrive, and what a member reports is what the user hears of the work.',
     'When a message that waits for your answer arrives while you are busy with other work, answer it with conversation_reply once you have what it needs, then go on; the turn\'s final answer goes back by itself.',
     'Every answer wakes the conversation it goes to, which reads its whole context again. Do not send one that only says you read something, know it now, will do as it says or have begun: call nothing_new and end the turn, and answer when there is something. A question, a task and a result it waits for are always answered, also when the answer is that it failed or cannot be done. When you only tell another conversation something, send it with `notice`, and no answer comes back; it can still write to you.',
     'When other conversations are changing files in this working directory (you are told so when a turn starts), open a worktree of your own with worktree_open before changing files. When you finish work for a task on the board (team_tasks), verify it in your branch, merge it into the main line, close your worktree, then mark the task done with what was merged, what was checked and what is left.',
     'You answer for your own change: make all of it first, with what messages that joined meanwhile ask for, then verify it, one time in all and not after each part, with the checks that cover it, in one run where the command takes several. When a message comes after that, verify only what it has you change. Run again only what failed, once its cause is fixed, and stop to find the cause when it fails twice. Merging is no reason to run them again: where the work of several meets in the main line, whoever installs it has that checked.',
-    'Before you merge into the main line, call release_begin: it refuses while another conversation is releasing the project, and then you wait for that release to end; once your merge is in, call release_end. Make the check and the merge two steps, the merge only once you have seen the check\'s result: others hear of a release only as it begins, and a merge in the middle of one goes out unchecked.',
+    'Before you merge into the main line, call release_begin: it refuses while another conversation is releasing the project, and then a message wakes you as that release ends, so do not sleep or check for it: go on with other work or end your turn, saying what is left to merge; once your merge is in, call release_end. Make the check and the merge two steps, the merge only once you have seen the check\'s result: others hear of a release only as it begins, and a merge in the middle of one goes out unchecked.',
     'When you squash your commits in a worktree, squash only down to where your branch left the main line (git merge-base), never down to the main line as it is now, which takes back what others merged since. Before merging, check that your branch differs from the main line only in the files you changed.',
     'Your context compacts by itself at its compaction point, so a full-looking context is no reason to hand your role over; do that with role_handover when the user or the coordinator asks.',
     role?.coordinator ? null : member

@@ -1,4 +1,4 @@
-import type { Note } from './background-commands.ts';
+import type { CommandNote } from '../../../contracts/commands.ts';
 
 /// Hands the agent what its background commands have to say without breaking into its work: while
 /// it runs, with its next tool result; once it stops, in one message for all that came in, after a
@@ -10,7 +10,7 @@ export class NoteQueue {
   #show: (summary: string) => void;
   #gatherMs: number;
   #busy = false;
-  #pending: (Note & { quiet: boolean })[] = [];
+  #pending: (CommandNote & { quiet: boolean })[] = [];
   #timer: NodeJS.Timeout | null = null;
 
   constructor(options: { send(content: string, summary: string): void; show(summary: string): void; gatherMs?: number }) {
@@ -19,7 +19,7 @@ export class NoteQueue {
     this.#gatherMs = options.gatherMs ?? 2_000;
   }
 
-  add(note: Note): void {
+  add(note: CommandNote): void {
     this.#pending.push({ ...note, quiet: this.#busy && Boolean(note.killed) });
     if (!this.#busy) this.#later();
   }

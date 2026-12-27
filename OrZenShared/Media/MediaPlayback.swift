@@ -63,8 +63,8 @@ final class MediaPlayback {
         picture?.startPictureInPicture()
     }
 
-    func play(key: String, name: String, url: URL) {
-        if self.key != key { load(key: key, name: name, url: url) }
+    func play(key: String, name: String, asset: AVURLAsset) {
+        if self.key != key { load(key: key, name: name, asset: asset) }
         activateSession()
         if duration > 0, currentTime >= duration - 0.05 { player.seek(to: .zero) }
         player.playImmediately(atRate: rate)
@@ -72,11 +72,11 @@ final class MediaPlayback {
         changed()
     }
 
-    private func load(key: String, name: String, url: URL) {
+    private func load(key: String, name: String, asset: AVURLAsset) {
         self.key = key
         self.name = name
         failed = false
-        let item = AVPlayerItem(url: url)
+        let item = AVPlayerItem(asset: asset)
         watching = Array(watching.prefix(1))
         watching.append(item.observe(\.status) { [weak self] item, _ in
             let failed = item.status == .failed
@@ -187,9 +187,9 @@ extension MediaPlayback {
 
     func seek(fraction: Double, exact: Bool) { seek(to: fraction * duration, exact: exact) }
 
-    func play(_ item: MediaItem, context: MediaContext, file: URL? = nil) async throws {
-        let url = if let file { file } else { try await context.playable(item) }
-        play(key: item.id, name: item.name, url: url)
+    func play(_ item: MediaItem, context: MediaContext, asset: AVURLAsset? = nil) async throws {
+        let asset = if let asset { asset } else { try await context.playable(item) }
+        play(key: item.id, name: item.name, asset: asset)
     }
 
     func toggle(_ item: MediaItem, context: MediaContext) {
@@ -199,7 +199,7 @@ extension MediaPlayback {
 
     static func length(of item: MediaItem, context: MediaContext) async -> Double? {
         if let known = ImageStore.shared.note(item.posterKey) { return known }
-        guard let url = try? await context.playable(item), let seconds = try? await AVURLAsset(url: url).load(.duration).seconds,
+        guard let asset = try? await context.playable(item), let seconds = try? await asset.load(.duration).seconds,
               seconds.isFinite, seconds > 0 else { return nil }
         ImageStore.shared.setNote(seconds, for: item.posterKey)
         return seconds

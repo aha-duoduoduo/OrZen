@@ -7,7 +7,8 @@ import { errorText } from '../../contracts/errors.ts';
 import { finalAnswer, inheritedPermission, toGoOn } from '../shared/conversations.ts';
 import { optional } from '../../contracts/extensions.ts';
 import { folderPath } from '../shared/files.ts';
-import { find, findAway, type Names, projectFolder, resolveAway, standing } from './directory.ts';
+import { find, findAway, type Names, projectFolder, READY_MS, resolveAway, standing } from './directory.ts';
+import { chosenMachine } from '../shared/machines.ts';
 import { answeredIn, asksOf, bySender, carried, carry, forgetAnswered, heirOf, nothingFor, recordAnswered, takesCarried, turnAnswer, workSince } from './answers.ts';
 import { Held, type Word } from './held.ts';
 import { discard, fetchFiles, keepHere, named, olderHost, type File, type OfferedFile, Offers } from './files.ts';
@@ -18,7 +19,6 @@ import {
   redirectNote, replyNote, sentDisplay, settled, stateName, withFiles, type Ask, type Party, type Relayed
 } from './parties.ts';
 
-const READY_MS = 5_000;
 const NO_TARGET = 'Give `to`, the name or id of a conversation; `project` to start one in a project; or `title` alone to start a plain conversation outside projects. project_conversations lists them.';
 const ROLE_NEEDS_PROJECT = 'A role belongs to a project: give `project`, or leave out `role` for a plain conversation.';
 const BACK_MS = 30_000;
@@ -162,13 +162,16 @@ export class Messaging {
     return { reached, delivery: compacted === true ? 'compacting' : sent.delivery, notCompacted: typeof compacted === 'string' ? compacted : null };
   }
 
-  async tell(self: Conversation, target: Conversation, word: Word): Promise<void> {
-    this.#held.add(self.id, target.id, word);
-    if (!this.#host.read.runningTurn(self.id)) this.#tellHeld(self);
+  /// `now`: the other waits for it, so it does not wait for this conversation's turn to end; and
+  /// one archived before it could be sent waits no more, and is not brought back by it.
+  async tell(self: Conversation, target: Conversation, word: Word, { now = false } = {}): Promise<void> {
+    this.#held.add(self.id, target.id, word, now);
+    if (now) this.#tellHeld(self, [target.id]);
+    else if (!this.#host.read.runningTurn(self.id)) this.#tellHeld(self);
   }
 
-  #tellHeld(conversation: Conversation): void {
-    for (const to of this.#held.recipients(conversation.id)) {
+  #tellHeld(conversation: Conversation, recipients = this.#held.recipients(conversation.id)): void {
+    for (const to of recipients) {
       const target = this.#host.read.conversation(to);
       void this.#held.give(conversation.id, to, async texts => {
         if (texts.length && target && !target.deletedAt) await this.send(conversation, target, texts.join('\n\n'), { kind: 'notice' });
@@ -201,20 +204,13 @@ export class Messaging {
     } catch (error) {
       return { text: errorText(error), isError: true };
     }
-    const wanted = optional(args.machine);
-    const here = wanted !== null && (wanted === host.info.id || wanted.toLowerCase() === host.info.name.toLowerCase());
-    if (wanted && !here) {
-      const machine = host.machines.find(wanted);
-      if (!machine) {
-        const known = host.machines.list().map(entry => entry.name);
-        return { text: `There is no machine named ${wanted}.${known.length ? ` The machines: ${known.join(', ')}.` : ''}`, isError: true };
-      }
-      return this.#sendAway(machine, self, args, text, files);
-    }
+    const on = chosenMachine(host, optional(args.machine));
+    if (on && 'error' in on) return { text: on.error, isError: true };
+    if (on?.machine) return this.#sendAway(on.machine, self, args, text, files);
     const name = optional(args.to) ?? optional(args.conversationId);
     const found = name ? find(host, this.#options.names, self.cwd, name) : null;
     if (found && 'error' in found) {
-      if (!found.missing || here) return { text: found.error, isError: true };
+      if (!found.missing || on) return { text: found.error, isError: true };
       const away = await findAway(host, name!);
       if ('error' in away) return { text: away.error, isError: true };
       return this.#sendAway(away.machine, self, { ...args, to: away.id, conversationId: undefined }, text, files, { to: away.id, receiver: away.receiver, former: away.former });

@@ -1,9 +1,11 @@
 import Foundation
 import JavaScriptCore
+import os
 
 public final class VoiceCustomRuntime: @unchecked Sendable {
     public static let shared = VoiceCustomRuntime()
 
+    private static let logger = Logger(subsystem: "OrZen", category: "voice")
     private let jsQueue = DispatchQueue(label: "orzen.voice.jsc", qos: .userInitiated)
     private let idleTimeoutSeconds: TimeInterval
 
@@ -30,6 +32,7 @@ public final class VoiceCustomRuntime: @unchecked Sendable {
         var utteranceActive = false
         var activeEmit: ((VoiceEvent) -> Void)?
         var finishGuard: DispatchWorkItem?
+        var finishAsked = ContinuousClock.now
 
         init(source: String, config: [String: String], modelsDir: URL?, vm: JSVirtualMachine, context: JSContext, network: VoiceNativeNetwork, onnx: VoiceNativeONNXRegistry, timers: TimerRegistry, storage: VoiceStateStore) {
             self.source = source
@@ -228,6 +231,7 @@ public final class VoiceCustomRuntime: @unchecked Sendable {
     func finishUtterance(token: Int, wav: Data?) {
         jsQueue.async { [weak self] in
             guard let self, let res = self.resident, res.activeToken == token else { return }
+            res.finishAsked = .now
             let wavArg: Any = wav.map { VoiceJSBytes.makeUint8Array($0, in: res.context) } ?? NSNull()
             res.context.objectForKeyedSubscript("__orzenFinishSession")?.call(withArguments: [token, wavArg])
             self.armFinishGuard(for: res, token: token, seconds: 30)
@@ -534,6 +538,11 @@ public final class VoiceCustomRuntime: @unchecked Sendable {
                     self.armFinishGuard(for: resident, token: token, seconds: 15)
                 }
                 emit?(.partial(text))
+            case "finishing":
+                // The audio is handed over one chunk at a time, each waiting for the one before:
+                // a service slower than the speech is still on it after the finger lifted.
+                let behind = Int((ContinuousClock.now - resident.finishAsked) / .milliseconds(1))
+                Self.logger.notice("custom service: \(text, privacy: .public) chunks left at release, taken in after \(behind) ms")
             case "final":
                 resident.activeEmit = nil
                 emit?(.final(text))

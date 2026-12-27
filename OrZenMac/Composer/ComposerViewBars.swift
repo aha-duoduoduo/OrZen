@@ -18,7 +18,14 @@ extension ComposerView {
 
     var stripContent: ModelStrip.Content {
         ModelStrip.Content(agents: host?.composerAgents ?? [], current: agentId, currentAgent: agent, chosen: modelId,
-                           modes: agent?.permissionModes ?? [], mode: permissionId, folders: host?.id == LocalHost.key)
+                           modes: agent?.permissionModes ?? [], mode: permissionId, folders: host?.id == LocalHost.key, place: stripPlace)
+    }
+
+    /// From the app and not from what the composer last drew, which follows a switch a moment later.
+    var stripPlace: ModelStrip.Place {
+        let current = app.current
+        let host = current?.host ?? app.host(app.draft.host)
+        return ModelStrip.Place(host: host?.id, conversation: current?.id, draft: app.draftsBegun, agent: current?.conversation?.agent ?? host.flatMap { app.draftAgent(on: $0)?.id })
     }
 
     private func openBar(_ view: NSView) {
@@ -44,6 +51,7 @@ extension ComposerView {
     func closeBar() {
         guard let closing = bar else { return }
         bar = nil
+        if closing === strip { strip.dropMoved() }
         if let outsideClicks { NSEvent.removeMonitor(outsideClicks) }
         outsideClicks = nil
         let fold: CFTimeInterval = 0.42

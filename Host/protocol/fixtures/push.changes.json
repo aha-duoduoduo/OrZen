@@ -1,6 +1,6 @@
 {
   "type": "changes",
-  "seq": 26,
+  "seq": 28,
   "conversations": [
     {
       "id": "id-2",
@@ -35,7 +35,7 @@
       "activityAt": "2026-01-01T00:00:00.000Z",
       "continues": null,
       "lastTurnStatus": "failed",
-      "seq": 26
+      "seq": 28
     }
   ],
   "turns": [
@@ -92,7 +92,7 @@
       "firstOutputAt": "2026-01-01T00:00:00.000Z",
       "completedAt": "2026-01-01T00:00:00.000Z",
       "ext": {},
-      "seq": 26
+      "seq": 28
     }
   ],
   "items": [
@@ -115,7 +115,7 @@
       "updatedAt": "2026-01-01T00:00:00.000Z",
       "completedAt": "2026-01-01T00:00:00.000Z",
       "deleted": false,
-      "seq": 26
+      "seq": 28
     }
   ],
   "tasks": []

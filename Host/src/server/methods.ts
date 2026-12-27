@@ -423,7 +423,7 @@ function conversationPatch(params: Record<string, unknown>): ConversationPatch {
   const yesOrNo = (value: unknown) => typeof value === 'boolean';
   take('title', text, '文字');
   for (const key of ['pinned', 'archived', 'read', 'fast'] as const) take(key, yesOrNo, '是或否');
-  take('agent', value => typeof value === 'string' && value !== '', ' Agent 的编号');
+  for (const key of ['agent', 'forAgent'] as const) take(key, value => typeof value === 'string' && value !== '', ' Agent 的编号');
   for (const key of ['model', 'effort', 'permissionMode'] as const) take(key, textOrNull, '文字或空');
   take('compactAt', value => value === null || (typeof value === 'number' && Number.isInteger(value) && value >= 0), '不小于 0 的整数或空');
   take('notifications', text, '文字');

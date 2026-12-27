@@ -6,7 +6,8 @@ export type Continuation = 'background' | 'wakeup' | 'subagent' | 'reply' | 'que
 export type NotificationSetting = 'needs_you' | 'off';
 
 export type Sender =
-  | { kind: 'user'; client?: string | null; deviceId?: string | null; via?: string }
+  /// `via`: the extension that sent it for the user, in its own words but for `typed`, the user's.
+  | { kind: 'user'; client?: string | null; deviceId?: string | null; via?: string; typed?: string }
   | { kind: 'agent'; conversationId: string; machine?: string }
   | { kind: 'extension'; name: string };
 

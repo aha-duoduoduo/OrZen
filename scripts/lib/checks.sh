@@ -51,8 +51,8 @@ link_from_main() {
 }
 
 app_libraries() {
-  link_from_main Tunnel/dist OrZenKit/Vendor
-  [ -d "$root/Tunnel/dist/OrZenTunnel.xcframework" ] || "$root/scripts/build-tunnel.sh" app
+  link_from_main OrZenKit/Vendor
+  "$root/scripts/build-tunnel.sh" app || { echo "隧道的库没有编好" >&2; exit 1; }
   "$root/scripts/fetch-onnxruntime.sh"
 }
 

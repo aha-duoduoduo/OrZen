@@ -91,6 +91,7 @@ final class AppModel {
     init(own: HostModel? = nil) {
         Perf.log.info("app init \(Perf.sinceLaunch() * 1000, format: .fixed(precision: 0)) ms after launch")
         Tunnel.install()
+        HostTrust.owners = { await MainActor.run { Owner.keys.map(\.publicKey) } }
         Owner.certifyHere()
         // The Mac's own Host is among the owner's machines the synced list keeps, for the other
         // devices: it is not one of this Mac's others, and one taken for it before is dropped.
@@ -352,6 +353,10 @@ final class AppModel {
         machines.removeAll { $0.id == id }
         MachineStore.save(machines)
         Keychain.machines.remove(MachineStore.tokenAccount(id, membership: Owner.joinedDeviceID))
+        #if os(iOS)
+        PushSealKey.renew()
+        for host in hosts where host.isConnected { host.followPush() }
+        #endif
     }
 
     func start() {
@@ -448,7 +453,11 @@ final class AppModel {
         host.setRead(id, false)
     }
 
+    /// Counts the new conversations begun, so a choice made for one is not taken for the next.
+    @ObservationIgnored private(set) var draftsBegun = 0
+
     func newConversation(host key: String? = nil, cwd: String?? = nil) {
+        draftsBegun += 1
         if let key { draft.host = key }
         settingsBeforeProject = nil
         applyDefaults()

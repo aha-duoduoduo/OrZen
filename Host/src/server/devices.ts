@@ -1,6 +1,8 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
+import { isIPv4 } from 'node:net';
 import { hostname, networkInterfaces } from 'node:os';
 import type { Store } from '../store/store.ts';
+import { tokenId } from './tls.ts';
 
 const STATE: [string, string] = ['host', 'devices'];
 export const LOOPBACK = new Set(['127.0.0.1', '::1', 'localhost']);
@@ -42,6 +44,12 @@ export class Devices {
     return device ? { kind: 'device', device: visible(device) } : null;
   }
 
+  /// The hash of the token `id` names, of the owner's or a device's (`tls.ts`).
+  tokenHash(id: string): string | null {
+    const hashes = [...this.#ownerToken ? [digest(this.#ownerToken)] : [], ...this.#all().map(device => device.tokenHash)];
+    return hashes.find(hash => equal(tokenId(hash), id)) ?? null;
+  }
+
   admit({ id, name, platform }: { id: string; name: string; platform: string | null }): { device: Device; token: string } {
     const known = this.#all().find(entry => entry.id === id);
     const token = randomBytes(32).toString('base64url');
@@ -80,15 +88,25 @@ export class Devices {
   }
 }
 
+/// A route as it is dialed: from another machine a Host takes TLS only, whatever was written down
+/// before it did (`front.ts`). On this machine, as a forward's end, plain.
+export function encrypted(route: string): string {
+  const [, scheme, rest] = /^(ws|http)(s?:\/\/.*)$/i.exec(route.trim()) ?? [];
+  if (!scheme) return route;
+  if (/^s/i.test(rest!)) return `wss${rest!.slice(1)}`;
+  const host = URL.parse(`ws${rest}`)?.hostname.replace(/^\[|\]$/g, '') ?? '';
+  return LOOPBACK.has(host) || isIPv4(host) && host.startsWith('127.') ? `ws${rest}` : `wss${rest}`;
+}
+
 export function routes(configured: string[], port: number, bindAddress: string, interfaces = networkInterfaces()): string[] {
-  if (configured.length) return configured;
+  if (configured.length) return configured.map(encrypted);
   if (LOOPBACK.has(bindAddress)) return [];
   const addresses = Object.entries(interfaces)
     .filter(([name]) => !VIRTUAL.test(name))
     .flatMap(([, entries]) => entries ?? [])
     .filter(entry => entry.family === 'IPv4' && !entry.internal && !ELSEWHERE.some(range => range.test(entry.address)))
-    .map(entry => `ws://${entry.address}:${port}`);
-  return [`ws://${hostname()}:${port}`, ...addresses];
+    .map(entry => `wss://${entry.address}:${port}`);
+  return [`wss://${hostname()}:${port}`, ...addresses];
 }
 
 /// Interfaces that are not the network the machine is on: VPNs and proxies (Clash's, Tailscale's,

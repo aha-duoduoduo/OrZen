@@ -291,3 +291,29 @@ process.stdin.on('end', () => process.exit(0));
     dir.remove();
   }
 });
+
+// 2026-12-26: a turn Claude Code began by itself after the model was switched was labelled with the
+// model the session had been opened with, though it ran on the new one.
+test('a Claude Code session names the model it runs after a switch, and the one Claude Code reports once back on the default', async () => {
+  const dir = temporaryDirectory();
+  const claude = fakeClaude();
+  const session = await ClaudeSession.open({
+    conversationId: 'c1', nativeId: null, state: null, cwd: dir.path, model: 'claude-opus-5-5', effort: null,
+    permissionMode: null, instructions: null, mcpServers: [], attachmentDirectory: dir.path
+  }, () => {}, {
+    query: input => claude.make(input.prompt), claudePath: 'claude', progressSummaries: false,
+    environment: async () => ({ CLAUDE_CONFIG_DIR: dir.path }), log: () => {}
+  });
+  try {
+    await session.update({ model: 'claude-opus-5-6' });
+    assert.equal(session.model, 'claude-opus-5-6');
+    await session.update({ model: 'default' });
+    assert.equal(session.model, null, 'not the one before');
+    claude.say({ type: 'system', subtype: 'init', session_id: session.nativeId, model: 'claude-sonnet-5-6' });
+    await new Promise(resolve => setTimeout(resolve, 20));
+    assert.equal(session.model, 'claude-sonnet-5-6');
+  } finally {
+    await session.close();
+    dir.remove();
+  }
+});

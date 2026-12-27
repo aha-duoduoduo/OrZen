@@ -1,3 +1,4 @@
+import AVFoundation
 import Foundation
 import OrZenKit
 
@@ -197,20 +198,20 @@ struct MediaContext {
         return path.removingPercentEncoding ?? path
     }
 
-    func playable(_ item: MediaItem) async throws -> URL {
+    func playable(_ item: MediaItem) async throws -> AVURLAsset {
         guard let host else { throw CancellationError() }
         switch item.origin {
         case .picture, .diagram:
             throw CocoaError(.fileReadUnknown)
         case .attachment(let attachment):
-            guard let url = host.connection.playable(attachment: attachment.id) else { throw CocoaError(.fileReadUnknown) }
-            return url
+            guard let asset = host.connection.asset(attachment: attachment.id) else { throw CocoaError(.fileReadUnknown) }
+            return asset
         case .source(let source):
-            if MediaItem.isWeb(source), let url = URL(string: source) { return url }
+            if MediaItem.isWeb(source), let url = URL(string: source) { return AVURLAsset(url: url) }
             guard let conversationId else { throw CancellationError() }
             let kept = try await host.kept(Self.path(source), in: conversationId)
-            guard let url = host.connection.playable(attachment: kept.id) else { throw CocoaError(.fileReadUnknown) }
-            return url
+            guard let asset = host.connection.asset(attachment: kept.id) else { throw CocoaError(.fileReadUnknown) }
+            return asset
         }
     }
 

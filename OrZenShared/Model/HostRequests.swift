@@ -143,7 +143,8 @@ extension HostModel {
 
     func changeModel(_ conversation: Conversation, agent: String, model: String?) async throws {
         var patch: [String: JSONValue] = ["model": model.map { .string($0) } ?? .null]
-        if agent != conversation.agent { patch["agent"] = .string(agent) }
+        // A switch the host has made may not have come back yet: the model is only for this agent.
+        patch[agent == conversation.agent ? "forAgent" : "agent"] = .string(agent)
         try await updated(conversation.id, patch)
     }
 
@@ -234,15 +235,17 @@ extension HostModel {
     /// where the Host keeps no snapshots (snapshots not on, none for this folder or this turn, or
     /// cleared away); any other trouble is thrown, for the person to be told rather than the
     /// conversation going back without its files.
-    func restorePreview(_ conversationId: String, turnId: String) async throws -> [CheckpointFile] {
-        guard offers("checkpoints.restore") else { return [] }
+    /// Its own work in the background is left out: starting over ends it first.
+    func restorePreview(_ conversationId: String, turnId: String) async throws -> RestoreResult {
+        guard offers("checkpoints.restore") else { return RestoreResult(files: []) }
         do {
-            let result: RestoreResult = try await connection.request("checkpoints.restore", [
+            var result: RestoreResult = try await connection.request("checkpoints.restore", [
                 "conversationId": .string(conversationId), "turnId": .string(turnId)
             ])
-            return result.files
+            result.background?.removeAll { $0.id == conversationId }
+            return result
         } catch let error as HostErrorBody where ["not_found", "unsupported"].contains(error.code) {
-            return []
+            return RestoreResult(files: [])
         }
     }
 
@@ -263,19 +266,20 @@ extension HostModel {
         return result?.turns
     }
 
-    /// Goes back to before the turn and puts back the files of `paths`, those the person was
-    /// shown, in one request, so neither happens without the other; a Host without that does the
+    /// Goes back to before the turn and puts back the files of `restoring`, those the person was
+    /// shown, beside the work in the background they were told of, in one request, so neither happens without the other; a Host without that does the
     /// two one after the other.
-    func startOver(_ conversationId: String, turnId: String, restoring paths: [String], text: String?, attachments: [String]) async throws {
-        guard !paths.isEmpty else { return try await rewind(conversationId, turnId: turnId, text: text, attachments: attachments) }
-        let files: JSONValue = .array(paths.map { .string($0) })
+    func startOver(_ conversationId: String, turnId: String, restoring preview: RestoreResult?, text: String?, attachments: [String]) async throws {
+        guard let preview, !preview.files.isEmpty else { return try await rewind(conversationId, turnId: turnId, text: text, attachments: attachments) }
+        let files: JSONValue = .array(preview.files.map { .string($0.path) })
+        let background: JSONValue = .array((preview.background ?? []).map { .string($0.id) })
         guard offers("checkpoints.startOver") else {
             let _: RestoreResult = try await connection.request("checkpoints.restore", [
-                "conversationId": .string(conversationId), "turnId": .string(turnId), "confirm": true, "paths": files
+                "conversationId": .string(conversationId), "turnId": .string(turnId), "confirm": true, "paths": files, "background": background
             ])
             return try await rewind(conversationId, turnId: turnId, text: text, attachments: attachments)
         }
-        var params: [String: JSONValue] = ["conversationId": .string(conversationId), "turnId": .string(turnId), "paths": files]
+        var params: [String: JSONValue] = ["conversationId": .string(conversationId), "turnId": .string(turnId), "paths": files, "background": background]
         if let text {
             params["text"] = .string(text)
             params["attachmentIds"] = .array(attachments.map { .string($0) })

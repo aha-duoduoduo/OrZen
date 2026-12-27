@@ -22,6 +22,8 @@ final class VoiceDictation {
     private let capture = Capture()
     /// Each hold's own: events from an earlier one, still coming, are dropped.
     private var hold = 0
+    private var listeningSince = ContinuousClock.now
+    private var clock: VoiceClock?
     #if os(iOS)
     private var backgroundTask: UIBackgroundTaskIdentifier = .invalid
     nonisolated(unsafe) private var observers: [NSObjectProtocol] = []
@@ -78,6 +80,7 @@ final class VoiceDictation {
         }
         hold += 1
         cut = false
+        clock = nil
         let current = hold
         let recognizer: VoiceRecognizer
         switch VoiceRecognizers.open(onEvent: { [weak self] event in self?.take(event, hold: current) }) {
@@ -97,6 +100,7 @@ final class VoiceDictation {
         capture.start(level: level, recognizer: recognizer, failed: { [weak self] reason in
             DispatchQueue.main.async { MainActor.assumeIsolated { self?.fail(reason, hold: current) } }
         })
+        listeningSince = .now
         set(.listening)
         return true
     }
@@ -106,7 +110,9 @@ final class VoiceDictation {
         #if os(iOS)
         beginBackgroundTaskIfNeeded(for: hold)
         #endif
-        capture.stop()
+        let clock = VoiceClock(listeningSince: listeningSince)
+        self.clock = clock
+        capture.stop(clock: clock)
         set(.finishing)
     }
 
@@ -126,8 +132,11 @@ final class VoiceDictation {
             onStatus?(nil)
             onWords?(words, false)
         case .final(let words):
+            let clock = clock
+            clock?.mark(.final)
             close()
             onWords?(words, true)
+            clock?.mark(.sent)
         case .failure(let reason):
             fail(String(localized: "没有识别出来：\(reason)"), hold: hold)
         case .full:
@@ -149,9 +158,17 @@ final class VoiceDictation {
     private func close() {
         hold += 1
         onStatus?(nil)
-        capture.stop(cancelled: true)
         #if os(iOS)
-        endBackgroundTask()
+        // The background time lasts until the microphone is given back, which may come after the
+        // final words: other apps' sound waits for it.
+        let task = backgroundTask
+        backgroundTask = .invalid
+        capture.stop(cancelled: true, done: {
+            guard task != .invalid else { return }
+            DispatchQueue.main.async { UIApplication.shared.endBackgroundTask(task) }
+        })
+        #else
+        capture.stop(cancelled: true)
         #endif
         set(.idle)
     }
@@ -168,13 +185,6 @@ final class VoiceDictation {
                 }
             }
         }
-    }
-
-    private func endBackgroundTask() {
-        guard backgroundTask != .invalid else { return }
-        let id = backgroundTask
-        backgroundTask = .invalid
-        UIApplication.shared.endBackgroundTask(id)
     }
     #endif
 
@@ -214,11 +224,15 @@ private final class Capture: @unchecked Sendable {
 
     /// The microphone closes; the words so far are finished into the final ones, or, called off,
     /// dropped.
-    func stop(cancelled: Bool = false) { queue.async { self.stopNow(cancelled: cancelled) } }
+    func stop(cancelled: Bool = false, clock: VoiceClock? = nil, done: (@Sendable () -> Void)? = nil) {
+        queue.async {
+            self.stopNow(cancelled: cancelled, clock: clock)
+            done?()
+        }
+    }
 
-    private func stopNow(cancelled: Bool) {
+    private func stopNow(cancelled: Bool, clock: VoiceClock? = nil) {
         recorder?.stop()
-        recorder = nil
         if cancelled {
             session?.cancel()
             session = nil
@@ -226,7 +240,11 @@ private final class Capture: @unchecked Sendable {
             // Keep the session retained until close() clears it on final/failure/cancel, so
             // mid-finish cancellation reaches it and nothing drops prematurely.
             session?.finish()
+            clock?.mark(.told)
         }
+        recorder?.close()
+        recorder = nil
+        clock?.mark(.closed)
     }
 }
 

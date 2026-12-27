@@ -4,6 +4,7 @@ import type {
 import type { MachineNetwork } from '../../contracts/machines.ts';
 import { sep } from 'node:path';
 import { REMOTE_WORKSPACES, type LentHeld, type LentMethod } from '../../contracts/remote-channel.ts';
+import type { ConversationCommands } from './commands.ts';
 import type { RemoteDriver } from './driver.ts';
 import { mergeMemory } from './memory.ts';
 import { unlessGivenUp } from '../../contracts/errors.ts';
@@ -17,6 +18,7 @@ class Borrowable implements Pick<AgentDriver, Both> {
   readonly local: AgentDriver;
   readonly remote: RemoteDriver;
   #usesLocal = true;
+  #localUsable = false;
   /// Whether it is signed in here, asked at most every 30 seconds: some agents start their program to say.
   #signedIn: { at: number; answer: Promise<boolean | null> } | null = null;
   #gathered = new Map<string, Promise<void>>();
@@ -35,8 +37,8 @@ class Borrowable implements Pick<AgentDriver, Both> {
     return this.#usesLocal;
   }
 
-  attach(machines: MachineNetwork): void {
-    this.remote.attach(machines);
+  attach(machines: MachineNetwork, commands: ConversationCommands, onChanged?: () => void): void {
+    this.remote.attach(machines, commands, onChanged ? () => { if (!this.#localUsable) onChanged(); } : undefined);
   }
 
   /// This machine's own when it can run here; another machine's when one lends it; otherwise this
@@ -44,6 +46,7 @@ class Borrowable implements Pick<AgentDriver, Both> {
   async status(): Promise<AgentStatus> {
     const own = await this.local.status();
     const usable = own.available && await this.#signedInHere() !== false;
+    this.#localUsable = usable;
     if (!usable) {
       const borrowed = await this.remote.status();
       if (this.remote.borrowing) {
@@ -60,6 +63,11 @@ class Borrowable implements Pick<AgentDriver, Both> {
       this.#signedIn = { at: Date.now(), answer: this.local.signedIn?.().catch(() => null) ?? Promise.resolve(null) };
     }
     return this.#signedIn.answer;
+  }
+
+  /// The machine a session is on, or a new one would be; null for this one.
+  lenderOf(state: unknown): string | null {
+    return this.remote.holds(state) || !this.usesLocal ? this.remote.lenderOf(state) : null;
   }
 
   #used(): AgentDriver {
@@ -177,7 +185,7 @@ class Borrowable implements Pick<AgentDriver, Both> {
   }
 }
 
-export type BorrowableAgent = AgentDriver & { readonly local: AgentDriver; readonly remote: RemoteDriver; readonly usesLocal: boolean; attach(machines: MachineNetwork): void };
+export type BorrowableAgent = AgentDriver & { readonly local: AgentDriver; readonly remote: RemoteDriver; readonly usesLocal: boolean; attach(machines: MachineNetwork, commands: ConversationCommands, onChanged?: () => void): void; lenderOf(state: unknown): string | null };
 
 /// Whose each member of the agent is: this machine's own agent's ('here'), the one in use, here or
 /// lent ('used': where it is lent, there only when the lender's has it, `LENT`), or worked out

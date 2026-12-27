@@ -137,6 +137,7 @@ final class ComposerView: NSView {
         strip.onAgent = { [weak self] agent in self?.choose(agent: agent, model: nil) }
         strip.onModel = { [weak self] agent, model in self?.choose(agent: agent, model: model) }
         strip.onMode = { [weak self] mode in self?.setPermission(mode) }
+        strip.place = { [weak self] in self?.stripPlace ?? ModelStrip.Place() }
         strip.onAttach = { [weak self] in
             self?.closeBar()
             self?.chooseFiles()

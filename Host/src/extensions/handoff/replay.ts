@@ -3,6 +3,7 @@ import type { HostApi, SessionOpenContext } from '../../contracts/extensions.ts'
 import type { AttachmentRef, Conversation, Item, Thread, Turn } from '../../contracts/records.ts';
 import { ATTACHMENT_LIMIT, attachedTo, describe, headAndTail, missedBy, newestLines, onlyMessages, turnAgents, type Clip } from './items.ts';
 import { errorText } from '../../contracts/errors.ts';
+import { redacted } from '../../contracts/sanitize.ts';
 
 const SUMMARY_LIMIT = 60_000;
 const ENTRY_TOKENS = 20;
@@ -47,16 +48,6 @@ export interface Summary {
   agent: string;
   model: string | null;
   compacted: boolean;
-}
-
-// What a line of history must not take to another provider: credentials, not the conversation.
-const SECRETS = [
-  /\b(?:Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{8,}/gi,
-  /\b(?:sk-[A-Za-z0-9_-]{8,}|github_pat_[A-Za-z0-9_]{8,}|gh[pousr]_[A-Za-z0-9]{20,})\b/g
-];
-
-export function redacted(text: string): string {
-  return SECRETS.reduce((current, secret) => current.replace(secret, '[redacted]'), text);
 }
 
 export function tokensIn(text: string): number {

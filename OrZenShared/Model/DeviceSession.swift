@@ -21,21 +21,30 @@ enum DeviceSession {
         var refusal: Error?
         var failure: Error = HostErrorBody(code: "offline", message: String(localized: "没有可用的地址"))
         for route in routes {
-            guard let url = await Route.http(route, path: "/v2/session") else { continue }
+            guard let address = try? await Route.reachable(route), let url = Route.http(address, path: "/v2/session") else { continue }
             let timeout = Route.timeout(route)
+            var session = URLSession.shared
+            defer { if session !== URLSession.shared { session.finishTasksAndInvalidate() } }
+            var shown = hostId
             let challenge: Challenge
             do {
-                challenge = try JSONDecoder().decode(Challenge.self, from: try await postJSON([:], to: url, timeout: timeout))
+                if address.scheme == "wss" {
+                    // The token it answers with is for this device alone.
+                    let checked = try await HostTrust.check(address, hostId: hostId, token: nil, timeout: timeout)
+                    session = HostTrust.session(checked, at: address)
+                    shown = checked.hostId
+                }
+                challenge = try JSONDecoder().decode(Challenge.self, from: try await postJSON([:], to: url, timeout: timeout, session: session))
             } catch {
                 if error is HostErrorBody { refusal = refusal ?? error } else { failure = error }
                 continue
             }
             guard membership == Owner.joinedDeviceID else { throw CancellationError() }
-            guard hostId == nil || challenge.hostId == hostId else { continue }
+            guard shown == nil || challenge.hostId == shown else { continue }
             do {
                 let proof = try Owner.prove(nonce: challenge.nonce, hostId: challenge.hostId)
                 let body: [String: JSONValue] = ["certificate": certificate, "nonce": .string(challenge.nonce), "proof": .string(proof)]
-                return try JSONDecoder().decode(Opened.self, from: try await postJSON(body, to: url, timeout: timeout))
+                return try JSONDecoder().decode(Opened.self, from: try await postJSON(body, to: url, timeout: timeout, session: session))
             } catch let error as HostErrorBody {
                 throw error
             } catch {
@@ -47,11 +56,9 @@ enum DeviceSession {
 }
 
 extension Route {
-    /// The HTTP address of `path` on the Host a route reaches, through the tunnel's local end for
-    /// one through it; nil when it cannot be reached so.
-    @MainActor
-    static func http(_ route: URL, path: String) async -> URL? {
-        guard let reachable = try? await reachable(route), var parts = URLComponents(url: reachable, resolvingAgainstBaseURL: false) else { return nil }
+    /// The HTTP address of `path` at a reachable address (`reachable`).
+    static func http(_ address: URL, path: String) -> URL? {
+        guard var parts = URLComponents(url: address, resolvingAgainstBaseURL: false) else { return nil }
         parts.scheme = parts.scheme == "wss" ? "https" : "http"
         parts.path = path
         parts.query = nil
@@ -59,13 +66,13 @@ extension Route {
     }
 }
 
-func postJSON(_ body: [String: JSONValue], to url: URL, timeout: TimeInterval) async throws -> Data {
+func postJSON(_ body: [String: JSONValue], to url: URL, timeout: TimeInterval, session: URLSession = .shared) async throws -> Data {
     var request = URLRequest(url: url, timeoutInterval: timeout)
     request.httpMethod = "POST"
     request.setValue("application/json", forHTTPHeaderField: "Content-Type")
     request.setValue(HostConnection.language, forHTTPHeaderField: "Accept-Language")
     request.httpBody = try JSONEncoder().encode(body)
-    let (data, response) = try await URLSession.shared.data(for: request)
+    let (data, response) = try await session.data(for: request)
     let status = (response as? HTTPURLResponse)?.statusCode ?? 0
     guard (200..<300).contains(status) else {
         struct Refusal: Decodable { var error: HostErrorBody }

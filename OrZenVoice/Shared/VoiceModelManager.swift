@@ -15,11 +15,9 @@ final class VoiceModelManager {
 
     /// The models shown in settings: those of an update waiting for them while there is one (the
     /// version in use keeps its own until they are ready), else the service's.
+    /// Read while views are drawn, so it changes nothing.
     func state(for record: VoiceCustomServiceRecord) -> VoiceModelState {
-        if let cached = states[record.id] { return cached }
-        let inspected = Self.inspect(record)
-        states[record.id] = inspected
-        return inspected
+        states[record.id] ?? Self.inspect(record)
     }
 
     private struct Target {

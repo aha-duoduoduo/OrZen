@@ -1,10 +1,15 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import { existsSync } from 'node:fs';
+import { request as httpsRequest } from 'node:https';
+import { isIP } from 'node:net';
+import { Readable } from 'node:stream';
+import { connect as tlsConnect, type TLSSocket } from 'node:tls';
 import WebSocket from 'ws';
 import type { Log } from '../../contracts/extensions.ts';
 import { readLines } from '../../contracts/line-process.ts';
 import { MACHINES_PATH } from '../../contracts/machines.ts';
 import { TUNNEL_PROGRAM } from '../../contracts/tunnel.ts';
+import { encrypted } from '../devices.ts';
 
 const TAILCAT = 'tailcat://tunnel/';
 const HANDSHAKE_MS = 20_000;
@@ -15,18 +20,58 @@ export const MAX_FRAME_BYTES = 64 * 1024 * 1024;
 
 export class Routes {
   #tunnels = new Map<string, { child: ChildProcess; port: Promise<number> }>();
+  #opening = new Set<TLSSocket>();
   #log: Log;
+  #isTlsOf: (hostId: string, certificate: Buffer) => boolean;
 
-  constructor(log: Log = () => {}) {
+  constructor(log: Log, isTlsOf: (hostId: string, certificate: Buffer) => boolean) {
     this.#log = log;
+    this.#isTlsOf = isTlsOf;
   }
 
   async base(route: string, name?: string): Promise<string> {
-    return route.startsWith(TAILCAT) ? `ws://127.0.0.1:${await this.#tunnel(route.slice(TAILCAT.length), name)}` : route.replace(/\/+$/, '');
+    return route.startsWith(TAILCAT) ? `ws://127.0.0.1:${await this.#tunnel(route.slice(TAILCAT.length), name)}` : encrypted(route).replace(/\/+$/, '');
   }
 
-  async open(route: string, name?: string): Promise<{ socket: WebSocket; handshake: Handshake }> {
-    const socket = new WebSocket(`${await this.base(route, name)}${MACHINES_PATH}`, {
+  /// A TLS connection to the machine `hostId`, its certificate checked before anything is said on
+  /// it: the owner's machine by the proof in it, or a proxy in front of it by a public authority.
+  #secure(address: URL, hostId: string, signal?: AbortSignal): Promise<TLSSocket> {
+    const host = address.hostname.replace(/^\[|\]$/g, '');
+    return new Promise((resolve, reject) => {
+      const socket = tlsConnect({ host, port: Number(address.port || 443), ...(isIP(host) ? {} : { servername: host }), ALPNProtocols: ['http/1.1'], rejectUnauthorized: false });
+      this.#opening.add(socket);
+      socket.once('close', () => this.#opening.delete(socket));
+      const fail = (error: Error) => {
+        signal?.removeEventListener('abort', abort);
+        socket.destroy();
+        reject(error);
+      };
+      const abort = () => fail(signal!.reason as Error);
+      if (signal?.aborted) return abort();
+      signal?.addEventListener('abort', abort);
+      const timer = setTimeout(() => fail(new Error('连接超时')), DIRECT_MS);
+      socket.once('error', error => {
+        clearTimeout(timer);
+        // What a Host from before this one took TLS answers with.
+        fail((error as NodeJS.ErrnoException).code === 'ERR_SSL_WRONG_VERSION_NUMBER' || (error as NodeJS.ErrnoException).code === 'ERR_SSL_PACKET_LENGTH_TOO_LONG'
+          ? new Error('对方的 Host 需要更新：它还不接受加密的连接') : error);
+      });
+      socket.once('secureConnect', () => {
+        clearTimeout(timer);
+        this.#opening.delete(socket);
+        const certificate = socket.getPeerCertificate().raw;
+        if (!socket.authorized && !(certificate && this.#isTlsOf(hostId, certificate))) return fail(new Error('不能确认这条路线上是你的主机'));
+        signal?.removeEventListener('abort', abort);
+        resolve(socket);
+      });
+    });
+  }
+
+  async open(route: string, hostId: string, name?: string): Promise<{ socket: WebSocket; handshake: Handshake }> {
+    const address = `${await this.base(route, name)}${MACHINES_PATH}`;
+    const secure = address.startsWith('wss:') ? await this.#secure(new URL(address), hostId) : null;
+    const socket = new WebSocket(address, {
+      ...secure ? { createConnection: () => secure } : {},
       handshakeTimeout: route.startsWith(TAILCAT) ? HANDSHAKE_MS : DIRECT_MS, maxPayload: MAX_FRAME_BYTES
     });
     const handshake = new Handshake(socket);
@@ -45,11 +90,28 @@ export class Routes {
     return { socket, handshake };
   }
 
-  async fetch(route: string, path: string, headers: Record<string, string>, signal?: AbortSignal, name?: string): Promise<Response> {
-    return fetch(`${(await this.base(route, name)).replace(/^ws/, 'http')}${path}`, { headers, ...(signal ? { signal } : {}) });
+  async fetch(route: string, hostId: string, path: string, headers: Record<string, string>, signal?: AbortSignal, name?: string): Promise<Response> {
+    const address = `${(await this.base(route, name)).replace(/^ws/, 'http')}${path}`;
+    if (!address.startsWith('https:')) return fetch(address, { headers, ...(signal ? { signal } : {}) });
+    const secure = await this.#secure(new URL(address), hostId, signal);
+    return new Promise((resolve, reject) => {
+      const request = httpsRequest(address, { headers, createConnection: () => secure, ...(signal ? { signal } : {}) }, response => {
+        const told = Object.entries(response.headers).flatMap(([key, value]) => typeof value === 'string' ? [[key, value] as [string, string]] : []);
+        const status = response.statusCode ?? 502;
+        const empty = status === 204 || status === 304;
+        if (empty) response.resume();
+        resolve(new Response(empty ? null : Readable.toWeb(response) as ReadableStream<Uint8Array>, { status, headers: told }));
+      });
+      request.once('error', error => {
+        secure.destroy();
+        reject(error);
+      });
+      request.end();
+    });
   }
 
   stop(): void {
+    for (const socket of this.#opening) socket.destroy(new Error('Host 正在关闭'));
     for (const { child } of this.#tunnels.values()) child.kill('SIGTERM');
     this.#tunnels.clear();
   }

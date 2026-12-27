@@ -11,9 +11,11 @@
 // conversation runs on (team_set_agent), as a coordinator does; with 回话：<一句> it answers
 // with that line alone; with 没有新内容 it says a schedule's turn found nothing (nothing_new); with 先等 N 秒 it does nothing for N seconds first; with 慢启动 N 秒 it takes N seconds to take the message, as an agent opening its session does (Antigravity, 2 to 5); with ORZEN_PI_FORK_SECONDS set, branching a session takes that long, then fails as it does at once without it, so the branch starts fresh; with 中途压缩 it compacts within the turn, as a long one does, and works on until it is stopped; with 几个工具 it makes several calls of different kinds in a row, which the apps fold into one line, then answers; with 一次说完 a long answer arrives whole; with 节奏 慢, 中 or 快 a long one arrives evenly, some 30, 90 or 220 characters a second, a little at a time, and with 节奏 阵 a burst a second; with 先做 N 步 it first runs N commands, saying a line every ten, so that the turn is a very long one. The phone's UI tests
 // run on it too (`scripts/ios-ui-test.sh`), so they cost no tokens.
+// With 留在后台 it says a command of its goes on in the background, which never ends.
 // The arguments it was started with are reported back in `get_state`, with the model it starts with. In print mode (`-p`) it
 // answers with what follows the last 回答： in the prompt, or a fixed line.
 import { readFileSync } from 'node:fs';
+import { BACKGROUND_STATUS } from '../src/agents/pi/extension/protocol.ts';
 
 const args = process.argv.slice(2);
 if (args.includes('--version')) {
@@ -276,6 +278,7 @@ async function run(text: string): Promise<void> {
   write({ type: 'tool_execution_end', toolCallId: `call_${runs}_ls`, toolName: 'bash', result: { content: [{ type: 'text', text: 'a.txt' }] }, isError: false });
   const seconds = Number(/sleep (\d+)/.exec(own)?.[1] ?? 0);
   await new Promise(resolve => setTimeout(resolve, seconds * 1000));
+  if (own.includes('留在后台')) write({ type: 'extension_ui_request', id: `b${runs}`, method: 'setStatus', statusKey: BACKGROUND_STATUS, statusText: '1' });
   write({ type: 'agent_settled', aborted });
 }
 

@@ -35,12 +35,11 @@ VERSION="$("${NODE[@]}" "$HOST_DIR/scripts/stage-runtime.ts" --source "$HOST_DIR
 mkdir -p "$CONFIG_DIR" "$UNIT_DIR"
 if [[ ! -f "$CONFIG_DIR/env" ]]; then
   (umask 077 && cat > "$CONFIG_DIR/env" <<'SETTINGS'
-# A VPS is on the public internet and the Host's connection is not encrypted: this machine only,
-# reached through the tunnel or an SSH forward.
+# A VPS is on the public internet: this machine only, reached through the tunnel or an SSH forward.
 ORZEN_BIND_ADDRESS=127.0.0.1
 # ORZEN_PORT, by default the identity's (Config/identity.xcconfig)
 # Addresses devices are told to try, in order, besides the tunnel's:
-# ORZEN_ROUTES=ws://vps.example.net:<port>
+# ORZEN_ROUTES=wss://vps.example.net:<port>
 # ORZEN_HOST_NAME=VPS
 SETTINGS
   )

@@ -1,3 +1,4 @@
+import Foundation
 import OrZenKit
 
 /// A failed turn just retried successfully, so a composer still holding its unedited copy can clear
@@ -72,8 +73,8 @@ struct ReturnedSend: Equatable {
 /// Going back to before one of your turns, the same on the Mac and the phone: “Start over from
 /// here”, “Edit and start over”, a failed turn sent again, after another model too. The turn and
 /// those after it fold away as rewound and the message goes in its place; only when the Host would
-/// put files back as well is the person asked first (`ask`: the files, and whether to put them
-/// back too; nil stays). Or a new conversation that ends with the turn.
+/// put files back as well is the person asked first (`ask`: the files, whose work in the
+/// background may still change them, and whether to put them back too; nil stays). Or a new conversation that ends with the turn.
 extension AppModel {
     func messageActions(_ target: MessageTarget, faded: Bool) -> (startOver: Bool, branch: Bool) {
         guard let host = host(target.host) else { return (false, false) }
@@ -82,7 +83,7 @@ extension AppModel {
         return (idle && !faded, !faded && turn.map { !$0.isRunning && !$0.isQueued } == true)
     }
 
-    func startOver(_ target: MessageTarget, text: String?, attachments: [String], ask: @escaping @MainActor ([CheckpointFile]) async -> Bool?,
+    func startOver(_ target: MessageTarget, text: String?, attachments: [String], ask: @escaping @MainActor (RestoreResult) async -> Bool?,
                    going: @escaping @MainActor () -> Void = {}, went: @escaping @MainActor (Bool) -> Void = { _ in }) {
         guard let host = host(target.host) else { return went(false) }
         Task {
@@ -97,7 +98,7 @@ extension AppModel {
 
     /// A failed turn sent again on the same model: clears any unedited copy left in the composer
     /// once the retry goes through.
-    func retry(_ target: MessageTarget, ask: @escaping @MainActor ([CheckpointFile]) async -> Bool?) {
+    func retry(_ target: MessageTarget, ask: @escaping @MainActor (RestoreResult) async -> Bool?) {
         startOver(target, text: target.text, attachments: target.attachments.map(\.id), ask: ask, went: { [weak self] went in
             if went { self?.noteRetried(target) }
         })
@@ -106,7 +107,7 @@ extension AppModel {
     /// A failed turn again on another model, picked where the model could not be used: asked
     /// first, so backing out leaves the model as it was; then the change, so the message goes out
     /// with the new model.
-    func retry(_ target: MessageTarget, agent: String, model: String?, ask: @escaping @MainActor ([CheckpointFile]) async -> Bool?) {
+    func retry(_ target: MessageTarget, agent: String, model: String?, ask: @escaping @MainActor (RestoreResult) async -> Bool?) {
         guard let host = host(target.host), let conversation = host.conversations[target.conversationId] else { return }
         Task {
             do {
@@ -125,22 +126,23 @@ extension AppModel {
     }
 
     private func startOver(on host: HostModel, _ target: MessageTarget, text: String?, attachments: [String],
-                           ask: @MainActor ([CheckpointFile]) async -> Bool?, going: @MainActor () -> Void) async throws -> Bool {
+                           ask: @MainActor (RestoreResult) async -> Bool?, going: @MainActor () -> Void) async throws -> Bool {
         guard let restore = try await restoreChoice(on: host, target, ask: ask) else { return false }
         going()
         try await goBack(on: host, target, restore: restore, text: text, attachments: attachments)
         return true
     }
 
-    private func restoreChoice(on host: HostModel, _ target: MessageTarget, ask: @MainActor ([CheckpointFile]) async -> Bool?) async throws -> [String]? {
-        let files = try await host.restorePreview(target.conversationId, turnId: target.turnId)
-        if files.isEmpty { return [] }
-        guard let restore = await ask(files) else { return nil }
-        return restore ? files.map(\.path) : []
+    /// What to put back, none of it, or nil when the person stays.
+    private func restoreChoice(on host: HostModel, _ target: MessageTarget, ask: @MainActor (RestoreResult) async -> Bool?) async throws -> RestoreResult?? {
+        let preview = try await host.restorePreview(target.conversationId, turnId: target.turnId)
+        if preview.files.isEmpty { return .some(nil) }
+        guard let restore = await ask(preview) else { return nil }
+        return .some(restore ? preview : nil)
     }
 
-    private func goBack(on host: HostModel, _ target: MessageTarget, restore paths: [String], text: String?, attachments: [String]) async throws {
-        try await host.startOver(target.conversationId, turnId: target.turnId, restoring: paths, text: text, attachments: attachments)
+    private func goBack(on host: HostModel, _ target: MessageTarget, restore preview: RestoreResult?, text: String?, attachments: [String]) async throws {
+        try await host.startOver(target.conversationId, turnId: target.turnId, restoring: preview, text: text, attachments: attachments)
     }
 
     func branch(_ target: MessageTarget) {
@@ -157,5 +159,14 @@ extension AppModel {
                 lastError = error.localizedDescription
             }
         }
+    }
+}
+
+extension [RestoreResult.Working] {
+    /// Whose work in the background may change the files again once they are back.
+    var warning: String? {
+        guard !isEmpty else { return nil }
+        let names = map { "“\($0.title.isEmpty ? String(localized: "新对话") : $0.title)”" }.formatted(.list(type: .and))
+        return String(localized: "\(names)还在后台运行，可能再改动这些文件")
     }
 }

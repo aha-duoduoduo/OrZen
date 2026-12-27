@@ -4,7 +4,8 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { afterEach, test } from 'node:test';
-import { alreadyRunningNote, BackgroundCommands, movedNote, type BackgroundLimits, type Note } from '../src/agents/pi/extension/background-commands.ts';
+import { alreadyRunningNote, BackgroundCommands, movedNote, type BackgroundLimits } from '../src/agents/background-commands.ts';
+import type { CommandNote } from '../src/contracts/commands.ts';
 import { NoteQueue } from '../src/agents/pi/extension/notes.ts';
 import { waitFor } from './helpers.ts';
 
@@ -13,11 +14,11 @@ const LOADED_MS = 30_000;
 let open: BackgroundCommands[] = [];
 
 function commands(limits: Partial<BackgroundLimits> = {}) {
-  const notes: Note[] = [];
+  const notes: CommandNote[] = [];
   const counts: number[] = [];
   const created = new BackgroundCommands({
     limits: { moveAfterMs: 150, firstCheckMs: 60_000, stopSilentMs: 600_000, pollMs: 20, ...limits },
-    notify: note => notes.push(note), count: running => counts.push(running)
+    notify: note => notes.push(note), count: running => counts.push(running.length)
   });
   open.push(created);
   return { created, notes, counts };
@@ -124,7 +125,7 @@ test('a message that comes moves a command that has run a while to the backgroun
   const { moved } = await long.result;
   assert.ok(moved?.forMessage);
   assert.match(movedNote(moved!, created.moveAfterSeconds, null), /A message came for you while this command ran/);
-  assert.deepEqual(await waiting.result, { exitCode: 0 });
+  assert.deepEqual(await waiting.result, { exitCode: 0, cutShort: true }, '后面的没有运行，要说出来');
   assert.deepEqual(await fresh.result, { exitCode: 0 });
   assert.equal(fresh.output.join(''), 'quick\n');
   await waitFor(() => notes[0], LOADED_MS);
@@ -263,4 +264,17 @@ test('a command in the background that something else killed says so', async () 
   await waitFor(() => notes[0], LOADED_MS);
   assert.match(notes[0]!.content, /was killed \(SIGKILL\)/);
   assert.equal(notes[0]!.killed, true);
+});
+
+// 2026-12-26: a stopped subagent's command, still in the foreground as its machine was away, went to
+// the background two minutes later and worked on.
+test('dropping ends what runs in the foreground too, which then goes nowhere, and says nothing', async () => {
+  const { created, notes, counts } = commands();
+  const { moved } = await run(created, 'echo a; sleep 30 & wait').result;
+  const front = run(created, 'echo b; sleep 30 & wait').result;
+  await new Promise(resolve => setTimeout(resolve, 20));
+  created.drop();
+  assert.equal((await front).moved, undefined);
+  await waitFor(() => { try { process.kill(-moved!.pid, 0); return false; } catch { return true; } });
+  assert.deepEqual([created.moved, notes, counts], [[], [], [1, 0]]);
 });

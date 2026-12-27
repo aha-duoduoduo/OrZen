@@ -44,7 +44,7 @@ struct ComposerSettings {
         if isNew {
             adopt()
             app.draft.fast = !fastOn
-        } else if let conversation, let host { host.update(conversation.id, ["fast": .bool(!fastOn)]) }
+        } else if let conversation, let host { host.update(conversation.id, ["forAgent": .string(conversation.agent), "fast": .bool(!fastOn)]) }
     }
 
     func choose(agent: String, model: String?) {
@@ -78,7 +78,7 @@ struct ComposerSettings {
             app.draft.effort = effort
             remember { _ in }
         } else if let conversation, let host {
-            host.update(conversation.id, ["effort": effort.map { .string($0) } ?? .null])
+            host.update(conversation.id, ["forAgent": .string(conversation.agent), "effort": effort.map { .string($0) } ?? .null])
             remember { $0.effort = effort }
         }
     }
@@ -98,7 +98,7 @@ struct ComposerSettings {
             adopt()
             app.draft.permissionMode = id
         } else if let conversation, let host {
-            host.update(conversation.id, ["permissionMode": .string(id)])
+            host.update(conversation.id, ["forAgent": .string(conversation.agent), "permissionMode": .string(id)])
         }
     }
 

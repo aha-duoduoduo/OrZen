@@ -1,7 +1,7 @@
-import { generateKeyPairSync, randomUUID, sign, type KeyObject } from 'node:crypto';
+import { createDecipheriv, generateKeyPairSync, randomUUID, sign, type KeyObject } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { createServer } from 'node:net';
+import { connect as tcpConnect, createServer, type Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import WebSocket from 'ws';
@@ -131,13 +131,28 @@ export async function ownerDevice(host: Host, options: { name?: string; platform
 }
 
 export const PHONE_KEY = 'e'.repeat(64);
+export const PHONE_SEAL = 'd'.repeat(64);
 
 export async function followingPhone(host: Host, key = PHONE_KEY): Promise<string> {
   const token = await ownerDevice(host);
   const phone = await connect(host.port, token);
-  await phone.call('webhooks.follow', { key });
+  await phone.call('webhooks.follow', { key, seal: PHONE_SEAL, language: 'zh-Hans' });
   phone.socket.close();
   return token;
+}
+
+/// What the phone reads of a sealed text, or null when it is not `bound` as told: the phone's own
+/// steps (`OrZenKit/Sources/OrZenKit/PushSeal.swift`).
+export function unsealed(sealed: string, bound: string[], key = PHONE_SEAL): Record<string, any> | null {
+  const bytes = Buffer.from(sealed.slice(1), 'base64');
+  const cipher = createDecipheriv('aes-256-gcm', Buffer.from(key, 'hex'), bytes.subarray(0, 12));
+  cipher.setAAD(Buffer.from(['orzen-push-seal/1', ...bound].join('\n')));
+  cipher.setAuthTag(bytes.subarray(-16));
+  try {
+    return JSON.parse(cipher.update(bytes.subarray(12, -16), undefined, 'utf8') + cipher.final('utf8'));
+  } catch {
+    return null;
+  }
 }
 
 export function answeredRegistration(request: IncomingMessage, response: ServerResponse): boolean {
@@ -289,4 +304,26 @@ export class FakeDriver implements AgentDriver {
     if (!session) throw new Error('还没有会话');
     return session;
   }
+}
+
+/// A way from one machine to another that can be cut, and refuses to connect until opened again.
+export async function cuttableRoute(port: number) {
+  const open = new Set<Socket>();
+  let refusing = false;
+  const server = createServer(socket => {
+    if (refusing) return socket.destroy();
+    const far = tcpConnect(port, '127.0.0.1');
+    open.add(socket);
+    socket.pipe(far).pipe(socket);
+    const end = () => { socket.destroy(); far.destroy(); open.delete(socket); };
+    socket.on('error', end).on('close', end);
+    far.on('error', end).on('close', end);
+  });
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+  return {
+    route: `ws://127.0.0.1:${(server.address() as { port: number }).port}`,
+    cut: () => { refusing = true; for (const socket of open) socket.destroy(); },
+    reopen: () => { refusing = false; },
+    close: () => { for (const socket of open) socket.destroy(); server.close(); }
+  };
 }

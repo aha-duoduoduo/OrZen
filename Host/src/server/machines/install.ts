@@ -4,7 +4,7 @@ import { identity } from '../../identity.ts';
 
 export const INSTALL_SCRIPT_PATH = '/v2/install/script';
 export const INSTALL_JOINED_PATH = '/v2/install/joined';
-const TAILCAT = '0.7.0';
+const TAILCAT = '0.8.0';
 const MAC_FORWARD = 'OrZen.app/Contents/Resources/Host/host/tunnel/orzen-tunnel-darwin-arm64';
 const TICKET_MS = 30 * 60_000;
 /// How long a machine that joined waits for an app to add it to the owner's devices: the app may
@@ -46,7 +46,7 @@ export interface InstallOptions {
   /// an app to add it until then, and is not offered again once it was.
   settled: (hostId: string) => Settled | null;
   /// The disk image (an https address) of a released Mac app, whose tunnel program a Mac's command
-  /// forwards with: Tailcat publishes no Mac build (0.7.0). Null: the command is for Linux only.
+  /// forwards with: Tailcat publishes no Mac build (0.8.0, 2026-12-25). Null: the command is for Linux only.
   macImage: string | null;
 }
 

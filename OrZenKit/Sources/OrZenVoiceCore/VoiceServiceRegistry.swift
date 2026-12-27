@@ -103,6 +103,13 @@ public final class VoiceServiceRegistry: @unchecked Sendable {
         try? String(contentsOf: scriptURL(for: id), encoding: .utf8)
     }
 
+    /// The script last fetched or imported: the staged one while its models are awaited, else the one in use.
+    public func latestScript(for id: String) -> Data? {
+        let pending = lock.withLock { (try? loadLocked())?.services.first { $0.id == id }?.pendingModels }
+        let staged = pending.map { updateDirectory(for: id, signature: $0).appendingPathComponent("service.js") }
+        return staged.flatMap { try? Data(contentsOf: $0) } ?? (try? Data(contentsOf: scriptURL(for: id)))
+    }
+
     /// A directory per signature: models of an update replaced while they were downloading never
     /// mix with those of the next one, even if the app quits before the last download stops.
     private func updateDirectory(for id: String, signature: String) -> URL {

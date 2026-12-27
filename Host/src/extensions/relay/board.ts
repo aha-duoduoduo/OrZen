@@ -181,7 +181,9 @@ export class Board {
       return;
     }
     const user = by.user.user;
-    await this.#host.send({ requestId: `relay:task:${randomUUID()}`, conversationId: to.id, asUser: user.kind === 'user' ? { ...user, via: 'relay' } : user, text });
+    // The user can hand on a task an agent wrote; its words are not the user's.
+    const typed = task.createdBy === 'user' ? { typed: [task.title, task.details].filter(Boolean).join('\n\n') } : {};
+    await this.#host.send({ requestId: `relay:task:${randomUUID()}`, conversationId: to.id, asUser: user.kind === 'user' ? { ...user, via: 'relay', ...typed } : user, text });
   }
 
   async #settled(cwd: string, task: Task, self: Conversation | null): Promise<void> {

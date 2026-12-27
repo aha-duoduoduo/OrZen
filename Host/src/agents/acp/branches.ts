@@ -57,10 +57,12 @@ export class AcpBranches {
     }
   }
 
-  take({ conversationId, nativeId, cwd }: OpenSessionOptions): HeldConnection | null {
+  take({ conversationId, nativeId, cwd, compactAt }: OpenSessionOptions): HeldConnection | null {
     const kept = this.#kept.get(conversationId);
     if (!kept) return null;
-    if (kept.nativeId !== nativeId || kept.cwd !== cwd || kept.connection.exit.gone) {
+    // The held process was started without the compaction threshold env var; start fresh when one is needed.
+    const needsCompactEnv = Boolean(compactAt && compactAt > 0 && this.#config.flavor?.compactAt);
+    if (needsCompactEnv || kept.nativeId !== nativeId || kept.cwd !== cwd || kept.connection.exit.gone) {
       this.#drop(conversationId);
       return null;
     }

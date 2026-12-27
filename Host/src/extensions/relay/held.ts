@@ -10,7 +10,8 @@ import { heirOf } from './answers.ts';
 
 export type Word = string | { cwd: string; release: string };
 
-interface Entry { id: string; to: string; text: Word }
+/// `awaited`: only for one that still waits for it, so not once it is archived.
+interface Entry { id: string; to: string; text: Word; awaited?: true }
 
 const HELD = 'held';
 
@@ -26,8 +27,8 @@ export class Held {
     this.#releaseDone = releaseDone;
   }
 
-  add(from: string, to: string, text: Word): void {
-    this.#save(from, [...this.#all(from), { id: randomUUID(), to, text }]);
+  add(from: string, to: string, text: Word, awaited = false): void {
+    this.#save(from, [...this.#all(from), { id: randomUUID(), to, text, ...(awaited ? { awaited: true } : {}) }]);
   }
 
   recipients(from: string): string[] {
@@ -40,7 +41,8 @@ export class Held {
     const ids = new Set(entries.map(entry => entry.id));
     for (const id of ids) this.#giving.add(id);
     try {
-      const texts = entries.map(({ text }) => (typeof text === 'string' ? text : this.#releaseDone(text.cwd, text.release)));
+      const texts = entries.filter(entry => !entry.awaited || !this.#host.read.conversation(to)?.archivedAt)
+        .map(({ text }) => (typeof text === 'string' ? text : this.#releaseDone(text.cwd, text.release)));
       const sent = await send([...new Set(texts.filter(text => text !== null))]);
       if (ids.size) this.#save(from, this.#all(from).filter(entry => !ids.has(entry.id)));
       return sent;

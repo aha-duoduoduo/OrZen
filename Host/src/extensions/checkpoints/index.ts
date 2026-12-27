@@ -33,6 +33,9 @@ interface Place {
 interface TurnCheckpoint {
   before: string;
   after: string | null;
+  /// Work of its agent went on in the background after the turn: until then, or, `true`, until the
+  /// conversation's next turn began or still now.
+  background?: true | string;
 }
 
 export interface ChangedFile {
@@ -97,13 +100,27 @@ export function checkpoints(options: { now?: () => number } = {}): Extension {
       host.on('turnEnded', (conversation, turn) => {
         const started = record(conversation.id, turn.id);
         if (!started) return;
+        if (host.read.backgroundTasks(conversation.id)) host.state.set(turn.id, { ...started, background: true }, conversation.id);
         void (async () => {
           const place = await placeOf(conversation);
           if (!place) return;
           const after = await snapshot(place, ref(conversation.id, turn.id, 'after'));
-          host.state.set(turn.id, { ...started, after }, conversation.id);
+          host.state.set(turn.id, { ...record(conversation.id, turn.id) ?? started, after }, conversation.id);
           await describe(conversation.id, turn.id, turn.id, place, { ...started, after });
         })().catch(fail('after', conversation.id));
+      });
+
+      const endBackground = (turn: Turn): string | null => {
+        const left = record(turn.conversationId, turn.id);
+        if (left?.background !== true) return null;
+        // Archiving a conversation ends it.
+        const at = host.read.conversation(turn.conversationId)?.archivedAt ?? new Date().toISOString();
+        host.state.set(turn.id, { ...left, background: at }, turn.conversationId);
+        return at;
+      };
+      host.on('backgroundEnded', conversation => {
+        const turn = host.read.conversationTurns(conversation.id).findLast(entry => entry.startedAt && entry.status !== 'cancelled');
+        if (turn) endBackground(turn);
       });
 
       // A fork gets its own copy of the snapshots of the turns it copied, so either conversation can
@@ -161,20 +178,39 @@ export function checkpoints(options: { now?: () => number } = {}): Extension {
         return { conversation, turn, place, checkpoint };
       };
       /// Files are put back only once nothing works in their folder: one waiting for an answer is in
-      /// its turn too, and goes on with these files.
-      const quiet = async (place: Place) => {
+      /// its turn too, and goes on with these files. `told`: those the person was told still work in
+      /// the background there; `ending`, the one whose own work ends first.
+      const quiet = async (place: Place, told: Set<string>, ending?: string) => {
         const busy = await Promise.all(host.read.conversations({ includeArchived: true })
           .filter(other => other.status !== 'idle')
           .map(async other => (await placeOf(other))?.top === place.top));
         if (busy.some(Boolean)) throw new HostError('busy', '同一目录里有对话正在运行或等待批准，请先停止');
+        const untold = (await working(place)).find(other => other.id !== ending && !told.has(other.id));
+        if (untold) throw new HostError('busy', `“${untold.title}”还在后台运行，可能再改动这个目录里的文件`);
+      };
+      /// Conversations whose work in the background may still write in the folder. A server left
+      /// running there must not keep files from going back (the user, 2026-12-27): the person is told
+      /// whose it is, and goes on.
+      const working = async (place: Place): Promise<{ id: string; title: string }[]> => {
+        const here = await Promise.all(host.read.conversations({ includeArchived: true }).filter(other => host.read.backgroundTasks(other.id))
+          .map(async other => ((await placeOf(other))?.top === place.top ? { id: other.id, title: other.title } : null)));
+        return here.filter(other => other !== null);
       };
       const ownFiles = async (conversation: Conversation, place: Place, from: Turn, now: () => Promise<string>): Promise<Set<string>> => {
         const family = familyOf(host, conversation);
         const here = await Promise.all(host.read.conversations({ includeArchived: true }).filter(other => !family.has(other.id))
           .map(async other => (await placeOf(other))?.top === place.top ? other : null));
-        const beside = here.flatMap(other => other ? host.read.conversationTurns(other.id) : []).flatMap(turn => {
-          const span = spanOf(turn, host.read.runningTurn(turn.conversationId)?.id === turn.id);
-          return span ? [span] : [];
+        const beside = here.flatMap(other => {
+          const turns = other ? host.read.conversationTurns(other.id) : [];
+          return turns.flatMap((turn, index) => {
+            const span = spanOf(turn, host.read.runningTurn(turn.conversationId)?.id === turn.id);
+            const background = span && record(turn.conversationId, turn.id)?.background;
+            if (!background) return span ? [span] : [];
+            const next = background === true ? turns.slice(index + 1).find(entry => entry.startedAt && entry.status !== 'cancelled') : null;
+            // Ended without a word, as after a stop: until it is seen to have.
+            const until = background !== true ? background : next ? next.startedAt : host.read.backgroundTasks(turn.conversationId) ? null : endBackground(turn);
+            return [{ start: span.start, end: until ? Date.parse(until) : Infinity }];
+          });
         });
         const own = new Set<string>();
         for (const turn of host.read.conversationTurns(conversation.id).filter(entry => !entry.reverted && entry.position >= from.position)) {
@@ -197,27 +233,28 @@ export function checkpoints(options: { now?: () => number } = {}): Extension {
         return (await changes(place, checkpoint.before, await now())).filter(file => own.has(file.path) && (!paths || paths.has(file.path)));
       };
       /// Puts back those files as they were before the turn; a file changed since the preview and
-      /// not in it stays. The state just before is kept.
-      const restore = async (conversation: Conversation, place: Place, from: Turn, checkpoint: TurnCheckpoint, paths: Set<string> | null) => {
+      /// not in it stays. The state just before is kept. `free` is asked last, right before the first
+      /// file is written: the snapshot takes a while, and another may have begun work meanwhile.
+      const restore = async (conversation: Conversation, place: Place, from: Turn, checkpoint: TurnCheckpoint, paths: Set<string> | null, free: () => Promise<void>) => {
         const saved = ref(conversation.id, `restore-${Date.now()}`, 'before');
         const now = await snapshot(place, saved);
         const files = await toPutBack(conversation, place, from, checkpoint, async () => now, paths);
-        await putBack(place, checkpoint.before, files);
+        await putBack(place, checkpoint.before, files, free);
         return { files, saved };
       };
 
       host.method('restore', async params => {
         const { conversation, turn, place, checkpoint } = await restorable(params);
         if (params.confirm === true) {
-          await quiet(place);
-          return { ...await restore(conversation, place, turn, checkpoint, listed(params.paths)), restored: true };
+          const free = () => quiet(place, listed(params.background) ?? new Set());
+          return { ...await restore(conversation, place, turn, checkpoint, listed(params.paths), free), restored: true };
         }
         let taken: Promise<string> | undefined;
         const now = () => taken ??= snapshot(place, ref(conversation.id, 'preview', 'before'));
         const files = await toPutBack(conversation, place, turn, checkpoint, now, null);
         const patch = typeof params.previewPath === 'string'
           ? await git(place, ['diff', '--no-color', await now(), checkpoint.before, '--', `:(literal)${params.previewPath}`]) : undefined;
-        return { files, restored: false, saved: null,
+        return { files, background: files.length ? await working(place) : [], restored: false, saved: null,
           ...(patch !== undefined ? { patch: patch.slice(0, MAX_PATCH_BYTES), truncated: patch.length > MAX_PATCH_BYTES } : {}) };
       });
 
@@ -227,13 +264,15 @@ export function checkpoints(options: { now?: () => number } = {}): Extension {
       host.method('startOver', async (params, context) => {
         const { conversation, turn, place, checkpoint } = await restorable(params);
         const paths = listed(params.paths);
-        if (paths?.size) await quiet(place);
+        const free = () => quiet(place, listed(params.background) ?? new Set(), conversation.id);
+        // Before its own work in the background is ended too.
+        if (paths?.size) await free();
         let restored: { files: ChangedFile[]; saved: string | null } = { files: [], saved: null };
         const message = typeof params.text === 'string'
           ? { text: params.text, ...(Array.isArray(params.attachmentIds) ? { attachmentIds: params.attachmentIds.map(String) } : {}) } : undefined;
         const rewound = await host.rewind(conversation.id, String(params.turnId), context.user, {
           ...(message ? { message } : {}),
-          first: async () => { if (paths?.size) restored = await restore(conversation, place, turn, checkpoint, paths); }
+          first: async () => { if (paths?.size) restored = await restore(conversation, place, turn, checkpoint, paths, free); }
         });
         return { ...rewound, ...restored };
       });
@@ -326,14 +365,15 @@ async function changes(place: Place, from: string, to: string): Promise<ChangedF
   return files;
 }
 
-async function putBack(place: Place, commit: string, files: ChangedFile[]): Promise<void> {
-  for (const file of files.filter(entry => entry.status === 'A')) await rm(join(place.top, file.path), { force: true });
+async function putBack(place: Place, commit: string, files: ChangedFile[], free: () => Promise<void>): Promise<void> {
+  if (!files.length) return;
   const paths = files.filter(entry => entry.status !== 'A').map(entry => entry.path);
-  if (!paths.length) return;
   const index = join(tmpdir(), `orzen-index-${randomUUID()}`);
   const env = { ...process.env, GIT_INDEX_FILE: index };
   try {
-    await git(place, ['read-tree', commit], env);
+    if (paths.length) await git(place, ['read-tree', commit], env);
+    await free();
+    for (const file of files.filter(entry => entry.status === 'A')) await rm(join(place.top, file.path), { force: true });
     for (let start = 0; start < paths.length; start += 200) {
       await git(place, ['checkout-index', '-f', '--', ...paths.slice(start, start + 200)], env);
     }

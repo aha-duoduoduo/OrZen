@@ -5,6 +5,7 @@ import type { HostApi } from '../../contracts/extensions.ts';
 import type { MachineInfo } from '../../contracts/machines.ts';
 import type { Conversation } from '../../contracts/records.ts';
 import { folderPath, inChats } from '../shared/files.ts';
+import { machineName } from '../shared/machines.ts';
 import { isMerged, type Worktree } from '../shared/worktree.ts';
 import { olderHost } from './files.ts';
 import { olderText } from './parties.ts';
@@ -14,6 +15,7 @@ const DETAILED = 8;
 /// 2026-12-13, 21 of this project's 43 had been used within three days.
 const QUIET_MS = 3 * 24 * 60 * 60 * 1000;
 const FORMER_KEPT = 10;
+const LISTED = 8;
 
 export interface Standing {
   role: string;
@@ -90,18 +92,37 @@ export function reachable(host: HostApi): Conversation[] {
   return host.read.conversations({ includeArchived: true }).filter(entry => !entry.parentId && !entry.deletedAt);
 }
 
-export function find(host: HostApi, names: Names, near: string, wanted: string, { exact = false }: { exact?: boolean } = {}): { conversation: Conversation; former: string | null } | { error: string; missing?: true } {
+export function find(host: HostApi, names: Names, near: string, wanted: string, { exact = false }: { exact?: boolean } = {}): { conversation: Conversation; former: string | null } | { error: string; missing?: true; partial?: true } {
   if (!normalized(wanted)) return { error: 'Give the name or id of a conversation.' };
   const found = matches(host, names, near, wanted);
   if (!found) return { error: `No conversation is called "${wanted}". project_conversations lists them.`, missing: true };
   if (found.conversations.length > 1) {
-    return { error: `More than one conversation is called "${wanted}": ${found.conversations.slice(0, 8).map(entry => described(entry)).join('; ')}. Give its id.` };
+    return { error: `More than one conversation is called "${wanted}": ${found.conversations.slice(0, LISTED).map(entry => described(entry)).join('; ')}. Give its id.`, ...(found.exact ? {} : { partial: true as const }) };
   }
   const only = found.conversations[0]!;
   if (exact && !found.exact) {
-    return { error: `The only conversation like "${wanted}" is ${described(only)}. Give its id.` };
+    return { error: `The only conversation like "${wanted}" is ${described(only)}. Give its id.`, partial: true };
   }
   return { conversation: only, former: found.former ? wanted : null };
+}
+
+/// The conversation a deletion names, which cannot be taken back: by its id, or by its name to the letter,
+/// when no other has or had that name in any spacing or case, archived ones and other projects'
+/// too. Any other name only says which it may mean, all of those with that name.
+export function findToDelete(host: HostApi, names: Names, wanted: string): { conversation: Conversation } | { error: string } {
+  const all = reachable(host);
+  const byId = all.find(entry => entry.id === wanted.trim());
+  if (byId) return { conversation: byId };
+  const letters = (title: string) => title.toLowerCase().replace(/\s+/g, '');
+  const name = letters(wanted);
+  if (!name) return { error: 'Give the name or id of a conversation.' };
+  const called = all.filter(entry => [entry.title, ...names.former(entry)].some(title => letters(title) === name));
+  if (called.length === 1 && called[0]!.title === wanted) return { conversation: called[0]! };
+  const like = called.length ? called : all.filter(entry => letters(entry.title).includes(name));
+  const most = called.length || LISTED;
+  if (!like.length) return { error: `No conversation here is called "${wanted}". project_conversations lists them.` };
+  const listed = like.slice(0, most).map(entry => `${described(entry)}${entry.archivedAt ? ', archived' : ''}, last active ${entry.activityAt}`);
+  return { error: `Nothing was deleted: "${wanted}" is not, to the letter, the name of one conversation alone. It may mean ${listed.join('; ')}${like.length > most ? `; and ${like.length - most} more` : ''}. Give the id of the one the user named; ask them when it is not clear.` };
 }
 
 export function isExactMatch(entry: { id: string; title: string; former?: true }, wanted: string): boolean {
@@ -134,7 +155,7 @@ export type Found = { id: string; title: string; agent: string; cwd: string; rec
 
 export function lookup(host: HostApi, names: Names, wanted: string, coordinatorOf?: (cwd: string) => Conversation | null): Found {
   const matched = matches(host, names, '', wanted);
-  return (matched?.conversations ?? []).slice(0, 8).map(entry => {
+  return (matched?.conversations ?? []).slice(0, LISTED).map(entry => {
     const coordinator = entry.kind === 'project' ? coordinatorOf?.(entry.cwd) : null;
     const receiverId = coordinator && coordinator.id !== entry.id ? coordinator.id : entry.id;
     return { id: entry.id, title: entry.title, agent: entry.agent, cwd: entry.cwd, receiverId, ...(matched?.former ? { former: true as const } : {}) };
@@ -149,17 +170,21 @@ export function lookupProject(host: HostApi, project: string, coordinatorOf: (cw
 
 /// How long another machine has to answer what it has: a list of its projects, or a conversation.
 export const ASK_MS = 10_000;
+/// How long a machine that is not connected has to come back before a tool says so.
+export const READY_MS = 5_000;
 
 /// A conversation not found here, looked for on the other machines connected now: the one that
 /// has it, or what the agent is told instead, naming where each with that name is. By name it goes
 /// only to the one conversation called exactly that, once every machine answered: another
 /// machine's projects are not this one's, and what went there cannot be taken back.
 export async function findAway(host: HostApi, wanted: string): Promise<{ machine: MachineInfo; id: string; receiver: string; former: string | null } | { error: string }> {
-  const online = host.machines.list().filter(machine => machine.online);
+  const machines = host.machines.list();
+  const online = machines.filter(machine => machine.online);
+  const offline = machines.filter(machine => !machine.online).map(machine => machineName(host, machine));
   const asked = await Promise.all(online.map(machine =>
     within(host.machines.call<Found>(machine.id, 'find', { wanted }), ASK_MS).then(found => ({ machine, found }), () => ({ machine, found: null }))));
   const found = asked.flatMap(({ machine, found }) => (found ?? []).map(entry => ({ machine, entry })));
-  const silent = asked.filter(entry => !entry.found).map(entry => entry.machine.name);
+  const silent = asked.filter(entry => !entry.found).map(entry => machineName(host, entry.machine));
   const unasked = silent.length ? ` ${silent.join(', ')} could not be searched: not answering, or its Host is older than this one.` : '';
   const only = found.length === 1 ? found[0]! : null;
   if (only && (only.entry.id === wanted.trim() || (!silent.length && isExactMatch(only.entry, wanted)))) {
@@ -167,10 +192,10 @@ export async function findAway(host: HostApi, wanted: string): Promise<{ machine
   }
   if (found.length) {
     const which = only ? `The only conversation like "${wanted}" is` : `More than one conversation is called "${wanted}":`;
-    return { error: `${which} ${found.map(({ machine, entry }) => `${described(entry)} on ${machine.name}`).join('; ')}.${unasked} Give its id and its machine.` };
+    return { error: `${which} ${found.map(({ machine, entry }) => `${described(entry)} on ${machineName(host, machine)}`).join('; ')}.${unasked} Give its id and its machine.` };
   }
-  const where = ['here', ...online.filter(machine => !silent.includes(machine.name)).map(machine => machine.name)];
-  return { error: `No conversation is called "${wanted}" ${where.length > 1 ? `${where.slice(0, -1).join(', ')} or on ${where.at(-1)}` : 'here'}.${unasked} project_conversations lists them.` };
+  const where = ['here', ...online.map(machine => machineName(host, machine)).filter(name => !silent.includes(name))];
+  return { error: `No conversation is called "${wanted}" ${where.length > 1 ? `${where.slice(0, -1).join(', ')} or on ${where.at(-1)}` : 'here'}.${unasked}${offline.length ? ` Offline, so not searched: ${offline.join(', ')}.` : ''} project_conversations lists them.` };
 }
 
 /// Confirms the target id and actual receiver (coordinator when redirected, or null when starting a
@@ -262,7 +287,7 @@ export async function projects(host: HostApi, names: Names, self: Conversation |
         inDetail(conversation, index) ? entry(names, conversation, self?.id ?? null) : { conversationId: conversation.id, title: conversation.title }))
     };
   }));
-  return listed.filter(Boolean);
+  return listed.filter(entry => entry !== null);
 }
 
 function summary(conversations: Conversation[]) {

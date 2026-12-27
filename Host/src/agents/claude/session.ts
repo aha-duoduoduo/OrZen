@@ -42,7 +42,9 @@ interface SavedState {
 export class ClaudeSession implements AgentSession {
   readonly nativeId: string;
   readonly canSteer = true;
-  readonly model: string | null;
+  /// What it runs: the model chosen, then the one Claude Code names as each turn starts, its own
+  /// too; null for the default not yet named.
+  model: string | null;
   get backgroundWork(): boolean { return this.#tasks || this.#wakeups; }
   get wakeupsOnly(): boolean { return this.#wakeups && !this.#tasks; }
   #tasks = false;
@@ -230,6 +232,7 @@ export class ClaudeSession implements AgentSession {
     if (settings.model !== undefined) {
       const chosen = namedModel(settings.model) ?? await defaultClaudeModel(await this.#environment(), this.#cwd, Boolean(this.#remote));
       await this.#query.setModel(chosen);
+      this.model = namedModel(settings.model);
     }
     if (settings.effort === null) return 'restart';
     if (settings.effort !== undefined) await this.#query.applyFlagSettings({ effortLevel: settings.effort as EffortLevel });
@@ -315,6 +318,7 @@ export class ClaudeSession implements AgentSession {
         const events = this.#mapper.map(message);
         for (const mapped of events) {
           const event = this.#modeChange(mapped);
+          if (event.type === 'info' && event.model) this.model = event.model;
           if (event.type !== 'result') {
             this.#emit(event);
             if (compacted(event)) void this.#reportContext();

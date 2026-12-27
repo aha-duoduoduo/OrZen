@@ -1,5 +1,6 @@
 import type { AnsweredTo, Continuation, Conversation, Failure, Item, ItemStatus, MediaRef, ModelUsage, Sender, Turn, TurnInput, TurnStatus } from '../../contracts/records.ts';
 import type { Writer } from '../../store/writer.ts';
+import { commandTasks, tellsOfCommands } from '../command-tasks.ts';
 import { conversation, newTurn, now, queued, turn } from './common.ts';
 import { refreshStatus } from './conversations.ts';
 import { appendItem, withdrawItem } from './items.ts';
@@ -37,7 +38,9 @@ export function startTurn(tx: Writer, turnId: string, delivery: 'started' | 'que
     data: { text: current.input.text, attachments: current.input.attachments, from: current.from, delivery }
   });
   const turn = tx.putTurn({ ...current, status: 'running', userItemId: userItem.id, startedAt: time });
-  tx.putConversation({ ...noticed(conversation(tx, current.conversationId)), queueHeld: false, activityAt: time });
+  // What its commands came to starts no queue the user holds, as no turn an agent begins does.
+  const owner = noticed(conversation(tx, current.conversationId));
+  tx.putConversation({ ...owner, queueHeld: tellsOfCommands(current) && owner.queueHeld, activityAt: time });
   refreshStatus(tx, current.conversationId);
   return { turn, userItem };
 }
@@ -47,6 +50,14 @@ export function requeueTurn(tx: Writer, running: Turn): void {
   if (running.userItemId) withdrawItem(tx, running.userItemId);
   tx.putTurn({ ...running, status: 'queued', threadId: null, userItemId: null, startedAt: null });
   refreshStatus(tx, running.conversationId);
+}
+
+/// A result of its commands that could not go to the agent, whose machine is away: taken back, as
+/// it is sent again once that machine is there.
+export function withdrawTurn(tx: Writer, running: Turn): void {
+  requeueTurn(tx, running);
+  tx.putTurn({ ...queued(tx, running.id), status: 'cancelled', completedAt: now() });
+  tx.putConversation({ ...conversation(tx, running.conversationId), continues: 'background' });
 }
 
 export function recordTurnRun(
@@ -198,7 +209,11 @@ export function endTurn(tx: Writer, turnId: string, outcome: TurnOutcome): Turn 
     completedAt: time
   });
   if (thread && !outcome.unsent) turnSeen(tx, thread, current);
-  const continues = outcome.status === 'completed' ? continuation(tx, owner, outcome.background ?? null) : null;
+  // A restart of the machine its agent runs on, or of this Host, leaves its commands to be told of.
+  const commands = outcome.failure?.class === 'host_restart' && commandTasks(tx.read, owner.id).length > 0;
+  // A stop leaves what runs in the background running; nothing else goes on after it.
+  const left = outcome.status === 'interrupted' && outcome.background === 'background';
+  const continues = outcome.status === 'completed' ? continuation(tx, owner, outcome.background ?? null) : commands || left ? 'background' : null;
   tx.putConversation({ ...owner, activityAt: time, lastTurnStatus: outcome.status, continues, ...told(tx, ended, owner, time) });
   refreshStatus(tx, current.conversationId);
   if (owner.parentId) refreshContinuation(tx, owner.parentId);

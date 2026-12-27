@@ -1,10 +1,10 @@
 // A Pi extension the Host loads into every Pi session (`pi -e`). Pi's bash tool waits for a command
 // however long it takes, with no timeout unless the model asks for one, so one that hangs holds
 // the session forever. This replaces how the tool runs a command, keeping everything else of Pi's
-// tool: see `background-commands.ts`. It runs inside Pi, not the Host.
+// tool: see `../../background-commands.ts`. It runs inside Pi, not the Host.
 
 import { createBashToolDefinition, getShellConfig } from '@earendil-works/pi-coding-agent';
-import { alreadyRunningNote, BackgroundCommands, MISTAKEN_TIMEOUT, movedNote, type BackgroundCommand } from './background-commands.ts';
+import { alreadyRunningNote, BackgroundCommands, CUT_SHORT, MISTAKEN_TIMEOUT, movedNote, type MovedCommand } from '../../background-commands.ts';
 import { NoteQueue } from './notes.ts';
 import { BACKGROUND_MESSAGE, BACKGROUND_STATUS } from './protocol.ts';
 
@@ -50,7 +50,7 @@ export default function backgroundBash(pi: Api): void {
   });
   const commands = new BackgroundCommands({
     limits, notify: note => notes.add(note),
-    count: running => context?.ui.setStatus(BACKGROUND_STATUS, running ? String(running) : undefined)
+    count: running => context?.ui.setStatus(BACKGROUND_STATUS, running.length ? String(running.length) : undefined)
   });
   pi.on('agent_start', () => notes.running(true));
   pi.on('agent_settled', () => notes.running(false));
@@ -84,20 +84,22 @@ export default function backgroundBash(pi: Api): void {
       const cwd = ctx.cwd ?? process.cwd();
       const running = commands.running(input.command, cwd);
       if (running) return { content: [{ type: 'text', text: alreadyRunningNote(running) }], details: undefined, isError: true };
-      let moved: BackgroundCommand | undefined;
+      let moved: MovedCommand | undefined;
+      let cutShort = false;
       const tool = createBashToolDefinition(cwd, {
         operations: {
           exec: async (command: string, directory: string, options: Parameters<BackgroundCommands['run']>[3]) => {
             const result = await commands.run(getShellConfig(), command, directory, options);
             moved = result.moved;
+            cutShort = result.cutShort === true;
             return result;
           }
         }
       });
       const result = await tool.execute(id, input, signal, onUpdate, ctx) as ToolContent;
-      if (!moved) return result;
+      if (!moved && !cutShort) return result;
       const ignored = input.timeout !== undefined && input.timeout >= MISTAKEN_TIMEOUT ? input.timeout : null;
-      const note = movedNote(moved, commands.moveAfterSeconds, ignored);
+      const note = moved ? movedNote(moved, commands.moveAfterSeconds, ignored) : CUT_SHORT;
       const text = result.content[0]?.text;
       return {
         ...result,

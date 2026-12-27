@@ -4,14 +4,41 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 SOURCE="$ROOT/Tunnel"
 export PATH="/usr/local/bin:/opt/homebrew/bin:$PATH" GOTOOLCHAIN=auto GOFLAGS=-trimpath
 WHAT="${1:-all}"
+STAMP="$(cd "$ROOT" && files="$(git ls-files -co --exclude-standard -- Tunnel ':!:Tunnel/dist' | sort -u | grep -vxF -f <(git ls-files -d -- Tunnel; echo))" \
+  && { echo "$files"; echo "$files" | git hash-object --stdin-paths; } | shasum | cut -c1-16)"
+MAIN="$(dirname "$(git -C "$ROOT" rev-parse --path-format=absolute --git-common-dir)")"
+
+# current <folder> <mark>: the folder was built from these sources, as its mark says. A worktree
+# takes a copy of the main checkout's folder when that was built from the same sources, and builds
+# its own when not: built only when missing, the programs stayed at the Tailcat of their first
+# build after go.mod moved on. A copy, not a link: the main checkout may build again meanwhile,
+# and the relay is written into Tunnel/dist. Its mark is checked before and after copying.
+current() {
+  local folder="$1" mark="$1/$2" copy
+  if [ -L "$ROOT/$folder" ]; then rm "$ROOT/$folder"; fi
+  [ "$(cat "$ROOT/$mark" 2>/dev/null)" = "$STAMP" ] && return 0
+  [ "$MAIN" != "$ROOT" ] && [ "$(cat "$MAIN/$mark" 2>/dev/null)" = "$STAMP" ] || return 1
+  copy="$(mktemp -d)"
+  if cp -Rc "$MAIN/$folder/" "$copy/" 2>/dev/null && [ "$(cat "$copy/$2" 2>/dev/null)" = "$STAMP" ] \
+    && [ "$(cat "$MAIN/$mark" 2>/dev/null)" = "$STAMP" ]; then
+    rm -rf "${ROOT:?}/$folder"
+    mv "$copy" "$ROOT/$folder"
+    return 0
+  fi
+  rm -rf "$copy"
+  return 1
+}
 
 host_programs() {
+  current Host/tunnel .source && return 0
   mkdir -p "$ROOT/Host/tunnel"
+  rm -f "$ROOT/Host/tunnel/.source"
   local target os arch
   for target in darwin/arm64/darwin-arm64 linux/amd64/linux-x64 linux/arm64/linux-arm64; do
     IFS=/ read -r os arch name <<< "$target"
     (cd "$SOURCE" && CGO_ENABLED=0 GOOS="$os" GOARCH="$arch" go build -ldflags='-s -w' -o "$ROOT/Host/tunnel/orzen-tunnel-$name" ./cmd/orzen-tunnel)
   done
+  echo "$STAMP" > "$ROOT/Host/tunnel/.source"
 }
 
 library() {
@@ -33,7 +60,9 @@ MODULE
 }
 
 app_library() {
+  current Tunnel/dist .app-source && return 0
   local dist="$SOURCE/dist" work
+  rm -f "$dist/.app-source"
   work="$(mktemp -d)"
   trap 'rm -rf "$work"' RETURN
   library darwin arm64-apple-macos26.0 macosx "$work/macos"
@@ -46,6 +75,7 @@ app_library() {
     -library "$work/ios/libOrZenTunnel.a" -headers "$work/ios/Headers" \
     -library "$work/simulator/libOrZenTunnel.a" -headers "$work/simulator/Headers" \
     -output "$dist/OrZenTunnel.xcframework" >/dev/null
+  echo "$STAMP" > "$dist/.app-source"
 }
 
 relay_packages() {

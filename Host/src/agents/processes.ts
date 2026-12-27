@@ -10,6 +10,12 @@ import { stopProcess } from '../contracts/line-process.ts';
 const LEFTOVER_GRACE_MS = 3_000;
 const STOP_GRACE_MS = 1_000;
 
+interface ProcessNote {
+  agent: string;
+  start: string;
+  group?: true;
+}
+
 /// The processes of this Host's agents, each noted in a file of its own named by its process ID,
 /// so that a Host which was killed leaves the next one a list of what it ran. An agent does not
 /// end with its Host: Claude Code goes on with its turn for minutes (2026-12-12), while the next
@@ -33,22 +39,44 @@ export class AgentProcesses {
       this.#running.delete(child);
       rmSync(file, { force: true });
     });
-    void startOf(pid).then(start => {
-      if (!start || !this.#running.has(child)) return;
-      mkdirSync(this.#folder, { recursive: true });
-      writeFileSync(file, JSON.stringify({ agent, start }));
-    }).catch(error => this.#log('agent.process.note.failed', { agent, error: String(error) }));
+    this.#note(pid, { agent }, () => this.#running.has(child));
   }
 
+  /// A command in a process group of its own, which goes on after a Host that was killed as an
+  /// agent does. What it returns says that all of the group has ended.
+  trackGroup(child: ChildProcess): () => void {
+    const { pid } = child;
+    if (pid === undefined) return () => undefined;
+    let running = true;
+    this.#note(pid, { agent: 'command', group: true }, () => running);
+    return () => {
+      running = false;
+      rmSync(join(this.#folder, String(pid)), { force: true });
+    };
+  }
+
+  #note(pid: number, note: Omit<ProcessNote, 'start'>, running: () => boolean): void {
+    void startOf(pid).then(start => {
+      if (!start || !running()) return;
+      mkdirSync(this.#folder, { recursive: true });
+      writeFileSync(join(this.#folder, String(pid)), JSON.stringify({ ...note, start } satisfies ProcessNote));
+    }).catch(error => this.#log('agent.process.note.failed', { agent: note.agent, error: String(error) }));
+  }
+
+  /// Ends what the last Host left running. A group is ended only while the process that began it is
+  /// still the same one: with that gone, its number says nothing sure of whose the others are.
   async endLeftovers(): Promise<void> {
     const own = new Set([...this.#running.keys()].map(child => child.pid));
     await Promise.all(notes(this.#folder).filter(pid => !own.has(pid)).map(async pid => {
       const file = join(this.#folder, String(pid));
       try {
-        const { agent, start } = JSON.parse(readFileSync(file, 'utf8')) as { agent: string; start: string };
+        const { agent, start, group } = JSON.parse(readFileSync(file, 'utf8')) as ProcessNote;
         if (start === await startOf(pid)) {
           const began = Date.now();
-          if (signal(pid, 'SIGTERM') && !await gone(pid, LEFTOVER_GRACE_MS)) {
+          if (group) {
+            signal(-pid, 'SIGKILL');
+            await gone(-pid, LEFTOVER_GRACE_MS);
+          } else if (signal(pid, 'SIGTERM') && !await gone(pid, LEFTOVER_GRACE_MS)) {
             signal(pid, 'SIGKILL');
             await gone(pid, LEFTOVER_GRACE_MS);
           }

@@ -55,7 +55,10 @@ export interface MachineNetwork {
   readonly id: string;
   readonly name: string;
   list(): MachineInfo[];
+  /// By its id, or by a name only it has.
   find(idOrName: string): MachineInfo | null;
+  /// All it may mean: the one with that id, else those called that, else those once called that.
+  named(idOrName: string): MachineInfo[];
   ready(id: string, waitMs: number): Promise<boolean>;
   /// Calls `<namespace>.<method>` on that machine. It waits through a dropped connection, and
   /// fails when either Host restarted, as what the old process promised is gone.

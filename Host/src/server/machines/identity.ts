@@ -1,5 +1,6 @@
 import { createPrivateKey, createPublicKey, generateKeyPairSync, sign, verify, type KeyObject } from 'node:crypto';
 import type { CertificateBody, DeviceCertificateBody, Handover, HandoverBody, RevocationBody, Signed } from '../../contracts/machines.ts';
+import { makeCertificate, makeTlsKey, provenHost, tlsPoint, tlsStatement } from '../tls.ts';
 import { HostError } from '../../contracts/errors.ts';
 import type { Store } from '../../store/store.ts';
 
@@ -20,6 +21,7 @@ export class MachineIdentity {
   readonly hostId: string;
   #store: Store;
   #private: KeyObject | null = null;
+  #tls: { pem: string; key: KeyObject; publicKey: KeyObject } | null = null;
   #trusted: KeyObject[] | null = null;
 
   constructor(store: Store, hostId: string) {
@@ -156,6 +158,26 @@ export class MachineIdentity {
     return changed;
   }
 
+  /// What this Host speaks TLS with: a key of its own, and a certificate that says whose it is once
+  /// the owner enrolled it. Made anew whenever that changes; the key stays.
+  tls(): { key: string; cert: string } {
+    const { pem, key, publicKey: open } = this.#tlsKey();
+    const signature = sign(null, tlsStatement(this.hostId, tlsPoint(open)), this.#privateKey()).toString('base64url');
+    const certificate = this.certificate;
+    return { key: pem, cert: makeCertificate(key, open, certificate && { certificate, handovers: this.handovers(), signature }) };
+  }
+
+  get tlsPoint(): string {
+    return tlsPoint(this.#tlsKey().publicKey);
+  }
+
+  /// Whether a TLS certificate is of the owner's machine `hostId`.
+  isTlsOf(hostId: string, raw: Buffer): boolean {
+    const owner = this.owner;
+    if (!owner || this.revoked(hostId)) return false;
+    return provenHost(raw, [owner, ...this.former()], (key, signed) => signedBody(publicKey(key), signed))?.hostId === hostId;
+  }
+
   prove(nonce: string, to: string): string {
     return sign(null, Buffer.from(`${PROOF}:${nonce}:${to}`), this.#privateKey()).toString('base64url');
   }
@@ -178,6 +200,17 @@ export class MachineIdentity {
     }
     this.#private = createPrivateKey(pem);
     return this.#private;
+  }
+
+  #tlsKey(): { pem: string; key: KeyObject; publicKey: KeyObject } {
+    if (this.#tls) return this.#tls;
+    let pem = this.#get<string>('tls');
+    if (!pem) {
+      pem = makeTlsKey();
+      this.#set('tls', pem);
+    }
+    this.#tls = { pem, key: createPrivateKey(pem), publicKey: createPublicKey(pem) };
+    return this.#tls;
   }
 
   #verified<T>(signed: unknown): T | null {

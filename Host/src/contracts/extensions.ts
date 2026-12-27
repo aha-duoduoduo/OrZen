@@ -23,12 +23,21 @@ export interface ConversationEvidence {
   files: { path: string; cwd: string | null; changed: boolean }[];
 }
 
+/// `fromUser`: only what an app sent for the user. An imported session has no app: an agent may have
+/// started it.
+export interface SearchOnly {
+  cwd?: string;
+  fromUser?: boolean;
+}
+
 export interface HostReader {
   conversation(id: string): Conversation | null;
   requireConversation(id: unknown): Conversation;
   conversations(options?: { includeArchived?: boolean }): Conversation[];
   conversationCatalog(): Iterable<ConversationOutline>;
   conversationIds(): string[];
+  /// The ids of the owner's devices this Host lets in.
+  devices(): string[];
   firstMessage(conversationId: string): string | null;
   conversationEvidence(conversationId: string): ConversationEvidence;
   turn(id: string): Turn | null;
@@ -45,9 +54,11 @@ export interface HostReader {
   conversationTurns(conversationId: string): Turn[];
   turnItems(turnId: string, kind: string): Item[];
   nextTaskDue(): number | null;
-  searchStretch(text: string, below: number | null, span: number, cwd?: string): { found: { item: Item; row: number }[]; next: number | null };
+  searchStretch(text: string, below: number | null, span: number, only?: SearchOnly): { found: { item: Item; row: number }[]; next: number | null };
   task(id: string): Task | null;
   openTasks(conversationId: string): Task[];
+  /// Whether its agent has work in the background, which ends when the conversation is archived.
+  backgroundTasks(conversationId: string): boolean;
   projectName(cwd: string): string;
 }
 
@@ -216,9 +227,13 @@ export interface ConversationExport {
 
 export interface ExtensionMachines {
   list(): MachineInfo[];
+  /// By its id, or by a name only it has.
   find(idOrName: string): MachineInfo | null;
+  /// All it may mean: the one with that id, else those called that, else those once called that.
+  named(idOrName: string): MachineInfo[];
   ready(id: string, waitMs: number): Promise<boolean>;
-  call<T = any>(id: string, method: string, params?: unknown): Promise<T>;
+  /// One whose `signal` aborts before it reached that machine does not reach it later.
+  call<T = any>(id: string, method: string, params?: unknown, signal?: AbortSignal): Promise<T>;
   note(id: string, method: string, params?: unknown): void;
   handle(handlers: MachineHandlers): void;
   on(event: MachineEvent, listener: (machine: MachineInfo) => void): void;

@@ -58,6 +58,9 @@ export interface NetworkOptions {
   source: boolean;
   log: Log;
   revoked?: (id: string) => void;
+  removed?: () => void;
+  /// Whose this Host is changed, and with it what its TLS certificate says.
+  identified?: () => void;
 }
 
 /// This Host's connections to the owner's other machines (docs/cross-machine-conversations.md).
@@ -84,7 +87,7 @@ export class Machines implements MachineNetwork {
     this.id = options.hostId;
     this.#name = options.name;
     this.identity = new MachineIdentity(options.store, options.hostId);
-    this.#routes = new Routes(options.log);
+    this.#routes = new Routes(options.log, (hostId, certificate) => this.identity.isTlsOf(hostId, certificate));
     this.handle('machines', {
       call: (from, method) => {
         if (method !== 'ticket') throw new Error(`不支持 machines.${method}`);
@@ -128,6 +131,7 @@ export class Machines implements MachineNetwork {
     const before = this.identity.owner;
     this.identity.enroll(owner, certificate);
     if (before && before !== this.identity.owner) for (const peer of [...this.#peers.values()]) this.#remove(peer, '主人换了');
+    this.#options.identified?.();
     this.identity.learn(machines);
     this.#options.log('machines.enrolled', { machines: this.identity.machines().length });
     if (this.#started) this.start();
@@ -152,11 +156,18 @@ export class Machines implements MachineNetwork {
   }
 
   find(idOrName: string): MachineInfo | null {
+    const named = this.named(idOrName);
+    return named.length === 1 ? named[0]! : null;
+  }
+
+  named(idOrName: string): MachineInfo[] {
     const wanted = idOrName.trim().toLowerCase();
     const machines = this.list();
-    return machines.find(machine => machine.id === idOrName || machine.name.toLowerCase() === wanted)
-      ?? machines.find(machine => this.#known(machine.id)?.formerly?.some(name => name.toLowerCase() === wanted))
-      ?? null;
+    const byId = machines.find(machine => machine.id === idOrName.trim());
+    if (byId) return [byId];
+    const current = machines.filter(machine => machine.name.toLowerCase() === wanted);
+    return current.length ? current
+      : machines.filter(machine => this.#known(machine.id)?.formerly?.some(name => name.toLowerCase() === wanted));
   }
 
   async ready(id: string, waitMs: number): Promise<boolean> {
@@ -197,7 +208,7 @@ export class Machines implements MachineNetwork {
     let failure: unknown = new Error('不知道这台主机的地址');
     for (const route of this.#known(id)?.routes ?? []) {
       try {
-        return await this.#routes.fetch(route, path, { authorization: `Bearer ${ticket}` }, signal, this.#info(id).name);
+        return await this.#routes.fetch(route, id, path, { authorization: `Bearer ${ticket}` }, signal, this.#info(id).name);
       } catch (error) {
         failure = error;
       }
@@ -252,7 +263,7 @@ export class Machines implements MachineNetwork {
   }
 
   async #connect(route: string, expected: string): Promise<void> {
-    const { socket, handshake } = await this.#routes.open(route, this.#peers.get(expected)?.name);
+    const { socket, handshake } = await this.#routes.open(route, expected, this.#peers.get(expected)?.name);
     try {
       const { challenge } = await handshake.next<{ challenge: { nonce: string; hostId: string } }>();
       if (challenge?.hostId !== expected) throw new Error('这条路线上是另一台主机');
@@ -426,6 +437,8 @@ export class Machines implements MachineNetwork {
     if (!revoked) return false;
     if (revoked === this.id) {
       for (const peer of [...this.#peers.values()]) this.#remove(peer, '这台主机已被移除');
+      this.#options.identified?.();
+      this.#options.removed?.();
       this.#options.log('machines.revoked', { machine: 'here' });
       return true;
     }
@@ -439,6 +452,7 @@ export class Machines implements MachineNetwork {
 
   #handedOver(handover: unknown, machines: unknown): boolean {
     if (!this.identity.handover(handover)) return false;
+    this.#options.identified?.();
     this.identity.learn(machines);
     this.#options.log('machines.handover', { machines: this.identity.machines().length });
     for (const other of this.#peers.values()) if (other.socket) other.channel.note('machines.handover', { handover, machines: this.identity.machines() });

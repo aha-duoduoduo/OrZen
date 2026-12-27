@@ -68,12 +68,16 @@ final class VoiceRecorder: @unchecked Sendable {
         engine.inputNode.removeTap(onBus: 0)
     }
 
+    /// No samples come once this returns: taking the tap off waits for the buffer being handed over
+    /// (macOS 27.3, 2026-12-26: 60 stops, none came after).
     func stop() {
-        if let file {
-            file.stop()
-            return
-        }
-        removeTap()
+        if let file { file.stop() } else { removeTap() }
+    }
+
+    /// Gives the microphone back, so other apps' sound goes on. On the phone it can take a while,
+    /// and the recognition need not wait for it: after `stop`, not in it.
+    func close() {
+        guard file == nil else { return }
         engine.stop()
         #if os(iOS)
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)

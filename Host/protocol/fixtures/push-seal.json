@@ -1,0 +1,30 @@
+{
+  "root": "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff",
+  "host": "id-2",
+  "key": "538f334838e9e610a9cb13241775188ef0bbf382a07cf1789e6c3e3db8695cf1",
+  "nonce": "0102030405060708090a0b0c",
+  "notice": {
+    "bound": [
+      "notice",
+      "id-2",
+      "id-3",
+      "request.opened",
+      "id-4"
+    ],
+    "text": "{\"title\":\"写一份报告\",\"subtitle\":\"聊天 · test-mac\",\"body\":\"需要你的确认\\nWrite\"}",
+    "sealed": "1AQIDBAUGBwgJCgsMUoIPrmw7hEu5VAIpQQ9f9+T56LiZ6F0b+bqJ0wkqc66V3oVwtWaGRuPkAYIY6Xjn6zWrWUJ53vY9Uq++lxGESGc11l6tcrrG/QTQc9vpUOD6IvtB2gwHez7zrVEsju46mDiylTCYw074uOVdYzI="
+  },
+  "live": {
+    "bound": [
+      "live",
+      "id-2",
+      "id-3",
+      "id-4",
+      "id-5",
+      "permission",
+      "allow,deny"
+    ],
+    "text": "{\"title\":\"OrZen\",\"agents\":[\"claude 2\",\"codex 1\"],\"icon\":\"0123456789abcdef01234567\",\"from\":\"写一份报告\",\"action\":\"file_change\",\"detail\":\"Write\"}",
+    "sealed": "1AQIDBAUGBwgJCgsMUoIPrmw7hEu5VKjdgo6JVSxgNDl2I8z5UaL+0xkzcK+Yz8kntXCGzQ0KgV6R+JgN52OnSVk6ka18QLKuxkrVB3I3zdZTkTYFGtBc4Q9H4TFsrj/NGCIGQW6g+9GIatHuR7I4OT4t7Oo9n6vuQae9vvasCyN1QQydTXM5B0p4dE0+WWvIwt/1OeI8zW6M1SNmLTcoFgATGO+/zLfNA2cdO0R0yQw="
+  }
+}

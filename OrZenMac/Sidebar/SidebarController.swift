@@ -86,7 +86,8 @@ final class SidebarController: NSViewController, NSTableViewDataSource, NSTableV
         top.device.onPick = { [weak self] scope in self?.app.listScope = scope }
         top.device.action = { [weak self] in self?.showMachines() }
         top.settings.action = { [weak self] in
-            let selector = self?.top.settings.badged == true ? #selector(AppDelegate.showUpdates(_:)) : #selector(AppDelegate.showSettings(_:))
+            let selector = self?.app.updateWaiting == true ? #selector(AppDelegate.showUpdates(_:))
+                : VoiceUpdateCheck.shared.isWaiting ? #selector(AppDelegate.showVoiceUpdates(_:)) : #selector(AppDelegate.showSettings(_:))
             NSApp.sendAction(selector, to: nil, from: nil)
         }
         top.search.action = { [weak self] in self?.ui.paletteOpen = true }
@@ -126,7 +127,7 @@ final class SidebarController: NSViewController, NSTableViewDataSource, NSTableV
         }
         updatesBadge = Observing { [weak self] in
             guard let self else { return }
-            let waiting = self.app.updateWaiting
+            let waiting = self.app.updateWaiting || VoiceUpdateCheck.shared.isWaiting
             guard waiting != self.top.settings.badged else { return }
             self.top.settings.badged = waiting
             self.top.settings.setAccessibilityValue(waiting ? String(localized: "有更新") : nil)

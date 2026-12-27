@@ -37,7 +37,8 @@ public final class HostConnection {
 
     let token: @Sendable () -> String?
     private let clientName: String
-    let session = URLSession(configuration: .ephemeral)
+    private let pins: HostPins
+    let session: URLSession
     private var socket: URLSessionWebSocketTask?
     private var nextId = 1
     private var pending: [Int: CheckedContinuation<Data, Error>] = [:]
@@ -80,7 +81,11 @@ public final class HostConnection {
         address = routes[0]
         self.clientName = clientName
         self.token = token
+        pins = HostPins()
+        session = URLSession(configuration: .ephemeral, delegate: pins, delegateQueue: nil)
     }
+
+    deinit { session.invalidateAndCancel() }
 
     /// More routes learned while connected: the connection stays as it is, unless its route is gone;
     /// on a later route than the first, the earlier ones are tried now, as a new address may lead home.
@@ -133,18 +138,18 @@ public final class HostConnection {
         // which `hello` would tell only after being handed it.
         let routes = self.routes
         vetting = Task { [weak self] in
-            let answers = Self.answers(routes, hostId: hostId)
-            var failure = String(localized: "连不上这个地址", bundle: .module)
+            let answers = Self.answers(routes, hostId: hostId, token: token)
+            var failure: Error = URLError(.cannotConnectToHost)
             for await answer in answers.stream {
                 guard let local = answer.local else {
-                    failure = answer.failure ?? failure
+                    failure = Self.telling(failure, answer.failure)
                     continue
                 }
                 answers.cancel()
                 guard let self, !Task.isCancelled else { return }
                 self.vetting = nil
                 self.url = answer.route
-                self.address = local
+                self.reach(local, as: answer.key)
                 self.open(token: token)
                 if Self.isTunnel(answer.route) { self.tryEarlierRoutes() }
                 return
@@ -152,22 +157,26 @@ public final class HostConnection {
             answers.cancel()
             guard let self, !Task.isCancelled else { return }
             self.vetting = nil
-            self.routeFailed(HostErrorBody(code: "offline", message: failure))
+            self.routeFailed(failure)
         }
     }
 
     private func connectInOrder(token: String) {
         url = routes[min(routeIndex, routes.count - 1)]
         address = url
-        guard Self.isTunnel(url) else { return open(token: token) }
+        // Nothing to ask first: the address is this device's own.
+        guard Self.isTunnel(url) || url.scheme == "wss" else { return open(token: token) }
         let route = url
         vetting = Task { [weak self] in
             do {
-                guard let open = Self.openTunnel else { throw URLError(.unsupportedURL) }
-                let local = try await open(route)
+                let (local, key) = if Self.isTunnel(route) {
+                    (try await Self.tunnel(route), nil as Data?)
+                } else {
+                    (route, try await HostTrust.check(route, hostId: nil, token: token, timeout: TimeInterval(Self.routeTimeout.components.seconds)).key)
+                }
                 guard let self, !Task.isCancelled else { return }
                 self.vetting = nil
-                self.address = local
+                self.reach(local, as: key)
                 self.open(token: token)
             } catch {
                 guard let self, !Task.isCancelled else { return }
@@ -177,20 +186,29 @@ public final class HostConnection {
         }
     }
 
-    public struct Answer: Sendable {
-        public var route: URL
-        public var local: URL?
-        public var failure: String?
+    private func reach(_ local: URL, as key: Data?) {
+        address = local
+        pins.set(key, at: local)
     }
 
-    public nonisolated static func answers(_ routes: [URL], hostId: String) -> (stream: AsyncStream<Answer>, cancel: @Sendable () -> Void) {
+    struct Answer: Sendable {
+        var route: URL
+        var local: URL?
+        /// The TLS key the machine showed is its own (`HostTrust`).
+        var key: Data?
+        var failure: Error?
+    }
+
+    nonisolated static func answers(_ routes: [URL], hostId: String, token: String?) -> (stream: AsyncStream<Answer>, cancel: @Sendable () -> Void) {
         let (stream, continuation) = AsyncStream.makeStream(of: Answer.self)
         let asking = routes.map { route in
             Task {
                 do {
-                    continuation.yield(Answer(route: route, local: try await probe(route, hostId: hostId)))
+                    let local = isTunnel(route) ? try await tunnel(route) : route
+                    let checked = try await HostTrust.check(local, hostId: hostId, token: token, timeout: TimeInterval(answerTimeout.components.seconds))
+                    continuation.yield(Answer(route: route, local: local, key: checked.key))
                 } catch {
-                    continuation.yield(Answer(route: route, failure: describe(error, response: nil)))
+                    continuation.yield(Answer(route: route, failure: error))
                 }
             }
         }
@@ -204,32 +222,23 @@ public final class HostConnection {
         })
     }
 
-    private nonisolated static func probe(_ route: URL, hostId: String) async throws -> URL {
-        var local = route
-        if isTunnel(route) {
-            guard let open = openTunnel else { throw URLError(.unsupportedURL) }
-            local = try await open(route)
+    /// Which of two routes' failures to show: what a machine that answered was found to be, before an
+    /// address that led nowhere, which takes longest to tell.
+    private nonisolated static func telling(_ one: Error, _ other: Error?) -> Error {
+        func rank(_ error: Error) -> Int {
+            switch (error as? HostErrorBody)?.code {
+            case nil, "offline": 0
+            case "version": 2
+            default: 1
+            }
         }
-        if let refusal = await refusal(of: local, for: hostId) { throw refusal }
-        return local
+        guard let other else { return one }
+        return rank(other) >= rank(one) ? other : one
     }
 
-    private nonisolated static func refusal(of route: URL, for hostId: String) async -> Error? {
-        guard var parts = URLComponents(url: route, resolvingAgainstBaseURL: false) else { return URLError(.badURL) }
-        parts.scheme = parts.scheme == "wss" ? "https" : "http"
-        parts.path = "/healthz"
-        parts.query = nil
-        guard let health = parts.url else { return URLError(.badURL) }
-        var request = URLRequest(url: health)
-        request.timeoutInterval = TimeInterval(answerTimeout.components.seconds)
-        do {
-            let (data, _) = try await URLSession.shared.data(for: request)
-            struct Health: Decodable { var id: String }
-            if (try? JSONDecoder().decode(Health.self, from: data))?.id == hostId { return nil }
-            return HostErrorBody(code: "invalid", message: String(localized: "这个地址连到了另一台主机", bundle: .module))
-        } catch {
-            return error
-        }
+    private nonisolated static func tunnel(_ route: URL) async throws -> URL {
+        guard let open = openTunnel else { throw URLError(.unsupportedURL) }
+        return try await open(route)
     }
 
     /// No route answered, or the one that did then failed. A machine not known yet goes on to its next
@@ -264,11 +273,11 @@ public final class HostConnection {
                 let hello = try await Task.detached { try JSONDecoder().decode(ResultEnvelope<HelloResult>.self, from: data).result }.value
                 guard self.socket === socket else { return }
                 if let expected = self.hostId, expected != hello.host.id {
-                    throw HostErrorBody(code: "invalid", message: String(localized: "这个地址连到了另一台主机", bundle: .module))
+                    throw HostTrust.otherMachine
                 }
                 guard Self.protocols.contains(hello.host.protocol) else {
                     throw HostErrorBody(code: "version", message: hello.host.protocol < Self.protocols.lowerBound
-                        ? String(localized: "这台主机的 Host 需要更新", bundle: .module)
+                        ? HostTrust.outdated.message
                         : String(localized: "OrZen 需要更新", bundle: .module))
                 }
                 self.hostId = hello.host.id
@@ -336,15 +345,15 @@ public final class HostConnection {
     private func askRoutes(silent socket: URLSessionWebSocketTask) {
         guard self.socket === socket, rescue == nil else { return }
         guard let hostId else { return drop(socket, URLError(.timedOut)) }
-        let routes = self.routes
+        let routes = self.routes, token = self.token()
         rescue = Task { [weak self] in
-            let answers = Self.answers(routes, hostId: hostId)
+            let answers = Self.answers(routes, hostId: hostId, token: token)
             for await answer in answers.stream {
                 guard let local = answer.local else { continue }
                 answers.cancel()
                 guard let self, !Task.isCancelled, self.socket === socket else { return }
                 self.rescue = nil
-                self.takeOver(answer.route, local)
+                self.takeOver(answer.route, local, answer.key)
                 return
             }
             answers.cancel()
@@ -356,10 +365,10 @@ public final class HostConnection {
 
     private func tryEarlierRoutes() {
         guard probing == nil, let hostId, let index = routes.firstIndex(of: url), index > 0 else { return }
-        let current = url
+        let current = url, token = self.token()
         let earlier = Array(routes.prefix(index))
         probing = Task { [weak self] in
-            let answers = Self.answers(earlier, hostId: hostId)
+            let answers = Self.answers(earlier, hostId: hostId, token: token)
             for await answer in answers.stream {
                 guard let local = answer.local else { continue }
                 answers.cancel()
@@ -369,7 +378,7 @@ public final class HostConnection {
                 for _ in 0..<100 where self?.pending.isEmpty == false { try? await Task.sleep(for: .milliseconds(100)) }
                 guard let self, !Task.isCancelled else { return }
                 self.probing = nil
-                if self.url == current, self.pending.isEmpty || self.state != .connected { self.takeOver(answer.route, local) }
+                if self.url == current, self.pending.isEmpty || self.state != .connected { self.takeOver(answer.route, local, answer.key) }
                 return
             }
             answers.cancel()
@@ -378,12 +387,12 @@ public final class HostConnection {
         }
     }
 
-    private func takeOver(_ route: URL, _ local: URL) {
+    private func takeOver(_ route: URL, _ local: URL, _ key: Data?) {
         guard let token = token(), !token.isEmpty else { return }
         let quietly = state == .connected
         if let socket { drop(socket, CancellationError(), reconnect: false) }
         url = route
-        address = local
+        reach(local, as: key)
         attempt = 0
         open(token: token, quietly: quietly)
     }
@@ -547,6 +556,7 @@ public final class HostConnection {
         switch (error as? URLError)?.code {
         case .cannotConnectToHost, .cannotFindHost, .dnsLookupFailed: return String(localized: "连不上这个地址", bundle: .module)
         case .timedOut: return String(localized: "主机没有回应", bundle: .module)
+        case .cancelled, .serverCertificateUntrusted, .secureConnectionFailed: return HostTrust.unconfirmed.message
         case .notConnectedToInternet, .networkConnectionLost: return String(localized: "网络断开了", bundle: .module)
         default: return error.localizedDescription
         }

@@ -1,9 +1,8 @@
 // End-to-end check of where conversations compact and of a compaction the Host asks for, against
 // the real agent on this machine (docs/compaction.md): a conversation set to compact early opens a
-// session told so (not Antigravity, which cannot be told), and the Host's /compact with what to
-// keep runs as its own turn, and, for Claude Code, a message that joins while it compacts waits for
-// the compaction and is answered in the same turn. Made-up
-// conversations only; a few cents each.
+// session told so, and the Host's /compact with what to keep runs as its own turn, and, for Claude
+// Code, a message that joins while it compacts waits for the compaction and is answered in the same
+// turn. Made-up conversations only; a few cents each.
 //
 //   COMPACT_AGENT=claude-code|codex|antigravity node --disable-warning=ExperimentalWarning scripts/compaction-e2e.ts
 import assert from 'node:assert/strict';
@@ -75,41 +74,39 @@ await runE2E('compaction', {
     assert.equal(await until(first.turnId, '第一轮'), 'completed');
     assert.equal(opened.at(-1)?.compactAt, null);
 
-    if (AGENT !== 'antigravity') {
-      step(`普通对话压缩点设成 ${COMPACT_AT}：普通对话下一轮重开并生效，协调对话仍保持 25 万`);
-      await client.call('agents.configure', { agent: AGENT, values: { compactAt: String(COMPACT_AT) } });
-      const second = await client.call('message.send', {
-        requestId: randomUUID(), conversationId,
-        text: 'The code word is 青山. Reply with the single word OK.'
-      });
-      assert.equal(await until(second.turnId, '第二轮'), 'completed');
-      assert.equal(opened.length, 2);
-      assert.equal(opened.at(-1)?.compactAt, COMPACT_AT);
-      await client.until(() => host.store.conversation(conversationId)!.context, '上下文用量', 60_000);
-      const raw = reported.at(-1);
-      console.log(`  Agent 报告的上下文：${raw?.usedTokens} / ${raw?.maxTokens}；对话里记的：${JSON.stringify(host.store.conversation(conversationId)!.context)}`);
-      // Claude Code measures against its compaction window, 33,000 above where it compacts.
-      if (AGENT === 'claude-code') assert.equal(raw?.maxTokens, COMPACT_AT + 33_000);
-      assert.ok((host.store.conversation(conversationId)!.context?.maxTokens ?? 0) <= COMPACT_AT, '圆环按压缩点算');
+    step(`普通对话压缩点设成 ${COMPACT_AT}：普通对话下一轮重开并生效，协调对话仍保持 25 万`);
+    await client.call('agents.configure', { agent: AGENT, values: { compactAt: String(COMPACT_AT) } });
+    const second = await client.call('message.send', {
+      requestId: randomUUID(), conversationId,
+      text: 'The code word is 青山. Reply with the single word OK.'
+    });
+    assert.equal(await until(second.turnId, '第二轮'), 'completed');
+    assert.equal(opened.length, 2);
+    assert.equal(opened.at(-1)?.compactAt, COMPACT_AT);
+    await client.until(() => host.store.conversation(conversationId)!.context, '上下文用量', 60_000);
+    const raw = reported.at(-1);
+    console.log(`  Agent 报告的上下文：${raw?.usedTokens} / ${raw?.maxTokens}；对话里记的：${JSON.stringify(host.store.conversation(conversationId)!.context)}`);
+    // Claude Code measures against its compaction window, 33,000 above where it compacts.
+    if (AGENT === 'claude-code') assert.equal(raw?.maxTokens, COMPACT_AT + 33_000);
+    assert.ok((host.store.conversation(conversationId)!.context?.maxTokens ?? 0) <= COMPACT_AT, '圆环按压缩点算');
 
-      const lead = await client.call('message.send', {
-        requestId: randomUUID(), create: { agent: AGENT, kind: 'project', cwd: project, ...(model ? { model } : {}), permissionMode: 'bypassPermissions' },
-        text: 'Reply with the single word OK.'
-      });
-      await client.call('conversation.watch', { id: lead.conversationId });
-      assert.equal(await until(lead.turnId, '协调对话第一轮'), 'completed');
-      assert.equal(opened.at(-1)?.compactAt, COMPACT_AT, '设成协调者前按普通对话');
-      host.store.write(tx => {
-        const record = host.store.conversation(lead.conversationId)!;
-        tx.putConversation({ ...record, ext: { ...record.ext, relay: { role: '测试协调', coordinator: true } } });
-      });
-      const leadNext = await client.call('message.send', {
-        requestId: randomUUID(), conversationId: lead.conversationId,
-        text: 'Reply with the single word OK.'
-      });
-      assert.equal(await until(leadNext.turnId, '协调对话第二轮'), 'completed');
-      assert.equal(opened.at(-1)?.compactAt, 250_000, '成为协调者后仍用协调者默认的 25 万');
-    }
+    const lead = await client.call('message.send', {
+      requestId: randomUUID(), create: { agent: AGENT, kind: 'project', cwd: project, ...(model ? { model } : {}), permissionMode: 'bypassPermissions' },
+      text: 'Reply with the single word OK.'
+    });
+    await client.call('conversation.watch', { id: lead.conversationId });
+    assert.equal(await until(lead.turnId, '协调对话第一轮'), 'completed');
+    assert.equal(opened.at(-1)?.compactAt, COMPACT_AT, '设成协调者前按普通对话');
+    host.store.write(tx => {
+      const record = host.store.conversation(lead.conversationId)!;
+      tx.putConversation({ ...record, ext: { ...record.ext, relay: { role: '测试协调', coordinator: true } } });
+    });
+    const leadNext = await client.call('message.send', {
+      requestId: randomUUID(), conversationId: lead.conversationId,
+      text: 'Reply with the single word OK.'
+    });
+    assert.equal(await until(leadNext.turnId, '协调对话第二轮'), 'completed');
+    assert.equal(opened.at(-1)?.compactAt, 250_000, '成为协调者后仍用协调者默认的 25 万');
 
     step('Host 发起压缩，附上保留什么');
     const compaction = await api.compact(conversationId, { instructions: 'Keep the code word.' });

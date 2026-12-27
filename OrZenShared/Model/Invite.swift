@@ -128,37 +128,41 @@ enum Invite {
                              tries: Int) async throws -> (Taken, Contents, String) {
         let unreachable = HostErrorBody(code: "offline", message: String(localized: "无法连接邀请中的主机。"))
         var refusal: HostErrorBody?
+        var outdated: HostErrorBody?
+        let session = HostTrust.unchecked()
+        defer { session.finishTasksAndInvalidate() }
         for attempt in 0..<max(tries, 1) {
             if attempt > 0 { try await Task.sleep(for: .seconds(2)) }
             var answered = true
             for text in invitation.routes {
                 try Task.checkCancellation()
-                guard let route = Route.url(text), let url = await Route.http(route, path: "/v2/invite") else {
+                guard let route = Route.url(text), let address = try? await Route.reachable(route), let url = Route.http(address, path: "/v2/invite") else {
                     answered = false
                     continue
                 }
                 do {
                     try Task.checkCancellation()
-                    let data = try await postJSON(["id": .string(id), "claim": .string(claim)], to: url, timeout: Route.timeout(route))
+                    let data = try await postJSON(["id": .string(id), "claim": .string(claim)], to: url, timeout: Route.timeout(route), session: session)
                     let taken = try JSONDecoder().decode(Taken.self, from: data)
                     let contents = try JSONDecoder().decode(Contents.self, from: try InviteSeal.open(taken.blob, secret: secret))
                     return (taken, contents, text)
                 } catch let error as HostErrorBody {
                     refusal = refusal ?? error
-                } catch is URLError {
+                } catch let error as URLError {
                     try Task.checkCancellation()
-                    answered = false
+                    if let old = await HostTrust.outdated(at: address, after: error, timeout: Route.timeout(route)) { outdated = old } else { answered = false }
                 } catch {
                     try Task.checkCancellation()
                 }
             }
             guard answered else { continue }
+            if let outdated { throw outdated }
             guard let refusal else { throw unreachable }
             if refusal.code == "not_found" {
                 throw HostErrorBody(code: refusal.code, message: String(localized: "邀请已过期或无法继续领取。请让邀请方重新发送邀请链接。"))
             }
             throw refusal
         }
-        throw unreachable
+        throw outdated ?? unreachable
     }
 }

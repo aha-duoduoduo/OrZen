@@ -512,6 +512,157 @@ test('the list names every machine, with no projects or offline, and a plain con
   assert.equal((await callTool(sender, 'conversation_send', { text: 'x' })).isError, true, '没有对象也没有标题');
 });
 
+// 2026-12-26: chats an agent started on another machine piled up there, as it could not archive them.
+test('an agent archives a conversation on another machine and brings it back; one unclear, running or out of reach stays as it is', async () => {
+  const { a, b } = await pair();
+  const start = async (on: typeof a, title: string) => {
+    const { conversationId } = await on.host.service.send({ requestId: `start:${title}`, from: user, create: { agent: 'claude', kind: 'chat' }, text: '甲乙丙丁' });
+    const session = on.claude.latest;
+    session.end();
+    await waitFor(() => on.host.store.conversation(conversationId)!.status === 'idle');
+    await on.host.service.update(conversationId, { title });
+    return { id: conversationId, session, archived: () => on.host.store.conversation(conversationId)!.archivedAt !== null };
+  };
+  const there = await start(b, '临时一');
+  const near = await start(a, '临时一号');
+  const self = await a.host.service.send({ requestId: 'self', from: user, create: { agent: 'claude', kind: 'project', cwd: folder('app') }, text: '戊己庚' });
+  const caller = a.claude.latest;
+  const ask = (conversation: string, more: Record<string, unknown> = {}) => callTool(caller, 'conversation_archive', { conversation, ...more });
+  const refused = async (reason: RegExp, conversation: string, more: Record<string, unknown> = {}) => {
+    const answer = await ask(conversation, more);
+    assert.equal(answer.isError, true, answer.text);
+    assert.match(answer.text, reason);
+  };
+
+  // The whole name is the one on B, though it is part of a name here.
+  const byName = await ask('临时一');
+  assert.deepEqual([byName.isError, byName.text], [false, '"临时一" on B is archived.']);
+  assert.deepEqual([there.archived(), near.archived()], [true, false]);
+  assert.match((await ask(there.id)).text, /was archived already/);
+  assert.equal((await ask(there.id, { archived: false })).text, '"临时一" on B is back from the archive.');
+  assert.equal(there.archived(), false);
+  await b.host.service.update(there.id, { title: '临时二' });
+  assert.equal((await ask('临时一', { machine: 'B' })).isError, false, 'a former name');
+  assert.equal(there.archived(), true);
+  await ask(there.id, { archived: false, machine: 'B' });
+
+  await refused(/Give its id/, '时二');
+  await refused(/Give its id/, '时二', { machine: 'B' });
+  await refused(/No conversation is called/, '临时二', { machine: 'A' });
+  await refused(/no machine named C/, '临时二', { machine: 'C' });
+  await refused(/That is this conversation/, self.conversationId);
+  const twin = await start(b, '临时二');
+  await refused(/More than one/, '临时二');
+  // Names here that only have it in them hide neither the one on B nor the two.
+  await start(a, '临时二号');
+  await refused(/More than one conversation is called "临时二".* on B/, '临时二');
+  await start(a, '临时二组');
+  await b.host.service.update(twin.id, { title: '临时三' });
+  assert.equal((await ask('临时二')).text, '"临时二" on B is archived.');
+  await ask(there.id, { archived: false });
+  await b.host.service.send({ requestId: 'again', from: user, conversationId: there.id, text: '辛壬' });
+  await refused(/正在运行|running/, there.id);
+  b.claude.latest.end();
+  await waitFor(() => b.host.store.conversation(there.id)!.status === 'idle');
+  const deleted = await callTool(caller, 'conversation_delete', { conversation: twin.id });
+  assert.equal(deleted.isError, true, 'deleting stays on this machine');
+  assert.equal(b.host.store.conversation(twin.id)!.deletedAt ?? null, null);
+
+  const call = a.host.machines.call.bind(a.host.machines);
+  a.host.machines.call = (async (id: string, method: string, params?: unknown, signal?: AbortSignal) => {
+    if (method === 'relay.archive') throw new Error('不支持 relay.archive');
+    return call(id, method, params, signal);
+  }) as typeof a.host.machines.call;
+  await refused(/older than archiving.*Nothing was changed/, there.id);
+  // B restarted before it answered: it may have done it.
+  a.host.machines.call = (async (id: string, method: string, params?: unknown, signal?: AbortSignal) => {
+    if (method === 'relay.archive') throw Object.assign(new Error('对方重启过'), { code: 'gone' });
+    return call(id, method, params, signal);
+  }) as typeof a.host.machines.call;
+  await refused(/not known whether/, there.id);
+  a.host.machines.call = call;
+
+  await b.host.close();
+  running.delete(b.host);
+  await waitFor(() => !a.host.machines.find(b.host.info.id)?.online, 10_000);
+  await refused(/Offline, so not searched: B\..*Nothing was changed/, there.id);
+  await refused(/B cannot be reached now\. Nothing was changed/, there.id, { machine: 'B' });
+  const back = await machine('B', b.config);
+  await waitFor(() => a.host.machines.find(b.host.info.id)?.online, 15_000);
+  assert.deepEqual([there.id, twin.id].map(id => back.host.store.conversation(id)!.archivedAt), [null, null]);
+});
+
+// 2026-12-27: found by a review; the name of a conversation on another machine, or of an archived
+// one, deleted the one here with that in its name, its subagents with it.
+test('an agent deletes a conversation by its id or a name only it has, whole; any other name deletes nothing and gives the ids', async () => {
+  const a = await machine('A');
+  const start = async (title: string, cwd: string) => {
+    const { conversationId } = await a.host.service.send({ requestId: crypto.randomUUID(), from: user, create: { agent: 'claude', kind: 'project', cwd }, text: '甲乙丙丁' });
+    a.claude.latest.end();
+    await waitFor(() => a.host.store.conversation(conversationId)!.status === 'idle');
+    await a.host.service.update(conversationId, { title });
+    return conversationId;
+  };
+  const near = await start('临时一号', folder('app'));
+  const old = await start('协调', folder('app'));
+  await a.host.service.update(old, { archived: true });
+  const current = await start('协调', folder('app'));
+  const elsewhere = await start('整理', folder('other'));
+  const beside = await start('整理', folder('app'));
+  const renamed = await start('原名', folder('app'));
+  await a.host.service.update(renamed, { title: '新名' });
+  await a.host.service.send({ requestId: 'self', from: user, create: { agent: 'claude', kind: 'project', cwd: folder('app') }, text: '戊己庚' });
+  const caller = a.claude.latest;
+  const ask = (conversation: string) => callTool(caller, 'conversation_delete', { conversation });
+  const there = (id: string) => Boolean(a.host.store.conversation(id));
+  const refused = async (name: string, ids: string[]) => {
+    const answer = await ask(name);
+    assert.equal(answer.isError, true, answer.text);
+    for (const id of ids) assert.ok(there(id) && answer.text.includes(id), answer.text);
+  };
+  await refused('临时一', [near]);
+  await refused('协调', [old, current]);
+  await refused('整理', [elsewhere, beside]);
+  await refused('原名', [renamed]);
+  const spaced = await start('方案  Ａ B', folder('app'));
+  await refused('方案 Ａ B', [spaced]);
+  await refused('方案  Ａ b', [spaced]);
+  await refused('整 理', [elsewhere, beside]);
+  const joined = await start('方案Ａ B', folder('app'));
+  await refused('方案Ａ B', [spaced, joined]);
+  await refused('重复', await Array.from({ length: 9 }).reduce<Promise<string[]>>(async made => [...await made, await start('重复', folder('app'))], Promise.resolve([])));
+
+  assert.equal((await ask(old)).isError, false);
+  assert.deepEqual([there(old), there(current)], [false, true]);
+  assert.equal((await ask('临时一号')).isError, false);
+  assert.equal(there(near), false);
+});
+
+// 2026-12-27: found by a review; a machine's name is its system's, which two may share.
+test('a name two machines share picks neither: their ids are given, and an id picks one', async () => {
+  const a = await machine('A');
+  const one = await machine('同名', await machineConfig(join(directory.path, 'one'), '同名'));
+  const two = await machine('同名', await machineConfig(join(directory.path, 'two'), '同名'));
+  enrollMachines([a.host, one.host, two.host]);
+  await waitFor(() => [one, two].every(entry => a.host.machines.find(entry.host.info.id)?.online), 10_000);
+  await a.host.service.send({ requestId: 'self', from: user, create: { agent: 'claude', kind: 'project', cwd: folder('app') }, text: '甲乙' });
+  const caller = a.claude.latest;
+  const ids = [one.host.info.id, two.host.info.id];
+  const listed = JSON.parse((await callTool(caller, 'project_conversations', {})).text) as { machines: { name: string; id?: string }[] };
+  assert.deepEqual(listed.machines.filter(entry => entry.name === '同名').map(entry => entry.id).sort(), [...ids].sort());
+  assert.equal(listed.machines.find(entry => entry.name === 'A')!.id, undefined);
+  for (const [tool, args] of [
+    ['conversation_send', { text: '丙丁', title: '新的' }], ['conversation_archive', { conversation: '新的' }], ['move_to_project', { folder: 'x', next: '戊' }]
+  ] as [string, Record<string, unknown>][]) {
+    const answer = await callTool(caller, tool, { ...args, machine: '同名' });
+    assert.equal(answer.isError, true, answer.text);
+    for (const id of ids) assert.ok(answer.text.includes(id), answer.text);
+  }
+  const sent = await callTool(caller, 'conversation_send', { text: '丙丁', title: '新的', machine: two.host.info.id });
+  assert.equal(sent.isError, false, sent.text);
+  assert.deepEqual([one, two].map(entry => entry.host.store.conversations().length), [0, 1]);
+});
+
 async function chatWithFile(a: { host: Host; claude: FakeDriver }) {
   const sent = await a.host.service.send({ requestId: 'c', from: user, create: { agent: 'claude', kind: 'chat' }, text: '写点东西' });
   const chatFolder = a.host.store.conversation(sent.conversationId)!.cwd;

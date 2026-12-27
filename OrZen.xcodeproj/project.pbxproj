@@ -142,6 +142,7 @@
 		67C6ED13CB814E36DAAD1DC2 /* RequestDecision.swift in Sources */ = {isa = PBXBuildFile; fileRef = DF6F64452D810972429F64BD /* RequestDecision.swift */; };
 		68E531452956C80C08A0F429 /* MediaViewerActions.swift in Sources */ = {isa = PBXBuildFile; fileRef = 351E9ED046635940A2AB2960 /* MediaViewerActions.swift */; };
 		6AADECEDB1FF767E8F2EC916 /* DiagramTiles.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3BFC0076A990A8C885FDFE74 /* DiagramTiles.swift */; };
+		6B630E7E9D4BE624134CD85B /* PushSealKey.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6A75F6648A5C71C676E0E9F0 /* PushSealKey.swift */; };
 		6C3D89F617A15BDE0B82F33E /* ArrivingText.swift in Sources */ = {isa = PBXBuildFile; fileRef = 97747E13DF322C5C1B96A110 /* ArrivingText.swift */; };
 		6D5411F049954AF5B6E69BC5 /* TranscriptMedia.swift in Sources */ = {isa = PBXBuildFile; fileRef = E2783183AB5F32A5CAE39FA5 /* TranscriptMedia.swift */; };
 		6EECF4E1487EC618F7862B5A /* TranscriptMetrics.swift in Sources */ = {isa = PBXBuildFile; fileRef = A12C76EC597A27ADB9710438 /* TranscriptMetrics.swift */; };
@@ -159,6 +160,7 @@
 		74E26ED371D300C13F41295A /* ConversationControls.swift in Sources */ = {isa = PBXBuildFile; fileRef = 36A83749A3645FB713E08219 /* ConversationControls.swift */; };
 		74F9D82A465F35F49685CD5D /* MediaPoster.swift in Sources */ = {isa = PBXBuildFile; fileRef = EEF06AABC615A578BB6857C7 /* MediaPoster.swift */; };
 		76C914CE79AF51B26300C717 /* VoiceSettingsModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5FA037F1F093D2681152DCF0 /* VoiceSettingsModel.swift */; };
+		77BB378FEA226361D4AEA626 /* VoiceClock.swift in Sources */ = {isa = PBXBuildFile; fileRef = 59D72577962AB6F5C34FAFA8 /* VoiceClock.swift */; };
 		77E8472117EB318FC589B7AD /* Tunnel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4189BE684C04F1564211C740 /* Tunnel.swift */; };
 		785C19C2A6966B2001A1AB1A /* MediaPages.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3D04BE573BA7F326E32CF496 /* MediaPages.swift */; };
 		789E7259A6D947D6DFF3549C /* TranscriptLayout.swift in Sources */ = {isa = PBXBuildFile; fileRef = A7592D9F19DF863350AF6017 /* TranscriptLayout.swift */; };
@@ -237,6 +239,7 @@
 		BF4AD1DD57133553886F09FE /* DotMatrix.swift in Sources */ = {isa = PBXBuildFile; fileRef = 01EE60AED0F56D3F19C5314C /* DotMatrix.swift */; };
 		BF636C5DD206A94F6E9DA2F7 /* Subagents.swift in Sources */ = {isa = PBXBuildFile; fileRef = 450A58F6E9607BAB6D0DC2E9 /* Subagents.swift */; };
 		BF7F45351257BC47184CECA1 /* Rewrite.swift in Sources */ = {isa = PBXBuildFile; fileRef = 898AC72611C6E7CC5896D17F /* Rewrite.swift */; };
+		BFBD14F6616EC503EB28AB26 /* VoiceUpdateCheck.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0811ACFA8808F0703367A6CF /* VoiceUpdateCheck.swift */; };
 		BFDB90ACEF431190FDD48A82 /* Localizable.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = 26ED3B5572AEF837A7B8F7DA /* Localizable.xcstrings */; };
 		C018518A02A9F93F43AE9CAB /* PlanApproval.swift in Sources */ = {isa = PBXBuildFile; fileRef = 61E83492664D9DCE9A170684 /* PlanApproval.swift */; };
 		C1B1573395B3163CA9A5BBBA /* CardButton.swift in Sources */ = {isa = PBXBuildFile; fileRef = 08C0C455540E8DB6C77B582E /* CardButton.swift */; };
@@ -323,6 +326,7 @@
 		05430209B8842E6B45CD4817 /* CardTiles.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CardTiles.swift; sourceTree = "<group>"; };
 		07070E88C8ECAF148BB74167 /* DesktopPicture.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DesktopPicture.swift; sourceTree = "<group>"; };
 		079948FA11D060EA75CC95F0 /* HostRequests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HostRequests.swift; sourceTree = "<group>"; };
+		0811ACFA8808F0703367A6CF /* VoiceUpdateCheck.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VoiceUpdateCheck.swift; sourceTree = "<group>"; };
 		08478C8519153702108F292D /* SettingsMachineInstall.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsMachineInstall.swift; sourceTree = "<group>"; };
 		08C0C455540E8DB6C77B582E /* CardButton.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CardButton.swift; sourceTree = "<group>"; };
 		0B9475277D73BD04C4337657 /* WindowPanel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WindowPanel.swift; sourceTree = "<group>"; };
@@ -420,6 +424,7 @@
 		57EBA71695538F79DC03F8B6 /* MainWindowFullScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MainWindowFullScreen.swift; sourceTree = "<group>"; };
 		58F91A0F54E7D49E51BD649C /* TitleReveal.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TitleReveal.swift; sourceTree = "<group>"; };
 		59AEE5523564ECEE6CB43062 /* StreamPacer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StreamPacer.swift; sourceTree = "<group>"; };
+		59D72577962AB6F5C34FAFA8 /* VoiceClock.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VoiceClock.swift; sourceTree = "<group>"; };
 		5AF0240927C16512AA268A86 /* MotionProbe.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MotionProbe.swift; sourceTree = "<group>"; };
 		5B5321496CC8149922919E2A /* OrZenTunnel.xcframework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.xcframework; name = OrZenTunnel.xcframework; path = Tunnel/dist/OrZenTunnel.xcframework; sourceTree = "<group>"; };
 		5B7597D96E0085B64532D061 /* MessageRoute.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MessageRoute.swift; sourceTree = "<group>"; };
@@ -438,6 +443,7 @@
 		6764ED21BFA6160953F8AD1E /* AppModel+Sidebar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AppModel+Sidebar.swift"; sourceTree = "<group>"; };
 		681C43E78E4D594432BCCC7E /* StartOver.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StartOver.swift; sourceTree = "<group>"; };
 		69627768B7E7E885D486E2E2 /* DiagramPicture.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DiagramPicture.swift; sourceTree = "<group>"; };
+		6A75F6648A5C71C676E0E9F0 /* PushSealKey.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PushSealKey.swift; sourceTree = "<group>"; };
 		6B84C264042BBEC94B427B6C /* ModelStrip.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ModelStrip.swift; sourceTree = "<group>"; };
 		6B985195915836F83237D185 /* SettingsMachines.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsMachines.swift; sourceTree = "<group>"; };
 		6E04C77E7C4F16E715AFB470 /* DocumentText.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DocumentText.swift; sourceTree = "<group>"; };
@@ -691,12 +697,14 @@
 		16EED6E630F1D0F713A3C8B1 /* Shared */ = {
 			isa = PBXGroup;
 			children = (
+				59D72577962AB6F5C34FAFA8 /* VoiceClock.swift */,
 				50ECC42AEB645DBC68F6ACCE /* VoiceDictation.swift */,
 				776BC6BBBF07ABA85A4F3C33 /* VoiceModelManager.swift */,
 				0F1888FFB7DACB22C64D344B /* VoicePreferences.swift */,
 				A24437AD3327DCECF6C0A0F2 /* VoiceRecognition.swift */,
 				B0F4DB23E3DC025C2962C103 /* VoiceRecorder.swift */,
 				5FA037F1F093D2681152DCF0 /* VoiceSettingsModel.swift */,
+				0811ACFA8808F0703367A6CF /* VoiceUpdateCheck.swift */,
 				FDA43624DEC1BF845FAAB5E6 /* VoiceWaveLayer.swift */,
 			);
 			path = Shared;
@@ -790,6 +798,7 @@
 				B72A94524DD49B39B42580B8 /* Perf.swift */,
 				61E83492664D9DCE9A170684 /* PlanApproval.swift */,
 				ED1DA993375A203B8AE83C61 /* ProjectIcons.swift */,
+				6A75F6648A5C71C676E0E9F0 /* PushSealKey.swift */,
 				6EACD00A857687485D56F0A3 /* PushService.swift */,
 				BA4DA9ACB94C4B517680DB23 /* QuestionAnswering.swift */,
 				63E7E594FA74C787D26BF076 /* QuoteDraft.swift */,
@@ -1437,6 +1446,7 @@
 				A6242363EE1659AA78B256C6 /* ProjectIcons.swift in Sources */,
 				E20A226578A5DC6400E37847 /* PromptRail.swift in Sources */,
 				03B0009721EE3DE2EA8F4B92 /* PromptRailMotion.swift in Sources */,
+				6B630E7E9D4BE624134CD85B /* PushSealKey.swift in Sources */,
 				D8CF7CE1DB15E328B034D14D /* PushService.swift in Sources */,
 				D32C98DBC239259C3FFABBF5 /* QuestionAnswering.swift in Sources */,
 				5DD2009D9EAC25BCB0921FAB /* QueueTray.swift in Sources */,
@@ -1554,6 +1564,7 @@
 				0B2A87E99AB4119F91B77510 /* UseProbe.swift in Sources */,
 				2CA46CC3DF9A4694C6DBFCE5 /* VectorPath.swift in Sources */,
 				567358BB946B68146F6669BE /* VideoStage.swift in Sources */,
+				77BB378FEA226361D4AEA626 /* VoiceClock.swift in Sources */,
 				5B0788D79359CBF88A5BFA19 /* VoiceComposer.swift in Sources */,
 				9FAD84E9279ACF2CC10E08B3 /* VoiceDictation.swift in Sources */,
 				97D7A042A6D732D0C0A2F0DD /* VoiceModelManager.swift in Sources */,
@@ -1562,6 +1573,7 @@
 				BC952532376D266958E622B3 /* VoiceRecorder.swift in Sources */,
 				76C914CE79AF51B26300C717 /* VoiceSettingsModel.swift in Sources */,
 				28DB09F28A0712493784FFCC /* VoiceSettingsSection.swift in Sources */,
+				BFBD14F6616EC503EB28AB26 /* VoiceUpdateCheck.swift in Sources */,
 				8DE5C0ED067D95722C88DD12 /* VoiceWaveLayer.swift in Sources */,
 				119AECAA09E79E47CFE25C89 /* WindowGround.swift in Sources */,
 				261974705FC88ABCFBB78ACE /* WindowPanel.swift in Sources */,
@@ -1667,7 +1679,7 @@
 					"@executable_path/../Frameworks",
 				);
 				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
-				MARKETING_VERSION = 0.1.20;
+				MARKETING_VERSION = 0.1.21;
 				ORZEN_TEST_HOOKS = YES;
 				ORZEN_TEST_HOOKS_CONDITION_YES = ORZEN_TEST_HOOKS;
 				ORZEN_TEST_HOOKS_EXCLUDED_NO = "MotionProbe.swift CardsCheck.swift ScaleProbe.swift StreamProbe.swift";
@@ -1705,7 +1717,7 @@
 					"@executable_path/../Frameworks",
 				);
 				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
-				MARKETING_VERSION = 0.1.20;
+				MARKETING_VERSION = 0.1.21;
 				ORZEN_TEST_HOOKS = YES;
 				ORZEN_TEST_HOOKS_CONDITION_YES = ORZEN_TEST_HOOKS;
 				ORZEN_TEST_HOOKS_EXCLUDED_NO = "MotionProbe.swift CardsCheck.swift ScaleProbe.swift StreamProbe.swift";

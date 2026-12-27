@@ -1,7 +1,7 @@
 import AppKit
 
-/// The window's ground under everything: the desktop behind the window, blurred and darkened,
-/// so the sidebar's glass and the transcript stand on one frosted surface. With "Reduce
+/// The window's ground under everything: the system's glass, the desktop behind the window showing
+/// through it blurred and shaded, which the sidebar's glass and the transcript stand on. With "Reduce
 /// transparency" on, the system draws it solid. The top row lies over the columns.
 ///
 /// Going into or out of full screen the window resizes itself (see `MainWindowController`).
@@ -9,7 +9,7 @@ import AppKit
 /// switches them only at the end. From the start of going into full screen until the window is
 /// back, it draws the desktop picture itself: the full-screen space is black while it comes,
 /// and the system does not always put the desktop behind a full-screen window after (on an
-/// external display it stayed a flat gray, and the frosted ground read as if the picture had
+/// external display it stayed a flat gray, and the ground read as if the picture had
 /// changed).
 final class GroundController: NSViewController {
     var onPicture: ((GroundPicture?) -> Void)?

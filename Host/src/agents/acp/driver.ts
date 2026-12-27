@@ -10,6 +10,7 @@ import type {
   OpenSessionOptions, PermissionMode, SessionListing, SummaryOptions, UsageLimits
 } from '../../contracts/agents.ts';
 import type { SettingSpec } from '../../contracts/extensions.ts';
+import { compactionOptions } from '../compaction.ts';
 import { defaultPermissionOption } from '../permissions.ts';
 import type { Log } from '../../contracts/extensions.ts';
 import { ProbeCache, withSignIn } from '../status.ts';
@@ -49,8 +50,8 @@ export class AcpDriver implements AgentDriver {
   #history: AcpHistorySource;
   #branches: AcpBranches | null = null;
   #learned = false;
+  #capabilities: AgentCapabilities = {};
 
-  readonly capabilities: AgentCapabilities = {};
   readonly program?: AgentProgram;
   readonly askingMode?: string;
   readonly branch?: (input: BranchInput) => Promise<BranchResult>;
@@ -80,7 +81,7 @@ export class AcpDriver implements AgentDriver {
     }
     if (canSummarize) {
       const dataDirectory = options.dataDirectory!;
-      this.capabilities.silentCompaction = true;
+      this.#capabilities.silentCompaction = true;
       this.compactionSummary = async (nativeId, _cwd, summaryOptions) => summarizeSession(summaryOptions?.lent ? await this.#lentConfig(summaryFolder(dataDirectory, config.id), []) : config, nativeId, {
         ...options, dataDirectory, ...(summaryOptions?.timeoutMs !== undefined ? { timeoutMs: summaryOptions.timeoutMs } : {}),
         discard: (connection, initialized, sessionId) => this.#discard(connection, initialized, sessionId)
@@ -93,14 +94,14 @@ export class AcpDriver implements AgentDriver {
       // may not have a Go subscription.
       this.limits = async options => {
         const limits = await read(options);
-        this.capabilities.usageWindows = Boolean(limits?.windows.length);
+        this.#capabilities.usageWindows = Boolean(limits?.windows.length);
         return limits;
       };
     }
-    if (config.writeHistory) this.capabilities.history = true;
-    if (config.flavor?.promptBytes) this.capabilities.promptBytes = config.flavor.promptBytes;
-    if (config.flavor?.namesSessions) this.capabilities.titles = true;
-    if (config.flavor?.choosesModels) this.capabilities.modelChoice = true;
+    if (config.writeHistory) this.#capabilities.history = true;
+    if (config.flavor?.promptBytes) this.#capabilities.promptBytes = config.flavor.promptBytes;
+    if (config.flavor?.namesSessions) this.#capabilities.titles = true;
+    if (config.flavor?.choosesModels) this.#capabilities.modelChoice = true;
     if (config.signedIn) {
       const check = config.signedIn;
       this.signedIn = () => check();
@@ -109,6 +110,19 @@ export class AcpDriver implements AgentDriver {
     if (config.rulesFile) this.rulesFile = config.rulesFile;
     if (config.projectRules) this.projectRules = config.projectRules;
     this.#load();
+  }
+
+  get #version(): string | null {
+    return this.#probe.last?.version ?? this.#info.version ?? null;
+  }
+
+  get #canCompactAt(): boolean {
+    const compact = this.#config.flavor?.compactAt;
+    return Boolean(compact && (!compact.since || atLeast(this.#version, compact.since)));
+  }
+
+  get capabilities(): AgentCapabilities {
+    return this.#canCompactAt ? { ...this.#capabilities, compactAt: true } : this.#capabilities;
   }
 
   /// Known from the version once its status has been asked.
@@ -135,10 +149,15 @@ export class AcpDriver implements AgentDriver {
   }
 
   /// The mode new conversations start in, for an agent OrZen gives a mode that asks nothing: that
-  /// one, as Claude Code's and Codex's start (2026-11-02, the user's choice).
+  /// one, as Claude Code's and Codex's start (2026-11-02, the user's choice). Compaction points
+  /// appear once the agent version is known to honor them over ACP.
   get options(): SettingSpec[] | undefined {
     const full = this.#config.flavor?.fullAccess;
-    return full ? [defaultPermissionOption(this.#permissionModes(), full.mode.id)] : undefined;
+    const list: SettingSpec[] = [
+      ...(full ? [defaultPermissionOption(this.#permissionModes(), full.mode.id)] : []),
+      ...(this.#canCompactAt ? compactionOptions() : [])
+    ];
+    return list.length ? list : undefined;
   }
 
   #permissionModes(): PermissionMode[] {
@@ -199,13 +218,14 @@ export class AcpDriver implements AgentDriver {
   }
 
   async #start(options: OpenSessionOptions, listener: (event: AgentEvent) => void): Promise<AcpSession> {
-    const lent = options.remote && this.#config.flavor?.remote ? await this.#lent(options, this.#config.flavor.remote) : null;
+    const effective = !this.#canCompactAt && options.compactAt ? { ...options, compactAt: null } : options;
+    const lent = effective.remote && this.#config.flavor?.remote ? await this.#lent(effective, this.#config.flavor.remote) : null;
     let session: AcpSession | null = null;
     const listen = (event: AgentEvent) => {
       if (event.type === 'info' && event.context?.maxTokens && session?.model) this.#window(session.model, event.context.maxTokens);
       listener(event);
     };
-    session = await AcpSession.open(lent?.config ?? this.#config, lent?.options ?? options, listen, {
+    session = await AcpSession.open(lent?.config ?? this.#config, lent?.options ?? effective, listen, {
       environment: this.#options.environment,
       hostVersion: this.#options.hostVersion,
       log: this.#options.log,
@@ -213,7 +233,7 @@ export class AcpDriver implements AgentDriver {
       ...(this.#options.onProcess ? { onProcess: this.#options.onProcess } : {}),
       ...(this.#options.dataDirectory ? { instructionsFolder: join(this.#options.dataDirectory, 'acp', 'instructions') } : {}),
       onInfo: info => this.#remember(info)
-    }, this.#branches?.take(options));
+    }, this.#branches?.take(effective));
     return session;
   }
 
@@ -361,8 +381,10 @@ export class AcpDriver implements AgentDriver {
       }));
       await this.#learn(connection, initialized).finally(() => child.kill());
       const caps = initialized.agentCapabilities;
+      const version = initialized.agentInfo?.version ?? null;
+      if (version !== this.#info.version) this.#remember({ version });
       return {
-        available: true, reason: null, version: initialized.agentInfo?.version ?? null,
+        available: true, reason: null, version,
         canImport: Boolean(this.#config.history || (caps?.loadSession && caps?.sessionCapabilities?.list))
       };
     } catch (error) {

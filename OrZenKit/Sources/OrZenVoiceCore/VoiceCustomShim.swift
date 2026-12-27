@@ -431,7 +431,7 @@ enum VoiceCustomShim {
         return;
       }
       var ctx = __makeContext(token);
-      var state = { token: token, ctx: ctx, session: null, chain: null, failed: false };
+      var state = { token: token, ctx: ctx, session: null, chain: null, failed: false, waiting: 0 };
       __active = state;
       state.chain = Promise.resolve().then(function() {
         return def.start(ctx);
@@ -446,12 +446,13 @@ enum VoiceCustomShim {
     function __orzenPushAudio(token, chunk) {
       var state = __active;
       if (!state || state.token !== token || state.ctx.signal.aborted || state.failed) return;
+      state.waiting += 1;
       state.chain = state.chain.then(function() {
         if (state.ctx.signal.aborted || state.failed) return;
         if (state.session && typeof state.session.onAudio === 'function') {
           return state.session.onAudio(chunk);
         }
-      }).catch(function(err) {
+      }).then(function() { state.waiting -= 1; }).catch(function(err) {
         state.failed = true;
         state.ctx.emitError(err && err.message ? err.message : String(err));
       });
@@ -460,8 +461,10 @@ enum VoiceCustomShim {
     function __orzenFinishSession(token, wav) {
       var state = __active;
       if (!state || state.token !== token || state.ctx.signal.aborted || state.failed) return;
+      var behind = state.waiting;
       state.chain = state.chain.then(function() {
         if (state.ctx.signal.aborted || state.failed) return;
+        __nativeEmit(token, 'finishing', String(behind));
         if (state.session && typeof state.session.finish === 'function') {
           return state.session.finish(wav);
         }

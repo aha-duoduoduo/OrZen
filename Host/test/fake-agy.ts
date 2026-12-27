@@ -48,7 +48,7 @@ const savedSessions = [
 new AgentSideConnection(client => ({
   initialize: async () => ({
     protocolVersion: 1,
-    agentInfo: { name: 'Antigravity ACP Server', version: '1.5.19' },
+    agentInfo: { name: 'Antigravity ACP Server', version: process.env.FAKE_AGY_VERSION || '1.5.19' },
     agentCapabilities: {
       ...(hasHistory ? { loadSession: true } : {}),
       sessionCapabilities: { resume: {}, fork: {}, ...(hasHistory ? { list: {}, load: {}, close: {} } : {}), ...(process.env.FAKE_AGY_DELETE === '1' ? { delete: {} } : {}) },
@@ -59,11 +59,11 @@ new AgentSideConnection(client => ({
   }),
   newSession: async params => {
     if (process.env.FAKE_AGY_SIGNED_OUT === '1') throw RequestError.authRequired();
-    log({ newSession: { mcpServers: params.mcpServers, _meta: params._meta ?? null }, args: process.argv.slice(2) });
+    log({ newSession: { mcpServers: params.mcpServers, _meta: params._meta ?? null }, args: process.argv.slice(2), compactAt: process.env.AGY_CLI_AUTO_COMPACT_OVERRIDE ?? null });
     return { sessionId: 'agy-session-1', configOptions: options(), modes: { currentModeId: 'default', availableModes: [{ id: 'default', name: 'Default' }, { id: 'plan', name: 'Plan' }] } };
   },
   resumeSession: async params => {
-    log({ resumeSession: { sessionId: params.sessionId, cwd: params.cwd }, pid: process.pid });
+    log({ resumeSession: { sessionId: params.sessionId, cwd: params.cwd }, pid: process.pid, compactAt: process.env.AGY_CLI_AUTO_COMPACT_OVERRIDE ?? null });
     if (params.sessionId === process.env.FAKE_AGY_UNKNOWN) throw RequestError.resourceNotFound(params.sessionId);
     return { configOptions: options() };
   },

@@ -42,6 +42,12 @@ export interface SendParams extends SendInput {
   from: Sender;
   origin?: Origin;
   ext?: Record<string, unknown>;
+  /// Asked as it goes in, in order with what else happens to the conversation: whether it still is
+  /// to. Such a message is not queued, where that could change: its sender comes back with it.
+  stands?(): boolean;
+  /// Asked when the agent could not be given it: whether it is sent again later, so that this
+  /// attempt leaves nothing in the conversation.
+  again?(): boolean;
 }
 
 export interface RewindResult {
@@ -55,6 +61,8 @@ export interface ConversationPatch {
   archived?: boolean;
   read?: boolean;
   agent?: string;
+  /// The agent the settings with it were chosen for: refused when the conversation has another.
+  forAgent?: string;
   model?: string | null;
   effort?: string | null;
   fast?: boolean;
@@ -82,6 +90,7 @@ export interface ServiceOptions {
   };
   events: HostEventEmitter;
   log: Log;
+  commands: { underWay(conversationId: string): boolean; stop(conversationId: string): void };
 }
 
 export class ConversationService {
@@ -146,6 +155,13 @@ export class ConversationService {
     this.settleCut();
   }
 
+  /// Commands of the conversation's own began or ended (`CommandResults`).
+  backgroundChanged(conversationId: string): void {
+    if (this.#stopping) return;
+    if (this.#store.conversation(conversationId)?.continues === 'background') this.#runner(conversationId).backgroundChanged();
+    else this.#runners.get(conversationId)?.backgroundChanged();
+  }
+
   settleCut(): void {
     if (!this.#stopping) this.#cutTurns.settle();
   }
@@ -190,7 +206,9 @@ export class ConversationService {
   async interrupt(conversationId: string, by: Sender): Promise<void> {
     await this.#inTurn(conversationId, async () => {
       const runner = this.#runners.get(conversationId);
-      const whole = Boolean(runner?.backgroundTasks && this.#store.conversation(conversationId)?.parentId);
+      const child = Boolean(this.#store.conversation(conversationId)?.parentId);
+      const whole = child && runner?.backgroundTasks === true;
+      if (child) this.#options.commands.stop(conversationId);
       if (runner?.busy) {
         await runner.interrupt(by, whole);
         return;
@@ -199,6 +217,11 @@ export class ConversationService {
       if (running) this.#turnEnded(this.#write(tx => transitions.endTurn(tx, running.id, { status: 'interrupted', failure: null, stoppedBy: by })));
       if (whole) await runner?.close();
     });
+  }
+
+  /// Whether it has work in the background, or what that came to still to be told.
+  backgroundTasks(conversationId: string): boolean {
+    return this.#runners.get(conversationId)?.backgroundTasks ?? this.#options.commands.underWay(conversationId);
   }
 
   respond(itemId: string, answer: RequestAnswer, by: Sender): void {
@@ -224,6 +247,7 @@ export class ConversationService {
       if (expectedTitle && (conversation.deletedAt || conversation.title !== expectedTitle.title || conversation.titleSource !== expectedTitle.titleSource)) {
         throw new HostError('conflict', '对话已删除或标题已变化，请重新查看');
       }
+      if (patch.forAgent !== undefined && patch.forAgent !== conversation.agent) throw new HostError('conflict', '对话已换了 Agent，请重新选择');
       const switching = patch.agent !== undefined && patch.agent !== conversation.agent;
       const reset = patch.model === null || (switching && patch.model === undefined);
       const fallback = reset ? await this.#options.defaultModel?.(patch.agent ?? conversation.agent) ?? null : null;
@@ -259,6 +283,7 @@ export class ConversationService {
       if (runner && (patch.archived || (switching && !runner.busy))) await runner.close();
       else if (runner && !switching && Object.keys(settings).length) await runner.update(settings);
       if (patch.archived) {
+        this.#options.commands.stop(conversationId);
         this.#runners.delete(conversationId);
         this.settleCut();
       }
@@ -307,6 +332,7 @@ export class ConversationService {
   async #stop(ids: string[]): Promise<void> {
     if (ids.some(id => this.#busy(id))) throw new HostError('busy', '对话或它的子代理正在运行，请先停止');
     for (const id of ids) {
+      this.#options.commands.stop(id);
       await this.#runners.get(id)?.close().catch(() => undefined);
       this.#runners.delete(id);
     }
@@ -315,8 +341,9 @@ export class ConversationService {
   /// Goes back to before a turn: it and the turns after it are reverted, and each agent's native
   /// session is branched at the last turn kept. With a message, it is sent next: an edit of the
   /// reverted turn's message.
-  /// `first` runs once nothing runs in it, before it goes back (files put back with it); when it
-  /// fails, nothing has changed.
+  /// `first` runs once nothing runs in it, its commands and its agent's background work ended, before
+  /// it goes back (files put back with it, which those could write again); when it fails, the
+  /// conversation has not gone back.
   /// Answered once the message's turn is recorded, as a message starting a conversation is: the
   /// agent opening its session took Antigravity 2 to 5 seconds (2026-12-04). A start that then
   /// fails shows as its turn's failure.
@@ -332,9 +359,10 @@ export class ConversationService {
           ? { requestId: '', from: by, text: message.text, ...(message.attachmentIds ? { attachmentIds: message.attachmentIds } : {}) }
           : null;
         const input = params ? this.#input(params) : null;
-        await first?.();
+        this.#options.commands.stop(conversationId);
         await this.#runners.get(conversationId)?.close();
         this.#runners.delete(conversationId);
+        await first?.();
         const reverted = (await this.#branches.revert(conversation, target, by)).map(turn => turn.id);
         const sent = input && params ? await this.#send(conversationId, input, params, result => resolve({ reverted, sent: result })) : null;
         return { reverted, sent };
@@ -444,6 +472,7 @@ export class ConversationService {
     if (this.#stopping) throw new HostError('busy', '主机正在关闭');
     const conversation = this.#require(conversationId);
     if (this.#places.leaving(conversationId)) throw new HostError('busy', '这个对话正在移到别的主机，移好后在那台主机上接着发');
+    if (params.stands && !params.stands()) throw new HostError('conflict', '这条消息不用再发了');
     if (params.from.kind === 'user' && input.text.trim()) this.#write(tx => transitions.answerWithMessage(tx, conversationId, input.text, params.from));
     const runner = this.#runner(conversation.id);
     if (conversation.archivedAt) this.#write(tx => transitions.updateConversation(tx, conversationId, { archivedAt: null }));
@@ -460,6 +489,7 @@ export class ConversationService {
         this.#write(tx => transitions.withdrawSteered(tx, item));
         if (this.#stopping || this.#store.turn(running.id)?.failure?.class !== 'host_restart') throw failure.error;
       }
+      if (params.stands) throw new HostError('busy', '对话正在运行');
       const queued = this.#write(tx => {
         const turn = transitions.queueTurn(tx, conversationId, input, params.from, params.ext, { continuesTurn: params.continuesTurn, quiet: params.quiet, answersSender: params.answersSender });
         if (!runner.busy) transitions.holdQueue(tx, conversationId, true);
@@ -469,11 +499,11 @@ export class ConversationService {
     }
     const turn = this.#write(tx => transitions.queueTurn(tx, conversationId, input, params.from, params.ext, { continuesTurn: params.continuesTurn, quiet: params.quiet, answersSender: params.answersSender }));
     const result: SendResult = { conversationId, turnId: turn.id, delivery: 'started' };
-    await this.#start(runner, turn.id, 'started', () => recorded?.(result), deadline, branch);
+    await this.#start(runner, turn.id, 'started', () => recorded?.(result), deadline, branch, params.again);
     return result;
   }
 
-  async #start(runner: ConversationRunner, turnId: string, delivery: 'started' | 'queued', recorded?: () => void, deadline = Date.now() + HAND_OVER_MS, branch?: () => Promise<void>): Promise<void> {
+  async #start(runner: ConversationRunner, turnId: string, delivery: 'started' | 'queued', recorded?: () => void, deadline = Date.now() + HAND_OVER_MS, branch?: () => Promise<void>, again?: () => boolean): Promise<void> {
     const { turn, userItem } = this.#write(tx => transitions.startTurn(tx, turnId, delivery));
     recorded?.();
     try {
@@ -482,7 +512,13 @@ export class ConversationService {
       const message = errorText(error);
       this.#options.log('turn.start.failed', { conversationId: turn.conversationId, error: message });
       const cut = this.#store.turn(turn.id);
+      if (cut?.status === 'cancelled') throw error;
       if (cut && cut.status !== 'running') return;
+      if (cut && again?.()) {
+        this.#write(tx => transitions.withdrawTurn(tx, cut));
+        void this.#mutex.run(turn.conversationId, () => this.#startNext(turn.conversationId));
+        throw error;
+      }
       const ended = this.#write(tx => transitions.endTurn(tx, turn.id, { status: 'failed', failure: { class: 'unknown', message }, unsent: true }));
       this.#turnEnded(ended);
       this.#goOn(ended);
@@ -515,6 +551,7 @@ export class ConversationService {
       onCut: cut => this.recover(cut),
       onInlineMedia: (item, media) => events.emit('inlineMedia', item, media),
       onBackgroundEnded: conversation => { if (!this.#stopping) events.emit('backgroundEnded', conversation); }, // Closing, `recovered` tells.
+      commandsUnderWay: id => this.#options.commands.underWay(id),
       onAgentMode: id => this.#permissionNow(id),
       onAgentTitled: (conversation, title) => events.emit('agentTitled', conversation, title),
       onTurnEnded: turn => {

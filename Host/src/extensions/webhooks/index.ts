@@ -1,11 +1,13 @@
-import { createHmac, randomUUID } from 'node:crypto';
+import { createHmac, randomBytes, randomUUID } from 'node:crypto';
 import type { Extension, HostApi, TaskOutcome } from '../../contracts/extensions.ts';
-import type { Conversation, Task, RequestData } from '../../contracts/records.ts';
+import type { Conversation, Item, MachineRequest, Task } from '../../contracts/records.ts';
 import { HostError, errorText } from '../../contracts/errors.ts';
 import { identity } from '../../identity.ts';
 import { Attention } from './attention.ts';
-import { Live, requestDecisions } from './live.ts';
-import { translate } from '../../contracts/language.ts';
+import { languageOf } from '../../contracts/language.ts';
+import { Live, requestDecisions, type LiveItem } from './live.ts';
+import { endedTexts, noticeTexts, requestTexts, type Texts } from './notice.ts';
+import { LiveSealer, projectId, sealedNotice, type Phone } from './sealed.ts';
 
 export type WebhookEventType = 'turn.ended' | 'request.opened' | 'notice' | 'attention' | 'live';
 
@@ -13,6 +15,15 @@ interface Registration {
   url: string;
   id: string;
   secret: string;
+}
+
+/// What waits in the queue to be posted: `event`, which names nothing the user would read; and what
+/// the phones show of it, sealed for each only as it is posted, with the keys they have then.
+interface Queued {
+  url: string;
+  event: Record<string, any>;
+  texts: Texts | null;
+  live: LiveItem[];
 }
 
 const PHONE_KEY = /^[0-9a-f]{64}$/;
@@ -26,26 +37,41 @@ export interface WebhookOptions {
   service?: string;
 }
 
-const PREVIEW_LENGTH = 300;
-
 export function webhooks({ retryDelaysMs = RETRY_DELAYS_MS, attentionDelayMs = 2_000, service = identity.pushService }: WebhookOptions = {}): Extension {
   let timer: NodeJS.Timeout | undefined;
   return {
     name: 'webhooks',
     description: '把一轮结束、等待回答等事件签名后发到推送服务，通知你的手机',
     setup(host) {
-      const phones = () => host.state.get<Record<string, string>>('phones') ?? {};
-      const keys = () => [...new Set(Object.values(phones()))];
+      // By device. A phone that has not connected since this Host was updated is its push key alone.
+      const phones = () => Object.fromEntries(Object.entries(host.state.get<Record<string, Phone | string>>('phones') ?? {})
+        .map(([device, phone]) => [device, typeof phone === 'string' ? { key: phone } : phone]));
+      const followers = () => [...new Map(Object.values(phones()).map(phone => [phone.key, phone])).values()];
+      const salt = () => {
+        const saved = host.state.get<string>('salt');
+        if (saved) return saved;
+        const made = randomBytes(32).toString('hex');
+        host.state.set('salt', made);
+        return made;
+      };
+      const sealer = new LiveSealer();
       let gone = false;
       let registering: Promise<Registration> | null = null;
       const registration = (url: string): Promise<Registration> => {
-        const saved = host.state.get<Registration>('registration');
-        if (saved?.url === url) return Promise.resolve(saved);
+        // One for each service it ever posted to: a service lets this Host's id be named by its
+        // first registration alone.
+        const saved = [host.state.get<Registration | Registration[]>('registration') ?? []].flat();
+        const own = saved.find(entry => entry.url === url);
+        if (own) return Promise.resolve(own);
         registering ??= register(url).then(registered => {
-          host.state.set('registration', registered);
+          host.state.set('registration', [...saved, registered]);
           return registered;
         }).finally(() => { registering = null; });
         return registering;
+      };
+      const nameOf = (conversation: Conversation) => {
+        const path = projectOf(conversation);
+        return path && host.read.projectName(path);
       };
       const attention = new Attention(host.read.conversations());
       const live = new Live(host.read, () => host.info.name);
@@ -58,7 +84,7 @@ export function webhooks({ retryDelaysMs = RETRY_DELAYS_MS, attentionDelayMs = 2
         for (const id of ids) asked.delete(id);
         return ids;
       };
-      const send = (type: WebhookEventType, conversation: Conversation | null, extra: Record<string, unknown> = {}) => {
+      const send = (type: WebhookEventType, conversation: Conversation | null, extra: Record<string, unknown> = {}, texts: Texts | null = null) => {
         if (conversation) {
           attention.track(conversation);
           live.track(conversation);
@@ -67,27 +93,48 @@ export function webhooks({ retryDelaysMs = RETRY_DELAYS_MS, attentionDelayMs = 2
         const items = live.items();
         toldLive = JSON.stringify(items);
         const settled = closed();
-        dispatch(host, service, keys(), type, conversation, { attention: told, live: items, ...settled.length ? { closed: settled } : {}, ...extra }, gone);
+        // With no phone nothing goes, unless the service is still to hear that the last one went.
+        if (!followers().length && !gone) return;
+        const id = randomUUID();
+        const project = conversation && projectOf(conversation);
+        const event = {
+          id, type, occurredAt: new Date().toISOString(), host: { id: host.info.id },
+          ...conversation ? {
+            conversation: { id: conversation.id, parentId: conversation.parentId, continues: conversation.continues ?? null, notifications: conversation.notifications ?? null },
+            project: project ? { path: projectId(salt(), project) } : null
+          } : {},
+          attention: told, ...settled.length ? { closed: settled } : {}, ...extra
+        };
+        host.tasks.schedule({ kind: 'deliver', key: id, input: { url: service, event, texts, live: items } satisfies Queued });
       };
       host.method('follow', (params, context) => {
         const device = context.user.kind === 'user' ? context.user.deviceId : null;
-        if (!device) throw new HostError('forbidden', '只有配对的设备接收推送');
+        // Checked again: what a device sent before it was taken out can come after.
+        if (!device || !host.read.devices().includes(device)) throw new HostError('forbidden', '只有配对的设备接收推送');
         const key = String(params.key ?? '');
         if (!PHONE_KEY.test(key)) throw new HostError('invalid', '推送密钥无效');
+        const seal = params.seal === undefined ? undefined : String(params.seal);
+        if (seal !== undefined && !PHONE_KEY.test(seal)) throw new HostError('invalid', '推送密钥无效');
+        const phone: Phone = { key, ...seal ? { seal } : {}, language: languageOf(params.language) };
         const known = phones();
-        if (known[device] === key) return {};
-        host.state.set('phones', { ...known, [device]: key });
+        if (JSON.stringify(known[device]) === JSON.stringify(phone)) return {};
+        host.state.set('phones', { ...known, [device]: phone });
         send('attention', null);
         return {};
       });
-      host.on('deviceRevoked', device => {
-        const { [device]: key, ...rest } = phones();
-        if (!key) return;
-        host.state.set('phones', rest);
+      const keepKnown = () => {
+        const known = new Set(host.read.devices());
+        const all = Object.entries(phones());
+        const rest = all.filter(([device]) => known.has(device));
+        if (rest.length === all.length) return;
+        host.state.set('phones', Object.fromEntries(rest));
         gone = true;
         send('attention', null);
         gone = false;
-      });
+      };
+      host.on('deviceRevoked', keepKnown);
+      // One taken out while this extension was off.
+      keepKnown();
       host.on('conversationsChanged', conversations => {
         for (const conversation of conversations) {
           attention.track(conversation);
@@ -115,52 +162,47 @@ export function webhooks({ retryDelaysMs = RETRY_DELAYS_MS, attentionDelayMs = 2
       // delivery tried again late put the badge and the Lock Screen back to how they were, and a
       // request answered meanwhile rang again. False: not to be sent.
       // The first try goes at once, as the event left it.
-      const current = (event: Record<string, any>, retry: boolean): boolean => {
+      const current = (queued: Queued, retry: boolean): boolean => {
         if (!retry) return true;
-        if (event.type === 'request.opened' && event.request) {
+        const { event } = queued;
+        if (event.type === 'request.opened') {
           const open = event.conversation ? host.read.item(event.request.id)?.status === 'pending' : machinePending.has(event.request.id);
           if (!open) return false;
         }
-        if ('attention' in event) event.attention = attention.count;
-        if ('live' in event) event.live = live.items();
-        event.devices = keys();
+        event.attention = attention.count;
         event.retry = true;
+        queued.live = live.items();
         return true;
       };
-      host.tasks.handle('deliver', task => deliver(task, service, registration, retryDelaysMs, host, current));
+      const posted = ({ event, texts, live: items }: Queued): string => {
+        const told = followers();
+        const about = { host: host.info.id, conversation: event.conversation?.id ?? '', kind: event.type, request: event.request?.id ?? '' };
+        const lives = sealer.seal(host.info.id, items, told);
+        const sealed = Object.fromEntries(told.flatMap(({ key, seal, language = 'zh' }) => seal
+          ? [[key, { ...texts ? { notice: sealedNotice(seal, about, texts[language]) } : {}, live: lives[key] }]] : []));
+        return JSON.stringify({ ...event, live: items.map(item => bareLive(item, salt)), devices: told.map(phone => phone.key), sealed });
+      };
+      host.tasks.handle('deliver', task => deliver(task, service, registration, retryDelaysMs, host, queued =>
+        current(queued, task.attempts > 1) ? posted(queued) : null));
       host.on('turnEnded', (conversation, turn) => {
         if (host.read.pendingRequests(conversation.id).length) return;
-        const ended = { id: turn.id, status: turn.status, failure: turn.failure, quiet: conversation.lastTurnQuiet === true, alert: conversation.lastTurnAlert ?? null };
-        if (turn.failure?.class !== 'usage_limit') {
-          send('turn.ended', conversation, { turn: ended });
-          return;
-        }
-        setImmediate(() => {
-          const resumes = host.read.openTasks(conversation.id).some(task => task.kind.endsWith('.resume'));
-          send('turn.ended', conversation, { turn: { ...ended, resumes } });
-        });
+        // A turn the Host's restart cut goes on by itself: nothing to tell.
+        const quiet = conversation.lastTurnQuiet === true || turn.failure?.class === 'host_restart';
+        const ended = { id: turn.id, status: turn.status, quiet, alert: Boolean(conversation.lastTurnAlert) };
+        const tell = (resumes: boolean) => send('turn.ended', conversation, { turn: ended },
+          endedTexts(turn.status === 'failed' ? turn.failure : null, resumes, conversation, nameOf(conversation), host.info.name));
+        if (turn.failure?.class !== 'usage_limit') tell(false);
+        else setImmediate(() => tell(host.read.openTasks(conversation.id).some(task => task.kind.endsWith('.resume'))));
       });
-      host.on('noticed', (conversation, notice) => send('notice', conversation, { notice }));
+      host.on('noticed', (conversation, notice) => send('notice', conversation, {}, noticeTexts(notice, conversation, nameOf(conversation), host.info.name)));
       host.on('requestOpened', (conversation, item) => {
         asked.set(item.id, conversation.id);
-        send('request.opened', conversation, {
-          request: {
-            id: item.id, kind: item.data.request, summary: notificationSummary(item),
-            from: (item.data.forwardedFrom as { title?: string } | undefined)?.title ?? null,
-            decisions: requestDecisions(item),
-            ...item.data.request === 'permission' && item.data.choices ? { choices: true } : {}
-          }
-        });
+        send('request.opened', conversation, { request: bareRequest(item) }, requestTexts(item, conversation, nameOf(conversation), host.info.name));
       });
       host.on('machineRequestOpened', request => {
         machinePending.add(request.id);
         asked.set(request.id, null);
-        send('request.opened', null, {
-          request: {
-            id: request.id, kind: request.data.request, summary: notificationSummary(request), from: null, decisions: requestDecisions(request),
-            ...request.data.request === 'permission' && request.data.choices ? { choices: true } : {}
-          }
-        });
+        send('request.opened', null, { request: bareRequest(request) }, requestTexts(request, null, null, host.info.name));
       });
     },
     async stop() {
@@ -170,44 +212,35 @@ export function webhooks({ retryDelaysMs = RETRY_DELAYS_MS, attentionDelayMs = 2
   };
 }
 
-/// `attention` has no conversation: it only says the machine's count changed. `devices`: the
-/// phones to tell; with none, nothing goes, unless the service is still to hear that the last
-/// one went.
-function dispatch(
-  host: HostApi, url: string, devices: string[], type: WebhookEventType, conversation: Conversation | null, extra: Record<string, unknown>,
-  gone: boolean
-): void {
-  if (!devices.length && !gone) return;
-  const id = randomUUID();
-  const body = JSON.stringify({
-    id,
-    type,
-    occurredAt: new Date().toISOString(),
-    host: { id: host.info.id, name: host.info.name },
-    ...conversation ? {
-      conversation: {
-        id: conversation.id, parentId: conversation.parentId, title: conversation.title, agent: conversation.agent,
-        preview: conversation.preview.slice(0, PREVIEW_LENGTH), continues: conversation.continues ?? null,
-        notifications: conversation.notifications ?? null
-      },
-      project: conversation.kind === 'project' ? { path: conversation.project ?? conversation.cwd, name: host.read.projectName(conversation.project ?? conversation.cwd) } : null
-    } : {},
-    ...extra,
-    ...englishOf(extra),
-    devices
-  });
-  host.tasks.schedule({ kind: 'deliver', key: id, input: { url, body } });
+const projectOf = (conversation: Conversation) => conversation.kind === 'project' ? conversation.project ?? conversation.cwd : null;
+
+function bareRequest(item: Item | MachineRequest): Record<string, unknown> {
+  const data = item.data as Record<string, unknown>;
+  return {
+    id: item.id, kind: data.request, from: Boolean((data.forwardedFrom as { title?: string } | undefined)?.title), decisions: requestDecisions(item),
+    ...data.request === 'permission' && data.choices ? { choices: true } : {}
+  };
+}
+
+/// An item as the push service orders it and works out its timer and buttons.
+function bareLive({ id, project, state, startedAt, endedAt, requests, machine }: LiveItem, salt: () => string): Record<string, unknown> {
+  return {
+    id, project: project && projectId(salt(), project), state, startedAt, endedAt, ...machine ? { machine } : {},
+    ...requests?.length ? { requests: requests.slice(0, 1).map(({ id, conversation, kind, decisions }) => ({ id, conversation, kind, decisions })) } : {}
+  };
 }
 
 async function deliver(
   task: Task, service: string, registration: (url: string) => Promise<Registration>, retryDelaysMs: number[], host: HostApi,
-  current: (event: Record<string, any>, retry: boolean) => boolean
+  bodyOf: (queued: Queued) => string | null
 ): Promise<TaskOutcome> {
-  const { url, body: queued } = task.input as { url: string; body: string };
+  const queued = task.input as Queued;
+  const { url } = queued;
   if (url !== service) return { status: 'failed', error: '推送服务的地址已改' };
-  const event = JSON.parse(queued) as Record<string, any>;
-  if (!current(event, task.attempts > 1)) return { status: 'done' };
-  const body = JSON.stringify(event);
+  // Queued before this Host sealed what it posts: it holds what is not to go out.
+  if (!queued.event) return { status: 'done' };
+  const body = bodyOf(queued);
+  if (body === null) return { status: 'done' };
   let error: string;
   try {
     const { id, secret } = await registration(url);
@@ -233,28 +266,6 @@ async function deliver(
   const delay = retryDelaysMs[task.attempts - 1];
   host.log('failed', { url, attempt: task.attempts, error });
   return delay === undefined ? { status: 'failed', error } : { status: 'retry', at: Date.now() + delay, error };
-}
-
-function englishOf(extra: Record<string, unknown>): { english?: Record<string, string> } {
-  const { notice, turn, request } = extra as {
-    notice?: { title?: string; body?: string }; turn?: { failure?: { message?: string } | null }; request?: { kind?: string; summary?: string };
-  };
-  const texts = [notice?.title, notice?.body, turn?.failure?.message, request?.kind === 'question' ? undefined : request?.summary];
-  const english = Object.fromEntries(texts.flatMap(text => {
-    const translated = text ? translate(text) : null;
-    return translated ? [[text!, translated]] : [];
-  }));
-  return Object.keys(english).length ? { english } : {};
-}
-
-function notificationSummary(item: { data: Record<string, unknown> | RequestData }): string {
-  const data = item.data as Record<string, unknown>;
-  if (data.request === 'question') {
-    const questions = Array.isArray(data.questions) ? data.questions as { question?: string }[] : [];
-    return String(questions[0]?.question ?? '');
-  }
-  if (data.request === 'plan') return '';
-  return String(data.title ?? data.tool ?? '');
 }
 
 async function register(url: string): Promise<Registration> {

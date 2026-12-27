@@ -3,6 +3,7 @@ import type { Conversation } from '../../contracts/records.ts';
 import { integer } from '../shared/limits.ts';
 import { searchExcerpt } from './excerpt.ts';
 import { scan, searchPage } from './search.ts';
+import { searchTyped } from './typed.ts';
 
 interface SearchHit {
   conversationId: string;
@@ -21,10 +22,12 @@ export function library(): Extension {
 
       host.tool({
         name: 'search_conversations',
-        description: 'Searches earlier conversations on this machine, across every agent, by words in their titles and messages.',
-        inputSchema: { type: 'object', properties: { query: { type: 'string' }, limit: { type: 'number' } }, required: ['query'] },
-        async call(args) {
-          return JSON.stringify(await search(host, String(args.query ?? ''), integer(args.limit, 20, 100)), null, 2);
+        description: 'Searches earlier conversations on this machine, across every agent, by words in their titles and messages. With from_user, only in what the user wrote, archived conversations too: to check what the user said or agreed to. It never gives what an agent wrote, another conversation sent or a schedule; `query` is a few words as the user would have written them.',
+        inputSchema: { type: 'object', properties: { query: { type: 'string' }, limit: { type: 'number' }, from_user: { type: 'boolean' } }, required: ['query'] },
+        async call(args, context) {
+          const query = String(args.query ?? '');
+          const limit = integer(args.limit, 20, 100);
+          return JSON.stringify(args.from_user === true ? await searchTyped(host, query, limit, context.signal) : await search(host, query, limit), null, 2);
         }
       });
     }

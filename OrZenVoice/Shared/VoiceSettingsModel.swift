@@ -4,7 +4,7 @@ import OrZenVoiceCore
 
 /// Coordinates remote script fetches (clipboard URL import and manual updates) across settings
 /// view lifecycles so closing/reopening settings cannot launch duplicate concurrent updates for
-/// the same service. Never runs automatically or on a timer; only triggered by user actions.
+/// the same service. Only user actions put a script in use; `VoiceUpdateCheck` looks for newer ones.
 @MainActor @Observable
 final class VoiceScriptSyncCoordinator {
     static let shared = VoiceScriptSyncCoordinator()
@@ -36,10 +36,7 @@ final class VoiceScriptSyncCoordinator {
                 try Task.checkCancellation()
                 let unchanged = VoicePreferences.mode == choiceBefore.0
                     && VoicePreferences.custom.selectedID() == choiceBefore.1
-                let record = try VoicePreferences.custom.importService(source: source, sourceURL: url.absoluteString, select: unchanged)
-                if !record.manifest.models.isEmpty {
-                    _ = VoiceModelManager.shared.state(for: record)
-                }
+                try VoicePreferences.custom.importService(source: source, sourceURL: url.absoluteString, select: unchanged)
                 self.revision += 1
                 onFinish(nil)
             } catch is CancellationError {
@@ -84,6 +81,7 @@ final class VoiceScriptSyncCoordinator {
                 try Task.checkCancellation()
                 let outcome = try VoicePreferences.custom.update(id: id, source: source)
                 VoiceModelManager.shared.settle(after: outcome)
+                VoiceUpdateCheck.shared.updated(id)
                 self.revision += 1
                 onFinish(nil)
             } catch is CancellationError {
@@ -107,7 +105,7 @@ final class VoiceScriptSyncCoordinator {
 
 @MainActor @Observable
 final class VoiceSettingsModel {
-    private static var allowLoopbackHTTP: Bool {
+    nonisolated static var allowLoopbackHTTP: Bool {
         #if ORZEN_TEST_HOOKS
         true
         #else
@@ -161,7 +159,15 @@ final class VoiceSettingsModel {
         openAIModel = VoicePreferences.openAIModel
         openAILanguage = VoicePreferences.openAILanguage
         loadOpenAIAPIKey()
-        reloadCustomServices()
+        readCustomServices()
+    }
+
+    /// Not as the model is made: that is while views are drawn, and the models' states, shared with
+    /// a settings page not yet gone, must not change then (2026-12-26: settings closed and opened
+    /// again at this page crashed).
+    func appeared() {
+        if listLoadError == nil { VoiceModelManager.shared.refresh(for: customServices) }
+        VoiceUpdateCheck.shared.checkNow()
     }
 
     func selectMode(_ next: VoiceServiceMode) {
@@ -177,8 +183,10 @@ final class VoiceSettingsModel {
         mode = next
         importError = nil
         VoicePreferences.mode = next
+        VoiceUpdateCheck.shared.modeChanged()
         if next == .custom {
             reloadCustomServices()
+            VoiceUpdateCheck.shared.checkNow()
         } else if next == .openAI, openAIKeyUnreadable, openAIAPIKey.isEmpty {
             loadOpenAIAPIKey()
         }
@@ -287,12 +295,9 @@ final class VoiceSettingsModel {
     func importCustom(source: String) {
         flushPendingCustomFields()
         do {
-            let record = try VoicePreferences.custom.importService(source: source)
+            try VoicePreferences.custom.importService(source: source)
             importError = nil
             reloadCustomServices()
-            if !record.manifest.models.isEmpty {
-                _ = VoiceModelManager.shared.state(for: record)
-            }
         } catch {
             importError = Self.message(for: error)
         }
@@ -319,6 +324,7 @@ final class VoiceSettingsModel {
             if try VoicePreferences.custom.remove(id: id) {
                 VoiceCustomRuntime.shared.teardown(reason: String(localized: "自定义识别服务已移除"))
             }
+            VoiceUpdateCheck.shared.removed(id)
             fieldEditor.clearService(id)
             importError = nil
         } catch {
@@ -402,6 +408,11 @@ final class VoiceSettingsModel {
     }
 
     private func reloadCustomServices() {
+        readCustomServices()
+        if listLoadError == nil { VoiceModelManager.shared.refresh(for: customServices) }
+    }
+
+    private func readCustomServices() {
         lastAppliedSyncRevision = VoiceScriptSyncCoordinator.shared.revision
         switch VoicePreferences.custom.loadState() {
         case .unreadable:
@@ -413,7 +424,6 @@ final class VoiceSettingsModel {
             listLoadError = nil
             customServices = contents.services
             selectedCustomID = contents.selectedID
-            VoiceModelManager.shared.refresh(for: customServices)
             fieldEditor.reload(services: customServices, selected: selectedCustomService, in: VoicePreferences.custom)
         }
     }

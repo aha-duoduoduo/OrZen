@@ -20,6 +20,8 @@ import { ProbeCache } from '../status.ts';
 import { borrowSpace, fromWire, LENT_METHODS, type LentArgs, type LentHeld, type LentMethod, type LentResult, type LentStatus, type MemoryFile } from '../../contracts/remote-channel.ts';
 import { BORROWED_MCP_PREFIX, borrowedSkillsPath, listBorrowedSkills, readBorrowedServers } from '../../contracts/borrowed-config.ts';
 import { HttpMcpBridge, StdioMcpBridge, type McpBridge } from './mcp-bridge.ts';
+import type { ConversationCommands } from './commands.ts';
+import { borrowedState, type BorrowedState } from './state.ts';
 import { MachineTools } from './tools.ts';
 import { errorText, unlessGivenUp } from '../../contracts/errors.ts';
 import { spacedName } from '../../contracts/language.ts';
@@ -48,6 +50,8 @@ interface RemoteDriverOptions {
   dataDirectory?: string;
   onProcess?: (child: ChildProcess) => void;
   goneMs?: number;
+  /// How long a search of files may take.
+  searchMs?: number;
 }
 
 interface Runner {
@@ -65,13 +69,6 @@ interface OpenSession {
   session: RemoteSession | null;
 }
 
-/// What is kept of a borrowed session for the conversation: the machine its native session is on,
-/// and what the agent there keeps.
-interface BorrowedState {
-  lender: string;
-  state: unknown;
-}
-
 // The lender's agent's methods, each asked of it as it is (`LENT`); `limits` says they are elsewhere.
 export interface RemoteDriver extends Required<Pick<AgentDriver, Exclude<LentMethod, OwnLent>>> {}
 type OwnLent = 'limits' | 'branch' | 'readSession';
@@ -85,6 +82,7 @@ export class RemoteDriver implements AgentDriver {
   readonly name: string;
   #options: RemoteDriverOptions;
   #machines: MachineNetwork | null = null;
+  #commands: ConversationCommands | null = null;
   /// The machine it borrows from: the one last found, kept while it is known.
   #lender: string | null = null;
   /// The machine a session is on, for the agent `forSession` gives.
@@ -92,11 +90,12 @@ export class RemoteDriver implements AgentDriver {
   #lent: LentStatus | null = null;
   #sessions = new Map<string, OpenSession>();
   #awayTimers = new Map<string, NodeJS.Timeout>();
-  #running = new Map<string, { abort: AbortController; machine: string }>();
+  #running = new Map<string, { abort: AbortController; ref: string }>();
   // Gone is a lender off line or no longer lending, rather than one slow to answer.
   #status = new ProbeCache(() => this.#check(), status => status.available, { gone: () => !this.lender?.online });
   #release: (() => void)[] = [];
   #limitsListeners: ((limits: UsageLimits) => void)[] = [];
+  #onChanged: (() => void) | null = null;
 
   constructor(options: RemoteDriverOptions) {
     this.#options = { ...options };
@@ -141,8 +140,10 @@ export class RemoteDriver implements AgentDriver {
     return (LENT_METHODS as string[]).includes(member) ? this.#lent?.methods.includes(member as LentMethod) ?? false : this.#lent?.held[member as LentHeld] !== undefined;
   }
 
-  attach(machines: MachineNetwork): void {
+  attach(machines: MachineNetwork, commands: ConversationCommands, onChanged?: () => void): void {
     this.#machines = machines;
+    this.#commands = commands;
+    this.#onChanged = onChanged ?? null;
     const space = borrowSpace(this.id);
     this.#release.push(
       machines.handle(space, {
@@ -162,6 +163,11 @@ export class RemoteDriver implements AgentDriver {
   /// Whether a conversation's session is on another machine, from what it kept of it.
   holds(state: unknown): boolean {
     return borrowedState(state) !== null;
+  }
+
+  /// The machine a session is on, or a new one would be.
+  lenderOf(state: unknown): string | null {
+    return borrowedState(state)?.lender ?? this.#lender;
   }
 
   /// The lender's agent on the machine a session is on, whichever it borrows from now, with only
@@ -355,12 +361,13 @@ export class RemoteDriver implements AgentDriver {
       servers.push(serverEntry(server));
     }
     const machine = reached.machine.id;
+    const commands = this.#commands!.of(options.conversationId);
     const kept = (event: AgentEvent): AgentEvent => {
       if (event.type === 'state') return { ...event, state: { lender: machine, state: event.state } satisfies BorrowedState };
       if (event.type === 'item' && wireToReal.size > 0) return restoreBorrowedServerName(event, wireToReal);
       return event;
     };
-    const open: OpenSession = { ref, machine, listener: event => listener(kept(event)), tools: new MachineTools(options.cwd, this.#options.environment), bridges, session: null };
+    const open: OpenSession = { ref, machine, listener: event => listener(kept(event)), tools: new MachineTools(options.cwd, this.#options.environment, commands, this.#options.searchMs), bridges, session: null };
     this.#sessions.set(ref, open);
     try {
       const lent = this.#lent ?? await unlessGivenUp(withTimeout(reached.runner.call<LentStatus>('status'), ASK_WAIT_MS), options.signal);
@@ -372,7 +379,7 @@ export class RemoteDriver implements AgentDriver {
       }, options.signal);
       options.signal?.addEventListener('abort', () => void opening.then(() => reached.runner.note('closeLater', { ref }), () => undefined), { once: true });
       const opened = await unlessGivenUp(opening, options.signal);
-      open.session = new RemoteSession(reached.runner, ref, opened.nativeId, opened.model, () => this.#dropSession(ref));
+      open.session = new RemoteSession(reached.runner, ref, opened.nativeId, opened.model, () => this.#dropSession(ref), () => commands.moveForMessage(), () => this.#cancelCalls(ref));
       // Kept from the start, so a conversation whose agent saves nothing still goes back to this machine.
       if (!borrowedState(options.state)) listener({ type: 'state', state: { lender: machine, state: options.state ?? null } satisfies BorrowedState });
       if (borrowedConfigError) open.listener({ type: 'info', status: { key: 'borrowed-mcp-error', text: '借用主机的 MCP 配置损坏，本次未加载' } });
@@ -424,7 +431,10 @@ export class RemoteDriver implements AgentDriver {
   /// That machine went away or came back: its conversations say so while it is away, and after the
   /// offline expiry its borrower-side MCP bridge processes are stopped.
   #away(machine: MachineInfo, away: boolean): void {
-    if (machine.id === this.#lender) this.#status.forget();
+    if (machine.id === this.#lender || (!away && this.#lender === null)) {
+      this.#status.forget();
+      this.#onChanged?.();
+    }
     for (const open of this.#sessions.values()) {
       if (open.machine === machine.id) open.listener({ type: 'info', status: { key: AWAY_STATUS, text: away ? `${machine.name} 已断开` : null } });
     }
@@ -478,6 +488,7 @@ export class RemoteDriver implements AgentDriver {
   }
 
   async stop(): Promise<void> {
+    this.#onChanged = null;
     for (const release of this.#release.splice(0)) release();
     for (const timer of this.#awayTimers.values()) clearTimeout(timer);
     this.#awayTimers.clear();
@@ -490,7 +501,13 @@ export class RemoteDriver implements AgentDriver {
     const open = this.#sessions.get(ref);
     if (!open) return Promise.resolve();
     this.#sessions.delete(ref);
+    this.#cancelCalls(ref);
     return this.#closeBridges(open);
+  }
+
+  /// Cancels here what the session asked for, which its machine cannot while it is away.
+  #cancelCalls(ref: string): void {
+    for (const running of this.#running.values()) if (running.ref === ref) running.abort.abort();
   }
 
   async #suspendBridges(open: OpenSession): Promise<void> {
@@ -506,7 +523,7 @@ export class RemoteDriver implements AgentDriver {
     const open = this.#sessions.get(params.ref);
     if (!open) throw new Error('这个会话已经结束');
     const abort = new AbortController();
-    this.#running.set(params.request, { abort, machine: open.machine });
+    this.#running.set(params.request, { abort, ref: params.ref });
     try {
       if (params.server === REMOTE_TOOLS_SERVER) return await open.tools.handle(params.message, abort.signal);
       const bridge = open.bridges.get(params.server);
@@ -531,6 +548,7 @@ export class RemoteDriver implements AgentDriver {
       open.listener({ ...event, respond: (answer: RequestAnswer) => this.#runner(open.machine).note('respond', { ref: params.ref, nativeId, answer }) });
       return;
     }
+    if (event.type === 'info' && event.model && open.session) open.session.model = event.model;
     if (event.type === 'info' && event.background !== undefined) open.session?.noteBackground(event.background, event.wakeupsOnly === true);
     if (event.type === 'ended') this.#dropSession(params.ref);
     open.listener(event);
@@ -538,32 +556,39 @@ export class RemoteDriver implements AgentDriver {
 
   /// That machine restarted, or dropped this one: what ran there has ended.
   #gone(machine: string, reason: string): void {
+    if (machine === this.#lender) {
+      this.#status.forget();
+      this.#onChanged?.();
+    }
     const sessions = [...this.#sessions.values()].filter(open => open.machine === machine);
     if (!sessions.length) return;
     for (const open of sessions) this.#dropSession(open.ref);
     for (const open of sessions) {
       open.listener({ type: 'ended', error: reason, restarted: true });
     }
-    for (const running of this.#running.values()) if (running.machine === machine) running.abort.abort();
   }
 }
 
 class RemoteSession implements AgentSession {
   readonly nativeId: string;
   readonly canSteer = true;
-  readonly model: string | null;
+  model: string | null;
   backgroundWork = false;
   wakeupsOnly = false;
   #runner: Runner;
   #ref: string;
   #closed: () => Promise<void>;
+  #messageCame: () => void;
+  #cancelCalls: () => void;
 
-  constructor(runner: Runner, ref: string, nativeId: string, model: string | null, closed: () => Promise<void>) {
+  constructor(runner: Runner, ref: string, nativeId: string, model: string | null, closed: () => Promise<void>, messageCame: () => void, cancelCalls: () => void) {
     this.#runner = runner;
     this.#ref = ref;
     this.nativeId = nativeId;
     this.model = model;
     this.#closed = closed;
+    this.#messageCame = messageCame;
+    this.#cancelCalls = cancelCalls;
   }
 
   noteBackground(value: boolean, wakeupsOnly: boolean): void {
@@ -576,6 +601,7 @@ class RemoteSession implements AgentSession {
   }
 
   steer(input: AgentTurnInput, signal?: AbortSignal): Promise<void> {
+    this.#messageCame();
     return this.#give('steer', input, signal);
   }
 
@@ -585,7 +611,9 @@ class RemoteSession implements AgentSession {
   }
 
   async interrupt(): Promise<void> {
-    await this.#runner.call('interrupt', { ref: this.#ref });
+    const asked = this.#runner.call('interrupt', { ref: this.#ref });
+    this.#cancelCalls();
+    await asked;
   }
 
   /// One that cannot be told now is closed, and the next takes the settings as it opens.
@@ -598,8 +626,10 @@ class RemoteSession implements AgentSession {
     void this.#update({ permissionMode }).catch(() => undefined);
   }
 
-  #update(settings: AgentSettings): Promise<'applied' | 'restart'> {
-    return this.#runner.call('update', { ref: this.#ref, settings });
+  async #update(settings: AgentSettings): Promise<'applied' | 'restart'> {
+    const result = await this.#runner.call<'applied' | 'restart'>('update', { ref: this.#ref, settings });
+    if (settings.model !== undefined) this.model = settings.model === 'default' ? null : settings.model;
+    return result;
   }
 
   async close(): Promise<void> {
@@ -616,10 +646,6 @@ async function portable(input: AgentTurnInput): Promise<AgentTurnInput & { attac
     attachments: await Promise.all(input.attachments.map(async attachment =>
       isImage(attachment) ? { ...attachment, data: await readFile(attachment.path, 'base64') } : attachment))
   };
-}
-
-function borrowedState(state: unknown): BorrowedState | null {
-  return state && typeof state === 'object' && typeof (state as BorrowedState).lender === 'string' && 'state' in state ? state as BorrowedState : null;
 }
 
 /// Its name as shown where it is borrowed: which machine's it is.

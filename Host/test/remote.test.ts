@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
-import { connect as tcpConnect, createServer as tcpServer, type Socket } from 'node:net';
 import { join } from 'node:path';
 import { afterEach, beforeEach, test } from 'node:test';
 import { WebSocket, WebSocketServer } from 'ws';
@@ -11,6 +10,7 @@ import { PiDriver } from '../src/agents/pi/driver.ts';
 import { lentAgentDirectory } from '../src/agents/pi/session.ts';
 import { HttpMcpBridge, StdioMcpBridge } from '../src/agents/remote/mcp-bridge.ts';
 import { borrowable } from '../src/agents/remote/choice.ts';
+import { BackgroundCommands } from '../src/agents/background-commands.ts';
 import { MachineTools } from '../src/agents/remote/tools.ts';
 import { classifyTool, machineToolAllowed } from '../src/agents/tools.ts';
 import { DEFAULT_PERMISSION_OPTION, type AgentEvent } from '../src/contracts/agents.ts';
@@ -25,7 +25,7 @@ import { BORROWED_MCP_PREFIX, borrowedMcpPath, borrowedSkillsPath, setBorrowedSe
 import { translate } from '../src/contracts/language.ts';
 import { sanitizeDiagnosticLine, sanitizeUrl } from '../src/contracts/sanitize.ts';
 import { updateThread } from '../src/core/transitions/threads.ts';
-import { connect, enrollMachines, FakeDriver, FakeSession, freePort, machineConfig, revocation, temporaryDirectory, waitFor } from './helpers.ts';
+import { connect, cuttableRoute, enrollMachines, FakeDriver, FakeSession, freePort, machineConfig, revocation, temporaryDirectory, waitFor } from './helpers.ts';
 import type { HostApi } from '../src/contracts/extensions.ts';
 
 let directory: ReturnType<typeof temporaryDirectory>;
@@ -34,6 +34,7 @@ beforeEach(() => { directory = temporaryDirectory(); });
 afterEach(() => directory.remove());
 
 const environment = async () => ({ ...process.env, SHELL: '/bin/sh' });
+const commands = () => new BackgroundCommands({ notify: () => undefined, count: () => undefined });
 const runnerHost = async (claude: FakeDriver) => startHost({
   config: await machineConfig(join(directory.path, 'runner'), 'Mac'), agents: [claude], remote: { runs: [claude] }, log: () => undefined, version: packageVersion()
 });
@@ -105,7 +106,7 @@ test('a side that started its numbering over while the other did not is heard ag
 
 test('the machine tools read, write and edit here, and the shell keeps its directory', async () => {
   const cwd = realpathSync(directory.path);
-  const tools = new MachineTools(cwd, environment);
+  const tools = new MachineTools(cwd, environment, commands());
   await call(tools, 'Write', { file_path: 'a/b.txt', content: 'one\ntwo\ntwo\n' });
   assert.equal(readFileSync(join(cwd, 'a/b.txt'), 'utf8'), 'one\ntwo\ntwo\n');
   assert.match(text(await call(tools, 'Read', { file_path: 'a/b.txt', offset: 2, limit: 1 })), /^\s+2\ttwo\n\[1 more lines\]$/);
@@ -131,7 +132,7 @@ test('a change goes where the path it was allowed by leads: not by a relative pa
   mkdirSync(join(root, 'outside'), { recursive: true });
   mkdirSync(cwd);
   symlinkSync(join(root, 'outside'), join(cwd, 'link'));
-  const tools = new MachineTools(cwd, environment);
+  const tools = new MachineTools(cwd, environment, commands());
   await call(tools, 'Bash', { command: 'cd ..' });
   const moved = await call(tools, 'Write', { file_path: 'a.txt', content: 'x' });
   assert.equal(moved.result.isError, true);
@@ -144,7 +145,7 @@ test('a change goes where the path it was allowed by leads: not by a relative pa
 });
 
 test('a stopped or overlong command ends with what it started', async () => {
-  const tools = new MachineTools(realpathSync(directory.path), environment);
+  const tools = new MachineTools(realpathSync(directory.path), environment, commands());
   const abort = new AbortController();
   const running = call(tools, 'Bash', { command: 'echo started; sleep 30' }, abort.signal);
   setTimeout(() => abort.abort(), 200);
@@ -217,6 +218,15 @@ test('another machine\'s Host runs a session here: its folder here, its events a
   request.respond({ decision: 'allow' });
   await new Promise(resolve => setTimeout(resolve, 50));
   assert.deepEqual(answers, [{ decision: 'allow' }]);
+
+  // 2026-12-26: turns an agent began itself were labelled with the model the session was opened with.
+  await session.update({ model: 'large' });
+  assert.equal(session.model, 'large');
+  await session.update({ model: 'default' });
+  assert.equal(session.model, null);
+  claude.latest.emit({ type: 'info', model: 'medium' });
+  await new Promise(resolve => setTimeout(resolve, 50));
+  assert.equal(session.model, 'medium');
 
   const bridge = opened.mcpServers[0]!;
   assert.equal(bridge.type, 'http');
@@ -835,32 +845,10 @@ test('a lent session that ended by itself is let go on both machines: its bridge
   }
 });
 
-/// A way from one machine to another that can be cut, and refuses to connect until opened again.
-async function relay(port: number) {
-  const open = new Set<Socket>();
-  let refusing = false;
-  const server = tcpServer(socket => {
-    if (refusing) return socket.destroy();
-    const far = tcpConnect(port, '127.0.0.1');
-    open.add(socket);
-    socket.pipe(far).pipe(socket);
-    const end = () => { socket.destroy(); far.destroy(); open.delete(socket); };
-    socket.on('error', end).on('close', end);
-    far.on('error', end).on('close', end);
-  });
-  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
-  return {
-    route: `ws://127.0.0.1:${(server.address() as { port: number }).port}`,
-    cut: () => { refusing = true; for (const socket of open) socket.destroy(); },
-    reopen: () => { refusing = false; },
-    close: () => { for (const socket of open) socket.destroy(); server.close(); }
-  };
-}
-
 test('a lent turn waiting for an answer when the borrowing machine was gone too long is over there once it is back: the request with it, stopping answers, and the next message goes', { timeout: 30_000 }, async () => {
   const mac = new FakeDriver('claude-code');
   const port = await freePort();
-  const way = await relay(port);
+  const way = await cuttableRoute(port);
   const runner = await startHost({
     config: { ...await machineConfig(join(directory.path, 'runner'), 'Mac', port), routes: [way.route] },
     agents: [mac], remote: { runs: [mac], goneMs: 300 }, log: () => undefined, version: packageVersion()

@@ -49,11 +49,10 @@ interface Shown {
 
 /// Shows what waits for the user in UCU in the conversation that caused it, on the same card as an
 /// agent's request, and passes the answer back; UCU's own panel stays, and whichever is answered
-/// first counts. A system dialog no conversation can be told for, which may sit unseen on another
-/// desktop, is the machine's own request: shown in whatever conversation the user is looking at,
-/// written into none (the user's choice of 2026-11-18, after they piled up in a conversation of
-/// their own); UCU's own cards with no conversation stay on the Mac's screen alone. UCU holds what
-/// is open, so this keeps nothing across a restart, and without UCU it stays idle. Nothing here is
+/// first counts. One no conversation can be told for, a system dialog or an approval of UCU's own,
+/// is the machine's own request: shown in whatever conversation the user is looking at, written
+/// into none (the user's choice of 2026-11-18, after they piled up in a conversation of their own;
+/// UCU's own since 2026-12-17: the user may be away from the Mac). UCU holds what is open, so this keeps nothing across a restart, and without UCU it stays idle. Nothing here is
 /// offered to agents.
 export function ucu(options: UcuOptions = {}): Extension {
   let stopping = () => {};

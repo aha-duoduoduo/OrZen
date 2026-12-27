@@ -7,13 +7,17 @@ import { createReadStream } from 'node:fs';
 import { stat } from 'node:fs/promises';
 import { pipeline } from 'node:stream';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
-import { createServer as createTcpServer, type Server as TcpServer } from 'node:net';
+import { createServer as createTlsServer, type Server as TlsServer } from 'node:https';
+import { createServer as createTcpServer, type Server as TcpServer, type Socket } from 'node:net';
+import type { Duplex } from 'node:stream';
 import { WebSocketServer, type WebSocket } from 'ws';
 import type { HostInfo, Log, PushTarget } from '../contracts/extensions.ts';
 import type { ChangeSet } from '../contracts/records.ts';
 import type { TextDelta } from '../core/runner.ts';
 import type { AttachmentStore } from '../workspace/attachments.ts';
 import { Connection } from './connection.ts';
+import { front } from './front.ts';
+import { tokenProof } from './tls.ts';
 import type { Access, Devices } from './devices.ts';
 import type { DeviceSessions } from './device-sessions.ts';
 import type { Invites } from './invites.ts';
@@ -32,6 +36,8 @@ export const REMOTE_MCP_PATH = '/v2/remote-mcp';
 const ATTACHMENTS_PATH = '/v2/attachments';
 const SESSION_PATH = '/v2/session';
 const INVITE_PATH = '/v2/invite';
+/// Shows that this Host knows a token the client names, before it hands it over (`tls.ts`).
+const PROVE_PATH = '/v2/prove';
 const MAX_SMALL_BODY_BYTES = 8192;
 const PING_INTERVAL_MS = 30_000;
 /// How long apps told that the Host closes have to close their side.
@@ -59,6 +65,11 @@ export interface HostServerOptions {
 export class HostServer {
   #options: HostServerOptions;
   #http: Server;
+  #tls: TlsServer;
+  #front: TcpServer;
+  #accepting: (socket: Socket) => void;
+  /// Every connection, also one that has said nothing yet, which neither HTTP server knows of.
+  #raw = new Set<Socket>();
   #sockets = new WebSocketServer({ noServer: true, maxPayload: 16 * 1024 * 1024 });
   #machines = new WebSocketServer({ noServer: true, maxPayload: MAX_FRAME_BYTES });
   #connections = new Set<Connection>();
@@ -72,35 +83,51 @@ export class HostServer {
 
   constructor(options: HostServerOptions) {
     this.#options = options;
-    this.#http = createServer({ requestTimeout: 0 }, (request, response) => void this.#request(request, response));
-    this.#http.on('upgrade', (request, socket, head) => {
-      if (!this.#open) {
-        socket.end('HTTP/1.1 503 Service Unavailable\r\nRetry-After: 2\r\nConnection: close\r\n\r\n');
-        return;
-      }
-      const url = requestUrl(request);
-      if (!url) {
-        socket.end('HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n');
-        return;
-      }
-      if (url.pathname === MACHINES_PATH) {
-        this.#machines.handleUpgrade(request, socket, head, ws => this.#options.machines.accept(ws));
-        return;
-      }
-      const access = this.#access(request, url);
-      if (!access || access.kind === 'machine' || url.pathname !== SOCKET_PATH) {
-        socket.end('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n');
-        return;
-      }
-      this.#sockets.handleUpgrade(request, socket, head, ws => this.#accept(ws, access));
-    });
+    const answer = (request: IncomingMessage, response: ServerResponse) => void this.#request(request, response);
+    const upgrade = (request: IncomingMessage, socket: Duplex, head: Buffer) => this.#upgrade(request, socket, head);
+    this.#http = createServer({ requestTimeout: 0 }, answer).on('upgrade', upgrade);
+    this.#tls = createTlsServer({ requestTimeout: 0, minVersion: 'TLSv1.3', ...options.machines.identity.tls() }, answer).on('upgrade', upgrade);
+    const accept = front(this.#http, this.#tls);
+    this.#accepting = socket => {
+      this.#raw.add(socket);
+      socket.once('close', () => this.#raw.delete(socket));
+      accept(socket);
+    };
+    this.#front = createTcpServer(this.#accepting);
+  }
+
+  /// The certificate says whose this Host is: connections from now on get it as it is now.
+  renewTls(): void {
+    this.#tls.setSecureContext({ minVersion: 'TLSv1.3', ...this.#options.machines.identity.tls() });
+  }
+
+  #upgrade(request: IncomingMessage, socket: Duplex, head: Buffer): void {
+    if (!this.#open) {
+      socket.end('HTTP/1.1 503 Service Unavailable\r\nRetry-After: 2\r\nConnection: close\r\n\r\n');
+      return;
+    }
+    const url = requestUrl(request);
+    if (!url) {
+      socket.end('HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n');
+      return;
+    }
+    if (url.pathname === MACHINES_PATH) {
+      this.#machines.handleUpgrade(request, socket, head, ws => this.#options.machines.accept(ws));
+      return;
+    }
+    const access = this.#access(request, url);
+    if (!access || access.kind === 'machine' || url.pathname !== SOCKET_PATH) {
+      socket.end('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n');
+      return;
+    }
+    this.#sockets.handleUpgrade(request, socket, head, ws => this.#accept(ws, access));
   }
 
   async listen(): Promise<void> {
     await new Promise<void>((resolve, reject) => {
-      this.#http.once('error', reject);
-      this.#http.listen(this.#options.port, this.#options.bindAddress, () => {
-        this.#http.off('error', reject);
+      this.#front.once('error', reject);
+      this.#front.listen(this.#options.port, this.#options.bindAddress, () => {
+        this.#front.off('error', reject);
         resolve();
       });
     });
@@ -117,7 +144,7 @@ export class HostServer {
   /// too keeps it; one that holds it already is logged, and the Host takes it once it is let go.
   /// Linux refuses the narrower listen while the wider one is there.
   #holdLoopback(): void {
-    const loopback = createTcpServer(socket => this.#http.emit('connection', socket));
+    const loopback = createTcpServer(this.#accepting);
     loopback.once('error', (error: NodeJS.ErrnoException) => {
       if (!this.#loopbackTaken) this.#options.log('server.loopback.taken', { port: this.port, error: error.code ?? errorText(error) });
       this.#loopbackTaken = true;
@@ -135,7 +162,7 @@ export class HostServer {
   }
 
   get port(): number {
-    const address = this.#http.address();
+    const address = this.#front.address();
     return typeof address === 'object' && address ? address.port : this.#options.port;
   }
 
@@ -171,7 +198,7 @@ export class HostServer {
     // Each server's close waits for its own connections only; the loopback's are not the http's.
     const loopback = this.#loopback;
     this.#closed = Promise.all([
-      new Promise<void>(resolve => this.#http.close(() => resolve())),
+      new Promise<void>(resolve => this.#front.close(() => resolve())),
       new Promise<void>(resolve => loopback ? loopback.close(() => resolve()) : resolve())
     ]).then(() => undefined);
     for (const connection of this.#connections) connection.close(1001, 'Host 正在关闭');
@@ -182,8 +209,9 @@ export class HostServer {
     this.refuse();
     await this.#options.machines.stop();
     this.#http.closeAllConnections();
+    this.#tls.closeAllConnections();
     const cut = setTimeout(() => {
-      for (const ws of [...this.#sockets.clients, ...this.#machines.clients]) ws.terminate();
+      for (const socket of this.#raw) socket.destroy();
     }, GOODBYE_MS);
     await this.#closed;
     clearTimeout(cut);
@@ -234,6 +262,7 @@ export class HostServer {
         return await this.#options.remote.mcp(request, response, secret, decodeURIComponent(server));
       }
       if (url.pathname === SESSION_PATH && request.method === 'POST') return await this.#session(request, response);
+      if (url.pathname === PROVE_PATH && request.method === 'POST') return await this.#prove(request, response);
       if (url.pathname === INVITE_PATH && request.method === 'POST') return await this.#invite(request, response);
       if (url.pathname === BUNDLE_PATH && request.method === 'GET') return this.#bundle(request, response, url);
       if (url.pathname === INSTALL_SCRIPT_PATH && request.method === 'GET') {
@@ -310,6 +339,16 @@ export class HostServer {
       if (params.certificate === undefined) return { status: 200, body: this.#options.sessions.challenge() };
       const { device, token } = this.#options.sessions.open(params.certificate, String(params.nonce ?? ''), params.proof);
       return { status: 201, body: { device, token, host: this.#options.host } };
+    });
+  }
+
+  async #prove(request: IncomingMessage, response: ServerResponse): Promise<void> {
+    await this.#small(request, response, async params => {
+      const hash = this.#options.devices.tokenHash(String(params.token ?? ''));
+      const nonce = String(params.nonce ?? '');
+      if (!hash || nonce.length < 16) throw new HostError('forbidden', '令牌不对');
+      const { host, machines } = this.#options;
+      return { status: 200, body: { hostId: host.id, proof: tokenProof(hash, host.id, nonce, machines.identity.tlsPoint) } };
     });
   }
 

@@ -182,3 +182,14 @@ function sanitizeText(input: string, secrets?: readonly string[]): string {
     .replace(/\b(sk|pk|ghp|xox[a-z])[-_][\w-]{8,}/g, '…')
     .replace(/(?<![\w/.-])(?=[\w-]*\d)(?=[\w-]*[a-z])[\w-]{32,}(?![\w/.-])/gi, '…');
 }
+
+// What must not go to another provider with what a conversation hands it: credentials, not the
+// conversation.
+const CREDENTIALS = [
+  /\b(?:Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{8,}/gi,
+  /\b(?:sk-[A-Za-z0-9_-]{8,}|github_pat_[A-Za-z0-9_]{8,}|gh[pousr]_[A-Za-z0-9]{20,})\b/g
+];
+
+export function redacted(text: string): string {
+  return CREDENTIALS.reduce((current, credential) => current.replace(credential, '[redacted]'), text);
+}
