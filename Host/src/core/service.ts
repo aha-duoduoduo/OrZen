@@ -16,7 +16,7 @@ import { ConversationBranches } from './branching.ts';
 import { ConversationRequests } from './requests.ts';
 import { worktreeRepository } from './repository.ts';
 import { renameModels } from './renamed-models.ts';
-import { ConversationPlaces, type MoveResult } from './sessions.ts';
+import { ConversationPlaces, DeletingSessions, type MoveResult } from './sessions.ts';
 import * as transitions from './transitions/index.ts';
 import { errorText, HostError } from '../contracts/errors.ts';
 import { restoreErrorTitles, titleFrom } from './titles.ts';
@@ -118,9 +118,10 @@ export class ConversationService {
         return Boolean(agent && agents.get(agent)?.capabilities.declineReason);
       }
     });
-    this.#branches = new ConversationBranches({ store, agents, log, events, chatRoot, attachments: options.attachments, defaultPermission: options.defaultPermission });
+    const deleting = new DeletingSessions();
+    this.#branches = new ConversationBranches({ store, agents, deleting, log, events, chatRoot, attachments: options.attachments, defaultPermission: options.defaultPermission });
     this.#places = new ConversationPlaces({
-      store, agents, log, events, chatRoot,
+      store, agents, deleting, log, events, chatRoot,
       lock: (conversationId, body) => this.#mutex.run(conversationId, body),
       release: ids => this.#stop(ids), busy: id => this.#busy(id), dropAsks: ids => this.#requests.drop(ids),
       leaving: ids => this.#cutTurns.settle(ids)

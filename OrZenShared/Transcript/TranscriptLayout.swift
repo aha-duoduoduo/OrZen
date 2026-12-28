@@ -30,6 +30,7 @@ struct LayoutInput: Sendable {
     var translating: Set<String> = []
     var canTranslate = false
     var branching: Set<String> = []
+    var edited: [String: EditedMessage] = [:]
     var forkedFrom: ForkOrigin?
     var foldsExchanges = false
     var showsQueued = false
@@ -194,6 +195,7 @@ enum TranscriptLayout {
         builder.showingTranslation = input.showingTranslation
         builder.translating = input.translating
         builder.branching = input.branching
+        builder.edited = input.edited
         builder.forkedFrom = input.forkedFrom
         builder.foldsExchanges = input.foldsExchanges
         builder.showsQueued = input.showsQueued

@@ -17,7 +17,7 @@ Host 不知道自己是通过隧道、局域网还是 SSH 被访问的，它只�
 
 ## 主机与路线
 
-App 在本机为每台主机保存：Host 的固定编号 `hostId`（来自 `hello`）、名字、有序的路线（例如 `wss://192.168.1.20:8765`、`tailcat://tunnel/<地址>`），以及存在钥匙串里的设备令牌。
+App 在本机为每台主机保存：Host 的固定编号 `hostId`（来自 `hello`）、名字、有序的路线（例如 `wss://192.168.1.20:8766`、`tailcat://tunnel/<地址>`），以及存在钥匙串里的设备令牌。
 
 ### 路线从哪来
 
@@ -134,11 +134,13 @@ App 在本机为每台主机保存：Host 的固定编号 `hostId`（来自 `hel
 |---|---|---|---|
 | Mac | LaunchAgent | `~/Library/Application Support/<Host 文件夹>`（身份设置） | `0.0.0.0`，有令牌 |
 | Linux 服务器 | systemd 用户服务 | `~/.local/share/orzen-host` | `127.0.0.1`，只经隧道连接 |
+| Windows 的 WSL | 和 Linux 服务器一样；WSL 里没有启用 systemd 时用 `start.sh`（见下文“没有 systemd 的主机”） | 同 Linux 服务器 | 同 Linux 服务器 |
 | 群晖 | systemd 系统服务 | `/volume1/@root-runtime/orzen-host` | 局域网地址（例如 `192.168.1.30`） |
 
 - **Node** 要 22.18 以上。Host 找不到 `SHELL` 环境变量时（systemd 服务里通常没有），用系统记录的登录 shell 读环境变量，这样 Agent 的 PATH 与终端一致。
 - **Agent** 可以只装在一台主机上，没装的主机[借用](#借用另一台主机上的-agent)它。要直接用，就在那台安装并登录，例如 `codex login --device-auth`、Pi 的 `/login`。
 - **Linux 服务器：** 在仓库里运行 `Host/scripts/install-systemd.sh`。它暂存一个版本，安装运行启动器的 systemd 用户服务 `orzen-host`，并开启 linger（退出登录后仍运行）。设置在 `~/.config/orzen-host/env`（首次生成，之后不覆盖），主令牌在同目录的 `token`（仅本人可读）。
+- **WSL：** Windows 上没有单独的 Host，在 WSL 的 Linux 里照 Linux 服务器安装，看到的是 Linux 一侧的 Agent 和文件。Host 认得出自己在 WSL 里，会找当前 Windows 用户的 UCU，把它的 MCP 加给各 Harness，也接它的请求（要用默认数据目录，见 [ucu](host-extensions.md#ucu)）；借用别的主机的 Agent 时由 Host 启动的 MCP 服务，用 `WSLENV` 列出要传的环境变量，否则 Windows 程序收不到。
 - **群晖：** 在仓库里以 root 运行 `Host/scripts/install-synology.sh`。用原生服务而不是 Docker：容器里不能使用中更新，也看不到这台主机上已有的 Codex 与 `/volume1` 上的文件。系统分区只剩约 550 MB，所以除了 `/etc/systemd/system` 里的服务定义，一切都在 `/volume1/@root-runtime` 下：Host 在 `orzen-host/`（设置与主令牌在 `config/`），家目录 `home/`，临时目录 `tmp/`（`/tmp` 是 noexec 的内存盘），Node 用 `node`（链接到带版本的目录），不动套件中心的。
 - 在群晖上运行 Codex 官方安装器要带 `HOME`、`CODEX_HOME`、`CODEX_INSTALL_DIR=/volume1/@root-runtime/bin`、`TMPDIR`、`XDG_CACHE_HOME`，否则会装到系统盘。
 - `ORZEN_SERVICE`、`ORZEN_PORT` 在同一台服务器上另装一份（测试用），服务名、设置、数据目录都随服务名分开。两份共用数据目录就会共用主机身份，互相顶替与其他主机的连接。

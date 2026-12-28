@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { afterEach, beforeEach, test } from 'node:test';
 import type { Host } from '../src/app.ts';
+import { openThread } from '../src/core/transitions/threads.ts';
 import { chats } from '../src/extensions/chats/index.ts';
 import { moves } from '../src/extensions/moves/index.ts';
 import { callTool, connect, FakeDriver, temporaryDirectory, testHost, waitFor } from './helpers.ts';
@@ -44,6 +45,57 @@ test('deleting a conversation deletes each native session it had once', async ()
   await host.service.delete(started.conversationId);
   assert.deepEqual(claude.deleted, [claude.sessions[0]!.nativeId], 'Claude Code 的会话只删一次');
   assert.deepEqual(codex.deleted, [codex.sessions[0]!.nativeId]);
+});
+
+test('a native session another conversation still has is not deleted with the first, but with the last', async () => {
+  const first = await host.service.send({ requestId: 'a', from: user, create: { agent: 'claude', kind: 'chat' }, text: '你好' });
+  answered(claude);
+  const second = await host.service.send({ requestId: 'b', from: user, create: { agent: 'claude', kind: 'chat' }, text: '另一个' });
+  answered(claude);
+  const { nativeId } = claude.sessions[0]!;
+  host.store.write(tx => openThread(tx, { conversationId: second.conversationId, agent: 'claude', nativeId, model: null }));
+  await host.service.delete(first.conversationId);
+  assert.equal(claude.deleted.length, 0);
+  await host.service.delete(second.conversationId);
+  assert.ok(claude.deleted.includes(nativeId));
+});
+
+test('a session being deleted cannot be imported meanwhile, which would leave a conversation without its session', async () => {
+  const { conversationId } = await host.service.send({ requestId: 'a', from: user, create: { agent: 'claude', kind: 'chat' }, text: '你好' });
+  answered(claude);
+  const { nativeId } = claude.sessions[0]!;
+const cwd = project('导入');
+  let found = () => {};
+  const looking = new Promise<void>(resolve => { found = resolve; });
+  let asked = () => {};
+  const began = new Promise<void>(resolve => { asked = resolve; });
+  Object.assign(claude, { readSession: async () => ({ nativeId, title: '你好', cwd, createdAt: null, updatedAt: null, model: null, turns: [] }), forSession: async () => { asked(); await looking; return null; } });
+  const deleting = host.service.delete(conversationId);
+  await began;
+  await assert.rejects(host.service.importSession('claude', nativeId, []), /正在删除/);
+  found();
+  await deleting;
+  assert.deepEqual(claude.deleted, [nativeId]);
+});
+
+test('an import still under way when the session was imported by another and deleted makes no conversation', async () => {
+  const nativeId = 'one';
+  const cwd = project('导入');
+  const waits: (() => void)[] = [];
+  Object.assign(claude, { readSession: () => new Promise(resolve => waits.push(() => resolve({ nativeId, title: '你好', cwd, createdAt: null, updatedAt: null, model: null, turns: [] }))) });
+  const slow = assert.rejects(host.service.importSession('claude', nativeId, []), /已经删除/);
+  const quick = host.service.importSession('claude', nativeId, []);
+  await waitFor(() => waits.length === 2);
+  waits[1]!();
+  await host.service.delete((await quick).id);
+  assert.deepEqual(claude.deleted, [nativeId]);
+  waits[0]!();
+  await slow;
+  // One brought back afterwards, by the agent itself, can be.
+  const again = host.service.importSession('claude', nativeId, []);
+  await waitFor(() => waits.length === 3);
+  waits[2]!();
+  assert.ok((await again).id);
 });
 
 test('a moved chat works in the project with its native sessions there; its folder goes when empty, else into the project', async () => {

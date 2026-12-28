@@ -22,6 +22,7 @@ final class BubbleCell: TranscriptCell, MediaRow {
         background.addSubview(button)
         return button
     }()
+    private var going = false
     private var textSize = CGSize.zero
     private var attachments: [AttachmentRef] = []
     private var tiles: [AttachmentTile] = []
@@ -31,6 +32,7 @@ final class BubbleCell: TranscriptCell, MediaRow {
         addSubview(background)
         clip.wantsLayer = true
         clip.layer?.masksToBounds = true
+        text.wantsLayer = true
         clip.addSubview(text)
         background.addSubview(clip)
         fade.colors = [NSColor.black.cgColor, NSColor.black.cgColor, NSColor.clear.cgColor]
@@ -83,7 +85,7 @@ final class BubbleCell: TranscriptCell, MediaRow {
 
     func frame(ofMedia id: String) -> CGRect? { tiles.first { !$0.isHidden && $0.mediaId == id }?.frame }
 
-    func configure(_ measured: MeasuredText?, queued: Bool, joined: Bool = false, hiddenLines: Int = 0, relayed: Bool = false, foldMark: Bool = true,
+    func configure(_ measured: MeasuredText?, queued: Bool, going: Bool = false, joined: Bool = false, hiddenLines: Int = 0, relayed: Bool = false, foldMark: Bool = true,
                    attachments: [AttachmentRef], tile: (AttachmentTile, AttachmentRef) -> Void) {
         text.show(measured)
         joinedMark.isHidden = !joined || relayed
@@ -101,9 +103,11 @@ final class BubbleCell: TranscriptCell, MediaRow {
         if relayed { fold.isHidden = !foldMark } else if fold.superview != nil { fold.isHidden = true }
         background.isHidden = (measured?.text.length ?? 0) == 0
         dim = queued ? Theme.dimmed : 1
+        self.going = going
         self.attachments = attachments
         while tiles.count < attachments.count {
             let view = AttachmentTile(frame: .zero)
+            view.wantsLayer = true
             tiles.append(view)
             addSubview(view)
         }
@@ -116,6 +120,7 @@ final class BubbleCell: TranscriptCell, MediaRow {
 
     override func layout() {
         super.layout()
+        defer { sweep() }
         if relayed { return layOutRelayed() }
         let width = column.width * Theme.bubbleMaxShare
         let files = AttachmentMetrics.layout(attachments, width: width)
@@ -141,6 +146,11 @@ final class BubbleCell: TranscriptCell, MediaRow {
         let anchor = background.isHidden ? (tiles.first?.frame ?? background.frame) : background.frame
         more.frame = CGRect(x: anchor.minX - 6 - 24, y: anchor.maxY - (Theme.bubblePadding.bottom + Theme.readLine / 2) - 12, width: 24, height: 24)
         joinedMark.frame = CGRect(x: anchor.minX - 6 - 24, y: anchor.minY + Theme.bubblePadding.top + Theme.readLine / 2 - 12, width: 24, height: 24)
+    }
+
+    /// Edited to start over from, until the Host has it: the light over its words and files.
+    private func sweep() {
+        for layer in [text.layer] + tiles.map(\.layer) { if let layer { Shimmer.show(going, over: layer) } }
     }
 }
 

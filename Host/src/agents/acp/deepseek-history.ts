@@ -27,11 +27,15 @@ export function deepSeekHistory(environment: () => Promise<NodeJS.ProcessEnv>, t
   const summary = async (found: Found): Promise<Listed | null> => {
     if (!found.file) return null;
     const file = found.file;
-    const now = await stat(file).catch(() => null);
+    const now = await stat(file).catch(absent);
     if (!now) return null;
     const kept = summaries.get(file);
     if (kept && kept.mtimeMs === now.mtimeMs && kept.size === now.size) return kept.summary;
-    const records = await readLog(file).catch(() => null);
+    const records = await readLog(file).catch(error => {
+      // One that cannot be opened may be the one looked for: it is not left out as a damaged one is.
+      if (['EACCES', 'EPERM', 'EIO'].includes((error as NodeJS.ErrnoException).code!)) throw error;
+      return null;
+    });
     const listed = records ? { ...summaryOf(found.id, records), root: !(Number(records[0]?.delegationDepth) > 0) } : null;
     summaries.set(file, { mtimeMs: now.mtimeMs, size: now.size, summary: listed });
     return listed;
@@ -63,6 +67,8 @@ export function deepSeekHistory(environment: () => Promise<NodeJS.ProcessEnv>, t
       if (!found) throw new HostError('not_found', '找不到这个 DeepSeek 会话');
       if (!found.file) throw new Error(FORMAT_CHANGED);
       const records = await readLog(found.file).catch(() => { throw new Error(FORMAT_CHANGED); });
+      // It goes with the session that started it, whatever conversation had it.
+      if (Number(records[0]?.delegationDepth) > 0) throw new HostError('invalid', '子代理的会话不能单独导入');
       return { ...summaryOf(nativeId, records), ...historyOf(nativeId, records, transform) };
     },
     stop: async () => undefined
@@ -90,13 +96,19 @@ export async function sessionFolder(home: string, nativeId: string): Promise<Fou
   return null;
 }
 
-async function logOf(path: string, id: string): Promise<Found | null> {
-  const files = await readdir(path).catch(() => null);
+/// Nothing for what is not there; any other failure to read it is one.
+export function absent(error: unknown): null {
+  if (['ENOENT', 'ENOTDIR'].includes((error as NodeJS.ErrnoException).code!)) return null;
+  throw error;
+}
+
+export async function logOf(path: string, id: string): Promise<Found | null> {
+  const files = await readdir(path).catch(absent);
   if (files?.includes(LOG)) return { id, file: join(path, LOG) };
   return files?.some(name => /^session\.v\d+\./.test(name)) ? { id, file: null } : null;
 }
 
-async function directories(path: string): Promise<string[]> {
+export async function directories(path: string): Promise<string[]> {
   const entries = await readdir(path, { withFileTypes: true }).catch(error => {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
     throw error;

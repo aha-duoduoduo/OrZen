@@ -80,18 +80,27 @@ extension AppModel {
         guard let host = host(target.host) else { return (false, false) }
         let idle = host.conversations[target.conversationId]?.status == .idle
         let turn = host.open(target.conversationId).turns[target.turnId]
-        return (idle && !faded, !faded && turn.map { !$0.isRunning && !$0.isQueued } == true)
+        let going = host.open(target.conversationId).edited.values.contains(where: \.going)
+        return (idle && !faded && !going, !faded && turn.map { !$0.isRunning && !$0.isQueued } == true)
     }
 
-    func startOver(_ target: MessageTarget, text: String?, attachments: [String], ask: @escaping @MainActor (RestoreResult) async -> Bool?,
+    /// `edited`: the message as it was edited, in the old one's place from now until it is recorded.
+    func startOver(_ target: MessageTarget, text: String?, attachments: [String], edited: EditedMessage? = nil,
+                   ask: @escaping @MainActor (RestoreResult) async -> Bool?,
                    going: @escaping @MainActor () -> Void = {}, went: @escaping @MainActor (Bool) -> Void = { _ in }) {
         guard let host = host(target.host) else { return went(false) }
+        let source = edited.map { _ in host.open(target.conversationId) }
+        if let edited { source?.showEdited(edited, for: target.turnId) }
+        func ended(_ sent: Bool) {
+            source?.edited(target.turnId, went: sent)
+            went(sent)
+        }
         Task {
             do {
-                went(try await startOver(on: host, target, text: text, attachments: attachments, ask: ask, going: going))
+                ended(try await startOver(on: host, target, text: text, attachments: attachments, ask: ask, going: going))
             } catch {
                 lastError = error.localizedDescription
-                went(false)
+                ended(false)
             }
         }
     }

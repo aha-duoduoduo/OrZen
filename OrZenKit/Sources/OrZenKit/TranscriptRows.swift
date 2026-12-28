@@ -74,6 +74,19 @@ public struct UserMessage: Sendable, Equatable {
     public var relayed = false
     public var folds: String?
     public var foldMark = true
+    public var going = false
+}
+
+/// A message of yours edited to start over from, as it shows until the Host's record of it comes;
+/// `going` until the Host has taken it.
+public struct EditedMessage: Sendable, Equatable {
+    public var text: String
+    public var attachments: [AttachmentRef]
+    public var going = true
+
+    public init(text: String, attachments: [AttachmentRef]) {
+        self.text = text; self.attachments = attachments
+    }
 }
 
 public struct TurnHeader: Sendable, Equatable {

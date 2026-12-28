@@ -16,19 +16,21 @@ import type { Log } from '../../contracts/extensions.ts';
 import { ProbeCache, withSignIn } from '../status.ts';
 import { AcpHistory, excludeFolders } from './history.ts';
 import { AcpBranches } from './branches.ts';
-import { AcpSession, connectAgent, type AcpAgentConfig, type AcpHistorySource, type AcpSessionInfo } from './session.ts';
+import { AcpSession, connectAgent, type AcpAgentConfig, type AcpConnection, type AcpHistorySource, type AcpSessionInfo } from './session.ts';
 import { isSummaryFolder, summarizeSession, summaryFolder } from './summary.ts';
 import type { AcpFlavor } from './flavor.ts';
 import { errorText } from '../../contracts/errors.ts';
 import { withTimeout } from '../process.ts';
+import { stopProcess } from '../../contracts/line-process.ts';
 import { lightModel } from '../light.ts';
 import { atLeast } from '../program.ts';
-import type { ClientSideConnection, InitializeResponse } from '@agentclientprotocol/sdk';
 
 /// Opening a session took OpenCode 1 second on 2026-12-03; Antigravity's loads from Google's servers.
 const LEARN_TIMEOUT_MS = 60_000;
 const GENERATE_TIMEOUT_MS = 90_000;
-
+const DELETE_TIMEOUT_MS = 10_000;
+/// ACP's error for something the agent does not have.
+const RESOURCE_NOT_FOUND = -32002;
 
 interface AcpDriverOptions {
   environment: () => Promise<NodeJS.ProcessEnv>;
@@ -84,7 +86,7 @@ export class AcpDriver implements AgentDriver {
       this.#capabilities.silentCompaction = true;
       this.compactionSummary = async (nativeId, _cwd, summaryOptions) => summarizeSession(summaryOptions?.lent ? await this.#lentConfig(summaryFolder(dataDirectory, config.id), []) : config, nativeId, {
         ...options, dataDirectory, ...(summaryOptions?.timeoutMs !== undefined ? { timeoutMs: summaryOptions.timeoutMs } : {}),
-        discard: (connection, initialized, sessionId) => this.#discard(connection, initialized, sessionId)
+        discard: (connected, sessionId) => this.#discard(connected, sessionId)
       });
     }
     if (config.program) this.program = config.program;
@@ -132,7 +134,7 @@ export class AcpDriver implements AgentDriver {
   }
 
   async status(): Promise<AgentStatus> {
-    const { canImport, ...probe } = await this.#probe.get();
+    const { canImport, canDelete: _canDelete, ...probe } = await this.#probe.get();
     return withSignIn({
       id: this.id,
       name: this.name,
@@ -184,6 +186,27 @@ export class AcpDriver implements AgentDriver {
 
   readSession(nativeId: string, options?: HistoryReadOptions): Promise<NativeHistory> {
     return this.#history.read(nativeId, options);
+  }
+
+  /// By the protocol's `session/delete` where the agent offers it, else its own way
+  /// (`AcpAgentConfig.deleteSession`); kept when it has neither.
+  async deleteSession(nativeId: string, cwd: string): Promise<void | 'kept'> {
+    await this.#branches?.release(nativeId);
+    const { available, reason, canDelete } = await this.#probe.get();
+    if (!canDelete && this.#config.deleteSession) return this.#config.deleteSession(nativeId, cwd);
+    if (!available) throw new Error(reason ?? `${this.name} 不可用`);
+    if (!canDelete) return 'kept';
+    const { child, connection, exit } = await connectAgent(this.#config, tmpdir(), this.#options, () => ({
+      requestPermission: async () => ({ outcome: { outcome: 'cancelled' } }),
+      sessionUpdate: async () => undefined
+    }));
+    try {
+      await withTimeout(connection.deleteSession({ sessionId: nativeId }), DELETE_TIMEOUT_MS, `${this.name} 没有响应`);
+    } catch (error) {
+      if ((error as { code?: unknown } | null)?.code !== RESOURCE_NOT_FOUND) throw await exit.failure(error);
+    } finally {
+      await stopProcess(child, { terminate: true, graceMs: 3_000 });
+    }
   }
 
   stop(): Promise<void> {
@@ -294,7 +317,7 @@ export class AcpDriver implements AgentDriver {
     return this.#options.dataDirectory ? join(this.#options.dataDirectory, 'acp', `${this.id}-models`) : null;
   }
 
-  async #learn(connection: ClientSideConnection, initialized: InitializeResponse): Promise<void> {
+  async #learn({ child, connection, initialized }: Pick<AcpConnection, 'child' | 'connection' | 'initialized'>): Promise<void> {
     const folder = this.#ownFolder;
     const known = selectEntries(this.#info.configOptions, 'model').length && (!this.capabilities.modelChoice || this.#info.ownModel !== undefined);
     if (!folder || this.#learned || known) return;
@@ -303,7 +326,7 @@ export class AcpDriver implements AgentDriver {
       mkdirSync(folder, { recursive: true });
       const created = await withTimeout(connection.newSession({ cwd: folder, mcpServers: [] }), LEARN_TIMEOUT_MS, `${this.name} 没有响应`);
       this.#remember({ configOptions: created.configOptions ?? [], modes: created.modes ?? null, ownModel: currentValue(created.configOptions ?? [], 'model') });
-      await this.#discard(connection, initialized, created.sessionId);
+      await this.#discard({ child, connection, initialized }, created.sessionId);
     } catch (error) {
       this.#options.log('acp.models.failed', { agent: this.id, error: errorText(error) });
     }
@@ -337,16 +360,21 @@ export class AcpDriver implements AgentDriver {
       const explained = this.#config.flavor?.explain?.(error);
       throw explained ? new Error(explained.message) : await exit.failure(error);
     } finally {
-      if (sessionId) await this.#discard(connection, initialized, sessionId).catch(error => this.#options.log('acp.discard.failed', { agent: this.id, error: errorText(error) }));
+      if (sessionId) await this.#discard({ child, connection, initialized }, sessionId).catch(error => this.#options.log('acp.discard.failed', { agent: this.id, error: errorText(error) }));
       child.kill();
     }
   }
 
-  async #discard(connection: ClientSideConnection, initialized: InitializeResponse, sessionId: string): Promise<void> {
+  /// The last thing asked of the process. An agent's own way needs it ended, and by itself: DeepSeek
+  /// Harness writes what it caches of a session as it goes.
+  async #discard({ child, connection, initialized }: Pick<AcpConnection, 'child' | 'connection' | 'initialized'>, sessionId: string): Promise<void> {
     const capabilities = initialized.agentCapabilities?.sessionCapabilities;
     if (capabilities?.close) await withTimeout(connection.closeSession({ sessionId }), 3_000).catch(() => undefined);
-    if (capabilities?.delete) await withTimeout(connection.deleteSession({ sessionId }), 10_000);
-    else await this.#config.deleteSession?.(sessionId);
+    if (capabilities?.delete) await withTimeout(connection.deleteSession({ sessionId }), DELETE_TIMEOUT_MS);
+    else if (this.#config.deleteSession) {
+      await stopProcess(child, { terminate: false, graceMs: 3_000 });
+      await this.#config.deleteSession(sessionId);
+    }
   }
 
   get #file(): string | null {
@@ -373,22 +401,23 @@ export class AcpDriver implements AgentDriver {
     }
   }
 
-  async #initialize(): Promise<Pick<AgentStatus, 'available' | 'reason' | 'version'> & { canImport: boolean }> {
+  async #initialize(): Promise<Pick<AgentStatus, 'available' | 'reason' | 'version'> & { canImport: boolean; canDelete: boolean }> {
     try {
       const { child, connection, initialized } = await connectAgent(this.#config, tmpdir(), this.#options, () => ({
         requestPermission: async () => ({ outcome: { outcome: 'cancelled' } }),
         sessionUpdate: async () => undefined
       }));
-      await this.#learn(connection, initialized).finally(() => child.kill());
+      await this.#learn({ child, connection, initialized }).finally(() => child.kill());
       const caps = initialized.agentCapabilities;
       const version = initialized.agentInfo?.version ?? null;
       if (version !== this.#info.version) this.#remember({ version });
       return {
         available: true, reason: null, version,
-        canImport: Boolean(this.#config.history || (caps?.loadSession && caps?.sessionCapabilities?.list))
+        canImport: Boolean(this.#config.history || (caps?.loadSession && caps?.sessionCapabilities?.list)),
+        canDelete: Boolean(caps?.sessionCapabilities?.delete)
       };
     } catch (error) {
-      return { available: false, reason: errorText(error), version: null, canImport: false };
+      return { available: false, reason: errorText(error), version: null, canImport: false, canDelete: false };
     }
   }
 }

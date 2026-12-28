@@ -17,6 +17,7 @@ export type HeldConnection = AcpConnection & { client: ClientHandlers };
 export class AcpBranches {
   #config: AcpAgentConfig;
   #options: Parameters<typeof connectAgent>[2];
+  #ending = new Map<string, Promise<void>>();
   #kept = new Map<string, { nativeId: string; cwd: string; connection: HeldConnection; timer: NodeJS.Timeout }>();
 
   constructor(config: AcpAgentConfig, options: Parameters<typeof connectAgent>[2]) {
@@ -71,6 +72,13 @@ export class AcpBranches {
     return kept.connection;
   }
 
+  /// Ends the process kept with that branch, and waits for one already told to end, so nothing
+  /// works on it any more.
+  async release(nativeId: string): Promise<void> {
+    for (const [id, kept] of [...this.#kept]) if (kept.nativeId === nativeId) this.#drop(id);
+    await this.#ending.get(nativeId);
+  }
+
   stop(): void {
     for (const id of [...this.#kept.keys()]) this.#drop(id);
   }
@@ -80,6 +88,9 @@ export class AcpBranches {
     if (!kept) return;
     clearTimeout(kept.timer);
     this.#kept.delete(conversationId);
-    void stopProcess(kept.connection.child, { terminate: true, graceMs: 3_000 });
+    const ending = stopProcess(kept.connection.child, { terminate: true, graceMs: 3_000 }).finally(() => {
+      if (this.#ending.get(kept.nativeId) === ending) this.#ending.delete(kept.nativeId);
+    });
+    this.#ending.set(kept.nativeId, ending);
   }
 }

@@ -42,7 +42,7 @@ Host 在每台主机上运行编程 Agent，并保存对话；客户端只连 Ho
 | `ORZEN_BIND_ADDRESS` | 监听地址；非本机地址必须设置令牌 | `127.0.0.1`（启动脚本为 `0.0.0.0`） |
 | `ORZEN_PORT` | 端口 | 身份设置（`Config/identity.xcconfig`）的 `ORZEN_HOST_PORT` |
 | `ORZEN_TOKEN` / `ORZEN_TOKEN_FILE` | 主令牌，用途见 [connection.md](connection.md#令牌与你的设备)。文件不存在时启动脚本生成一个；两者都没设时，macOS 上读钥匙串 | 无 |
-| `ORZEN_ROUTES` | 告诉客户端和其他主机的地址，逗号分隔，按尝试顺序，例如 `wss://mac.<tailnet>.ts.net:8765`；不是本机地址的 `ws://` 按 `wss://` 报 | 主机名与本机网卡地址 |
+| `ORZEN_ROUTES` | 告诉客户端和其他主机的地址，逗号分隔，按尝试顺序，例如 `wss://mac.<tailnet>.ts.net:8766`；不是本机地址的 `ws://` 按 `wss://` 报 | 主机名与本机网卡地址 |
 | `ORZEN_DATA_DIR` | 数据目录 | macOS `~/Library/Application Support/<Host 文件夹>`；Linux `~/.local/share/orzen-host`，尊重 `XDG_DATA_HOME` |
 | `ORZEN_CHAT_ROOT` | 无项目聊天的文件夹根目录 | macOS `~/Documents/OrZen Chats`，Linux 数据目录下 `chats` |
 | `ORZEN_DEFAULT_CWD` | 浏览文件夹的起点 | 个人目录 |
@@ -217,7 +217,7 @@ Host 在每台主机上运行编程 Agent，并保存对话；客户端只连 Ho
 
 ## 协议
 
-连接 `wss://<主机>:8765/v2/socket`（本机是 `ws://127.0.0.1:8765/v2/socket`，明文只接本机来的；证书怎样核对见 [connection.md](connection.md#局域网加密)），令牌放在 `Authorization: Bearer <令牌>`，无法设置请求头时用 `?token=`：主令牌，或设备用证书换来的令牌（`POST /v2/session`，见 [connection.md](connection.md#令牌与你的设备)）。每条消息是一个 JSON。
+连接 `wss://<主机>:8766/v2/socket`（本机是 `ws://127.0.0.1:8766/v2/socket`，端口以 `ORZEN_PORT` 为准，明文只接本机来的；证书怎样核对见 [connection.md](connection.md#局域网加密)），令牌放在 `Authorization: Bearer <令牌>`，无法设置请求头时用 `?token=`：主令牌，或设备用证书换来的令牌（`POST /v2/session`，见 [connection.md](connection.md#令牌与你的设备)）。每条消息是一个 JSON。
 
 请求 `{"id": 1, "method": "...", "params": {...}}`，回复 `{"id": 1, "result": ...}` 或 `{"id": 1, "error": {"code": "...", "message": "..."}}`。`message` 给人看，App 按 `code` 区分：
 
@@ -294,16 +294,22 @@ Host 在每台主机上运行编程 Agent，并保存对话；客户端只连 Ho
 
 **未读**：没有 `readAt`，或 `activityAt` 晚于 `readAt`，所有设备同步。
 
-**删除对话**：正在运行时拒绝（`busy`）。各 Agent 自己的原生会话一起删掉，包括回退的分支和导入时的原会话；别的对话还持有的不删，删不掉的写进日志。工作目录里的文件保留。
+**删除对话**：正在运行时拒绝（`busy`）。各 Agent 自己的原生会话一起删掉，包括回退的分支和导入时的原会话；别的对话还持有的不删，删不掉的写进日志。从对话记录删掉起到会话删完，这些会话不能导入；早就开始、还没写完的导入到最后也会被拒绝（`DeletingSessions`）。工作目录里的文件保留。
 
 - Claude Code：连同子代理记录、`file-history/`、`session-env/`，先等仍在运行这个会话的进程退出。
 - Codex：`thread/delete`；还被分支引用的、或旧版本不支持的，改为归档。
 - Pi：删会话文件。
+- 经 ACP 接入的：Agent 声明了 `session/delete` 就用它（OpenCode 2.6.4，自己配置的看各家），否则用它自己的办法（`AcpAgentConfig.deleteSession`），两样都没有的留着，记为跳过。用真实程序的检查是 `scripts/delete-e2e.ts`。
+  - Antigravity：官方命令 `agy conversations clean --yes <编号>`，连同它的子代理（1.5.19 起）。不带编号时这条命令按时间和大小清理，所以编号不完整就不执行；更早的版本会把这几个词当成消息，也不执行。它只删会话，Agent 写在自己草稿文件夹（`scratch/`）里的文件还在（1.6.4，2026-12-28）。
+  - DeepSeek Harness 没有删除的办法（0.3.0-rc.4、0.4.0-rc.1）：删它的会话文件夹、它开的子代理的，和标题缓存 `storages/session_projcache/sessions/<编号>.json`（里面有用户的话），以及写到一半被结束时留下的 `.<随机编号>.tmp`，按开头记的建立时间和文件夹认，和另一个会话分不清时留着。子代理的会话不能单独导入，所以不会有别的对话单独用着它。同一编号有几份时的选法与 Pi 相同（`agents/session-copies.ts`），分不清就不删。子代理的会话只删同一台主机的，别的主机的和分不清归谁的留着，记进日志；文件夹或会话文件没有权限读时什么都不删，不当成不存在。删之前拿到它的写锁，别的进程在用就不删；写锁靠 perl，没有 perl 的主机（Windows）删不掉，记进日志。
+- 借用的：请出借的主机按同样的做法删它那里的会话；连不上、说不出有没有时不删，记进日志（见 [connection.md](connection.md#会话与文件夹)）。
 
-**移动对话**：正在运行时拒绝，同一文件夹里的子对话跟着走，各 Agent 的原生会话也移过去。返回 `failed`：原生会话没能移过去的 Agent。
+**移动对话**：正在运行时拒绝，同一文件夹里的子对话跟着走，各 Agent 的原生会话也移过去。有一个没移成，就把已经移过去的移回，整次报错（`conflict`，说明是哪个 Agent、为什么），对话留在原来的文件夹。返回里的 `failed` 因此总是空的。
 
 - Claude Code 与 Pi：把会话文件移到新文件夹对应的目录。
 - Codex：按线程开始时的文件夹列出线程，续接时换文件夹也不变，所以在新文件夹里分支出一份副本接着用，原线程归档。副本读原线程的历史，删除对话时先删副本。
+- 经 ACP 接入的：会话不搬，也不算失败，下一轮用原来的会话编号和新文件夹续接。
+- 借用的：请出借的主机把会话移到新文件夹对应的借用目录；连不上或找不到会话算没移成。
 - 聊天移走后留下的文件夹由 `chats` 扩展整理：没有文件就删掉，有就移到新文件夹下的 `OrZen Chats/<原名>`。
 
 ### 发送消息

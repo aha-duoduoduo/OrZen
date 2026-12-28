@@ -522,7 +522,7 @@ export interface AgentDriver {
   /// for one (`cwd`).
   sessionMetadata?(nativeId: string, options?: { cwd?: string }): Promise<NativeSessionMetadata | null>;
   historyAttachments?: true;
-  /// 'kept': it stays where it is, as whose it is cannot be told there.
+  /// 'kept': it stays where it is, as whose it is cannot be told there or the agent deletes none.
   deleteSession?(nativeId: string, cwd: string): Promise<void | 'kept'>;
   moveSession?(nativeId: string, from: string, to: string): Promise<string>;
   readonly nativeConfig?: NativeConfig;

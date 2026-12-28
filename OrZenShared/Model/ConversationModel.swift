@@ -45,6 +45,7 @@ final class ConversationModel {
     @ObservationIgnored var showingTranslation: Set<String> = []
     @ObservationIgnored var translating: Set<String> = []
     @ObservationIgnored private(set) var branching: Set<String> = []
+    @ObservationIgnored private(set) var edited: [String: EditedMessage] = [:]
     @ObservationIgnored var scrollAnchor: ScrollAnchor?
     /// Opened from the notice of an ended turn: reading starts at the first answer that ended
     /// after the last read (`after`, nil when never read) and by the time the notice was opened
@@ -110,6 +111,7 @@ final class ConversationModel {
     }
 
     private func noted(turns records: some Sequence<Turn>) {
+        if !edited.isEmpty { for turn in records where turn.isReverted { edited[turn.id] = nil } }
         for turn in records where turn.model != nil {
             guard let agent = turn.agent, (modelTurns[agent].flatMap { turns[$0]?.position } ?? .min) <= turn.position else { continue }
             modelTurns[agent] = turn.id
@@ -444,6 +446,19 @@ final class ConversationModel {
 
     func branch(_ turnId: String, waiting: Bool) {
         if waiting { branching.insert(turnId) } else { branching.remove(turnId) }
+        changed()
+    }
+
+    /// A turn's message shows as edited from the moment it is sent to start over from there, until
+    /// the turn comes back rewound (`noted`), the message the Host recorded in its place.
+    func showEdited(_ message: EditedMessage, for turnId: String) {
+        edited[turnId] = message
+        changed()
+    }
+
+    func edited(_ turnId: String, went: Bool) {
+        guard edited[turnId] != nil else { return }
+        if went { edited[turnId]?.going = false } else { edited[turnId] = nil }
         changed()
     }
 

@@ -45,7 +45,9 @@ export interface AcpAgentConfig {
   nativeConfig?: NativeConfig;
   ignoreHistoryFolders?: string[];
   isInternalHistoryFolder?: (cwd: string) => Promise<boolean>;
-  deleteSession?: (sessionId: string) => Promise<void>;
+  /// Its own way to delete a session, where the protocol's `session/delete` is not offered. With
+  /// the folder it was in, when that is known. One it has no more is deleted.
+  deleteSession?: (sessionId: string, cwd?: string) => Promise<void>;
   history?: AcpHistorySource;
   /// Writes what a session has not seen into it (`OpenSessionOptions.history`), as its own messages
   /// and tool calls, and gives the session to resume: the one given, or a new one.
@@ -133,7 +135,7 @@ export async function connectAgent(
     return { child, connection, initialized, exit };
   } catch (error) {
     const failure = await exit.failure(error);
-    child.kill();
+    await stopProcess(child, { terminate: true, graceMs: KILL_GRACE_MS });
     throw failure;
   }
 }

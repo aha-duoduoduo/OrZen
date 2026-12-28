@@ -18,7 +18,7 @@ struct ExtensionsSection: View {
     static let titles = [
         "aside": String(localized: "旁问"), "automation": String(localized: "自动继续与定时"), "chats": String(localized: "聊天文件夹"), "checkpoints": String(localized: "文件快照"),
         "commands": String(localized: "斜杠命令记录"), "delegate": String(localized: "子代理"), "files": String(localized: "文件"), "handoff": String(localized: "换 Agent 时交接"),
-        "import": String(localized: "导入旧会话"), "keep-awake": String(localized: "保持唤醒"), "library": String(localized: "搜索与分类"), "media": String(localized: "显示图片与文件"),
+        "import": String(localized: "导入旧会话"), "keep-awake": String(localized: "保持唤醒"), "library": String(localized: "搜索对话"), "media": String(localized: "显示图片与文件"),
         "memory": String(localized: "共用项目记忆"), "moves": String(localized: "移动对话"), "relay": String(localized: "对话协作"), "titles": String(localized: "自动标题"),
         "translate": String(localized: "翻译"), "ucu": String(localized: "UCU 请求"), "webhooks": String(localized: "推送"),
         "idle-compaction": String(localized: "空闲时压缩")
@@ -36,9 +36,9 @@ struct ExtensionsSection: View {
         "idle-compaction": String(localized: "对话空闲到 Agent 的缓存快要失效时，先压缩上下文"),
         "import": String(localized: "把各 Agent 原来的会话导入为对话，接着在原会话上继续"),
         "keep-awake": String(localized: "对话在运行或定时任务快到时，阻止 Mac 空闲睡眠"),
-        "library": String(localized: "搜索以前对话的标题和消息（Agent 也能用），并给对话分类"),
+        "library": String(localized: "搜索以前对话的标题和消息（Agent 也能用）"),
         "media": String(localized: "告诉 Agent 怎样显示图片、视频、音频与文件，并保留一份副本"),
-        "memory": String(localized: "同一项目里的 Codex、Pi 对话也读写 Claude Code 的项目记忆"),
+        "memory": String(localized: "同一项目里的 Agent 共用一份项目记忆，就是 Claude Code 的那份"),
         "moves": String(localized: "对话移到别的项目，或移到另一台主机上的项目"),
         "relay": String(localized: "对话之间互发消息、分工合作：角色、任务板、发布状态；对方可以在另一台主机上"),
         "titles": String(localized: "用模型给新对话起标题"),

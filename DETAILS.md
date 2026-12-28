@@ -66,7 +66,7 @@ OrZen/
 - `claude/`（Claude Code，经 Agent SDK）：`joined.ts` 运行中加入的消息，`turn-end.ts` 一轮怎样结束与失败归类，`running-usage.ts` 进行中的用量，`partial-input.ts` 边生成边读工具参数，`permissions.ts` 权限请求，`login.ts` 登录，`transcript.ts` 与 `session-files.ts` 读它的会话记录与管理这些文件，`mcp.ts` MCP 的写法，`remote.ts` 替别的主机运行时的工具规则。
 - `codex/`（Codex，经 app server）：`client.ts` 进程与请求，`commands.ts` 内置命令，`elicitation.ts` MCP 工具的询问，`remote.ts` 替别的主机运行，`unsubscribe.ts` 绕开它的一个缺陷（文件开头写了版本，修好后删掉）。
 - `pi/`（Pi，RPC 模式）：`rpc.ts` 收发，`sessions.ts` 会话文件。`extension/` 在 Pi 进程里运行：`bridge.ts` 桥接，`background-bash.ts`、`notes.ts` 后台命令（规则在 `agents/background-commands.ts`，与借用时的命令共用，类型在 `contracts/commands.ts`），`question.ts` 提问，`usage.ts` 用量，`protocol.ts` 与 Host 共用的常量。
-- `acp/`：ACP 通用适配器，`flavor.ts` 个别 Agent 自己的做法，`exit.ts` 程序退出时给用户看的原因，`branches.ts` 会话分支，`summary.ts` 单次生成。
+- `acp/`：ACP 通用适配器，`flavor.ts` 个别 Agent 自己的做法，`exit.ts` 程序退出时给用户看的原因，`branches.ts` 会话分支，`summary.ts` 单次生成，`deepseek-delete.ts` 删 DeepSeek 的会话文件。同一编号有几份会话文件时选哪一份在 `agents/session-copies.ts`，与 Pi 共用。
   - Antigravity：`antigravity.ts`、`antigravity-quota.ts` 额度、`antigravity-config.ts`。
   - OpenCode：`opencode.ts`、`opencode-usage.ts` 用量、`opencode-config.ts`、`opencode-replay.ts`。
   - DeepSeek：`deepseek.ts`、`deepseek-home.ts` 家目录与服务地址、`deepseek-balance.ts` 余额、`deepseek-config.ts`、`deepseek-history.ts`、`deepseek-replay.ts`。
@@ -88,7 +88,7 @@ OrZen/
 | `relay/` | 对话之间协作：找对话、发消息、回答、文件、角色、任务板、工作树（[relayed-messages.md](docs/relayed-messages.md)） |
 | `delegate/` | 跨 Agent 与模型的子代理（[subagents.md](docs/subagents.md)） |
 | `handoff/` | 换 Agent 时交接上下文 |
-| `memory/` | Codex、Pi 读写 Claude Code 的项目记忆 |
+| `memory/` | 其他 Agent 和借用来的 Claude Code 也读写这台主机上 Claude Code 的项目记忆 |
 | `checkpoints/` | 每轮的文件快照、改动与还原（[branching.md](docs/branching.md)） |
 | `prompts/` | 各 Agent 的提示词分层与同步（[prompts.md](docs/prompts.md)） |
 | `harness-config/` | 各 Harness 的 MCP 与 Skill，装上 Host 自带的 Skill |
@@ -130,7 +130,7 @@ OrZen/
   - 其他：`fake-ucu.mjs`、`fake-login.ts`（登录到期）、`fake-sender.ts`（以别的对话的身份发消息）、`fake-translate.ts`（翻译接口）、`fake-update.mjs`（主机更新）。
 - `Host/scripts/*-e2e.ts`：用真实 Agent 的端到端检查，花费 Token，手动运行；共用 `e2e-client.ts` 和 `e2e-launcher.ts`。每个文件开头写着测什么、怎么选 Agent：
   - 一家 Agent 的全部能力：`claude-e2e.ts`、`codex-e2e.ts`、`pi-e2e.ts`、`acp-e2e.ts`；其余功能 `features-e2e.ts`。
-  - 历史与会话：`replay-e2e.ts`、`acp-replay-e2e.ts`、`branching-e2e.ts`、`sessions-e2e.ts`、`titles-e2e.ts`、`compaction-e2e.ts`。
+  - 历史与会话：`replay-e2e.ts`、`acp-replay-e2e.ts`、`branching-e2e.ts`、`sessions-e2e.ts`、`delete-e2e.ts`、`titles-e2e.ts`、`compaction-e2e.ts`。
   - 运行中插话与后台工作：`steer-e2e.ts`、`late-join-e2e.ts`、`continues-e2e.ts`、`background-e2e.ts`、`waiting-e2e.ts`。
   - 协作：`orchestration-e2e.ts`、`teamwork-e2e.ts`、`aside-e2e.ts`。
   - 借用、更新、额度与配置：`borrow-e2e.ts`、`remote-claude-e2e.ts`、`remote-commands-e2e.ts`、`borrowed-restart-e2e.ts`、`restart-e2e.ts`、`update-e2e.ts`、`limits-e2e.ts`、`harness-config-e2e.ts`。

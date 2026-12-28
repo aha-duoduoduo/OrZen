@@ -194,7 +194,8 @@ final class CardComposer: NSView {
         guard hasContent, !sending, !startingOver, host.isConnected else { return }
         var edited: (text: String, quotes: [QuoteDraft], files: [PendingAttachment])?
         startingOver = true
-        MessageMenu.startOver(app: app, host: host, target: target, text: QuoteDraft.message(quotes, text: written), attachments: attachments.compactMap(\.ref?.id),
+        let message = EditedMessage(text: QuoteDraft.message(quotes, text: written), attachments: attachments.compactMap(\.ref))
+        MessageMenu.startOver(app: app, host: host, target: target, text: message.text, attachments: message.attachments.map(\.id), edited: message,
                               in: window, going: { [weak self] in
             guard let self, app.editing == target else { return }
             edited = (text, quotes, attachments)

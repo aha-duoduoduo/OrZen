@@ -67,7 +67,7 @@ final class ComposerView: NSView {
     var attachments: [PendingAttachment] = [] { didSet { morphNext = true } }
     var draftAttachments: [String: [PendingAttachment]] = [:]
     var takenBack: [(text: String, files: [PendingAttachment])] = []
-    typealias KeptEdit = (target: MessageTarget, text: String, files: [PendingAttachment], takenBack: [(text: String, files: [PendingAttachment])])
+    typealias KeptEdit = (target: MessageTarget, text: String, quotes: [QuoteDraft], files: [PendingAttachment], takenBack: [(text: String, files: [PendingAttachment])])
     var unsent: KeptEdit?
     var editLeft: KeptEdit?
     var quotes: [QuoteDraft] = [] { didSet { morphNext = true } }
@@ -190,8 +190,7 @@ final class ComposerView: NSView {
     func quote(_ passage: String) {
         let text = QuoteDraft.plain(passage)
         guard !text.isEmpty else { return }
-        quotes.append(QuoteDraft(text: text))
-        quoteTray.show(quotes, width: bounds.width - 16)
+        showQuotes(quotes + [QuoteDraft(text: text)])
         needsLayout = true
         reportHeight()
         updateSend()
@@ -220,14 +219,14 @@ final class ComposerView: NSView {
         if switched {
             if let draftKey {
                 if let target = editBanner.target {
-                    editLeft = (target, field.text, attachments, takenBack)
+                    editLeft = (target, field.text, quotes, attachments, takenBack)
                     takenBack = []
                     (drafts[draftKey], draftAttachments[draftKey]) = (nil, nil)
                 } else {
                     (drafts[draftKey], draftAttachments[draftKey]) = (draftText, attachments)
                     if flying == nil { DraftStore.shared.recalls.leave(draftKey, recall, showing: field.text) }
+                    draftQuotes[draftKey] = quotes
                 }
-                draftQuotes[draftKey] = quotes
             }
             flying = nil
             recall.reset()
@@ -238,8 +237,7 @@ final class ComposerView: NSView {
             attachments = draftAttachments[key] ?? tiles(saved)
             (drafts[key], draftAttachments[key]) = (nil, nil)
             tray.show(attachments)
-            quotes = draftQuotes[key] ?? []
-            quoteTray.show(quotes, width: bounds.width - 16)
+            showQuotes(draftQuotes[key] ?? [])
             needsLayout = true
             hideSuggestions()
             DispatchQueue.main.async { [weak self] in self?.field.focus() }

@@ -72,21 +72,32 @@ extension ComposerView {
             // draft from before the edit is back. Should the Host not manage it, the edit comes
             // back as it was written, to send again or cancel; backed out, it never went.
             guard let host = app.host(target.host) else { return }
-            var edited: (text: String, files: [PendingAttachment], takenBack: [(text: String, files: [PendingAttachment])])?
+            var edited: KeptEdit = (target, field.text, quotes, attachments, [])
+            var gone = false
             sending = true
             updateSend()
-            MessageMenu.startOver(app: app, host: host, target: target, text: message, attachments: files, in: window, going: { [weak self] in
+            MessageMenu.startOver(app: app, host: host, target: target, text: message, attachments: files,
+                                  edited: EditedMessage(text: message, attachments: attachments.compactMap(\.ref)), in: window, going: { [weak self] in
                 guard let self, app.editing == target else { return }
-                edited = (field.text, attachments, takenBack)
-                takenBack = []
+                gone = true
+                // Another conversation is open by now: the field holds its words, not the edit's.
+                if editBanner.target == target {
+                    edited = (target, field.text, quotes, attachments, takenBack)
+                    takenBack = []
+                }
                 app.editing = nil
                 onSend?()
             }, went: { [weak self] went in
                 guard let self else { return }
                 sending = false
                 updateSend()
-                guard !went, let edited, app.editing == nil else { return }
-                unsent = (target, edited.text, edited.files, edited.takenBack)
+                guard !went, gone else { return }
+                // Another conversation's message is being edited by now: the words wait in this one's draft.
+                guard app.editing == nil else {
+                    for message in edited.takenBack + [(QuoteDraft.message(edited.quotes, text: edited.text), edited.files)] { giveBack(message.text, message.files, to: target.conversationId) }
+                    return
+                }
+                unsent = edited
                 app.editing = target
             })
             return
@@ -261,12 +272,14 @@ extension ComposerView {
             takenBack = []
         }
         if let target, editBanner.target != target {
+            if let draftKey, editBanner.target?.conversationId != conversationId { draftQuotes[draftKey] = quotes }
             editBanner.target = target
             recall.reset()
             let back = unsent?.target == target ? unsent : nil
             let left = editLeft?.target == target ? editLeft : nil
             (unsent, editLeft) = (nil, nil)
             field.text = back?.text ?? left?.text ?? target.text
+            showQuotes(back?.quotes ?? left?.quotes ?? [])
             attachments = back?.files ?? left?.files ?? app.host(target.host).map { tiles(target.attachments, host: $0) } ?? []
             takenBack = back?.takenBack ?? left?.takenBack ?? []
             tray.show(attachments)
@@ -283,6 +296,7 @@ extension ComposerView {
                 (drafts[draftKey], draftAttachments[draftKey]) = (nil, nil)
                 let saved = DraftStore.shared.reopen(draftKey, on: host)
                 field.text = saved?.text ?? ""
+                showQuotes(draftQuotes[draftKey] ?? [])
                 attachments = tiles(saved)
                 tray.show(attachments)
             }
@@ -290,9 +304,13 @@ extension ComposerView {
         }
     }
 
+    func showQuotes(_ list: [QuoteDraft]) {
+        quotes = list
+        quoteTray.show(list, width: bounds.width - 16)
+    }
+
     func clearQuotes() {
-        quotes = []
-        quoteTray.show([], width: bounds.width - 16)
+        showQuotes([])
         if let draftKey { draftQuotes[draftKey] = nil }
     }
 }

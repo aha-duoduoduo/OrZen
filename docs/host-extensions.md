@@ -426,7 +426,7 @@
 
 **单次生成**（`AgentDriver.generate`，扩展里是 `host.generate`）：不带工具，不加载设置与钩子，不保存会话。
 
-- ACP Agent 在 Host 自己的文件夹里开一个会话，工具请求一律拒绝，用完关掉；Antigravity、DeepSeek 没有删除的办法，留在那个文件夹里。
+- ACP Agent 在 Host 自己的文件夹里开一个会话，工具请求一律拒绝，用完关掉并删除（同[删除对话](host.md)的办法），删不掉的留在那个文件夹里。
 - **Agent 的报错不能当成回答**：Claude Code 没登录、额度用完时以“成功”结束，要看 `is_error`（2.1.318）；Antigravity 把额度用完说成回答（“⚠ Individual quota reached…”）。没登录的报错曾被写成标题，所以 Host 启动时会把这样的标题改回第一条消息截取的。
 
 验证：`Host/scripts/titles-e2e.ts` 用本机真实的 Agent 各起一次、再重新生成一次（`E2E_AGY_MODEL` 给 Antigravity 换一个还有额度的模型）。

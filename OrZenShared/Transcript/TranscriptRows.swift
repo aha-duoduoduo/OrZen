@@ -215,6 +215,7 @@ class TranscriptRows: NSObject {
             input.sectionHeights = model.heights
         }
         input.branching = model.branching
+        input.edited = model.edited
         input.names = host.linkedNames(in: model, others: app?.hosts ?? [])
         input.foldsExchanges = conversation?.isCoordinator == true
         input.queueHeld = conversation?.queueHeld == true

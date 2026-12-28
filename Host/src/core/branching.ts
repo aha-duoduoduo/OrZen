@@ -7,6 +7,7 @@ import type { Conversation, Origin, Sender, Thread, Turn } from '../contracts/re
 import type { Store } from '../store/store.ts';
 import { worktreeRepository } from './repository.ts';
 import type { HostEventEmitter } from './service.ts';
+import type { DeletingSessions } from './sessions.ts';
 import * as transitions from './transitions/index.ts';
 import type { BranchedThread } from './transitions/index.ts';
 import { errorText, HostError } from '../contracts/errors.ts';
@@ -14,6 +15,7 @@ import { errorText, HostError } from '../contracts/errors.ts';
 export interface BranchingDependencies {
   store: Store;
   agents: Map<string, AgentDriver>;
+  deleting: DeletingSessions;
   log: Log;
   events: HostEventEmitter;
   chatRoot: string;
@@ -88,6 +90,8 @@ export class ConversationBranches {
     if (previous && existing && (!repair || previous.imported?.media)) return previous;
     if (repair && (!driver.historyAttachments || !previous || previous.imported?.media)) throw new HostError('invalid', '这个会话不需要补查附件');
     if (!repair && store.holdsNativeSession(agent, nativeId)) throw new HostError('invalid', '这个会话已经导入');
+    if (this.#deps.deleting.has(agent, nativeId)) throw new HostError('busy', '这个会话正在删除');
+    const deletions = this.#deps.deleting.times(agent, nativeId);
     if (cwd !== undefined && (!isAbsolute(cwd) || !await stat(cwd).then(info => info.isDirectory(), () => false))) {
       throw new HostError('invalid', '目标文件夹不存在');
     }
@@ -115,6 +119,7 @@ export class ConversationBranches {
       return store.write(tx => {
         if (previous) return transitions.repairImportedInputs(tx, previous.id, inputs, { source: history.source, named: history.named });
         if (tx.read.holdsNativeSession(agent, nativeId)) throw new HostError('invalid', '这个会话已经导入');
+        if (this.#deps.deleting.times(agent, nativeId) !== deletions) throw new HostError('not_found', '这个会话已经删除');
         return transitions.importConversation(tx, agent, history, kind, project, archived, inputs, this.#deps.defaultPermission?.(agent) ?? null, driver.historyAttachments);
       });
     } catch (error) {

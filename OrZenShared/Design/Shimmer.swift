@@ -6,6 +6,11 @@ import UIKit
 #endif
 
 enum Shimmer {
+    /// On words that wait: a layer's other mask, a fade, is left alone.
+    static func show(_ on: Bool, over layer: CALayer) {
+        if on { mask(layer); layer.mask?.frame = layer.bounds } else if layer.mask?.animation(forKey: "sweep") != nil { layer.mask = nil }
+    }
+
     static func mask(_ layer: CALayer) {
         guard layer.mask == nil else { return }
         let mask = CAGradientLayer()

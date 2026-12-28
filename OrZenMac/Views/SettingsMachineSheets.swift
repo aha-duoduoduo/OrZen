@@ -28,7 +28,7 @@ struct AddMachineSheet: View {
     }
 
     @ViewBuilder private var existing: some View {
-        field(String(localized: "地址"), hint: String(localized: "那台主机的 IP 或域名加端口，例如 192.168.1.20:8765。有几个就写几行。")) {
+        field(String(localized: "地址"), hint: String(localized: "那台主机的 IP 或域名加端口，例如 192.168.1.20:\(String(Identity.hostPort))。有几个就写几行。")) {
             TextEditor(text: $addresses).frame(height: 40)
                 .scrollContentBackground(.hidden).padding(.horizontal, -5)
                 .inputBox(empty: addresses.isEmpty, height: nil)

@@ -29,7 +29,7 @@ extension TranscriptController {
             let measured = text(row)
             let folded = TranscriptLayout.isFolded(row, opened: model?.openedBlocks ?? [], text: measured)
             let hidden = folded ? BubbleMetrics.hiddenLines(measured?.size.height ?? 0) : 0
-            cell.configure(measured, queued: message.queued, joined: message.joined, hiddenLines: hidden, relayed: message.relayed, foldMark: message.foldMark,
+            cell.configure(measured, queued: message.queued, going: message.going, joined: message.joined, hiddenLines: hidden, relayed: message.relayed, foldMark: message.foldMark,
                            attachments: message.attachments) { [weak self] tile, attachment in self?.setUp(tile, attachment) { self?.openMedia($0) } }
             cell.onOpen = { [weak self] in self?.openBlock(row.id) }
             cell.onFold = { [weak self] in self?.fold(relayed: message.folds ?? row.id) }

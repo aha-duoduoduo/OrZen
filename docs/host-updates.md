@@ -18,7 +18,7 @@ Host 上总有对话在运行，等它完全空闲再更新不现实。Agent 都
 
 | 文件 | 作用 |
 |---|---|
-| `Host/launcher/launcher.ts` | 启动器。单个文件，只用 Node 自带的库，不引用 Host 的代码；协议版本 `LAUNCHER_PROTOCOL = 2`（协议 2 加了 `adopt`）。它自己的更新只能重新运行安装脚本，所以要尽量小 |
+| `Host/launcher/launcher.ts` | 启动器。单个文件，只用 Node 自带的库，不引用 Host 的代码；协议版本 `LAUNCHER_PROTOCOL = 2`（协议 2 加了 `adopt`）。Host 的 `package.json` 里 `orzen.launcherProtocol` 写的是新版本最低需要的协议，不是启动器的版本，现在仍是 1：`adopt` 只用于[只改了扩展的更新](#只改了扩展的更新)，Host 先看启动器的协议，协议 1 的照常切换。新版本离不开更高的协议时才提高它，提高后启动器较旧的主机要先重新运行安装脚本。它自己的更新只能重新运行安装脚本，所以要尽量小 |
 | `Host/scripts/stage-runtime.ts` | 暂存一个版本：`--source <Host 源码目录> --root <运行时根目录>`，stdout 只有一行版本名，进度与错误写到 stderr |
 | `Host/src/server/updates.ts` | Host 一侧：报告“准备好了”并等待确认（闸门）、`host.update`、`hello.update` |
 | `Host/scripts/install-launch-agent.sh`、`install-systemd.sh` | 安装启动器 |

@@ -1,10 +1,10 @@
 import { mkdirSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
-import type { ClientSideConnection, InitializeResponse, RequestPermissionRequest, RequestPermissionResponse, SessionConfigOption } from '@agentclientprotocol/sdk';
+import type { RequestPermissionRequest, RequestPermissionResponse, SessionConfigOption } from '@agentclientprotocol/sdk';
 import { errorText } from '../../contracts/errors.ts';
 import { stopProcess } from '../../contracts/line-process.ts';
 import { withTimeout } from '../process.ts';
-import { connectAgent, type AcpAgentConfig } from './session.ts';
+import { connectAgent, type AcpAgentConfig, type AcpConnection } from './session.ts';
 
 const DEFAULT_SUMMARY_TIMEOUT_MS = 30_000;
 const INVALID_PARAMS = -32602;
@@ -36,7 +36,7 @@ export async function summarizeSession(
   options: Parameters<typeof connectAgent>[2] & {
     dataDirectory: string;
     timeoutMs?: number;
-    discard: (connection: ClientSideConnection, initialized: InitializeResponse, sessionId: string) => Promise<void>;
+    discard: (connected: Pick<AcpConnection, 'child' | 'connection' | 'initialized'>, sessionId: string) => Promise<void>;
   }
 ): Promise<string | null> {
   const folder = summaryFolder(options.dataDirectory, config.id);
@@ -117,7 +117,7 @@ export async function summarizeSession(
     const closeFirst = Boolean(id && !timedOut);
     void (async () => {
       if (closeFirst) {
-        await options.discard(connection, initialized, id!).catch(error => options.log('acp.discard.failed', { agent: config.id, error: errorText(error) }));
+        await options.discard({ child, connection, initialized }, id!).catch(error => options.log('acp.discard.failed', { agent: config.id, error: errorText(error) }));
       }
       await stopProcess(child, { terminate: true, graceMs: 3_000 });
     })();

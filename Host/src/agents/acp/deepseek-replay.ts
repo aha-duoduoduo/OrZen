@@ -62,7 +62,7 @@ export async function appendToDeepSeek(home: string, nativeId: string | null, cw
   }
 }
 
-const LOCK = 'session.lock';
+export const LOCK = 'session.lock';
 
 function events(entries: HistoryEntry[], firstSeq: number, lastTurn: number, first: boolean, now: number): Event[] {
   const written: Event[] = [];
@@ -187,7 +187,7 @@ async function appendWhole(file: string, size: number, bytes: Buffer): Promise<v
 /// While DeepSeek Harness has a session open to write, it holds a non-blocking `flock(2)` on its
 /// `session.lock` (`dsh-session-persistence-jsonl` 0.3.0-rc.4), which Node cannot take: perl holds
 /// it here until the work is done. Refused when another process holds it, or there is no perl.
-async function withLock<T>(file: string, work: () => Promise<T>): Promise<T> {
+export async function withLock<T>(file: string, work: () => Promise<T>): Promise<T> {
   const child = spawn('perl', ['-MFcntl=:flock', '-e', 'open(my $f, ">>", $ARGV[0]) or exit 2; flock($f, LOCK_EX | LOCK_NB) or exit 3; $| = 1; print "locked\\n"; <STDIN>;', file], { stdio: ['pipe', 'pipe', 'ignore'] });
   const exited = new Promise<number | null>(resolve => {
     child.once('exit', code => resolve(code));
@@ -233,7 +233,7 @@ export function projectKey(cwd: string): string {
   return `--${(readable.replace(/^-+/, '') || 'root').slice(0, 251)}--`;
 }
 
-function segment(raw: string): string {
+export function segment(raw: string): string {
   return raw === '.' ? '~002E' : raw === '..' ? '~002E~002E' : raw.split('').map(escaped).join('');
 }
 

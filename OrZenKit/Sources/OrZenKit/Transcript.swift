@@ -14,6 +14,7 @@ public struct TranscriptBuilder {
     public var showingTranslation: Set<String> = []
     public var translating: Set<String> = []
     public var branching: Set<String> = []
+    public var edited: [String: EditedMessage] = [:]
     public var forkedFrom: ForkOrigin?
     public var foldsExchanges = false
     public var showsQueued = false

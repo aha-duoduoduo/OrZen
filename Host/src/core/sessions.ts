@@ -17,6 +17,7 @@ export interface MoveResult {
 export interface PlacesDependencies {
   store: Store;
   agents: Map<string, AgentDriver>;
+  deleting: DeletingSessions;
   log: Log;
   events: HostEventEmitter;
   chatRoot: string;
@@ -175,6 +176,35 @@ export class ConversationPlaces {
   }
 }
 
+/// The native sessions being deleted: an agent may take a while to, in which none may be imported.
+/// How often each was since the Host started tells an import that began before that it is gone.
+export class DeletingSessions {
+  #keys = new Set<string>();
+  #times = new Map<string, number>();
+
+  has(agent: string, nativeId: string): boolean {
+    return this.#keys.has(`${agent}|${nativeId}`);
+  }
+
+  times(agent: string, nativeId: string): number {
+    return this.#times.get(`${agent}|${nativeId}`) ?? 0;
+  }
+
+  /// From this call on, until `body` ends.
+  async during(threads: Thread[], body: () => Promise<void>): Promise<void> {
+    const keys = threads.map(thread => `${thread.agent}|${thread.nativeId}`);
+    for (const key of keys) {
+      this.#keys.add(key);
+      this.#times.set(key, (this.#times.get(key) ?? 0) + 1);
+    }
+    try {
+      await body();
+    } finally {
+      for (const key of keys) this.#keys.delete(key);
+    }
+  }
+}
+
 export interface SessionDependencies {
   store: Store;
   agents: Map<string, AgentDriver>;
@@ -211,21 +241,25 @@ function distinct(threads: Thread[]): Thread[] {
 /// Deletes the agents' records of these native sessions, their conversations being gone, unless a
 /// conversation still holds one; the newest first, as a branch may lean on the session it came
 /// from. What an agent cannot delete stays, and is logged.
-async function forgetSessions({ store, agents, log }: SessionDependencies, threads: Thread[], cwd: (thread: Thread) => string): Promise<void> {
-  for (const thread of distinct([...threads].sort((a, b) => b.id.localeCompare(a.id)))) {
-    const nativeId = thread.nativeId!;
-    const found = agents.get(thread.agent);
-    if (!found || store.holdsNativeSession(thread.agent, nativeId)) continue;
-    try {
-      const driver = await sessionAgent(found, thread.state, nativeId);
-      // Finding where it is may take a while, in which another conversation may have taken it up.
-      if (!driver.deleteSession || store.holdsNativeSession(thread.agent, nativeId)) continue;
-      const kept = await driver.deleteSession(nativeId, cwd(thread));
-      log(kept === 'kept' ? 'session.delete.skipped' : 'session.deleted', { agent: thread.agent, nativeId });
-    } catch (error) {
-      log('session.delete.failed', { agent: thread.agent, nativeId, error: errorText(error) });
+async function forgetSessions(
+  { store, agents, deleting, log }: SessionDependencies & { deleting: DeletingSessions }, threads: Thread[], cwd: (thread: Thread) => string
+): Promise<void> {
+  const free = distinct([...threads].sort((a, b) => b.id.localeCompare(a.id))).filter(thread => !store.holdsNativeSession(thread.agent, thread.nativeId!));
+  await deleting.during(free, async () => {
+    for (const thread of free) {
+      const nativeId = thread.nativeId!;
+      const found = agents.get(thread.agent);
+      if (!found) continue;
+      try {
+        const driver = await sessionAgent(found, thread.state, nativeId);
+        if (!driver.deleteSession) continue;
+        const kept = await driver.deleteSession(nativeId, cwd(thread));
+        log(kept === 'kept' ? 'session.delete.skipped' : 'session.deleted', { agent: thread.agent, nativeId });
+      } catch (error) {
+        log('session.delete.failed', { agent: thread.agent, nativeId, error: errorText(error) });
+      }
     }
-  }
+  });
 }
 
 /// Moves the agents' records of these sessions with their conversation. When one cannot be moved,

@@ -86,7 +86,7 @@ final class TextCell: TranscriptCell {
     func setWaiting(_ waiting: Bool) {
         text.wantsLayer = true
         guard let layer = text.layer else { return }
-        if waiting { Shimmer.mask(layer); layer.mask?.frame = layer.bounds } else if layer.mask?.animation(forKey: "sweep") != nil { layer.mask = nil }
+        Shimmer.show(waiting, over: layer)
     }
 
     var textView: TranscriptTextView { text }
@@ -305,7 +305,7 @@ final class DetailCell: TranscriptCell {
             translate.image = StepSymbols.translate(color: translation.translated || translation.waiting ? Theme.t1 : Theme.t3)
             translate.toolTip = translation.translated ? String(localized: "看原文") : String(localized: "翻译")
             text.wantsLayer = true
-            if translation.waiting, let layer = text.layer { Shimmer.mask(layer); layer.mask?.frame = layer.bounds } else if text.layer?.mask?.animation(forKey: "sweep") != nil { text.layer?.mask = nil }
+            if let layer = text.layer { Shimmer.show(translation.waiting, over: layer) }
         }
         text.show(measured)
         textHeight = measured?.size.height ?? 0

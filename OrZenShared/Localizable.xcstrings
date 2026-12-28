@@ -3143,12 +3143,12 @@
         }
       }
     },
-    "同一项目里的 Codex、Pi 对话也读写 Claude Code 的项目记忆": {
+    "同一项目里的 Agent 共用一份项目记忆，就是 Claude Code 的那份": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Codex and Pi conversations in a project also use Claude Code’s project memory"
+            "value": "Agents working in the same project share one project memory: Claude Code’s"
           }
         }
       }
@@ -5382,22 +5382,22 @@
         }
       }
     },
-    "搜索与分类": {
+    "搜索对话": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Search and Categories"
+            "value": "Conversation Search"
           }
         }
       }
     },
-    "搜索以前对话的标题和消息（Agent 也能用），并给对话分类": {
+    "搜索以前对话的标题和消息（Agent 也能用）": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Searches past conversations (agents can too); sorts them into categories"
+            "value": "Searches the titles and messages of past conversations (agents can too)"
           }
         }
       }
@@ -10071,12 +10071,12 @@
         }
       }
     },
-    "那台主机的 IP 或域名加端口，例如 192.168.1.20:8765。有几个就写几行。": {
+    "那台主机的 IP 或域名加端口，例如 192.168.1.20:%@。有几个就写几行。": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "The host’s IP address or domain name and port, such as 192.168.1.20:8765. One per line."
+            "value": "The host’s IP address or domain name and port, such as 192.168.1.20:%@. One per line."
           }
         }
       }

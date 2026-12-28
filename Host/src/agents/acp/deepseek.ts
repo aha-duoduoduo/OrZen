@@ -8,6 +8,7 @@ import { REMOTE_TOOLS_SERVER, type AgentProgram } from '../../contracts/agents.t
 import { findProgram, programTools } from '../program.ts';
 import { deepSeekLimits } from './deepseek-balance.ts';
 import { deepSeekNativeConfig } from './deepseek-config.ts';
+import { deleteFromDeepSeek } from './deepseek-delete.ts';
 import { deepSeekHistory } from './deepseek-history.ts';
 import { dshHome } from './deepseek-home.ts';
 import { appendToDeepSeek, sessionStorage } from './deepseek-replay.ts';
@@ -106,6 +107,7 @@ export async function deepSeekAgent(environment: () => Promise<NodeJS.ProcessEnv
     rulesFile: async () => join(dshHome(await environment()), 'AGENTS.md'),
     projectRules: ['AGENTS.md'],
     history: deepSeekHistory(environment, classify),
+    deleteSession: async (nativeId, cwd) => deleteFromDeepSeek(dshHome(await environment()), nativeId, cwd),
     writeHistory: async ({ nativeId, cwd }, history) => {
       const values = await environment();
       sessionStorage((await promisify(execFile)(command, ['--profile', 'acp', '--dump-config'], { cwd, env: values, timeout: 30_000 })).stdout);

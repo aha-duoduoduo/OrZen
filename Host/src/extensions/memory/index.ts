@@ -8,7 +8,7 @@ const INDEX_CHARS = 25_000;
 export function memory(): Extension {
   return {
     name: 'memory',
-    description: '同一项目里的 Codex、Pi 对话也读写 Claude Code 的项目记忆',
+    description: '同一项目里的 Agent 共用一份项目记忆，就是 Claude Code 的那份',
     setup(host) {
       host.hooks.sessionOpen(async ({ conversation, agent, thread }) => {
         const kept = await host.agentMemory(conversation.cwd, { agent, state: thread?.state ?? null });

@@ -270,6 +270,9 @@ extension TranscriptBuilder {
         guard Self.shows(user) else { return }
         var message = UserMessage(text: user.text, attachments: AttachmentRef.list(user.data["attachments"]), queued: parts.turn?.isQueued == true,
                                   joined: user.position > parts.started)
+        if !message.joined, parts.turn?.isReverted != true, let edited = edited[turnId] {
+            (message.text, message.attachments, message.going) = (edited.text, edited.attachments, edited.going)
+        }
         if let group {
             message.relayed = true
             message.folds = group

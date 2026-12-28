@@ -8,6 +8,7 @@ import type { AcpAgentConfig } from './session.ts';
 import { arch, homedir, platform } from 'node:os';
 import type { AgentProgram, LimitsRead } from '../../contracts/agents.ts';
 import { atLeast, findProgram, programTools } from '../program.ts';
+import { errorText } from '../../contracts/errors.ts';
 import type { Log } from '../../contracts/extensions.ts';
 import { AntigravityQuota, isAntigravityQuotaFolder } from './antigravity-quota.ts';
 import { antigravityNativeConfig } from './antigravity-config.ts';
@@ -124,8 +125,25 @@ export async function antigravityAgent(
     rulesFile: async () => rulesFile(join((await environment()).HOME || homedir(), '.gemini'), ['config/AGENTS.md', 'AGENTS.md', 'config/GEMINI.md', 'GEMINI.md']),
     projectRules: ['AGENTS.md', 'GEMINI.md'],
     ignoreHistoryFolders: [join(options.dataDirectory, 'acp', 'antigravity-quota')],
-    isInternalHistoryFolder: isAntigravityQuotaFolder
+    isInternalHistoryFolder: isAntigravityQuotaFolder,
+    deleteSession: async nativeId => deleteAntigravitySession(command, await environment(), await program.version(), nativeId)
   };
+}
+
+/// By `agy conversations clean`, which takes the session's subagents with it (since 1.5.19, by its
+/// release notes; `agy acp` offers no `session/delete`, 1.6.4, 2026-12-28). Without an id it cleans
+/// by age, count and size instead, so nothing but an id goes there; an older one would take the
+/// words for a message. One it does not have is deleted already.
+export async function deleteAntigravitySession(command: string, environment: NodeJS.ProcessEnv, version: string | null, nativeId: string): Promise<void> {
+  if (!/^[\da-f]{8}(-[\da-f]{4}){3}-[\da-f]{12}$/i.test(nativeId)) throw new Error('认不出 Antigravity 会话的编号');
+  if (!atLeast(version, [1, 5, 19])) throw new Error('这一版的 Antigravity 不能删除会话');
+  await new Promise<void>((resolve, reject) => {
+    const child = execFile(command, ['conversations', 'clean', '--yes', nativeId], { env: { ...environment, AGY_CLI_DISABLE_AUTO_UPDATE: 'true' }, timeout: 60_000 }, (error, _stdout, stderr) => {
+      if (!error || stderr.includes(`conversation "${nativeId}" not found`)) return resolve();
+      reject(new Error(stderr.trim() || errorText(error)));
+    });
+    child.stdin?.end();
+  });
 }
 
 /// Whether agy is signed in, as `agy login --status` says: 0 signed in, 1 not (since 1.5.28, by its

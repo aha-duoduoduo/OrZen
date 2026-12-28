@@ -8,132 +8,199 @@
 <h1 align="center">OrZen</h1>
 
 <p align="center">
-  <b>跨主机、跨 Agent 的原生编程工作区，Mac 与手机体验一致。</b>
+  <b>所有 Harness，所有主机，一个工作区。</b>
 </p>
 
 <p align="center">
-  <a href="https://github.com/aha-duoduoduo/OrZen/releases/latest"><img src="https://img.shields.io/badge/download-OrZen.dmg-0A84FF" alt="下载 OrZen.dmg"></a>
+  <a href="https://github.com/aha-duoduoduo/OrZen/releases/latest"><img src="https://img.shields.io/badge/下载-OrZen.dmg-0A84FF" alt="下载 OrZen.dmg"></a>
   <img src="https://img.shields.io/badge/macOS-26%2B-111111?logo=apple" alt="macOS 26+">
-  <img src="https://img.shields.io/badge/Apple%20silicon-required-555555" alt="Apple 芯片">
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-2EA44F" alt="MIT 许可证"></a>
+  <img src="https://img.shields.io/badge/Apple%20芯片-必需-555555" alt="需要 Apple 芯片">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/许可证-MIT-2EA44F" alt="MIT 许可证"></a>
 </p>
 
 <p align="center">
-  <a href="README.md">English</a> · 简体中文
+  <a href="https://orzen.app/zh">官网</a> · <a href="README.md">English</a> · 简体中文
 </p>
 
-OrZen 把 Claude Code、Codex、Pi、Antigravity 和其他支持 ACP 的编程 Agent 统一到同一套界面里。每台主机（Mac、Linux 服务器、NAS）运行 OrZen Host 保存对话，Mac、iPhone、iPad 客户端随时直连全部主机，切换 Agent 或更换设备都不打断正在做的工作。
+<br>
+
+<h3 align="center">OrZen 是我为自己做的 ADE，它本质上与其他更优秀的 ADE 并没有什么不同</h3>
 
 <p align="center">
-  <img src="docs/images/readme/zh/hero-workspace.png" width="880" alt="OrZen Mac 与 iPhone 工作区">
+  我在 OrZen 中加入了我对日常使用 Agent 的一些理解
 </p>
 
-## 统一界面与多主机，更好的远程控制体验
-
-做 OrZen 的初衷，是在各处都获得一致的 Agent 使用体验，随时随地用手机就能顺畅推进工作。
-
-我不希望 UI 堆砌过多信息——所有我认为没有意义的界面、功能，以及可能分散注意力的元素，都被删除或不添加。
-
-在移动端，绝大多数交互都围绕**手势、滑动与点击**原生设计，而不是包装一个 TUI 界面在手机屏幕里搏斗。
-
-- **各家 Agent 统一接入，随时切换**  
-  对话中途随时切换 Agent 或模型，上下文自动接上，分支、回退、文件还原与项目记忆全部跟着走。
-
-- **多台主机统一管理**  
-  多台主机汇总在同一列表里，局域网直连、在外走加密隧道，MCP、Skill 与提示词跨主机同步。  
-  针对其他主机登录和配置 Claude Code 的麻烦，还支持**直接借用 Mac 上已登录的 Claude Code**，无需重复安装与配置。
-
-- **iPhone / iPad 可以作为主力客户端**  
-  随时跨主机新建和续接对话、切换 Agent 与模型、收发照片视频与文件、管理子代理与旁问、审批计划和权限。  
-  配合 [UCU](https://github.com/aha-duoduoduo/UCU)，你甚至可以**远程应答 Mac 的系统授权与密码框**——如果你经历过 Agent 卡在权限很久而后知后觉，你应该知道我在说什么。
-
-- **灵动岛、锁屏与通知直接处理**  
-  哪个项目在运行、跑了多久、有没有请求等你确认，在灵动岛和锁屏上一眼就能看清；权限请求可以直接在通知或锁屏上允许与拒绝，不用每次解锁打开应用。
-
-iOS App 正在 TestFlight 小范围测试。
+<br>
 
 <p align="center">
-  <img src="docs/images/readme/zh/mobile-experience.png" width="880" alt="OrZen 移动端体验：权限确认、跨 Agent 对话与灵动岛实时状态">
+  <img src="docs/images/readme/zh/hero-workspace.webp" width="880" alt="OrZen Mac 与 iPhone 工作区">
 </p>
-
-## 按项目，或者按对话
-
-- **按项目分组**  
-  列表按项目排序，同一项目下的所有对话收在一起，适合专注推进单个项目与团队分工。
-
-- **按对话排列**  
-  将全部对话按活跃时间统一排序，协调对话、置顶与近期动态一目了然，适合同时推进多件事时快速掌握全局，也适合搭配协调模式使用。
 
 <p align="center">
-  <img src="docs/images/readme/zh/list-modes.png" width="880" alt="按项目分组与按对话排列双视图对比">
+  <sub>当前支持：Claude Code · Codex · Pi · Antigravity · OpenCode · DeepSeek Harness · <a href="https://agentclientprotocol.com">ACP</a></sub>
 </p>
 
-## 对话间通信与协调模式（Project 模式）
+<br>
 
-同时开发多个关联项目时，让不同项目的对话直接沟通，就能省去人工来回转述。
+- **同时使用多个 Harness 与模型**：在同一个应用里使用多家 Harness 与模型，随时切换，也可以让它们互相配合。
+- **或许更好的移动端体验**：原生 iOS 客户端，手势优先，出门自动切换远程连接，在灵动岛和锁屏上就能查看状态、批准权限。
+- **快速把多台主机连到一起**：一行命令把 Linux 服务器、Windows 主机（基于 WSL）或 NAS 加入 OrZen。
+- **Harness 可在主机间借用**：任意 Harness 只需在一台主机安装并配置好，就能在你的所有主机上直接使用，无需重复安装。
+- **更简单的通信与协调模式**：任意对话可以跨 Agent、跨项目、跨主机互相找到并直接通信，交给一个协调对话来管理大型项目。
+- **自然语言优先**：把更多查看和设置的权限交给 Agent，大部分配置与对话管理（移动、归档、调整模型等）直接说一句话就行。
 
-而在单个大项目里，对话一多，**人的注意力**很快成为瓶颈；反过来只用一个对话处理全部问题，又会导致**模型注意力分散**、上下文迅速膨胀与频繁压缩。
+## 为什么做 OrZen
 
-OrZen 的协调模式（类似 Project 模式）把对话本身组织成协作单元——在项目里一句话就能把零散对话组织成团队：
+- **简单的界面**：我对绝大多数 Harness 的 GUI 界面都不太满意。它们多半复杂、臃肿，充斥着噪音般的元素和选项，我只想要一个留着我关心的部分的界面。
+- **流畅的操作**：Codex 曾经是我最喜欢的 ADE 界面，但后来它变得卡顿，不管是切换对话，还是在长对话里滚动。
+- **移动端体验**：多数 ADE 的移动端体验简直是噩梦，这个噩梦甚至从我打算把手机连上电脑的那一刻就开始了。
+- **多主机互联**：我有多台主机，不管是 Mac、Windows 主机还是 Linux 服务器，我希望它们彼此知道对方的存在。
+- **任意对话通信**：我厌倦了在不同对话之间来回搬运信息，或者反复交代它们各自该做什么，我希望这一切都是自发的。
 
-- **对话之间直接通信**  
-  任意两个对话可以跨 Agent、跨项目、跨主机互相发消息、等回话或委派子代理，共享项目记忆，并自动避免同一仓库里的文件修改冲突。
+至于混合使用多个 Harness 和模型，以及协调模式、项目模式还是团队模式——随你怎么叫，它们都是顺势支持的。
 
-- **用一个协调对话管理整个项目**  
-  项目越来越大时，指定一个协调对话统管全局：它维护任务板、把工作分配给各自负责的角色对话、按难度调整模型与思考强度、协调合并与发布，同时决定是否新增负责角色，或归档不再需要的对话。
+## 目录
 
-- **跨项目自动流转**  
-  发往另一个项目的消息，如果对方已启用协调模式，会自动交由对方的协调对话分派，多项目联动效率更高。
+- [快速开始](#快速开始)
+- [多个 Harness 与模型](#多个-harness-与模型)
+- [移动端与远程控制](#移动端与远程控制)
+- [多台主机与借用](#多台主机与借用)
+- [对话通信与协调模式](#对话通信与协调模式)
+- [用自然语言操作](#用自然语言操作)
+- [语音输入](#语音输入)
+- [一些细节](#一些细节)
+- [文档](#文档) · [参与开发](#参与开发) · [许可证](#许可证)
 
-例如：
+## 快速开始
 
-> “把当前项目的对话整理成团队。”  
-> “把这份接口改动发给后端那个对话，等它改完一起联调。”  
-> “去 Linux 主机上的服务部署项目问一下现在跑的是哪个版本，有问题一起改。”  
-> “把测试角色换成 Pi 上的 DeepSeek，思考强度调到 Max。”
+### 0. 你必须拥有一台 Mac
 
-<p align="center">
-  <img src="docs/images/readme/zh/coordinator-mode.png" width="880" alt="OrZen 协调模式：多角色协作与自动汇总">
-</p>
+是的，OrZen 不是跨平台 ADE，客户端只支持 Apple 设备。你当然可以在其他操作系统上安装 Host，但一切都需要从一台 Mac 开始。
 
-## 用自然语言设置和控制
+### 1. 确保你使用的 Harness 已经安装命令行程序
 
-项目图标、定时巡检、对话迁移与角色交接这类控制能力全部开放给 Agent，直接用自然语言就能完成。
+OrZen 通过各家 Harness 的**命令行程序**（CLI）工作，**而非桌面 App**。如果只安装了 Codex、Antigravity、Claude、OpenCode 或 DeepSeek 的桌面客户端，OrZen 无法调用它们——请先在终端安装并登录你要用的命令行程序。
 
-- **给项目设计并设置图标**  
-  OrZen 会自动识别项目内的图标；如果没有，可以让 Agent 生成几套方案，选定后直接设置为当前项目图标。
+### 2. 安装 Mac App
 
-- **设置定时巡检与跟进提醒**  
-  按周期自动运行检查，或稍后跟进构建与部署进度；没有新情况时静默折叠，有异常时主动通知。
+需要 **Apple 芯片**与 **macOS 26 及以上**。从 [Releases](https://github.com/aha-duoduoduo/OrZen/releases/latest) 下载 **OrZen.dmg**，拖进“应用程序”后打开。
 
-- **迁移、交接与检索对话**  
-  可以先从临时聊天开始，聊成熟后再转为正式项目；也能将对话完整迁移到另一台主机、把过长的角色对话整理交接给新对话，或检索本机所有历史对话。
+### 3. 首次启动
 
-例如：
+1. **建立或加入设备网络**：首次打开会询问“这是你的第一台设备吗？”，第一次使用选择“这是第一台设备”。
 
-> “给这个项目设计几个侧边栏图标让我选，选好直接换上。”  
-> “每天早上跑一次日志巡检，看看有没有异常数据。”  
-> “把这个聊天挪到 Documents 目录下新建的项目文件夹里。”
+   如果你有多台 Mac，在另一台 Mac 上安装时会自动认出已经配置好的设备（需要两台 Mac 使用同一 Apple ID 并开启 iCloud 钥匙串）。如果 Apple ID 不同，在第一台 Mac 的设置里生成邀请链接加入即可。
 
-## 快速上手
+2. **识别已安装 Harness 与可选 UCU**：OrZen 会自动识别本机已经安装好的 Harness；如果只安装了桌面 App 而没有安装 CLI，它会直接列出安装和登录命令，你也可以自己手动安装和登录。
 
-需要 Apple 芯片、macOS 26 及以上，以及至少一个已安装并登录的编程 Agent（[Claude Code](https://docs.anthropic.com/claude-code)、[Codex](https://github.com/openai/codex)、[Pi](https://github.com/badlogic/pi-mono)、Antigravity 或支持 [ACP](https://agentclientprotocol.com) 的 Agent）。
+   同时可选安装 [UCU](https://github.com/aha-duoduoduo/UCU)——它是与 OrZen 深度整合的 Computer Use 工具，让任何 Harness 的 Agent 都能更快、更省 Token 地操作 Mac，并把系统权限和密码框转到 OrZen 远程处理。是的，你可以在手机上批准 Mac 的权限弹窗，或者直接输入密码。
 
-1. 从 [Releases](https://github.com/aha-duoduoduo/OrZen/releases/latest) 下载安装 **OrZen.dmg**，打开后自动部署自带的 Host 并识别本机已安装的 Agent 与已有对话。
-2. 接入更多主机或客户端时，用安装命令或一次性邀请链接即可加入。
+3. **导入已有对话**：选择“导入”，可以把各家原来的历史会话在后台完整带进 OrZen 继续使用。
 
-提示 OrZen 没有权限读取文件夹时，先在“系统设置 → 隐私与安全性 → 文件与文件夹”里允许 OrZen，再在终端重新启动 Host（正在运行的任务会中断）：
+   也可以先“跳过”，以后随时在“设置 › 扩展 › 导入旧会话”里挑选导入。
+
+### 4. 加入更多主机和客户端
+
+- **iPhone 与 iPad**：安装后打开即可，无需任何配对或连接操作。
+
+  移动端同样通过 iCloud 钥匙串自动配对并连接；如果你的 iPhone 或 iPad 与 Mac 使用的 Apple ID 不同，也可以在 Mac 的“设置 › 设备与连接”里点击“添加客户端”旁的“邀请”，扫码手动加入。
+
+- **Linux 服务器与 Windows（WSL）**：在 Mac 的“设置 › 设备与连接 › 添加主机”里选择“新服务器”，拷贝生成的一行命令到目标主机上执行。
+
+  命令会自动完成安装、建立隧道并连接回你的 Mac，全程不需要手动配置。
+
+如果 Mac 上提示 OrZen 没有权限读取某个文件夹，先在“系统设置 › 隐私与安全性 › 文件与文件夹”里允许 OrZen，再在终端重新启动 Host（正在运行的任务会中断）：
 
 ```bash
 launchctl kickstart -k gui/$(id -u)/com.infinite-explorations.orzen-host
 ```
 
+## 多个 Harness 与模型
+
+- **切换时保留上下文**：同一个对话里随时可以换成另一家 Harness 的另一个模型，无缝继承之前的上下文。
+- **分支、回退与项目记忆**：这些功能由 OrZen Host 管理，不依赖某一家 Harness。同一个项目下的所有对话共用同一份项目记忆。
+- **统一配置**：各家 Harness 的 MCP、Skill 与全局提示词可以在设置里集中管理，修改后同步到其他主机。
+
+## 移动端与远程控制
+
+iPhone 和 iPad 客户端与 Mac 共享对话能力：新建对话、切换 Harness 与模型、发送照片视频和文件、查看子代理与旁问、回答提问、批准计划，都可以在移动端完成。
+
+- **面向触控的交互**：列表、输入框、模型选择和卡片操作围绕滑动与点击设计，而非把桌面界面或命令行直接缩小放进手机。
+- **灵动岛、锁屏与通知**：在灵动岛和锁屏上可以看到当前运行中的项目、持续时间以及是否有请求等待处理；权限请求可以直接在锁屏或通知上允许或拒绝。
+- **远程处理 Mac 系统弹窗**：配合 [UCU](https://github.com/aha-duoduoduo/UCU)，Mac 上出现的系统授权框和密码框会同步到 OrZen 的请求卡片里，不在电脑前也能批准，或通过 Face ID 确认后填入密码。
+- **自动切换连接方式**：在局域网加密直连与外部加密隧道（Tailcat）之间自动切换，无需任何注册和配置。
+
+<p align="center">
+  <a href="https://orzen.app/zh#get"><img src="docs/images/readme/zh/testflight-badge.svg" height="44" alt="加入 TestFlight"></a>
+</p>
+
+## 多台主机与借用
+
+- **一行命令添加主机**：在 Mac 设置里生成安装命令，到目标主机上执行后，会自动完成安装、建立隧道并加入你的设备网络。
+- **在主机之间借用 Harness**：任意 Harness 只要在其中一台主机安装并登录，其他没有安装的主机可以借用它的登录和额度。文件读写、命令执行、项目记忆以及各自配置的 MCP 与 Skill，仍在对应主机本地运行。
+- **跨主机迁移对话**：可以把一条对话连同历史记录、子对话和附件，完整移到另一台主机的项目文件夹里继续。
+
+## 对话通信与协调模式
+
+<p align="center">
+  <img src="docs/images/readme/zh/coordinator-mode.webp" width="880" alt="OrZen 协调模式：多角色协作与自动汇总">
+</p>
+
+单个对话处理整个项目时，上下文很容易变长、反复触发压缩；开很多独立对话分别处理，又要在多个对话之间来回转述。
+
+OrZen 通过任意对话间的通信功能实现协调（团队/项目）模式：
+
+- **对话之间直接通信**：任意两个对话可以跨 Agent、跨项目、跨主机互相找到、发送消息、等待回复和传递文件，也可以把子任务委派给本机其他 Harness 和模型。
+- **协调对话**：在一个项目里指定一个协调对话后，它可以维护共享任务板、向各个角色对话分配任务、按难度调整成员的模型和思考强度、安排合并与发布，并在某个角色上下文过长时安排交接给新对话。多数时候只需要和协调对话沟通。
+- **避免仓库修改冲突**：多个对话同时修改同一个仓库时，各自在独立的工作树和分支里改动，合并前依次排队。发给其他项目的消息，如果对方有协调对话，会自动交给它来分派。
+
+示例：
+
+> “把这个项目的对话整理成团队。”  
+> “把这份接口改动发给后端那个对话，等它改完一起联调。”  
+> “去 Linux 主机上的部署项目问一下现在运行的是哪个版本，有问题一起修复。”  
+> “把测试角色换成 Pi 上的模型，思考强度调到最高。”
+
+## 用自然语言操作
+
+OrZen 把定时任务、项目图标、对话迁移、额度规则、检索和整理作为内置工具提供给 Agent，直接用对话交代即可：
+
+| 需求 | 示例 |
+|---|---|
+| 定时检查 | “每天早上 9 点查看一次昨晚的日志，有异常再告诉我。” |
+| 稍后跟进 | “半小时后看一眼构建和部署完成了没有。” |
+| 设计项目图标 | “给这个项目设计几个图标让我选。” |
+| 临时聊天转为项目 | “把当前聊天移到文稿下新建的 trip-planner 文件夹里继续做。” |
+| 设置额度规则 | “这个对话 Claude 额度用完了就自动换成 Codex，恢复后再换回来。” |
+| 查询额度与用量 | “现在各家额度还剩多少？今天这个项目各个对话花了多少？” |
+| 长对话交接 | “这个角色上下文太长了，整理一下交接给新对话。” |
+| 查找历史对话 | “找一下上个月我亲手确认过登录流程的那段对话。” |
+| 批量整理对话 | “帮我整理这台主机的项目和对话，重复的归档，先给我看报告。” |
+
+## 语音输入
+
+Mac、iPhone 和 iPad 都内置了语音输入，识别在客户端直接完成，不经过 Host。按住输入框说话，松开后写入文字，也可以在设置里开启“说完直接发送”；Mac 按 `Esc` 取消，手机上手指滑开、输入框变红后松手取消。
+
+每台设备可独立选择识别方式：
+
+- **内置识别（默认）**：使用苹果系统自带的本地语音识别，无需配置，离线可用。
+- **OpenAI 格式接口**：填写地址与密钥，接入任意兼容 OpenAI 语音接口的服务。
+- **自定义识别服务**：导入脚本即可接入云端流式识别，或通过内置的 ONNX 运行器在本地运行离线模型；支持从本地文件或链接导入，后续可在设置里直接更新。
+
+自定义服务的接口说明见 [语音输入与自定义识别服务](docs/voice-plugins.md)，示例脚本可以参考 [Voice-Plugin-Demo](https://github.com/ohoduoduoduo/Voice-Plugin-Demo)。
+
+## 一些细节
+
+- **插话与排队**：对话运行时发送消息，默认会在合适间隙并入当前一轮，不中断正在执行的操作；Mac 按 `⌘↩`、手机长按发送键，则排到本轮结束后发送。
+- **材质与本地翻译**：在“设置 › 通用 › 材质”里可以调整深浅外观下正文、侧栏与卡片的玻璃通透度；仓库 `Plugins/` 里附带了可选的本地翻译扩展，启用后可以在正文原地把英文回答与思考译为中文。
+
 ## 文档
 
-- [目录说明](DETAILS.md) · [Host 与协议](docs/host.md) · [扩展机制](docs/extensions.md)
-- [连接与隧道](docs/connection.md) · [跨主机协作](docs/cross-machine-conversations.md) · [子代理与团队](docs/subagents.md)
-- [回退与分支](docs/branching.md) · [富媒体](docs/rich-media.md) · [上下文压缩](docs/compaction.md) · [提示词分层](docs/prompts.md) · [语音识别插件](docs/voice-plugins.md)
-- [App 架构](docs/app-architecture.md) · [自带 Host](docs/host-in-app.md) · [热更新与回滚](docs/host-updates.md)
+- **总览与架构**：[目录说明](DETAILS.md) · [Host 与协议](docs/host.md) · [App 架构与性能](docs/app-architecture.md) · [标志与图标](docs/brand.md)
+- **Agent 与扩展**：[Agent 适配层](docs/agents.md) · [内置扩展](docs/host-extensions.md) · [编写扩展](docs/extensions.md) · [Host 多语言](docs/host-language.md)
+- **连接与协作**：[连接与隧道](docs/connection.md) · [跨主机协作与迁移](docs/cross-machine-conversations.md) · [子代理与委派](docs/subagents.md) · [非手打消息显示](docs/relayed-messages.md) · [批量整理对话与项目](docs/conversation-organization.md)
+- **对话与多媒体**：[回退、分支与文件快照](docs/branching.md) · [上下文压缩](docs/compaction.md) · [提示词分层与同步](docs/prompts.md) · [额度与规则](docs/limits.md) · [富媒体](docs/rich-media.md) · [Mermaid 图表](docs/diagrams.md) · [语音输入与自定义识别服务](docs/voice-plugins.md)
+- **部署与更新**：[Mac App 自带 Host](docs/host-in-app.md) · [Host 热更新与回滚](docs/host-updates.md)
 
 ## 参与开发
 
