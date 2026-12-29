@@ -102,3 +102,5 @@ require (
 	gvisor.dev/gvisor v0.0.0-20261129202619-2c60c87d5cf0 // indirect
 	honnef.co/go/tools v0.8.2 // indirect
 )
+
+replace github.com/tailscale/tailcat => ./tailcat

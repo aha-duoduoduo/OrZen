@@ -22,6 +22,7 @@ final class TextMeasurer {
         guard text.length > 0 else { return .zero }
         container.size = CGSize(width: max(1, width), height: .greatestFiniteMagnitude)
         storage.setAttributedString(text)
+        FontWidths.make(storage)
         layout.ensureLayout(for: container)
         let used = layout.usedRect(for: container)
         return CGSize(width: ceil(used.maxX), height: ceil(used.height))
@@ -62,6 +63,25 @@ final class TextMeasurer {
     #endif
 }
 
+/// The table of widths each font of a text has, 368 KB for Chinese, made before the text is laid out.
+/// The system makes it when first asked, and two threads asking at once each make one, the other never
+/// freed (macOS 27.3, `-[__NSFontExtraData glyphAdvancementCacheWithLength:]`, which looks before it
+/// takes its lock and not again); each change between regular and bold Chinese is a new font to it.
+/// Going through 100,000 items lost 67 MB (2026-12-28). UIKit's text loses none.
+enum FontWidths {
+    #if os(macOS)
+    private static let lock = NSLock()
+    static func make(_ storage: NSTextStorage) {
+        storage.enumerateAttribute(.font, in: NSRange(location: 0, length: storage.length)) { font, _, _ in
+            guard let font = font as? NSFont else { return }
+            lock.withLock { _ = font.advancement(forCGGlyph: 1) }
+        }
+    }
+    #else
+    static func make(_ storage: NSTextStorage) {}
+    #endif
+}
+
 /// A row's text laid out on its own (TextKit 1: storage, layout manager, container), off the main
 /// thread, for a view to take over as it is. Used by one thread at a time: the build that makes
 /// it, then the view that shows it.
@@ -78,6 +98,7 @@ final class LaidOutText: @unchecked Sendable {
         container.widthTracksTextView = false
         layout.addTextContainer(container)
         storage.addLayoutManager(layout)
+        FontWidths.make(storage)
         layout.ensureLayout(for: container)
         let used = layout.usedRect(for: container)
         size = CGSize(width: ceil(used.maxX), height: ceil(used.height))
@@ -188,6 +209,7 @@ final class TextDrawer {
     private func lay(_ text: NSAttributedString, in rect: CGRect) {
         container.size = CGSize(width: max(1, rect.width), height: .greatestFiniteMagnitude)
         storage.setAttributedString(text)
+        FontWidths.make(storage)
     }
 
     func index(at point: CGPoint, in text: NSAttributedString, rect: CGRect) -> Int {

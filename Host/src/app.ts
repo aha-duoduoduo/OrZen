@@ -86,12 +86,13 @@ export async function startHost({ config, agents, extensions = [], log, version 
   let extensionHost: ExtensionHost | null = null;
   const commands = new ConversationCommands(join(config.dataDirectory, 'command-output'), remote?.commandLimits, processes ? child => processes.trackGroup(child) : undefined);
   const service: ConversationService = new ConversationService({
-    commands: { underWay: id => commandResults.underWay(id), stop: id => commandResults.stop(id) },
+    commands: { underWay: id => commandResults.underWay(id), stop: (id, since) => commandResults.stop(id, since) },
     store, agents: drivers, defaultPermission: agent => agentOptions.defaultPermission(agent), defaultModel: agent => modelChoices.defaultModel(agent), compactAt: agent => agentOptions.compactAt(agent), coordinatorCompactAt: agent => agentOptions.coordinatorCompactAt(agent), hostVersion: version, attachmentDirectory: attachments.directory, attachments, chatRoot: config.chatRoot, events, log,
     hooks: {
       sessionAdditions: context => extensionHost!.sessionAdditions(context),
       revision: () => extensionHost?.revision ?? 0,
       turnContext: context => extensionHost!.turnContext(context),
+      endWork: async context => extensionHost?.endWork(context),
       coordinates: conversation => extensionHost?.coordinates(conversation) ?? false
     }
   });

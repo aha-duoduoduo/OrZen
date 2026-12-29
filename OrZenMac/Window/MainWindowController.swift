@@ -138,17 +138,17 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         }
         let current = app.current
         topBar.show(title: title, subtitle: subtitle, conversation: current.map { "\($0.host.id)|\($0.id)" },
-                    generated: current?.conversation?.titleSource == "generated")
+                    generated: current?.conversation?.titleSource == "generated",
+                    awaiting: current.map { $0.host.awaiting($0.id) } ?? false)
         showPalette(ui.paletteOpen)
         showFolders(ui.choosingFolder)
         if let message = app.lastError { alert(message) }
     }
 
-    /// A machine away comes first; otherwise a subagent names the conversation that handed it the
+    /// A subagent names the conversation that handed it the
     /// work, a branch the one it came from.
     private var subtitle: String {
         guard let current = app.current, let conversation = current.conversation else { return "" }
-        if current.host.isOffline { return String(localized: "\(current.host.name) · 离线，正在重新连接") }
         func title(_ id: String) -> String {
             let title = current.host.conversations[id]?.title ?? ""
             return title.isEmpty ? String(localized: "另一个对话") : title

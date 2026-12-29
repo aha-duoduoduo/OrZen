@@ -47,14 +47,18 @@ const wired = (content: SectionContent) => {
   return { start: content.start, seq: content.seq, items: content.items.map(wire), turns: content.turns, around: content.around.map(wire) };
 };
 
-export function lastSections(store: Store, id: string, outline: Section[]) {
+/// The sections a conversation opens with.
+export function lastOf(outline: Section[]): Section[] {
   let first = outline.length, items = 0;
   while (first > 0 && (items < FIRST_ITEMS || outline.length - first < 2)) {
     first -= 1;
     items += outline[first]!.items;
   }
-  return outline.slice(first).flatMap(section => store.sections.content(id, section.start) ?? []).map(wired);
+  return outline.slice(first);
 }
+
+export const readSections = (store: Store, id: string, sections: Section[]) =>
+  sections.flatMap(section => store.sections.content(id, section.start) ?? []).map(wired);
 
 function bare(text: string): string {
   return text.normalize('NFKC').toLowerCase().replace(/[\s*_~`#>|[\]()!\\<]/g, '');

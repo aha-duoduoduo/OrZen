@@ -44,7 +44,7 @@ OrZen/
 - `Host/src/workspace/`：附件存储。
 - `Host/src/core/transitions/`：唯一修改状态的地方，按记录种类分文件。
 - `Host/src/core/`：
-  - 对话：`service.ts` 发送、停止、排队、改设置，`requests.ts` 回答请求，`branching.ts` 回退、分支与导入，`sessions.ts` 删除与移动，`runner.ts` 单个对话的 Agent 会话，`command-tasks.ts`、`command-results.ts` 后台命令的记录与把结果送给对话，`tasks.ts` 任务执行器。
+  - 对话：`service.ts` 发送、停止、排队、改设置，`requests.ts` 回答请求，`branching.ts` 回退、分支与导入，`sessions.ts` 删除与移动，`runner.ts` 单个对话的 Agent 会话（`closing-sessions.ts` 关闭它们，`ending-work.ts` 停止与回退时结束留下的工作，`delay.ts` 延时，`streamed-text.ts` 流式文字），`command-tasks.ts`、`command-results.ts` 后台命令的记录与把结果送给对话，`tasks.ts` 任务执行器。
   - 一轮的细节：`sent-files.ts` 消息带的文件怎样交给 Agent，`cut-turns.ts` 被重启打断的轮次，`compaction.ts` 在哪里压缩，`titles.ts` 从第一条消息取标题，`text.ts` 文字的缩短。
   - 扩展：`loader.ts` 从目录找出，`extension-modules.ts` 重新导入，`extensions.ts` 加载与注册，`host-api.ts` 扩展拿到的接口。
   - Agent 的状态与选项：`agent-options.ts`、`agent-detect.ts`、`settings.ts`（与扩展的设置共用），`model-choice.ts` 列哪些模型，`renamed-models.ts` 模型改名后改写旧记录。
@@ -63,8 +63,8 @@ OrZen/
 
 `Host/src/agents/`，各家的行为见 [agents.md](docs/agents.md)。每家文件夹里同名的文件职责相同：`driver.ts` 驱动，`session.ts` 会话，`mapping.ts` 把输出转成条目，`history.ts` 导入，`replay.ts` 把交接的历史写成它自己的格式，`config.ts` 它自己的 MCP 与 Skill，`program.ts` 程序的查找与更新，`limits.ts` 账户额度。下面只列各家特有的：
 
-- `claude/`（Claude Code，经 Agent SDK）：`joined.ts` 运行中加入的消息，`turn-end.ts` 一轮怎样结束与失败归类，`running-usage.ts` 进行中的用量，`partial-input.ts` 边生成边读工具参数，`permissions.ts` 权限请求，`login.ts` 登录，`transcript.ts` 与 `session-files.ts` 读它的会话记录与管理这些文件，`mcp.ts` MCP 的写法，`remote.ts` 替别的主机运行时的工具规则。
-- `codex/`（Codex，经 app server）：`client.ts` 进程与请求，`commands.ts` 内置命令，`elicitation.ts` MCP 工具的询问，`remote.ts` 替别的主机运行，`unsubscribe.ts` 绕开它的一个缺陷（文件开头写了版本，修好后删掉）。
+- `claude/`（Claude Code，经 Agent SDK）：`joined.ts` 运行中加入的消息，`turn-end.ts` 一轮怎样结束与失败归类，`running-usage.ts` 进行中的用量，`partial-input.ts` 边生成边读工具参数，`permissions.ts` 权限请求，`login.ts` 登录，`transcript.ts` 与 `session-files.ts` 读它的会话记录与管理这些文件，`mcp.ts` MCP 的写法，`shells.ts` 停止和关闭时结束命令和它脱离出去的进程，`remote.ts` 替别的主机运行时的工具规则。
+- `codex/`（Codex，经 app server）：`client.ts` 进程与请求，`commands.ts` 内置命令，`elicitation.ts` MCP 工具的询问，`remote.ts` 替别的主机运行，`work.ts` 停止时结束命令与子代理，`unsubscribe.ts` 绕开它的一个缺陷（文件开头写了版本，修好后删掉）。
 - `pi/`（Pi，RPC 模式）：`rpc.ts` 收发，`sessions.ts` 会话文件。`extension/` 在 Pi 进程里运行：`bridge.ts` 桥接，`background-bash.ts`、`notes.ts` 后台命令（规则在 `agents/background-commands.ts`，与借用时的命令共用，类型在 `contracts/commands.ts`），`question.ts` 提问，`usage.ts` 用量，`protocol.ts` 与 Host 共用的常量。
 - `acp/`：ACP 通用适配器，`flavor.ts` 个别 Agent 自己的做法，`exit.ts` 程序退出时给用户看的原因，`branches.ts` 会话分支，`summary.ts` 单次生成，`deepseek-delete.ts` 删 DeepSeek 的会话文件。同一编号有几份会话文件时选哪一份在 `agents/session-copies.ts`，与 Pi 共用。
   - Antigravity：`antigravity.ts`、`antigravity-quota.ts` 额度、`antigravity-config.ts`。
@@ -108,7 +108,7 @@ OrZen/
 文件多的几个：
 
 - `relay/`：`directory.ts` 按名字找对话，`messaging.ts` 发消息与回答，`answers.ts` 谁在等回答，`held.ts` 攒到一轮结束再发的内容，`outbox.ts` 发往别的主机、连不上时存着，`files.ts` 附带的文件，`team.ts` 角色与发版，`board.ts` 任务板，`archive.ts` 归档本机或别的主机上的对话，`overview.ts`、`proposals.ts` 整理团队与建议新对话，`worktrees.ts` 对话自己的工作树，`parties.ts` 两端看到的文字，`settings.ts` 成员换 Agent、模型与强度。
-- `delegate/`：`tools.ts` 给 Agent 的工具，`tasks.ts` 任务的建立与记录，`inspect.ts` 查看状态。
+- `delegate/`：`tools.ts` 给 Agent 的工具，`tasks.ts` 任务的建立与记录，`given.ts` 停止与回退时结束交出去的任务，`inspect.ts` 查看状态。
 - `usage/`：`ledger.ts` 用量账，`team-usage.ts` 各对话的情况，`weekly.ts`、`worth.ts` 折算，`checks.ts` 认出编译和测试的命令。
 - `harness-config/`：`servers.ts` MCP，`skills.ts` Skill，`bundled.ts` 装自带的 Skill。`prompts/`：`layers.ts` 分层，`rules.ts` 规则文件按条目对照。
 - `shared/`：`worktree.ts` 工作树与分支，`conversations.ts` 子对话的权限与回答，`pieces.ts` 主机之间分段传文件，`pi-templates.ts` 与 `pi-model-prompts.ts` Pi 的按模型模板，`files.ts`、`json.ts`、`time.ts`、`limits.ts` 小工具。
@@ -128,9 +128,9 @@ OrZen/
 - 替身：
   - Agent：`fake-pi.ts`、`fake-agy.ts`（Antigravity）、`fake-claude.ts`（装了没登录）、`fake-claude-query.ts`（替代 Agent SDK），`demo/` 是照剧本回答的六家。
   - 其他：`fake-ucu.mjs`、`fake-login.ts`（登录到期）、`fake-sender.ts`（以别的对话的身份发消息）、`fake-translate.ts`（翻译接口）、`fake-update.mjs`（主机更新）。
-- `Host/scripts/*-e2e.ts`：用真实 Agent 的端到端检查，花费 Token，手动运行；共用 `e2e-client.ts` 和 `e2e-launcher.ts`。每个文件开头写着测什么、怎么选 Agent：
+- `Host/scripts/*-e2e.ts`：用真实 Agent 的端到端检查，花费 Token，手动运行；共用 `e2e-client.ts`、`e2e-launcher.ts` 和 `separate-homes.ts`（临时家目录与模拟模型）。每个文件开头写着测什么、怎么选 Agent：
   - 一家 Agent 的全部能力：`claude-e2e.ts`、`codex-e2e.ts`、`pi-e2e.ts`、`acp-e2e.ts`；其余功能 `features-e2e.ts`。
-  - 历史与会话：`replay-e2e.ts`、`acp-replay-e2e.ts`、`branching-e2e.ts`、`sessions-e2e.ts`、`delete-e2e.ts`、`titles-e2e.ts`、`compaction-e2e.ts`。
+  - 历史与会话：`replay-e2e.ts`、`acp-replay-e2e.ts`、`branching-e2e.ts`、`sessions-e2e.ts`、`delete-e2e.ts`、`stop-e2e.ts`、`titles-e2e.ts`、`compaction-e2e.ts`。
   - 运行中插话与后台工作：`steer-e2e.ts`、`late-join-e2e.ts`、`continues-e2e.ts`、`background-e2e.ts`、`waiting-e2e.ts`。
   - 协作：`orchestration-e2e.ts`、`teamwork-e2e.ts`、`aside-e2e.ts`。
   - 借用、更新、额度与配置：`borrow-e2e.ts`、`remote-claude-e2e.ts`、`remote-commands-e2e.ts`、`borrowed-restart-e2e.ts`、`restart-e2e.ts`、`update-e2e.ts`、`limits-e2e.ts`、`harness-config-e2e.ts`。
@@ -233,7 +233,7 @@ XcodeGen 编进 `OrZenMac` 的 App 源文件。做法见 [app-architecture.md](d
 
 ## Tunnel
 
-见 [连接与部署](docs/connection.md#隧道)。`serve.go` Host 一侧，`forward.go` App 一侧的转发，`paths.go` 丢包探测与改走中继，`cmd/orzen-tunnel` 命令行，`cmd/throughput-bench` 测速程序，`capi` 给 App 的 C 接口，`install-relay.sh` 在 Linux 服务器上装自己的中继。
+见 [连接与部署](docs/connection.md#隧道)。`serve.go` Host 一侧，`forward.go` App 一侧的转发，`paths.go` 丢包探测与改走中继，`cmd/orzen-tunnel` 命令行，`cmd/throughput-bench` 测速程序，`capi` 给 App 的 C 接口，`tailcat` 固定版本的 Tailcat 源码（加了一个字段，见同一处），`install-relay.sh` 在 Linux 服务器上装自己的中继。
 
 ## Plugins
 

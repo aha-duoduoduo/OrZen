@@ -33,6 +33,7 @@ final class TopBar: NSView {
     private static var subtitleFont: NSFont { .systemFont(ofSize: Theme.capSize) }
     private let titleLine = TitleLine(font: TopBar.titleFont, color: Theme.t2)
     private var titled: String?
+    private var awaiting = false
     private let subtitleLabel = NSTextField(labelWithString: "")
     private let zoom = ZoomHUD()
 
@@ -84,7 +85,12 @@ final class TopBar: NSView {
         needsLayout = true
     }
 
-    func show(title: String, subtitle: String, conversation: String?, generated: Bool) {
+    func show(title: String, subtitle: String, conversation: String?, generated: Bool, awaiting: Bool) {
+        if awaiting != self.awaiting {
+            self.awaiting = awaiting
+            trailing?.awaiting = awaiting
+            sweep()
+        }
         let same = titleLine.text == title
         titleLine.show(title, revealing: generated && conversation != nil && conversation == titled)
         titled = conversation
@@ -133,6 +139,22 @@ final class TopBar: NSView {
         let words = CGRect(x: left + 2, y: top, width: max(0, width - 4), height: titleHeight)
         titleLine.frame = words.insetBy(dx: -TitleLine.margin, dy: -TitleLine.margin)
         subtitleLabel.frame = CGRect(x: left, y: top + titleHeight, width: width, height: subtitleHeight)
+        sweep()
+    }
+
+    /// One light over both lines, as wide as their words: over the room they have, it would be away
+    /// from them most of the time.
+    private func sweep() {
+        let words = max(titleLine.wordsWidth, subtitleLabel.isHidden ? 0 : subtitleLabel.intrinsicContentSize.width)
+        for view in [titleLine, subtitleLabel] as [NSView] {
+            guard let layer = view.layer else { continue }
+            Shimmer.show(awaiting, over: layer)
+            guard awaiting else { continue }
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            layer.mask?.frame = CGRect(x: titleLine.frame.minX - view.frame.minX, y: 0, width: words + TitleLine.margin * 2, height: view.bounds.height)
+            CATransaction.commit()
+        }
     }
 
     override func hitTest(_ point: NSPoint) -> NSView? {

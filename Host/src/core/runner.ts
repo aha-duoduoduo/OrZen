@@ -7,12 +7,14 @@ import type { AttachmentRef, Conversation, Item, ModelUsage, RequestAnswer, Send
 import type { Store } from '../store/store.ts';
 import type { Writer } from '../store/writer.ts';
 import { checkFolderAccess } from './folder-access.ts';
+import { ClosingSessions } from './closing-sessions.ts';
+import { Delay } from './delay.ts';
+import { StreamedText } from './streamed-text.ts';
 import * as transitions from './transitions/index.ts';
 import type { BackgroundWork, CutConversation, CutState } from './transitions/index.ts';
-import { errorText, HostError, unlessGivenUp } from '../contracts/errors.ts';
+import { errorText, HostError, leftWork, unlessGivenUp } from '../contracts/errors.ts';
 import { forAgent } from './sent-files.ts';
 
-const FLUSH_INTERVAL_MS = 400;
 const IDLE_CLOSE_MS = 30 * 60_000;
 /// How long an agent has to end its turn after being asked to stop, before the Host closes it.
 const STOP_GRACE_MS = 15_000;
@@ -51,12 +53,6 @@ export interface RunnerDependencies {
   log: Log;
 }
 
-interface StreamBuffer {
-  itemId: string;
-  text: string;
-  timer: NodeJS.Timeout | null;
-}
-
 export class ConversationRunner {
   readonly conversationId: string;
   #deps: RunnerDependencies;
@@ -78,14 +74,20 @@ export class ConversationRunner {
   #deadline: { deadline?: number } = {};
   #steering = new Set<AbortController>();
   #handed = false;
-  #closeAfterTurn = false;
   #rebuilt = false;
   #responders = new Map<string, (answer: RequestAnswer) => void>();
   #requestItems = new Map<string, string>();
-  #buffers = new Map<string, StreamBuffer>();
-  #idleTimer: NodeJS.Timeout | null = null;
-  #settleTimer: NodeJS.Timeout | null = null;
+  #text: StreamedText;
+  #idle = new Delay();
+  #settling = new Delay();
   #amid = false;
+  #closing: ClosingSessions;
+  /// A stop did not see the open session's work end.
+  #unended = false;
+  /// Whose events say how a turn ends: the session last opened, until it is given up on.
+  #source: object | null = null;
+  /// A stop waits for what the turn started: from the turn's end on, its session's events wait with it.
+  #stopping: { turnId: string | null; source: object | null; asked: Promise<void>; held: AgentEvent[] } | null = null;
   #untold = false;
   #pendingSettings: AgentSettings | null = null;
   #applying: Promise<void> = Promise.resolve();
@@ -93,6 +95,11 @@ export class ConversationRunner {
   constructor(conversationId: string, dependencies: RunnerDependencies) {
     this.conversationId = conversationId;
     this.#deps = dependencies;
+    this.#closing = new ClosingSessions(error => dependencies.log('runner.work.left', { conversationId, error: errorText(error) }));
+    this.#text = new StreamedText({
+      save: (nativeId, text) => this.#write(tx => transitions.saveStreamedText(tx, conversationId, nativeId, text)),
+      delta: (itemId, offset, text) => dependencies.onDelta({ conversationId, itemId, offset, text })
+    });
   }
 
   get busy(): boolean {
@@ -124,15 +131,33 @@ export class ConversationRunner {
 
   /// Work that ends with its session.
   get #sessionTasks(): boolean {
-    return Boolean(this.#session?.backgroundWork && !this.#session.wakeupsOnly);
+    return this.#closing.underWay || this.#unended || Boolean(this.#session?.backgroundWork && !this.#session.wakeupsOnly);
   }
 
   backgroundChanged(): void {
-    if (this.#turnId === null && !this.#settleTimer) this.#refreshBackground(this.#background);
+    if (this.#turnId === null && !this.#settling.pending) this.#refreshBackground(this.#background);
   }
 
   get backgroundTasks(): boolean {
     return this.#background === 'background';
+  }
+
+  /// Whether stopping or closing its sessions left work that was not seen to end.
+  get workLeft(): boolean {
+    return this.#unended || this.#closing.workLeft;
+  }
+
+  /// Once no session being closed works any more, one that did not end told so again: whether none is
+  /// left. An open one whose stop did not see all end counts until it is closed.
+  async workOver(): Promise<boolean> {
+    await this.#closing.close(null, true);
+    await this.#closing.ended;
+    this.backgroundChanged();
+    return !this.workLeft;
+  }
+
+  get session(): AgentSession | null {
+    return this.#session;
   }
 
   get canSteer(): boolean {
@@ -144,10 +169,10 @@ export class ConversationRunner {
   /// `deadline` is given up, and not sent later. `branch` makes the native session it goes on in,
   /// for the first turn of a fork answered before that.
   async start(turn: Turn, userItem: Item, deadline: number, branch?: () => Promise<void>): Promise<void> {
-    this.#clearIdle();
-    this.#amid = this.backgroundTasks || this.#settleTimer !== null;
+    this.#idle.clear();
+    this.#amid = this.backgroundTasks || this.#settling.pending;
     this.#untold = false;
-    this.#clearSettle();
+    this.#settling.clear();
     this.#turnId = turn.id;
     this.#outputSeen = false;
     this.#stoppedBy = null;
@@ -167,12 +192,12 @@ export class ConversationRunner {
           if (this.#stoppedBy) {
             this.#turnEnded({ type: 'turnEnded', status: 'interrupted', failure: null, usage: null, durationMs: null });
             // What went may still reach its session, which must not do it beside the next turn.
-            void this.close().catch(() => undefined);
+            this.#abandon();
             return;
           }
           if (starting.signal.aborted || (error as { code?: unknown }).code !== 'gone') {
             this.#turnId = null;
-            if (starting.signal.aborted) void this.close().catch(() => undefined);
+            if (starting.signal.aborted) this.#abandon();
             throw error;
           }
         }
@@ -211,7 +236,7 @@ export class ConversationRunner {
     }
     this.#handed = true;
     await session.send(forAgent(userItem, turn.input, context, this.#deps.attachmentsFor), this.#starting?.signal);
-    if (this.#stoppedBy && this.#turnId === turn.id) void this.interrupt(this.#stoppedBy, this.#closeAfterTurn);
+    if (this.#stoppedBy && this.#turnId === turn.id) void this.interrupt(this.#stoppedBy);
   }
 
   async #takeSettings(before: number): Promise<void> {
@@ -279,17 +304,27 @@ export class ConversationRunner {
     }
   }
 
-  /// Asks the agent to stop. One that does not end the turn in time is closed: the turn ends as
+  /// Asks the agent to stop. The turn ends once what it started has, `others` with it, as that may
+  /// write files until then. One that does not end the turn in time is closed: the turn ends as
   /// stopped first, so whatever the closing agent reports cannot make it a failure.
-  async interrupt(by: Sender, closeAfter = false): Promise<void> {
+  /// `keepOthers`: see `AgentSession.interrupt`.
+  async interrupt(by: Sender, others: Promise<unknown> = Promise.resolve(), keepOthers = false): Promise<void> {
     this.#stoppedBy = by;
-    this.#closeAfterTurn = closeAfter && this.#turnId !== null;
     for (const waiting of [this.#starting, ...this.#steering]) waiting?.abort();
     const session = this.#session;
     const turnId = this.#turnId;
-    if (!session) return;
-    const asked = session.interrupt().catch(error => {
-      this.#deps.log('runner.interrupt.failed', { conversationId: this.conversationId, error: errorText(error) });
+    if (!session) {
+      await others.catch(error => this.#stopFailed(turnId, error, null));
+      return;
+    }
+    // Told to stop again, it still waits for what it did before. Set first: the turn may end as it is asked.
+    const before = this.#stopping;
+    const stopping = { turnId, source: this.#source, asked: before?.asked ?? Promise.resolve(), held: before?.held ?? [] };
+    if (turnId !== null) this.#stopping = stopping;
+    const asked = stopping.asked = Promise.all([before?.asked, ...[session.interrupt(keepOthers), others].map(stop => stop.catch(error => this.#stopFailed(turnId, error, session)))]).then(() => {
+      if (this.#stopping !== stopping) return;
+      this.#stopping = null;
+      for (const event of stopping.held) this.#handle(event);
     });
     const began = Date.now();
     await Promise.race([asked, new Promise(resolve => setTimeout(resolve, STOP_GRACE_MS).unref())]);
@@ -298,8 +333,25 @@ export class ConversationRunner {
       if (this.#turnId !== turnId) return;
       this.#deps.log('runner.interrupt.forced', { conversationId: this.conversationId, turnId });
       this.#turnEnded({ type: 'turnEnded', status: 'interrupted', failure: null, usage: null, durationMs: null });
-      void this.close();
+      this.#abandon(true);
     }, Math.max(0, STOP_GRACE_MS - (Date.now() - began))).unref();
+  }
+
+  /// Closes a session that may still work on what it was given: nothing it says is of a later turn.
+  #abandon(working = false): void {
+    void this.close(working).catch(error => this.#deps.log('runner.close.failed', { conversationId: this.conversationId, error: errorText(error) }));
+    this.#source = null;
+    this.#handle({ type: 'ended', error: null });
+  }
+
+  #stopFailed(turnId: string | null, error: unknown, session: AgentSession | null): void {
+    this.#deps.log('runner.interrupt.failed', { conversationId: this.conversationId, error: errorText(error) });
+    if (!leftWork(error) || this.#unended) return;
+    this.#unended = session !== null && this.#session === session;
+    this.#write(tx => transitions.appendItem(tx, {
+      conversationId: this.conversationId, turnId, kind: 'notice', status: 'completed',
+      data: { text: '有工作没有停下，可能还在改动文件', level: 'warning' }
+    }));
   }
 
   async update(settings: AgentSettings): Promise<void> {
@@ -335,14 +387,18 @@ export class ConversationRunner {
     for (const [nativeId, id] of this.#requestItems) if (id === itemId) this.#requestItems.delete(nativeId);
   }
 
-  async close(): Promise<void> {
-    this.#clearIdle();
+  /// `working`: it did not stop in time.
+  async close(working = false): Promise<void> {
+    this.#idle.clear();
     const session = this.#session;
+    // One that cannot say whether it works counts as working until it is closed.
+    const tasks = working || this.#unended || Boolean(session?.stopsWhole || (session?.backgroundWork && !session.wakeupsOnly));
+    this.#unended = false;
     this.#session = null;
     this.#agent = null;
     this.#thread = null;
     this.#threadPatch = {};
-    await session?.close();
+    await this.#closing.close(session, tasks);
     this.#refreshBackground(this.#background);
   }
 
@@ -377,6 +433,7 @@ export class ConversationRunner {
     const held = this.#thread;
     this.#thread = null;
     this.#threadPatch = {};
+    const source = this.#source = {};
     const opening = driver.open({
       conversationId: this.conversationId,
       nativeId: resumed?.nativeId ?? null,
@@ -394,7 +451,9 @@ export class ConversationRunner {
       ...(history ? { history: history.entries } : {})
     }, event => {
       if (event.type === 'historyWritten') written = true;
-      else this.#handle(event);
+      else if (this.#stopping?.source === source && (event.type === 'turnEnded' || this.#stopping.held.length)) this.#stopping.held.push(event);
+      else if (this.#source === source) this.#handle(event);
+      else this.#late(event);
     });
     const session = await opening.catch(error => {
       // What was written stays in the native session: the next try must not write it again.
@@ -420,12 +479,18 @@ export class ConversationRunner {
     if (written) seen(thread.id);
   }
 
+  /// From a session closed or given up on: how a step it had begun ended, and nothing for a later turn.
+  #late(event: AgentEvent): void {
+    if (event.type !== 'item' || event.status === 'running' || !this.#deps.store.itemByNativeId(this.conversationId, event.nativeId)) return;
+    this.#write(tx => transitions.recordItem(tx, this.conversationId, null, event, true));
+  }
+
   #handle(event: AgentEvent): void {
     try {
       switch (event.type) {
         case 'item':
           this.#output();
-          if (typeof event.data.text === 'string') this.#dropBuffer(event.nativeId);
+          if (typeof event.data.text === 'string') this.#text.drop(event.nativeId);
           {
             const item = this.#write(tx => transitions.recordItem(tx, this.conversationId, this.#turnId, event));
             if (event.inlineMedia?.length) this.#deps.onInlineMedia(item, event.inlineMedia);
@@ -458,7 +523,7 @@ export class ConversationRunner {
         case 'ended':
           this.#session = null;
           this.#agent = null;
-          this.#clearSettle();
+          this.#settling.clear();
           if (event.restarted && !this.#unsent) this.#cut(event.error ?? '');
           this.#write(tx => {
             transitions.endLeftRunning(tx, this.conversationId);
@@ -476,12 +541,12 @@ export class ConversationRunner {
   }
 
   #cut(message: string): void {
-    this.#flushBuffers();
+    this.#text.flush();
     this.#deps.onCut({ conversationId: this.conversationId, message, requests: [...this.#responders.keys()] });
     if (this.#turnId !== null) this.#lastTurnId = this.#turnId;
     this.#turnId = null;
+    this.#stopping = null;
     this.#pendingSettings = null;
-    this.#closeAfterTurn = false;
     this.#responders.clear();
     this.#requestItems.clear();
   }
@@ -495,37 +560,15 @@ export class ConversationRunner {
 
   #delta(nativeId: string, kind: 'assistant' | 'reasoning', text: string): void {
     this.#output();
-    let buffer = this.#buffers.get(nativeId);
-    if (!buffer) {
-      const item = this.#write(tx => transitions.streamItem(tx, this.conversationId, this.#turnId, nativeId, kind));
-      buffer = { itemId: item.id, text: typeof item.data.text === 'string' ? item.data.text : '', timer: null };
-      this.#buffers.set(nativeId, buffer);
-    }
-    const offset = buffer.text.length;
-    buffer.text += text;
-    this.#deps.onDelta({ conversationId: this.conversationId, itemId: buffer.itemId, offset, text });
-    buffer.timer ??= setTimeout(() => this.#flush(nativeId), FLUSH_INTERVAL_MS);
-  }
-
-  #flush(nativeId: string): void {
-    const buffer = this.#buffers.get(nativeId);
-    if (!buffer) return;
-    buffer.timer = null;
-    this.#write(tx => transitions.saveStreamedText(tx, this.conversationId, nativeId, buffer.text));
-  }
-
-  #dropBuffer(nativeId: string): void {
-    const buffer = this.#buffers.get(nativeId);
-    if (buffer?.timer) clearTimeout(buffer.timer);
-    this.#buffers.delete(nativeId);
+    this.#text.add(nativeId, text, () => this.#write(tx => transitions.streamItem(tx, this.conversationId, this.#turnId, nativeId, kind)));
   }
 
   #agentStarted(): void {
     if (this.#turnId !== null || !this.#thread) return;
-    this.#clearIdle();
+    this.#idle.clear();
     this.#amid = false;
     this.#untold = false;
-    this.#clearSettle();
+    this.#settling.clear();
     const thread = this.#thread;
     const turn = this.#write(tx => transitions.beginAgentTurn(tx, this.conversationId, {
       threadId: thread.id, agent: thread.agent, model: this.#session?.model ?? thread.model
@@ -535,15 +578,8 @@ export class ConversationRunner {
     this.#stoppedBy = null;
   }
 
-  #flushBuffers(): void {
-    for (const nativeId of [...this.#buffers.keys()]) {
-      this.#flush(nativeId);
-      this.#dropBuffer(nativeId);
-    }
-  }
-
   #turnEnded(event: Extract<AgentEvent, { type: 'turnEnded' }>): void {
-    this.#flushBuffers();
+    this.#text.flush();
     if (event.failure?.class === 'session' && !this.#rebuilt && this.#turnId !== null) {
       this.#rebuilt = true;
       void this.#rebuild(event);
@@ -553,6 +589,10 @@ export class ConversationRunner {
     this.#turnId = null;
     this.#responders.clear();
     this.#requestItems.clear();
+    // Over without its session saying so, which is closed then.
+    const held = this.#stopping?.held ?? [];
+    this.#stopping = null;
+    for (const said of held) if (said.type === 'state') this.#handle(said); else this.#late(said);
     if (!turnId || this.#deps.store.turn(turnId)?.status !== 'running') return;
     const turn = this.#write(tx => transitions.endTurn(tx, turnId, {
       status: event.status, failure: event.failure, usage: event.usage, durationMs: event.durationMs,
@@ -571,10 +611,6 @@ export class ConversationRunner {
       this.#settle();
     }
     this.#deps.onTurnEnded(turn);
-    if (this.#closeAfterTurn) {
-      this.#closeAfterTurn = false;
-      void this.close().catch(() => undefined);
-    }
   }
 
   #refreshBackground(background: BackgroundWork): void {
@@ -604,7 +640,7 @@ export class ConversationRunner {
     if (context) this.#write(tx => transitions.recordContext(tx, this.conversationId, context, this.#turnId ?? this.#lastTurnId));
     const status = event.status;
     if (status) this.#write(tx => transitions.recordAgentStatus(tx, this.conversationId, status.key, status.text));
-    if (event.background === false && this.#turnId === null && !this.#settleTimer) this.#settle();
+    if (event.background === false && this.#turnId === null && !this.#settling.pending) this.#settle();
     const conversation = this.#conversation();
     if (event.permissionMode) this.#mode = event.permissionMode;
     if (event.permissionMode && event.permissionMode !== conversation.permissionMode) {
@@ -633,31 +669,16 @@ export class ConversationRunner {
   }
 
   #scheduleIdleClose(): void {
-    this.#clearIdle();
-    this.#idleTimer = setTimeout(() => {
+    this.#idle.set(IDLE_CLOSE_MS, () => {
       if (this.busy) return;
       if (this.backgroundWork) this.#scheduleIdleClose();
       else void this.close();
-    }, IDLE_CLOSE_MS);
-    this.#idleTimer.unref();
-  }
-
-  #clearIdle(): void {
-    if (this.#idleTimer) clearTimeout(this.#idleTimer);
-    this.#idleTimer = null;
+    });
   }
 
   #settle(): void {
-    this.#clearSettle();
-    this.#settleTimer = setTimeout(() => {
-      this.#settleTimer = null;
+    this.#settling.set(BACKGROUND_SETTLE_MS, () => {
       if (this.#turnId === null) this.#refreshBackground(this.#background);
-    }, BACKGROUND_SETTLE_MS);
-    this.#settleTimer.unref();
-  }
-
-  #clearSettle(): void {
-    if (this.#settleTimer) clearTimeout(this.#settleTimer);
-    this.#settleTimer = null;
+    });
   }
 }

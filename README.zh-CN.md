@@ -216,4 +216,4 @@ scripts/dev-app.sh
 
 ## 许可证
 
-代码采用 [MIT 许可证](LICENSE)，名称与标志的使用见 [TRADEMARKS.zh-CN.md](TRADEMARKS.zh-CN.md)。
+代码采用 [MIT 许可证](LICENSE)；`Tunnel/tailcat/` 是 Tailscale 的 [Tailcat](https://github.com/tailscale/tailcat)，采用它自己的 [BSD 3 条款许可证](Tunnel/tailcat/LICENSE)。名称与标志的使用见 [TRADEMARKS.zh-CN.md](TRADEMARKS.zh-CN.md)。

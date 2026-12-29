@@ -63,8 +63,10 @@ extension HostModel {
         if let previous = watching, previous != watchingBeside, !watchingPages.contains(previous), isConnected {
             Task { try? await connection.send("conversation.unwatch", ["id": .string(previous)]) }
         }
+        let previous = watching
         watching = id
-        if let id, isConnected { Task { await watch(id) } }
+        left(previous)
+        if let id { if isConnected { Task { await watch(id) } } else { open(id).awaitNews() } }
     }
 
     func showBeside(_ id: String?) {
@@ -72,7 +74,9 @@ extension HostModel {
         if let previous = watchingBeside, previous != watching, !watchingPages.contains(previous), isConnected {
             Task { try? await connection.send("conversation.unwatch", ["id": .string(previous)]) }
         }
+        let previous = watchingBeside
         watchingBeside = id
+        left(previous)
         if let id, id != watching, isConnected { Task { await watchBeside(id) } }
     }
 
@@ -80,6 +84,7 @@ extension HostModel {
         guard ids != watchingPages else { return }
         let gone = watchingPages.subtracting(ids), added = ids.subtracting(watchingPages)
         watchingPages = ids
+        for id in gone { left(id) }
         guard isConnected else { return }
         for id in gone where id != watching && id != watchingBeside {
             Task { try? await connection.send("conversation.unwatch", ["id": .string(id)]) }
@@ -88,7 +93,7 @@ extension HostModel {
     }
 
     func watchPage(_ id: String) async {
-        _ = try? await subscribe(id) { $0.watchingPages.contains(id) }
+        _ = await follow(id) { $0.watchingPages.contains(id) }
     }
 
     /// Stops watching `id` beside the one on screen, unless another card has taken its place.
@@ -97,17 +102,38 @@ extension HostModel {
     }
 
     func watchBeside(_ id: String) async {
-        _ = try? await subscribe(id) { $0.watchingBeside == id }
+        _ = await follow(id) { $0.watchingBeside == id }
     }
 
     func watch(_ id: String) async {
-        do {
-            guard try await subscribe(id, while: { $0.watching == id }) else { return }
-            await loadAllHistory(id)
-        } catch {
-            Perf.log.error("watch failed: \(error.localizedDescription, privacy: .public)")
+        if await follow(id, while: { $0.watching == id }) { await loadAllHistory(id) }
+    }
+
+    /// Asks again until it has come, as long as it is on screen and the connection stands: a new
+    /// connection asks by itself (`catchUp`).
+    private func follow(_ id: String, while still: (HostModel) -> Bool) async -> Bool {
+        let connection = connections
+        var pause = 3.0
+        while true {
+            do { return try await subscribe(id, while: still) } catch {
+                Perf.log.error("watch failed: \(error.localizedDescription, privacy: .public)")
+            }
+            guard still(self) else { return false }
+            opened[id]?.newsFailed()
+            guard isConnected, connection == connections else { return false }
+            try? await Task.sleep(for: .seconds(pause))
+            guard still(self), isConnected, connection == connections else { return false }
+            pause = min(pause * 2, 30)
         }
     }
+
+    var onScreen: Set<String> { watchingPages.union([watching, watchingBeside].compactMap { $0 }) }
+
+    private func left(_ id: String?) {
+        if let id, !onScreen.contains(id) { opened[id]?.stopAwaiting() }
+    }
+
+    func awaiting(_ id: String) -> Bool { opened[id]?.awaiting ?? false }
 
     private func subscribe(_ id: String, while still: (HostModel) -> Bool) async throws -> Bool {
         let model = open(id)

@@ -50,9 +50,10 @@ export class ConversationCommands implements CommandsHere {
   }
 
   /// Ends what the conversation runs, each command with its own process group, and says nothing of
-  /// it. A session still open goes on with the same set.
-  stop(conversationId: string): void {
-    this.#sets.get(conversationId)?.drop();
+  /// it; with `since`, only those begun then or later. Answers once they have ended. A session still
+  /// open goes on with the same set.
+  async stop(conversationId: string, begun?: (at: number) => boolean): Promise<void> {
+    await this.#sets.get(conversationId)?.drop(begun);
   }
 
   /// The Host stops, and they with it: their records say so once it is back (`CommandResults`).

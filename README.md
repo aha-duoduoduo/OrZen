@@ -216,4 +216,4 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for more details.
 
 ## License
 
-Code is licensed under the [MIT License](LICENSE). See [TRADEMARKS.md](TRADEMARKS.md) for name and logo usage.
+Code is licensed under the [MIT License](LICENSE). `Tunnel/tailcat/` is [Tailcat](https://github.com/tailscale/tailcat) by Tailscale, under its own [BSD 3-Clause License](Tunnel/tailcat/LICENSE). See [TRADEMARKS.md](TRADEMARKS.md) for name and logo usage.

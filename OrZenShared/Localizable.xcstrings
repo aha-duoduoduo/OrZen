@@ -127,16 +127,6 @@
         }
       }
     },
-    "%@ · 离线，正在重新连接": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@ · Offline, reconnecting"
-          }
-        }
-      }
-    },
     "%@ 到期": {
       "localizations": {
         "en": {
@@ -10607,6 +10597,46 @@
           "stringUnit": {
             "state": "translated",
             "value": ": "
+          }
+        }
+      }
+    },
+    "直连丢包 %lld%%": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Direct path loses %lld%%"
+          }
+        }
+      }
+    },
+    "用户设置": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Set by you"
+          }
+        }
+      }
+    },
+    "直连不稳定": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Direct path unsteady"
+          }
+        }
+      }
+    },
+    "直连未找到": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No direct path found"
           }
         }
       }

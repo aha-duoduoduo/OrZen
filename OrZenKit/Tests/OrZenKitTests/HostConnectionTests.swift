@@ -54,6 +54,35 @@ struct HostConnectionTests {
         connection.disconnect()
     }
 
+    /// A long answer on a slow relay keeps the machine's pongs behind it. Checked meanwhile, on the way
+    /// back from another app, the connection was replaced and the answer began anew, each time (2026-12-29).
+    @Test func checkingLeavesAnAnswerOnItsWayAlone() async throws {
+        let host = try FakeHost(replyDelay: 5)
+        let (connection, _) = connect(host)
+        try await until(seconds: 5) { connection.state == .connected }
+        async let answer: Void = connection.send("conversation.watch")
+        try await Task.sleep(for: .milliseconds(300))
+        connection.recheck()
+        try await answer
+        #expect(host.tokens.count == 1)
+        connection.disconnect()
+    }
+
+    /// Where nothing comes within the limit the connection is made anew and the next answer given
+    /// longer; the phone waited a minute, dropped the answer and stayed at what it had (2026-12-29).
+    @Test func anAnswerThatDoesNotGetThroughIsGivenLongerOnANewConnection() async throws {
+        let host = try FakeHost(replyDelay: 1.5)
+        let (connection, _) = connect(host)
+        connection.requestTimeout = .seconds(1)
+        try await until(seconds: 5) { connection.state == .connected }
+        await #expect(throws: HostErrorBody.self) { try await connection.send("conversation.watch") }
+        #expect(connection.state != .connected)
+        try await until(seconds: 5) { connection.state == .connected }
+        try await connection.send("conversation.watch")
+        #expect(host.tokens.count == 2)
+        connection.disconnect()
+    }
+
     private final class States { var value: [ConnectionState] = [] }
 
     private func connect(_ host: FakeHost) -> (HostConnection, States) {

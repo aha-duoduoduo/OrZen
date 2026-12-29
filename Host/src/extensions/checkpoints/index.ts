@@ -113,15 +113,17 @@ export function checkpoints(options: { now?: () => number } = {}): Extension {
       const endBackground = (turn: Turn): string | null => {
         const left = record(turn.conversationId, turn.id);
         if (left?.background !== true) return null;
-        // Archiving a conversation ends it.
-        const at = host.read.conversation(turn.conversationId)?.archivedAt ?? new Date().toISOString();
+        const at = new Date().toISOString();
         host.state.set(turn.id, { ...left, background: at }, turn.conversationId);
         return at;
       };
-      host.on('backgroundEnded', conversation => {
+      const ended = (conversation: Conversation) => {
         const turn = host.read.conversationTurns(conversation.id).findLast(entry => entry.startedAt && entry.status !== 'cancelled');
         if (turn) endBackground(turn);
-      });
+      };
+      host.on('backgroundEnded', ended);
+      // Not at `archivedAt`: that is written before what it runs is ended, which can take seconds.
+      host.on('conversationArchived', ended);
 
       // A fork gets its own copy of the snapshots of the turns it copied, so either conversation can
       // be deleted without the other losing them. The copied item is written again, under the key
@@ -217,7 +219,9 @@ export function checkpoints(options: { now?: () => number } = {}): Extension {
           const checkpoint = record(conversation.id, turn.id);
           const span = spanOf(turn, host.read.runningTurn(conversation.id)?.id === turn.id);
           if (!checkpoint || !span) continue;
-          const paths = beside.some(other => other.start <= span.end && other.end >= span.start)
+          // What ended in the millisecond this began is in its first snapshot, taken after that; what
+          // began in the millisecond this ended may be in its last.
+          const paths = beside.some(other => other.start <= span.end && other.end > span.start)
             ? await inTree(place, conversation.cwd, host.read.turnItems(turn.id, 'file_change').flatMap(item => said(item.data.changes)))
             : (await changes(place, checkpoint.before, checkpoint.after ?? await now())).map(file => file.path);
           for (const path of paths) own.add(path);

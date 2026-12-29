@@ -13,6 +13,8 @@ enum Tunnel {
         var path: String?
         var rttMs: Int?
         var loss: Int?
+        /// Why the path is not direct, once known (`Why` in Tunnel/forward.go).
+        var why: String?
         var relayOnly: Bool?
         var error: String?
     }
@@ -84,5 +86,22 @@ enum Tunnel {
         }
         if let rtt = status?.rttMs, rtt > 0 { parts.append("\(rtt) ms") }
         return parts.joined(separator: " · ")
+    }
+
+    /// Beside the route itself, inside a machine's settings: which way it goes, and why not directly.
+    static func way(_ status: Status?) -> String? {
+        switch status?.path {
+        case "direct": return String(localized: "直连")
+        case "relay":
+            let why: String? = switch status?.why {
+            case "set": String(localized: "用户设置")
+            case "loss": String(localized: "直连丢包 \(status?.loss ?? 0)%")
+            case "unsteady": String(localized: "直连不稳定")
+            case "none": String(localized: "直连未找到")
+            default: nil
+            }
+            return [String(localized: "中继"), why].compactMap { $0 }.joined(separator: " · ")
+        default: return nil
+        }
     }
 }

@@ -126,6 +126,22 @@ test('a message joining while Codex works unseen waits for its next item, and go
   assert.deepEqual(started, ['u1', 'u4'], 'one still waiting as the turn ends goes on in a turn of its own');
 });
 
+// 2026-12-28: a stop named only the last of them, and what the first had started went on.
+test('a stop ends the work of each of Codex\'s turns that one turn went on in, and no message begins another', async () => {
+  const { server, requests } = fakeServer();
+  const stopped: string[][] = [];
+  const codex = session(server, [], { stopWork: async turns => { stopped.push([...turns]); } });
+  await codex.send({ messageId: 'u1', text: 'zebra', context: [], attachments: [] });
+  codex.handleNotification('turn/started', { turn: { id: 'turn-1' } });
+  codex.handleNotification('turn/started', { turn: { id: 'turn-2' } });
+  await codex.steer({ messageId: 'u2', text: 'quartz', attachments: [], context: [] });
+  const stopping = codex.interrupt();
+  codex.handleNotification('turn/completed', { turn: { id: 'turn-2', status: 'completed' } });
+  await stopping;
+  assert.deepEqual(stopped.at(-1), ['turn-1', 'turn-2']);
+  assert.equal(requests.filter(request => request.method === 'turn/start').length, 1);
+});
+
 // A message kept for Codex's next item was dropped when the turn failed first, though it had been
 // reported as joined, and the next turn went on without it.
 test('a message kept for Codex\'s next item stays unread when the turn fails before it went, and is read once it goes', async () => {

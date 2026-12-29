@@ -7,7 +7,7 @@ package tunnel
 import (
 	"context"
 	"errors"
-	"fmt"
+	"slices"
 	"time"
 
 	"github.com/tailscale/tailcat"
@@ -19,7 +19,12 @@ const (
 	probePackets = 40
 	probeSpacing = 10 * time.Millisecond
 	probeWait    = 1500 * time.Millisecond
-	lossyPercent = 8
+	// Loss comes in bursts on good paths too: US and HK from the Mac, 0 to 7% most of the time, lost
+	// 10 to 17% in a quarter of the measurements and 42% in the first seconds of a direct path
+	// (2026-12-29, when 8% twice in a row was enough). A proxy's constant loss is about 25%: most of
+	// so many measurements have to reach this.
+	lossyPercent = 12
+	measurements = 5
 	cleanToTrust   = 3
 	measureAgain   = 10 * time.Minute
 	checkInterval  = 15 * time.Second
@@ -29,6 +34,9 @@ const (
 	outageWindow = 10 * time.Minute
 	// Data through the tunnel this recently keeps a forward whose checks fail.
 	busyWindow = 30 * time.Second
+	// Going back to a direct path cuts what runs: not while an answer comes. The app's own checks
+	// bring something every 20 s.
+	quietWindow = 3 * time.Second
 )
 
 // monitor checks the path every so often: it reports it, replaces a client that stopped answering
@@ -63,7 +71,7 @@ func (f *forward) monitor(ctx context.Context) {
 				epoch := m.epoch
 				m.mu.Unlock()
 				if !directFailedAt.IsZero() && failedEpoch == epoch && time.Since(directFailedAt) < outageWindow {
-					m.useRelay(epoch, "stopped answering twice")
+					f.useRelay(epoch, Unsteady)
 				}
 				directFailedAt, failedEpoch = time.Now(), epoch
 			}
@@ -72,53 +80,138 @@ func (f *forward) monitor(ctx context.Context) {
 				failures = 0
 				f.manager.note("%s not answering: %v", label(f.address), err)
 				f.note(func(s *Status) { s.State = "connecting" })
+				f.manager.mu.Lock()
 				f.replaceClient()
+				f.manager.mu.Unlock()
 			}
 		case err == nil:
 			failures = 0
 			lastPath = path
 			f.note(func(s *Status) {
 				s.State, s.Path, s.RTTMs, s.Error = "connected", path, rtt, ""
-				if path != "direct" {
-					s.Loss = nil
-				}
 			})
 			m := f.manager
 			m.mu.Lock()
-			epoch, auto := m.epoch, m.mode == Auto && !m.relayed
+			epoch, auto := m.epoch, f.whyLocked() == ""
 			m.mu.Unlock()
 			if epoch != measuredEpoch {
 				measuredEpoch, clean = epoch, 0
 			}
 			client := f.currentClient()
 			if client != nil && path == "direct" && auto && (clean < cleanToTrust || time.Since(measuredAt) > measureAgain) {
-				loss, err := m.measure(ctx, client)
-				if err == nil && loss >= lossyPercent {
-					loss, err = m.measure(ctx, client)
-				}
+				loss, err := f.usualLoss(ctx, client)
 				if err == nil {
 					measuredAt = time.Now()
 					f.note(func(s *Status) { s.Loss = &loss })
 					if loss >= lossyPercent {
-						m.useRelay(epoch, fmt.Sprintf("lost %d%%", loss))
+						f.useRelay(epoch, Lossy)
 					} else {
 						clean++
 					}
 				}
+			}
+			if path == "relay" && f.retryDue() && f.directIsGood(ctx) {
+				f.goDirect(ctx, epoch)
 			}
 		}
 		checks++
 		wait := checkInterval
 		if checks <= settleChecks {
 			wait = settleInterval
+		} else if lastPath == "relay" {
+			f.note(func(s *Status) { s.sought = true })
 		}
 		select {
 		case <-ctx.Done():
 		case <-time.After(wait):
 		case <-f.wake:
 			checks, failures = 0, 0
+			f.note(func(s *Status) { s.sought = false })
 		}
 	}
+}
+
+// usualLoss is the loss of a path's middle measurement; one good one is enough.
+func (f *forward) usualLoss(ctx context.Context, client *tailcat.Client) (int, error) {
+	var bad []int
+	good := 0
+	for {
+		loss, err := f.manager.measure(ctx, client)
+		if err != nil {
+			return 0, err
+		}
+		if loss < lossyPercent {
+			good++
+		} else {
+			bad = append(bad, loss)
+		}
+		if len(bad) == 0 || good > measurements/2 {
+			return loss, nil
+		}
+		if len(bad) > measurements/2 {
+			slices.Sort(bad)
+			return bad[len(bad)/2], nil
+		}
+		select {
+		case <-ctx.Done():
+			return 0, ctx.Err()
+		case <-time.After(settleInterval):
+		}
+	}
+}
+
+// retryDue is whether a direct path that was left is to be tried again now.
+func (f *forward) retryDue() bool {
+	m := f.manager
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.mode == Auto && f.relayed != "" && time.Since(f.leftAt) >= m.retryDirect<<min(f.retries, 4) && !f.deliveredWithin(quietWindow)
+}
+
+// directIsGood tries the direct path with a client of its own; what runs over the relay stays.
+func (f *forward) directIsGood(ctx context.Context) bool {
+	m := f.manager
+	client := &tailcat.Client{Server: f.address, Logf: m.logf}
+	defer func() { go client.Close() }()
+	loss, err := 0, errors.New("no direct path")
+	for i := 0; i < settleChecks && ctx.Err() == nil; i++ {
+		pinging, cancel := context.WithTimeout(ctx, 10*time.Second)
+		path, _, failed := m.ping(pinging, client)
+		cancel()
+		if failed == nil && path == "direct" {
+			loss, err = f.usualLoss(ctx, client)
+			break
+		}
+		time.Sleep(settleInterval)
+	}
+	m.mu.Lock()
+	f.leftAt = time.Now()
+	f.retries++
+	m.mu.Unlock()
+	if err != nil {
+		m.note("%s direct path tried again: %v", label(f.address), err)
+		return false
+	}
+	m.note("%s direct path tried again: lost %d%%", label(f.address), loss)
+	if loss >= lossyPercent {
+		f.note(func(s *Status) { s.Loss = &loss })
+	}
+	return loss < lossyPercent
+}
+
+func (f *forward) goDirect(ctx context.Context, epoch int) {
+	m := f.manager
+	for i := 0; i < 60 && ctx.Err() == nil && f.deliveredWithin(quietWindow); i++ {
+		time.Sleep(500 * time.Millisecond)
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if ctx.Err() != nil || m.mode != Auto || f.relayed == "" || epoch != m.epoch || f.deliveredWithin(quietWindow) {
+		return
+	}
+	f.relayed = ""
+	f.replaceClient()
+	f.poke()
 }
 
 func (f *forward) check(ctx context.Context) (path string, rttMs int, err error) {

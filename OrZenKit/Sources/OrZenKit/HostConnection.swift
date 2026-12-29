@@ -15,7 +15,7 @@ public enum ConnectionState: Sendable, Equatable {
 @MainActor
 public final class HostConnection {
     public private(set) var routes: [URL]
-    public private(set) var url: URL
+    public private(set) var url: URL { didSet { if url != oldValue { patience = 1 } } }
     var address: URL
     public var hostId: String?
     /// The id this machine is known by apart from its answers, read again at each connection: the
@@ -55,10 +55,21 @@ public final class HostConnection {
     /// A connection that stayed silent when checked: its routes asked meanwhile (`recheck`).
     private var rescue: Task<Void, Never>?
     private var restartingUntil: ContinuousClock.Instant?
+    /// When anything last came from the machine. `URLSession` does not tell of a long message on its
+    /// way before all of it is here, its pongs waiting behind it (macOS 27.3, 2026-12-29).
+    private var heard = ContinuousClock.now
+    /// How many times the usual limit an answer is waited for on this route: twice as long each time
+    /// one did not get through, as a line too slow for it would else begin it anew for ever.
+    private var patience = 1
 
     public static let protocols = 1...1
 
     private static let routeTimeout: Duration = .seconds(3)
+    var requestTimeout: Duration = .seconds(60)
+    /// Longer than between two pings: a line not filled by an answer on its way has brought a pong.
+    private static let silence: Duration = .seconds(25)
+    /// How long an answer on its way may keep a connection that stays silent when checked.
+    var underWayTimeout: Duration = .seconds(20)
     /// How long a route, and the machine behind it, is given to answer: a tunnel may still be finding
     /// its way, and a machine whose processor is taken answered in 4 to 20 seconds what it answers in
     /// a few milliseconds otherwise (2026-12-10; 3 seconds made both apps lose it).
@@ -334,7 +345,7 @@ public final class HostConnection {
                 guard let self, self.socket === socket else { return }
                 self.rescue?.cancel()
                 self.rescue = nil
-                if let error { self.drop(socket, error) }
+                if let error { self.drop(socket, error) } else { self.heard = .now }
             }
         }
         tryEarlierRoutes()
@@ -351,6 +362,9 @@ public final class HostConnection {
             for await answer in answers.stream {
                 guard let local = answer.local else { continue }
                 answers.cancel()
+                // The same way again leads no faster to an answer that may be on its way, and cuts it
+                // off: on a slow relay, going to another app and back began it anew each time.
+                if answer.route == self?.url { await self?.answered(within: self?.underWayTimeout ?? .zero) }
                 guard let self, !Task.isCancelled, self.socket === socket else { return }
                 self.rescue = nil
                 self.takeOver(answer.route, local, answer.key)
@@ -375,7 +389,7 @@ public final class HostConnection {
                 // The one in use works: what is under way on it is answered there first. Cut off, an
                 // answer the Host already had was told as not delivered (2026-12-22, a permission
                 // allowed on the lock screen). Still busy after ten seconds, the next check tries again.
-                for _ in 0..<100 where self?.pending.isEmpty == false { try? await Task.sleep(for: .milliseconds(100)) }
+                await self?.answered(within: .seconds(10))
                 guard let self, !Task.isCancelled else { return }
                 self.probing = nil
                 if self.url == current, self.pending.isEmpty || self.state != .connected { self.takeOver(answer.route, local, answer.key) }
@@ -385,6 +399,11 @@ public final class HostConnection {
             guard !Task.isCancelled else { return }
             self?.probing = nil
         }
+    }
+
+    private func answered(within limit: Duration) async {
+        let end = ContinuousClock.now + limit
+        while !pending.isEmpty, ContinuousClock.now < end, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(100)) }
     }
 
     private func takeOver(_ route: URL, _ local: URL, _ key: Data?) {
@@ -449,15 +468,16 @@ public final class HostConnection {
 
     public var onTiming: ((String, Int, Duration, Duration) -> Void)?
 
-    public func send(_ method: String, _ params: [String: JSONValue] = [:], timeout: Duration = .seconds(60)) async throws {
+    public func send(_ method: String, _ params: [String: JSONValue] = [:], timeout: Duration? = nil) async throws {
         _ = try await call(method, params, timeout: timeout)
     }
 
-    private func call(_ method: String, _ params: [String: JSONValue], timeout: Duration = .seconds(60)) async throws -> Data {
+    private func call(_ method: String, _ params: [String: JSONValue], timeout: Duration? = nil) async throws -> Data {
         guard let socket else { throw HostErrorBody(code: "offline", message: String(localized: "没有连接到这台主机", bundle: .module)) }
         let id = nextId
         nextId += 1
         let body = try JSONEncoder().encode(Outgoing(id: id, method: method, params: .object(params)))
+        let limit = timeout ?? requestTimeout * patience
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
                 pending[id] = continuation
@@ -466,9 +486,12 @@ public final class HostConnection {
                     Task { @MainActor in self?.settle(id)?.resume(throwing: error) }
                 }
                 limits[id] = Task { [weak self] in
-                    try? await Task.sleep(for: timeout)
-                    guard !Task.isCancelled else { return }
-                    self?.settle(id)?.resume(throwing: HostErrorBody(code: "timeout", message: String(localized: "主机没有回应", bundle: .module)))
+                    try? await Task.sleep(for: limit)
+                    guard !Task.isCancelled, let self else { return }
+                    self.settle(id)?.resume(throwing: HostErrorBody(code: "timeout", message: String(localized: "主机没有回应", bundle: .module)))
+                    guard timeout == nil, self.socket === socket, ContinuousClock.now - self.heard > min(Self.silence, limit / 2) else { return }
+                    self.patience = min(self.patience * 2, 8)
+                    self.drop(socket, URLError(.timedOut))
                 }
             }
         } onCancel: {
@@ -490,6 +513,7 @@ public final class HostConnection {
                 case .string(let value): data = Data(value.utf8)
                 @unknown default: continue
                 }
+                self?.heard = .now
                 let incoming = await Task.detached(priority: .userInitiated) { Incoming.parse(data) }.value
                 guard let self, self.socket === socket else { return }
                 self.handle(incoming)
@@ -582,8 +606,9 @@ public final class HostConnection {
                 try? await Task.sleep(for: .seconds(20))
                 guard !Task.isCancelled else { return }
                 socket.sendPing { error in
-                    guard let error else { return }
-                    Task { @MainActor in self?.drop(socket, error) }
+                    Task { @MainActor in
+                        if let error { self?.drop(socket, error) } else { self?.heard = .now }
+                    }
                 }
                 count += 1
                 if count % 3 == 0 { self?.tryEarlierRoutes() }

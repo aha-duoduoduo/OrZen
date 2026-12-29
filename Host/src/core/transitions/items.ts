@@ -40,7 +40,8 @@ export interface AgentItem {
   data: Record<string, unknown>;
 }
 
-export function recordItem(tx: Writer, conversationId: string, turnId: string | null, event: AgentItem): Item {
+/// `late`: of a session given up on, which is no news of the conversation.
+export function recordItem(tx: Writer, conversationId: string, turnId: string | null, event: AgentItem, late = false): Item {
   const existing = tx.read.itemByNativeId(conversationId, event.nativeId);
   let item: Item;
   if (existing) {
@@ -57,7 +58,7 @@ export function recordItem(tx: Writer, conversationId: string, turnId: string | 
     });
   }
   const text = typeof item.data.text === 'string' ? item.data.text.trim() : '';
-  if (item.kind === 'assistant' && item.status === 'completed' && !item.parentId && text) {
+  if (!late && item.kind === 'assistant' && item.status === 'completed' && !item.parentId && text) {
     tx.putConversation({ ...conversation(tx, conversationId), preview: previewOf(text), activityAt: now() });
   }
   return item;

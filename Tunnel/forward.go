@@ -19,11 +19,21 @@ import (
 type Mode string
 
 const (
-	// Auto lets Tailcat find a direct path and measures it: one that loses too much is left for
-	// the relay until the network changes.
+	// Auto lets Tailcat find a direct path to each host and measures it: one that loses too much is
+	// left for the relay, and tried again after a while or when the network changes.
 	Auto Mode = "auto"
 	// Relay never uses a direct path.
 	Relay Mode = "relay"
+)
+
+type Why string
+
+const (
+	Set      Why = "set"
+	Lossy    Why = "loss"
+	Unsteady Why = "unsteady"
+	// NotFound: a direct path may be used, and after a while none was found.
+	NotFound Why = "none"
 )
 
 type Status struct {
@@ -33,6 +43,8 @@ type Status struct {
 	RTTMs     int    `json:"rttMs,omitempty"` // the last round trip, 0 when unknown
 	Loss      *int   `json:"loss,omitempty"`  // percent lost on the direct path, once measured
 	RelayOnly bool   `json:"relayOnly"`
+	Why       Why    `json:"why,omitempty"` // why the path is not direct, once that is known
+	sought    bool   // long enough on the relay for a direct path to have been found
 	Error     string `json:"error,omitempty"`
 }
 
@@ -45,21 +57,20 @@ type Manager struct {
 	mu       sync.Mutex
 	forwards map[string]*forward
 	mode     Mode
-	relayed  bool // Auto found this network's direct paths bad
 	epoch    int  // counts network changes
 	logf     func(string, ...any)
 	journal atomic.Pointer[string]
 	measure func(context.Context, *tailcat.Client) (int, error)
 	ping    func(context.Context, *tailcat.Client) (path string, rttMs int, err error)
+	// How long a direct path that was left is let be; each time again on one network, twice as long.
+	retryDirect time.Duration
 }
 
 func NewManager(mode Mode, logf func(string, ...any)) *Manager {
 	if mode != Relay {
 		mode = Auto
 	}
-	m := &Manager{forwards: map[string]*forward{}, mode: mode, logf: quiet(logf), measure: measureLoss, ping: discoPing}
-	setRelayOnly(mode == Relay)
-	return m
+	return &Manager{forwards: map[string]*forward{}, mode: mode, logf: quiet(logf), measure: measureLoss, ping: discoPing, retryDirect: 10 * time.Minute}
 }
 
 // KeepJournal writes what happens to a file, without addresses. A phone's system log cannot be read
@@ -161,9 +172,12 @@ func (m *Manager) SetMode(mode Mode) {
 		return
 	}
 	m.mode = mode
-	m.relayed = false
 	m.epoch++
-	m.applyLocked()
+	for _, f := range m.forwards {
+		f.relayed, f.retries = "", 0
+		f.replaceClient()
+		f.poke()
+	}
 }
 
 // NetworkChanged is told when the device moves: what was measured no longer holds.
@@ -171,41 +185,48 @@ func (m *Manager) NetworkChanged() {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.epoch++
-	writeJournal(m.journalPath(), "network changed, relayed=%v", m.relayed)
-	if m.relayed {
-		m.relayed = false
-		m.applyLocked()
-		return
-	}
+	writeJournal(m.journalPath(), "network changed")
 	for _, f := range m.forwards {
+		f.retries = 0
+		if f.relayed != "" {
+			f.relayed = ""
+			f.replaceClient()
+		}
 		f.poke()
 	}
 }
 
-func (m *Manager) relayOnlyLocked() bool { return m.mode == Relay || m.relayed }
-
-func (m *Manager) applyLocked() {
-	setRelayOnly(m.relayOnlyLocked())
-	for _, f := range m.forwards {
-		f.replaceClient()
-		f.poke()
-	}
-}
-
-func (m *Manager) useRelay(epoch int, why string) {
+// useRelay leaves this host's direct path; the other hosts keep theirs (until 2026-12-29 one bad
+// path put every host on the relay and cut what they carried).
+func (f *forward) useRelay(epoch int, why Why) {
+	m := f.manager
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if m.mode != Auto || m.relayed || epoch != m.epoch {
+	if m.mode != Auto || f.relayed != "" || epoch != m.epoch {
 		return
 	}
 	m.logf("tunnel: direct path %s, using the relay", why)
-	writeJournal(m.journalPath(), "direct path %s, using the relay", why)
-	m.relayed = true
-	m.applyLocked()
+	writeJournal(m.journalPath(), "%s direct path %s, using the relay", label(f.address), why)
+	f.relayed, f.leftAt = why, time.Now()
+	f.replaceClient()
+	f.poke()
+}
+
+// whyLocked is why this forward only uses the relay, empty when it may go direct.
+func (f *forward) whyLocked() Why {
+	if f.manager.mode == Relay {
+		return Set
+	}
+	return f.relayed
 }
 
 type forward struct {
 	manager *Manager
+	// Auto found its direct path bad, when, and how often it was tried again on this network; under
+	// manager.mu.
+	relayed Why
+	leftAt  time.Time
+	retries int
 	address tailcat.Addr
 	cancel  context.CancelFunc
 	wake    chan struct{}
@@ -341,9 +362,11 @@ func (w watched) CloseWrite() error {
 	return w.Conn.Close()
 }
 
-func (f *forward) carrying() bool {
+func (f *forward) carrying() bool { return f.deliveredWithin(busyWindow) }
+
+func (f *forward) deliveredWithin(window time.Duration) bool {
 	at := f.delivered.Load()
-	return at != 0 && time.Since(time.Unix(0, at)) < busyWindow
+	return at != 0 && time.Since(time.Unix(0, at)) < window
 }
 
 func (f *forward) currentClient() *tailcat.Client {
@@ -352,11 +375,13 @@ func (f *forward) currentClient() *tailcat.Client {
 	return f.client
 }
 
+// Under manager.mu.
 func (f *forward) replaceClient() {
+	relayOnly := f.whyLocked() != ""
 	f.mu.Lock()
 	old := f.client
-	f.client = &tailcat.Client{Server: f.address, Logf: f.manager.logf}
-	f.status.State, f.status.Path, f.status.RTTMs = "connecting", "", 0
+	f.client = &tailcat.Client{Server: f.address, RelayOnly: relayOnly, Logf: f.manager.logf}
+	f.status.State, f.status.Path, f.status.RTTMs, f.status.sought = "connecting", "", 0, false
 	carried := f.carried
 	f.carried = nil
 	f.replaced++
@@ -389,7 +414,11 @@ func (f *forward) statusNow(m *Manager) Status {
 	defer f.mu.Unlock()
 	status := f.status
 	status.Port = f.port
-	status.RelayOnly = m.relayOnlyLocked()
+	status.Why = f.whyLocked()
+	status.RelayOnly = status.Why != ""
+	if !status.RelayOnly && status.Path == "relay" && status.sought {
+		status.Why = NotFound
+	}
 	return status
 }
 

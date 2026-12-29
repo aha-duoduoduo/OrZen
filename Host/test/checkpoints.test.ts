@@ -2,9 +2,10 @@ import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { afterEach, beforeEach, test } from 'node:test';
+import { afterEach, beforeEach, mock, test } from 'node:test';
 import { promisify } from 'node:util';
 import type { Host } from '../src/app.ts';
+import { WorkLeft } from '../src/contracts/errors.ts';
 import { checkpoints } from '../src/extensions/checkpoints/index.ts';
 import { run as gitWithInput } from '../src/extensions/checkpoints/cleanup.ts';
 import { connect, FakeDriver, PROGRAMS_MS, temporaryDirectory, testHost, waitFor } from './helpers.ts';
@@ -277,12 +278,76 @@ test('files changed while another conversation\'s work in the background ran are
   await host.service.interrupt(gone.conversationId, { kind: 'user' });
   await turnItem(gone.conversationId, gone.turnId);
   gone.session.backgroundWork = false;
-  await host.service.update(gone.conversationId, { archived: true });
-  const later = await turn('丙');
+  // Archived in the very millisecond the next one's turn begins: not beside it (2026-12-28, one run
+  // in eight took them for running together, and files changed by a command were left out).
+  mock.timers.enable({ apis: ['Date'], now: Date.now() });
+  const later = await host.service.update(gone.conversationId, { archived: true }).then(() => turn('丙')).finally(() => mock.timers.reset());
+  assert.equal(host.store.turn(later.turnId)!.startedAt, host.store.conversation(gone.conversationId)!.archivedAt);
   writeFileSync(join(repository, 'a.txt'), '庚辛\n');
   later.session.end();
   await turnItem(later.conversationId, later.turnId);
   assert.deepEqual(await files(later), ['a.txt']);
+
+  // Archived while its work still runs: until that has ended, not only until it was archived.
+  const slow = await turn('己');
+  slow.session.backgroundWork = true;
+  await host.service.interrupt(slow.conversationId, { kind: 'user' });
+  await turnItem(slow.conversationId, slow.turnId);
+  const closing = Promise.withResolvers<void>();
+  slow.session.close = () => closing.promise;
+  const archiving = host.service.update(slow.conversationId, { archived: true });
+  await waitFor(() => host.store.conversation(slow.conversationId)!.archivedAt);
+  const besides: { conversationId: string; turnId: string }[] = [];
+  for (const text of ['庚', '辛']) {
+    const beside = await turn(text);
+    writeFileSync(join(repository, `${text}.txt`), '壬癸\n');
+    beside.session.end();
+    await turnItem(beside.conversationId, beside.turnId);
+    assert.deepEqual(await files(beside), []);
+    besides.push(beside);
+  }
+  closing.resolve();
+  await archiving;
+  for (const beside of besides) assert.deepEqual(await files(beside), [], '归档完以后也一样');
+  const after = await turn('壬');
+  writeFileSync(join(repository, 'a.txt'), '子丑\n');
+  after.session.end();
+  await turnItem(after.conversationId, after.turnId);
+  assert.deepEqual(await files(after), ['a.txt']);
+});
+
+// 2026-12-28: found by a review; only the last session closed was waited for.
+test('an archived conversation\'s work counts until every session it had is closed', async () => {
+  const client = await connect(host.port);
+  const turn = async (text: string, conversationId?: string, parentId?: string) => {
+    const sent = await host.service.send({ requestId: text, from: { kind: 'user' }, ...(conversationId ? { conversationId } : { create: { agent: 'fake', kind: 'project', cwd: repository, ...(parentId ? { parentId } : {}) } }), text });
+    return { ...sent, session: driver.sessions.find(session => session.sent.some(input => input.text === text))! };
+  };
+  const top = await turn('上');
+  top.session.end();
+  await turnItem(top.conversationId, top.turnId);
+  const slow = await turn('甲', undefined, top.conversationId);
+  const closing = Promise.withResolvers<void>();
+  let closes = 0;
+  Object.assign(slow.session, { backgroundWork: true, close: async () => { if ((closes += 1) <= 2) throw new WorkLeft('still runs'); return closing.promise; } });
+  // Stopping a subagent closes its session, twice tried here; the conversation goes on in another meanwhile.
+  await assert.rejects(host.service.interrupt(slow.conversationId, { kind: 'user' }), /没有停下/);
+  await turnItem(slow.conversationId, slow.turnId);
+  const next = await turn('乙', slow.conversationId);
+  assert.notEqual(next.session, slow.session);
+  next.session.end();
+  await turnItem(slow.conversationId, next.turnId);
+  let archived = false;
+  const archiving = host.service.update(slow.conversationId, { archived: true }).then(() => { archived = true; });
+  await waitFor(() => host.store.conversation(slow.conversationId)!.archivedAt);
+  const beside = await turn('丙');
+  writeFileSync(join(repository, 'theirs.txt'), '戊己\n');
+  beside.session.end();
+  await turnItem(beside.conversationId, beside.turnId);
+  assert.equal(archived, false);
+  closing.resolve();
+  await archiving;
+  assert.deepEqual((await client.call('checkpoints.restore', { conversationId: beside.conversationId, turnId: beside.turnId })).files, []);
 });
 
 // 2026-12-27: found by a review; a command in the background is no turn, so files went back under

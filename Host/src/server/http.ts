@@ -40,6 +40,11 @@ const INVITE_PATH = '/v2/invite';
 const PROVE_PATH = '/v2/prove';
 const MAX_SMALL_BODY_BYTES = 8192;
 const PING_INTERVAL_MS = 30_000;
+/// A phone's answer to a ping waits behind what is still on its way to it: on a relay of 25 KB a
+/// second it came after a minute (2026-12-29), so a line is given up only after two and a half pings.
+const SILENT_MS = 75_000;
+/// What an agent did shrinks to a third. Level 3 takes about 6 ms a megabyte, off the main thread.
+const COMPRESSION = { threshold: 1024, zlibDeflateOptions: { level: 3 } };
 /// How long apps told that the Host closes have to close their side.
 const GOODBYE_MS = 500;
 /// How often a Host listening on every address tries again to hold 127.0.0.1 another program has.
@@ -70,10 +75,10 @@ export class HostServer {
   #accepting: (socket: Socket) => void;
   /// Every connection, also one that has said nothing yet, which neither HTTP server knows of.
   #raw = new Set<Socket>();
-  #sockets = new WebSocketServer({ noServer: true, maxPayload: 16 * 1024 * 1024 });
+  #sockets = new WebSocketServer({ noServer: true, maxPayload: 16 * 1024 * 1024, perMessageDeflate: COMPRESSION });
   #machines = new WebSocketServer({ noServer: true, maxPayload: MAX_FRAME_BYTES });
   #connections = new Set<Connection>();
-  #alive = new WeakMap<WebSocket, boolean>();
+  #heard = new WeakMap<WebSocket, number>();
   #ping: NodeJS.Timeout | null = null;
   #open = false;
   #closed: Promise<void> | null = null;
@@ -221,22 +226,21 @@ export class HostServer {
     if (access.kind === 'device') this.#options.devices.seen(access.device.id);
     const connection = new Connection(randomUUID(), ws, access, this.#options.methods, this.#options.log);
     this.#connections.add(connection);
-    this.#alive.set(ws, true);
-    ws.on('pong', () => this.#alive.set(ws, true));
+    const heard = () => this.#heard.set(ws, Date.now());
+    heard();
+    // The app's own pings come up the line however busy it is down.
+    for (const sign of ['pong', 'ping', 'message']) ws.on(sign, heard);
     ws.on('close', () => this.#connections.delete(connection));
     ws.on('error', () => ws.terminate());
   }
 
-  /// A client that vanished without closing its socket (sleep, lost network) is dropped after it
-  /// misses one ping.
+  /// A client that vanished without closing its socket (sleep, lost network) is dropped once nothing
+  /// has come from it for a while.
   #checkAlive(): void {
+    const now = Date.now();
     for (const ws of this.#sockets.clients) {
-      if (!this.#alive.get(ws)) {
-        ws.terminate();
-        continue;
-      }
-      this.#alive.set(ws, false);
-      ws.ping();
+      if (now - (this.#heard.get(ws) ?? 0) > SILENT_MS) ws.terminate();
+      else ws.ping();
     }
   }
 

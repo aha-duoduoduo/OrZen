@@ -52,18 +52,19 @@ export function taskTitle(conversation: Conversation): string {
 }
 
 export async function start(
-  host: HostApi, parent: Conversation, input: TaskInput, sender: { asAgent?: string; asUser?: Sender }
+  host: HostApi, parent: Conversation, input: TaskInput, sender: { asAgent?: string; asUser?: Sender },
+  handOut: <T>(send: () => Promise<T>) => Promise<T> = send => send()
 ): Promise<{ child: Conversation; turnId: string; worktree: TaskData['worktree'] }> {
   const named = input.title?.trim();
   const title = named || promptTitle(input.prompt);
   const worktree = input.worktree ? await addWorktree(parent.cwd) : undefined;
-  const sent = await host.send({
+  const sent = await handOut(() => host.send({
     requestId: `delegate:${randomUUID()}`, ...sender, text: input.prompt, meta: { title },
     create: {
       agent: input.agent, kind: worktree ? 'project' : parent.kind, cwd: worktree?.path ?? parent.cwd, parentId: parent.id, role: 'subagent',
       model: input.model, effort: input.effort, permissionMode: inheritedPermission(parent, input.agent)
     }
-  }).catch(async (error: unknown) => {
+  })).catch(async (error: unknown) => {
     if (worktree) {
       await removeWorktree(worktree, { force: true }).catch(() => undefined);
       await deleteBranch(worktree, { force: true }).catch(() => undefined);
@@ -195,5 +196,10 @@ function runningTurn(host: HostApi, conversationId: string): string | null {
 }
 
 export function lastStarted(host: HostApi, conversationId: string): Turn | null {
-  return host.read.conversationTurns(conversationId).filter(turn => turn.status !== 'queued' && turn.status !== 'cancelled').at(-1) ?? null;
+  return byStart(host.read.conversationTurns(conversationId)).findLast(turn => turn.status !== 'queued' && turn.status !== 'cancelled') ?? null;
+}
+
+/// As they ran: one that waited in the queue may have run after a later one. Those still to run come last.
+export function byStart(turns: Turn[]): Turn[] {
+  return [...turns].sort((one, other) => (one.startedAt ?? '9').localeCompare(other.startedAt ?? '9'));
 }

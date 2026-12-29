@@ -179,6 +179,16 @@ export interface TurnAddition {
   attachments?: AttachmentRef[];
 }
 
+export interface StopOptions {
+  when?: () => boolean;
+  turnOnly?: boolean;
+}
+
+export interface EndWorkContext {
+  conversation: Conversation;
+  turns: Turn[];
+}
+
 export interface TurnStartContext {
   conversation: Conversation;
   turn: Turn;
@@ -204,6 +214,8 @@ export interface HostEvents {
   machineRequests: [MachineRequest[]];
   noticed: [Conversation, { title: string; body?: string }];
   conversationsChanged: [Conversation[]];
+  /// Archived, and what it ran has ended.
+  conversationArchived: [Conversation];
   conversationDeleted: [Conversation];
   conversationForked: [Conversation, Conversation];
   conversationMoved: [Conversation, Conversation];
@@ -292,7 +304,14 @@ export interface HostApi {
   importSession(agent: string, nativeId: string, options: { chatRoots: string[]; chatFolders?: string[]; cwd?: string; archived?: boolean; repair?: boolean; signal?: AbortSignal; existing?: boolean }): Promise<Conversation>;
   send(input: SendInput): Promise<SendResult>;
   createConversation(input: NewConversation, title: string): Promise<Conversation>;
-  interrupt(conversationId: string): Promise<void>;
+  /// Stops the running turn; a subagent's conversation as a whole, with all it left running, unless
+  /// `turnOnly`; answers once all that has ended, and fails when it did not.
+  /// `when` is asked under the conversation's lock, as it is about to stop: false leaves it.
+  interrupt(conversationId: string, options?: StopOptions): Promise<void>;
+  removeQueued(turnId: string): Promise<void>;
+  /// Ends what these turns of it, now over, left running, and nothing of its others; fails with
+  /// `WorkLeft` when that did not end or cannot be told from theirs.
+  endWork(conversationId: string, turns: Turn[], when?: () => boolean): Promise<void>;
   /// Goes back to before a turn, as `conversation.rewind` does, for `by`; `message` is sent next.
   /// `first` runs under the conversation's lock once nothing runs in it, before it goes back; when
   /// it fails, the conversation stays as it was.
@@ -338,6 +357,9 @@ export interface HostApi {
   hooks: {
     sessionOpen(hook: (context: SessionOpenContext) => SessionAdditions | null | Promise<SessionAdditions | null>, options?: { last?: boolean }): void;
     turnStart(hook: (context: TurnStartContext) => string | TurnAddition | null | Promise<string | TurnAddition | null>): void;
+    /// Ends the work these turns handed to others, as they are stopped or gone back on, and waits for
+    /// it; fails with `WorkLeft` when it does not end.
+    endWork(hook: (context: EndWorkContext) => Promise<void>): void;
     coordinates(hook: (conversation: Conversation) => boolean): void;
     projectName(hook: (cwd: string) => string | null): void;
   };

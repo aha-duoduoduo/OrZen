@@ -23,6 +23,8 @@ const TOOL_KINDS: Record<string, 'execute' | 'read' | 'edit' | 'search' | 'fetch
 export const deepSeekFlavor: AcpFlavor = {
   fullAccess: { mode: { id: 'bypassPermissions', name: '完全放开', description: '不再询问，所有操作直接执行' }, native: null },
   choosesModels: true,
+  // 0.3.0-rc.4, 2026-12-28.
+  stopEndsProcess: true,
   updates: () => classify,
   // Its protocol takes no instructions: a patch given as it starts (`--patch`) sets its system
   // prompt's `personaSuffix`, which goes after its own guidance. That text is a template whose

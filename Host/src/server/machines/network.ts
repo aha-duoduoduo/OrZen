@@ -318,7 +318,7 @@ export class Machines implements MachineNetwork {
     let heard = opened;
     let unanswered = false;
     socket.on('pong', () => { alive = true; heard = Date.now(); });
-    socket.on('message', () => { heard = Date.now(); });
+    socket.on('message', () => { alive = true; heard = Date.now(); });
     const ping = setInterval(() => setImmediate(() => {
       if (!alive) {
         unanswered = true;

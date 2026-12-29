@@ -248,10 +248,8 @@ private struct MachineRow: View {
         if let record = model.app.machines.first(where: { $0.id == host.id }) {
             let inUse = host.isConnected ? host.route : nil
             ForEach(Array(record.routes.enumerated()), id: \.element) { index, route in
-                let used = Route.url(route) == inUse
-                let tunnel = used && HostConnection.isTunnel(inUse ?? URL(fileURLWithPath: "/"))
                 SettingsRow(title: Route.url(route).map(Route.label) ?? route,
-                            detail: used ? (tunnel ? host.routeLabel : String(localized: "正在使用")) : nil, first: index == 0) { EmptyView() }
+                            detail: inUse != nil && Route.url(route) == inUse ? host.routeUse : nil, first: index == 0) { EmptyView() }
             }
         }
     }

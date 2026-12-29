@@ -23,7 +23,7 @@ import { HttpMcpBridge, StdioMcpBridge, type McpBridge } from './mcp-bridge.ts';
 import type { ConversationCommands } from './commands.ts';
 import { borrowedState, type BorrowedState } from './state.ts';
 import { MachineTools } from './tools.ts';
-import { errorText, unlessGivenUp } from '../../contracts/errors.ts';
+import { errorText, leftWork, unlessGivenUp } from '../../contracts/errors.ts';
 import { spacedName } from '../../contracts/language.ts';
 
 const PROJECT_INSTRUCTIONS_LIMIT = 40_000;
@@ -67,12 +67,14 @@ interface OpenSession {
   tools: MachineTools;
   bridges: Map<string, McpBridge>;
   session: RemoteSession | null;
+  /// Being told to stop: it starts nothing more here.
+  stopping: boolean;
 }
 
 // The lender's agent's methods, each asked of it as it is (`LENT`); `limits` says they are elsewhere.
 export interface RemoteDriver extends Required<Pick<AgentDriver, Exclude<LentMethod, OwnLent>>> {}
-type OwnLent = 'limits' | 'branch' | 'readSession';
-const OWN_LENT: LentMethod[] = ['limits', 'branch', 'readSession'] satisfies OwnLent[];
+type OwnLent = 'limits' | 'branch' | 'readSession' | 'endWork';
+const OWN_LENT: LentMethod[] = ['limits', 'branch', 'readSession', 'endWork'] satisfies OwnLent[];
 
 /// One agent of another of the owner's machines, used here: the program, its sign-in and its records
 /// are there, the files and commands here (`MachineTools`). It goes to the first machine that lends
@@ -270,6 +272,11 @@ export class RemoteDriver implements AgentDriver {
     return fromWire(await this.#call(method, { args })) as LentResult<M>;
   }
 
+  async endWork(nativeId: string, turns?: string[]): Promise<void | 'away'> {
+    const lender = this.#pinned ?? this.#lender;
+    return lender && this.#machines?.find(lender)?.online ? this.#lend('endWork', [nativeId, turns]) : 'away';
+  }
+
   /// A call to the machine that runs it, failing at once when it cannot be reached.
   async #call<T = any>(method: string, params?: Record<string, unknown>): Promise<T> {
     const reached = await this.#reach();
@@ -367,7 +374,7 @@ export class RemoteDriver implements AgentDriver {
       if (event.type === 'item' && wireToReal.size > 0) return restoreBorrowedServerName(event, wireToReal);
       return event;
     };
-    const open: OpenSession = { ref, machine, listener: event => listener(kept(event)), tools: new MachineTools(options.cwd, this.#options.environment, commands, this.#options.searchMs), bridges, session: null };
+    const open: OpenSession = { ref, machine, listener: event => listener(kept(event)), tools: new MachineTools(options.cwd, this.#options.environment, commands, this.#options.searchMs), bridges, session: null, stopping: false };
     this.#sessions.set(ref, open);
     try {
       const lent = this.#lent ?? await unlessGivenUp(withTimeout(reached.runner.call<LentStatus>('status'), ASK_WAIT_MS), options.signal);
@@ -379,7 +386,10 @@ export class RemoteDriver implements AgentDriver {
       }, options.signal);
       options.signal?.addEventListener('abort', () => void opening.then(() => reached.runner.note('closeLater', { ref }), () => undefined), { once: true });
       const opened = await unlessGivenUp(opening, options.signal);
-      open.session = new RemoteSession(reached.runner, ref, opened.nativeId, opened.model, () => this.#dropSession(ref), () => commands.moveForMessage(), () => this.#cancelCalls(ref));
+      open.session = new RemoteSession(reached.runner, ref, opened.nativeId, opened.model, () => this.#dropSession(ref), () => commands.moveForMessage(), stopping => {
+        open.stopping = stopping;
+        if (stopping) this.#cancelCalls(ref);
+      });
       // Kept from the start, so a conversation whose agent saves nothing still goes back to this machine.
       if (!borrowedState(options.state)) listener({ type: 'state', state: { lender: machine, state: options.state ?? null } satisfies BorrowedState });
       if (borrowedConfigError) open.listener({ type: 'info', status: { key: 'borrowed-mcp-error', text: '借用主机的 MCP 配置损坏，本次未加载' } });
@@ -522,6 +532,7 @@ export class RemoteDriver implements AgentDriver {
     if (method !== 'mcp') throw new Error(`不支持 ${method}`);
     const open = this.#sessions.get(params.ref);
     if (!open) throw new Error('这个会话已经结束');
+    if (open.stopping) throw new Error('这一轮已经停止');
     const abort = new AbortController();
     this.#running.set(params.request, { abort, ref: params.ref });
     try {
@@ -579,16 +590,16 @@ class RemoteSession implements AgentSession {
   #ref: string;
   #closed: () => Promise<void>;
   #messageCame: () => void;
-  #cancelCalls: () => void;
+  #stopping: (stopping: boolean) => void;
 
-  constructor(runner: Runner, ref: string, nativeId: string, model: string | null, closed: () => Promise<void>, messageCame: () => void, cancelCalls: () => void) {
+  constructor(runner: Runner, ref: string, nativeId: string, model: string | null, closed: () => Promise<void>, messageCame: () => void, stopping: (stopping: boolean) => void) {
     this.#runner = runner;
     this.#ref = ref;
     this.nativeId = nativeId;
     this.model = model;
     this.#closed = closed;
     this.#messageCame = messageCame;
-    this.#cancelCalls = cancelCalls;
+    this.#stopping = stopping;
   }
 
   noteBackground(value: boolean, wakeupsOnly: boolean): void {
@@ -597,6 +608,7 @@ class RemoteSession implements AgentSession {
   }
 
   send(input: AgentTurnInput, signal?: AbortSignal): Promise<void> {
+    this.#stopping(false);
     return this.#give('send', input, signal);
   }
 
@@ -612,8 +624,10 @@ class RemoteSession implements AgentSession {
 
   async interrupt(): Promise<void> {
     const asked = this.#runner.call('interrupt', { ref: this.#ref });
-    this.#cancelCalls();
-    await asked;
+    this.#stopping(true);
+    // Told, though some of its work goes on: what an earlier turn started may call again.
+    await asked.catch(error => { if (!leftWork(error)) throw error; this.#stopping(false); throw error; });
+    this.#stopping(false);
   }
 
   /// One that cannot be told now is closed, and the next takes the settings as it opens.

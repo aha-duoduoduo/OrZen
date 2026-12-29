@@ -72,6 +72,18 @@
 - **关掉自带的跨会话发消息：** Host 启动的 Claude 都带 `CLAUDE_CODE_HARBOR_KITE=0`（`mcp.ts`）。这套功能只看得到此刻在运行的 Claude 进程，名字也是它自己起的，容易发错，所以对话之间只经 OrZen 的工具。2.1.318 实测：会话列表工具消失、不再建收件端口，给自己子代理续发消息照常。这是没写进文档的开关，升级后要检查：带着它以 `--input-format stream-json --output-format stream-json --verbose` 启动并发一条消息，初始化消息的 `tools` 里不应有 `ListAgents`，`/tmp/cc-socks/` 里不应有它进程号的收件端口。
 - **项目记忆：** `memoryFolder(cwd)` 给出它的 auto memory 文件夹，见 [memory](host-extensions.md#memory)。
 
+## 停止
+
+用户停止一轮后，各家自己只停一部分（2026-12-28 用真实的程序量出）。其余由适配器结束，规则见 [host.md 的“停止”](host.md#停止)：
+
+| Agent | 自己停下的 | 留下的，以及怎样结束 |
+|---|---|---|
+| Claude Code 2.1.358 | 等着的命令、子代理 | 后台命令用 `stopTask`。命令里脱离出去的进程，关闭会话也不会结束：每条命令的 shell 是一个系统会话的首进程，里面每个任务又各有进程组，所以按系统会话找（`claude/shells.ts`）。有更早一轮的子代理还在运行时，分不出命令是谁启动的，就不按系统会话结束，只停后台任务 |
+| Codex 0.180.0 | 只有模型 | 正在等的命令、后台命令、子代理全都继续，退订线程后也是。逐个用 `turn/interrupt` 停子代理，用 `thread/backgroundTerminals/terminate` 结束命令（`codex/work.ts`）。一轮做完后还在运行的后台命令，它的会话不报，对话显示空闲 |
+| Pi | 等着的命令 | 转到后台的命令，由 `background-bash.ts` 在这一轮中止时结束 |
+| DeepSeek 0.3.0-rc.4 | 等着的命令 | 后台命令、子代理继续，没有办法单独结束，也分不出属于哪一轮。停止就结束它的进程，**更早一轮的后台工作也一起结束**；下一条消息续接会话 |
+| Antigravity 1.6.4、OpenCode 2.6.4 | 全部 | 无 |
+
 ## Codex
 
 ### 启动与消息

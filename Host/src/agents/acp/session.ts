@@ -174,6 +174,7 @@ export class AcpSession implements AgentSession {
   #requests = 0;
   #prompting = false;
   #cancelled = false;
+  #keepOthers = false;
   #lastMessage: string | null = null;
   #left = false;
   #prompts = 0;
@@ -370,18 +371,18 @@ export class AcpSession implements AgentSession {
         const said = response.stopReason === 'end_turn' ? this.#flavor?.failure?.(this.#said) ?? null : null;
         const status = response.stopReason === 'cancelled' || this.#cancelled ? 'interrupted'
           : response.stopReason === 'refusal' || said ? 'failed' : 'completed';
-        this.#emit({
+        await this.#turnEnded({
           type: 'turnEnded', status, usage: this.#usage(response), durationMs: null, nativeTurnId: this.#lastMessage,
           failure: said ? { ...said, code: null }
             : status === 'failed' ? { class: 'refused', message: '模型拒绝了这个请求', code: 'refusal' } : null
         });
       },
-      error => {
+      async error => {
         if (this.#exit.gone) return void this.#exited();
         if (--this.#prompts > 0) return;
         this.#endTurn();
         const explained = this.#flavor?.explain?.(error);
-        this.#emit({
+        await this.#turnEnded({
           type: 'turnEnded', status: this.#cancelled ? 'interrupted' : 'failed', usage: null, durationMs: null, nativeTurnId: this.#lastMessage,
           failure: this.#cancelled ? null : {
             class: explained?.class ?? 'provider',
@@ -391,6 +392,16 @@ export class AcpSession implements AgentSession {
         });
       }
     );
+  }
+
+  async #turnEnded(event: Extract<AgentEvent, { type: 'turnEnded' }>): Promise<void> {
+    const ends = event.status === 'interrupted' && this.stopsWhole && !this.#keepOthers;
+    if (ends) {
+      this.#left = true;
+      await this.close();
+    }
+    this.#emit(event);
+    if (ends) this.#emit({ type: 'ended', error: null });
   }
 
   async #listedTitle(): Promise<void> {
@@ -406,9 +417,14 @@ export class AcpSession implements AgentSession {
     }
   }
 
-  async interrupt(): Promise<void> {
+  get stopsWhole(): boolean {
+    return this.#flavor?.stopEndsProcess === true;
+  }
+
+  async interrupt(keepOthers = false): Promise<void> {
     if (!this.#prompting) return;
     this.#cancelled = true;
+    this.#keepOthers = keepOthers;
     this.#cancelPending();
     await this.#connection.cancel({ sessionId: this.nativeId });
   }

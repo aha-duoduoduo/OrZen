@@ -19,9 +19,10 @@ import { recordedUsage } from './transcript.ts';
 import { describeRequest, permissionResult, refusedWhenBypassed } from './permissions.ts';
 import { isImage } from '../attachments.ts';
 import { ended, startedBy } from '../processes.ts';
+import { commandShells, endSessions } from './shells.ts';
 import { mcpServers, trustedPrefixes } from './mcp.ts';
 import { machineToolDecision, REMOTE_OWN_TOOLS } from './remote.ts';
-import { errorText } from '../../contracts/errors.ts';
+import { errorText, WorkLeft } from '../../contracts/errors.ts';
 import { parseObject } from '../jsonl.ts';
 
 interface ClaudeSessionDependencies {
@@ -39,15 +40,16 @@ interface SavedState {
   usage?: UsageTotals;
 }
 
+const TASK_END_MS = 3_000;
+
 export class ClaudeSession implements AgentSession {
   readonly nativeId: string;
   readonly canSteer = true;
   /// What it runs: the model chosen, then the one Claude Code names as each turn starts, its own
   /// too; null for the default not yet named.
   model: string | null;
-  get backgroundWork(): boolean { return this.#tasks || this.#wakeups; }
-  get wakeupsOnly(): boolean { return this.#wakeups && !this.#tasks; }
-  #tasks = false;
+  get backgroundWork(): boolean { return this.#background.size > 0 || this.#wakeups; }
+  get wakeupsOnly(): boolean { return this.#wakeups && !this.#background.size; }
   #wakeups = false;
   #query: Query;
   #input: InputQueue;
@@ -66,6 +68,15 @@ export class ClaudeSession implements AgentSession {
   #turnOpen = false;
   #steered = false;
   #interrupted = false;
+  /// Tasks in the background with their types, and those of them an earlier turn started.
+  #background = new Map<string, { type: string; at: number }>();
+  #earlier = new Set<string>();
+  #earlierShells: Promise<number[] | null> = Promise.resolve([]);
+  /// Shells of commands that ran as it closed, whose jobs are not seen to have ended.
+  #left: number[] = [];
+  /// A stop did not see all it ended end: closing looks at every command.
+  #unseen = false;
+  #pid: number | undefined;
   #compactTurn = false;
   /// Messages that joined the open turn and Claude Code has not begun on. One that comes as the
   /// turn's last answer is written is taken after its result, as a run of its own; the turn goes on
@@ -86,7 +97,7 @@ export class ClaudeSession implements AgentSession {
     nativeId: string; model: string | null; query: Query; input: InputQueue; emit: (event: AgentEvent) => void;
     log: Log; usage: UsageTotals; trusted: string[]; trace: AgentTrace | null; permissionMode: string; cwd: string;
     environment: () => Promise<NodeJS.ProcessEnv>; remote: { cwd: string } | null;
-    rateLimit: ((info: SDKRateLimitInfo) => void) | null; record: string | null; unnamed: { home: string; cwd: string } | null; exited: Promise<unknown>;
+    rateLimit: ((info: SDKRateLimitInfo) => void) | null; record: string | null; unnamed: { home: string; cwd: string } | null; exited: Promise<unknown>; pid: number | undefined;
   }) {
     this.#unnamed = state.unnamed;
     const record = state.record;
@@ -112,6 +123,7 @@ export class ClaudeSession implements AgentSession {
     this.#trace = state.trace;
     this.#permissionMode = state.permissionMode;
     this.#exited = state.exited;
+    this.#pid = state.pid;
     this.#finished = this.#consume();
   }
 
@@ -183,7 +195,7 @@ export class ClaudeSession implements AgentSession {
     if (child) dependencies.onProcess?.(child);
     else dependencies.log('claude.process.unknown', { nativeId });
     session = new ClaudeSession({
-      exited: child ? ended(child) : Promise.resolve(), nativeId, model, query, input, emit, log: dependencies.log, usage,
+      exited: child ? ended(child) : Promise.resolve(), pid: child?.pid, nativeId, model, query, input, emit, log: dependencies.log, usage,
       trusted: trustedPrefixes(options.mcpServers),
       trace: dependencies.trace ?? null,
       rateLimit: dependencies.rateLimit ?? null,
@@ -202,6 +214,7 @@ export class ClaudeSession implements AgentSession {
     this.#turnOpen = true;
     this.#steered = false;
     this.#interrupted = false;
+    this.#beginWork();
     this.#compactTurn = isCompactCommand(input.text);
     this.#joined.clear();
     this.#opening = input.messageId;
@@ -218,14 +231,62 @@ export class ClaudeSession implements AgentSession {
     this.#joined.add(message, input.fromUser === true, this.#compactTurn || this.#mapper.compacting);
   }
 
+  /// Claude Code ends the command it waits for, but not those in the background, nor what a command
+  /// detached from its shell, which not even closing the session ends (2.1.358, 2026-12-28).
   async interrupt(): Promise<void> {
     if (!this.#turnOpen) return;
     this.#interrupted = true;
+    this.#unseen = true;
+    const earlier = { tasks: this.#earlier, shells: await this.#earlierShells };
+    const before = await this.#commandShells();
     const opening = this.#opening;
     this.#opening = null;
     const [dropped] = await Promise.all([opening ? this.#cancel(opening).catch(() => false) : false, this.#joined.stop()]);
     if (opening && dropped) this.#emit({ type: 'messageRead', messageId: opening, read: false });
     await this.#query.interrupt();
+    // A subagent of an earlier turn may have started any of them meanwhile: which, ps does not say.
+    const known = earlier.shells && ![...earlier.tasks].some(id => this.#background.get(id)?.type === 'local_agent') ? earlier.shells : null;
+    const shells = known ? [before, await this.#commandShells()].flatMap(list => list?.filter(shell => !known.includes(shell)) ?? []) : [];
+    const tasks = [...this.#background.keys()].filter(id => !earlier.tasks.has(id));
+    await this.#endTasks(tasks, shells);
+    if (!before || !earlier.shells) throw new WorkLeft('its commands could not be listed');
+    this.#unseen = false;
+  }
+
+  async endBackground(begun: (at: number) => boolean): Promise<void> {
+    const tasks = [...this.#background].flatMap(([id, { at }]) => begun(at) ? [id] : []);
+    if (!tasks.length) return;
+    // What they detached is told from the rest only where there is no rest.
+    const alone = tasks.length === this.#background.size && !this.#turnOpen;
+    const shells = alone ? await this.#commandShells() : [];
+    await this.#endTasks(tasks, shells ?? []);
+    if (!shells) throw new WorkLeft('its commands could not be listed');
+  }
+
+  async #endTasks(tasks: string[], shells: number[]): Promise<void> {
+    // One that has ended meanwhile is refused: whether it runs is what Claude Code says of it.
+    await Promise.all(tasks.map(id => this.#query.stopTask(id).catch(error => this.#log('claude.task.stop.failed', { nativeId: this.nativeId, error: errorText(error) }))));
+    await endSessions([...new Set(shells)]);
+    const deadline = Date.now() + TASK_END_MS;
+    while (tasks.some(id => this.#background.has(id))) {
+      if (Date.now() > deadline) throw new WorkLeft('a task in the background still runs');
+      await new Promise(resolve => setTimeout(resolve, 20));
+    }
+  }
+
+  /// What an earlier turn left running, told by its shells too: there are some only with its tasks.
+  #beginWork(): void {
+    this.#earlier = new Set(this.#background.keys());
+    this.#earlierShells = this.#earlier.size ? this.#commandShells() : Promise.resolve([]);
+  }
+
+  /// Null when they could not be listed.
+  async #commandShells(): Promise<number[] | null> {
+    if (this.#pid === undefined || this.#remote) return [];
+    return commandShells(this.#pid).catch(error => {
+      this.#log('claude.commands.unlisted', { nativeId: this.nativeId, error: errorText(error) });
+      return null;
+    });
   }
 
   async update(settings: AgentSettings): Promise<'applied' | 'restart'> {
@@ -248,10 +309,16 @@ export class ClaudeSession implements AgentSession {
   }
 
   async close(): Promise<void> {
+    const running = this.#turnOpen || this.#background.size || this.#unseen ? await this.#commandShells() : [];
+    this.#pid = undefined;
+    this.#left.push(...running ?? []);
     this.#input.close();
     this.#query.close();
     // The SDK's messages end before the process does; it kills one that does not end by itself.
     await Promise.all([this.#finished, this.#exited]);
+    await endSessions(this.#left);
+    this.#left = [];
+    if (!running) throw new WorkLeft('its commands could not be listed');
   }
 
   /// Takes a message Claude Code has not begun on out of its queue; whether it was there.
@@ -301,12 +368,13 @@ export class ClaudeSession implements AgentSession {
         this.#trace?.('in', message);
         this.#noteTaken(message);
         if (message.type === 'system' && message.subtype === 'background_tasks_changed') {
-          this.#noteBackground(() => { this.#tasks = message.tasks.some(task => !task.ambient); });
+          this.#noteBackground(() => { this.#background = new Map(message.tasks.filter(task => !task.ambient).map(task => [task.task_id, { type: task.task_type, at: this.#background.get(task.task_id)?.at ?? Date.now() }])); });
         }
         if (!this.#turnOpen && (message.type === 'assistant' || message.type === 'stream_event') && !message.parent_tool_use_id) {
           this.#turnOpen = true;
           this.#steered = false;
           this.#interrupted = false;
+          this.#beginWork();
           this.#compactTurn = false;
           this.#joined.clear();
           this.#opening = null;
@@ -363,7 +431,7 @@ export class ClaudeSession implements AgentSession {
       this.#log('claude.session.failed', { nativeId: this.nativeId, error: failure });
     }
     this.#joined.clear();
-    this.#tasks = false;
+    this.#background.clear();
     this.#wakeups = false;
     if (this.#turnOpen) {
       this.#turnOpen = false;

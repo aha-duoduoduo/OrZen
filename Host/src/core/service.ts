@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { randomBytes } from 'node:crypto';
 import type { AgentDriver, AgentSettings, StoredAttachment } from '../contracts/agents.ts';
 import type {
-  ConversationExport, ExtensionItem, HostEvents, Log, NewConversation, SendInput, SendResult, SessionAdditions, SessionOpenContext, TurnStartContext
+  ConversationExport, ExtensionItem, HostEvents, Log, NewConversation, SendInput, SendResult, SessionAdditions, SessionOpenContext, EndWorkContext, StopOptions, TurnStartContext
 } from '../contracts/extensions.ts';
 import type {
   AttachmentRef, Conversation, Item, MediaRef, NotificationSetting, Origin, RequestAnswer, RequestData, Sender, Turn, TurnInput, MachineRequest } from '../contracts/records.ts';
@@ -17,6 +17,7 @@ import { ConversationRequests } from './requests.ts';
 import { worktreeRepository } from './repository.ts';
 import { renameModels } from './renamed-models.ts';
 import { ConversationPlaces, DeletingSessions, type MoveResult } from './sessions.ts';
+import { EndingWork } from './ending-work.ts';
 import * as transitions from './transitions/index.ts';
 import { errorText, HostError } from '../contracts/errors.ts';
 import { restoreErrorTitles, titleFrom } from './titles.ts';
@@ -87,10 +88,11 @@ export interface ServiceOptions {
     revision(): number;
     turnContext(context: TurnStartContext): Promise<{ text: string[]; attachments: AttachmentRef[] }>;
     coordinates(conversation: Conversation): boolean;
+    endWork(context: EndWorkContext): Promise<void>;
   };
   events: HostEventEmitter;
   log: Log;
-  commands: { underWay(conversationId: string): boolean; stop(conversationId: string): void };
+  commands: { underWay(conversationId: string): boolean; stop(conversationId: string, begun?: (at: number) => boolean): Promise<void> };
 }
 
 export class ConversationService {
@@ -105,6 +107,7 @@ export class ConversationService {
   #stopping = false;
   #requests: ConversationRequests;
   #branches: ConversationBranches;
+  #ending: EndingWork;
 
   constructor(options: ServiceOptions) {
     this.#options = options;
@@ -118,6 +121,7 @@ export class ConversationService {
         return Boolean(agent && agents.get(agent)?.capabilities.declineReason);
       }
     });
+    this.#ending = new EndingWork({ store, agents, commands: options.commands, endOthers: context => options.hooks.endWork(context), log });
     const deleting = new DeletingSessions();
     this.#branches = new ConversationBranches({ store, agents, deleting, log, events, chatRoot, attachments: options.attachments, defaultPermission: options.defaultPermission });
     this.#places = new ConversationPlaces({
@@ -204,19 +208,38 @@ export class ConversationService {
     return this.#runners.get(conversationId)?.sending ? body() : this.#mutex.run(conversationId, body);
   }
 
-  async interrupt(conversationId: string, by: Sender): Promise<void> {
-    await this.#inTurn(conversationId, async () => {
+  /// A subagent's conversation stops as a whole, with all it left running, unless `turnOnly`. `when`
+  /// is asked as it is about to stop: what ran as the caller looked may be over, and another turn the user's.
+  /// Messages sent after it wait until all of a subagent's has ended.
+  async interrupt(conversationId: string, by: Sender, { when, turnOnly = false }: StopOptions = {}): Promise<void> {
+    const stop = () => {
+      if (when && !when()) return null;
       const runner = this.#runners.get(conversationId);
-      const child = Boolean(this.#store.conversation(conversationId)?.parentId);
-      const whole = child && runner?.backgroundTasks === true;
-      if (child) this.#options.commands.stop(conversationId);
-      if (runner?.busy) {
-        await runner.interrupt(by, whole);
-        return;
-      }
       const running = this.#store.runningTurn(conversationId);
-      if (running) this.#turnEnded(this.#write(tx => transitions.endTurn(tx, running.id, { status: 'interrupted', failure: null, stoppedBy: by })));
-      if (whole) await runner?.close();
+      let others = Promise.resolve();
+      let stopped = Promise.resolve();
+      if (runner?.busy) {
+        if (running) others = this.#ending.ofTurn(this.#require(conversationId), running);
+        stopped = runner.interrupt(by, others, turnOnly && this.#ending.usersToo(conversationId));
+      } else if (running) this.#turnEnded(this.#write(tx => transitions.endTurn(tx, running.id, { status: 'interrupted', failure: null, stoppedBy: by })));
+      others.catch(() => undefined);
+      return { stopped, whole: () => this.#ending.whole(conversationId, running, runner, others) };
+    };
+    const whole = !turnOnly && Boolean(this.#store.conversation(conversationId)?.parentId);
+    // Told at once also while a message is on its way, which holds the conversation.
+    const sending = this.#runners.get(conversationId)?.sending ? stop() : undefined;
+    if (sending === null) return;
+    if (sending && !whole) return sending.stopped;
+    await this.#mutex.run(conversationId, async () => {
+      const stopping = sending ?? stop();
+      await stopping?.stopped;
+      if (whole) await stopping?.whole();
+    });
+  }
+
+  async endWork(conversationId: string, turns: Turn[], when?: () => boolean): Promise<void> {
+    await this.#inTurn(conversationId, async () => {
+      if (!when || when()) await this.#ending.ofTurns(conversationId, turns, this.#runners.get(conversationId));
     });
   }
 
@@ -281,12 +304,18 @@ export class ConversationService {
       }
       const updated = this.#write(tx => transitions.updateConversation(tx, conversationId, changes));
       if (updated.permissionMode !== conversation.permissionMode || switching) this.#permissionNow(conversationId);
-      if (runner && (patch.archived || (switching && !runner.busy))) await runner.close();
+      if (patch.archived) {
+        // Not put away while something of its may still write: that would be seen, and stopped, no more.
+        await this.#ending.all(conversationId, runner, true).catch(error => {
+          this.#write(tx => transitions.updateConversation(tx, conversationId, { archivedAt: null }));
+          throw error;
+        });
+      } else if (runner && switching && !runner.busy) await runner.close();
       else if (runner && !switching && Object.keys(settings).length) await runner.update(settings);
       if (patch.archived) {
-        this.#options.commands.stop(conversationId);
         this.#runners.delete(conversationId);
         this.settleCut();
+        this.#options.events.emit('conversationArchived', this.#require(conversationId));
       }
       return updated;
     });
@@ -333,8 +362,7 @@ export class ConversationService {
   async #stop(ids: string[]): Promise<void> {
     if (ids.some(id => this.#busy(id))) throw new HostError('busy', '对话或它的子代理正在运行，请先停止');
     for (const id of ids) {
-      this.#options.commands.stop(id);
-      await this.#runners.get(id)?.close().catch(() => undefined);
+      await this.#ending.leaving(id, this.#runners.get(id));
       this.#runners.delete(id);
     }
   }
@@ -360,8 +388,7 @@ export class ConversationService {
           ? { requestId: '', from: by, text: message.text, ...(message.attachmentIds ? { attachmentIds: message.attachmentIds } : {}) }
           : null;
         const input = params ? this.#input(params) : null;
-        this.#options.commands.stop(conversationId);
-        await this.#runners.get(conversationId)?.close();
+        await this.#ending.before(conversation, target, this.#runners.get(conversationId));
         this.#runners.delete(conversationId);
         await first?.();
         const reverted = (await this.#branches.revert(conversation, target, by)).map(turn => turn.id);

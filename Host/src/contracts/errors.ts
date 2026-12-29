@@ -14,6 +14,16 @@ export class HostError extends Error {
   }
 }
 
+/// Work that was told to end and was not seen to: it may still write files.
+export class WorkLeft extends Error {
+  readonly code = 'work_left';
+}
+
+/// Also of one that came from another machine, which keeps its code alone.
+export function leftWork(error: unknown): boolean {
+  return (error as { code?: unknown } | null)?.code === 'work_left';
+}
+
 /// What the call gives, unless `signal` aborts first: the message it is for is not to go any more.
 export async function unlessGivenUp<T>(call: Promise<T>, signal: AbortSignal | undefined): Promise<T> {
   if (!signal) return call;

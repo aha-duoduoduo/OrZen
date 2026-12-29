@@ -175,6 +175,30 @@ struct SectionsTests {
         }
     }
 
+    /// Coming back to a conversation that grew by many sections fetches again only those held that
+    /// changed. The last one held had no end, so all begun since were fetched too, for minutes on a
+    /// slow relay before anything showed (2026-12-29).
+    @Test func sectionsBegunWhileAwayAreNotFetchedAsHeld() throws {
+        let sample = Self.sample, turns = Dictionary(uniqueKeysWithValues: sample.turns.map { ($0.id, $0) })
+        let items = sample.items.sorted { $0.position < $1.position }
+        let left = try #require(sample.grown.firstIndex { $0.outline.sections.count >= 2 && $0.items < items.count / 2 })
+        var records = HeldRecords()
+        records.replace(items: [], turns: [])
+        var sent = 0
+        for step in sample.grown[...left] {
+            let coming = items[sent..<step.items]
+            records.merge(items: coming.filter { $0.parentId == nil }, turns: Set(coming.compactMap(\.turnId)).compactMap { turns[$0] })
+            records.update(step.outline)
+            sent = step.items
+        }
+        var outline = sample.outline
+        for index in outline.sections.indices { outline.sections[index].seq = outline.seq }
+        let known = items[sent - 1].position
+        let outdated = records.outdated(by: outline, since: sample.grown[left].outline.seq)
+        #expect(!outdated.isEmpty && outdated.allSatisfy { $0 <= known })
+        #expect(outline.sections.contains { $0.start > known })
+    }
+
     /// Some newest items, from before the conversation was cut, are not taken for whole sections:
     /// what is missing of them would never be asked for.
     @Test func newestItemsAloneAreNoSection() throws {

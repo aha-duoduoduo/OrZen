@@ -342,6 +342,9 @@ const HERE: { [M in LentMethod]: (call: (...args: LentArgs<M>) => Promise<LentRe
   contextLimit: (call, [model, cwd], here) => call(model, here.folder(cwd)),
   compactionSummary: async (call, [nativeId, cwd, options], here) => call(nativeId, await here.of(cwd, nativeId), { ...options, lent: true }),
   branch: async (call, [input], here) => call({ ...input, cwd: await here.of(input.cwd, input.nativeId) }),
+  endWork: async (call, [nativeId, turns], here) => {
+    if (await here.find(nativeId) ?? await here.named(nativeId)) await call(nativeId, turns);
+  },
   deleteSession: async (call, [nativeId], here) => {
     const folder = await here.find(nativeId);
     if (folder) return call(nativeId, folder);

@@ -49,6 +49,7 @@ final class HostModel: Identifiable {
     @ObservationIgnored private let readToken: @Sendable () -> String?
     @ObservationIgnored let store: SnapshotStore
     @ObservationIgnored var opened: [String: ConversationModel] = [:]
+    @ObservationIgnored private(set) var connections = 0
     @ObservationIgnored private var removed: Set<String> = []
     @ObservationIgnored private var swept = false
     @ObservationIgnored var recent: [String] = []
@@ -101,6 +102,7 @@ final class HostModel: Identifiable {
             case .idle, .connecting: break
             }
             if state != .connected, self?.machineRequests.isEmpty == false { self?.machineRequests = [] }
+            if state != .connected, let self { for id in onScreen { opened[id]?.awaitNews() } }
             Perf.log.info("host state \(String(describing: state), privacy: .public)")
         }
         preferences.onFailure = { [weak self] error in
@@ -260,6 +262,10 @@ final class HostModel: Identifiable {
         let route = route ?? connection.url
         return HostConnection.isTunnel(route) ? Tunnel.label(tunnelStatus) : Route.label(route)
     }
+    /// What the settings say beside the route in use.
+    var routeUse: String {
+        (HostConnection.isTunnel(route ?? connection.url) ? Tunnel.way(tunnelStatus) : nil) ?? String(localized: "正在使用")
+    }
     private(set) var route: URL?
 
     private func followTunnel() {
@@ -339,6 +345,8 @@ final class HostModel: Identifiable {
 
     private func catchUp() {
         guard membership == Owner.joinedDeviceID else { return }
+        connections += 1
+        let current = connections
         #if os(iOS)
         if let previous = try? Owner.previousDeviceRevocation(), offers("machines.revoke") {
             Task {
@@ -395,23 +403,29 @@ final class HostModel: Identifiable {
                 seq = max(seq, sync.seq)
                 saveConversations()
                 Perf.log.info("sync \(sync.conversations.count) conversations ms=\(Perf.milliseconds(since: started), format: .fixed(precision: 0))")
-                // The agent list waits for every agent to answer, which can take long right after
-                // the Host starts; the open conversation does not wait for it.
                 refreshAgents()
                 refreshLimits()
                 preferences.refresh()
                 readMachine()
+                // Those are small. What is on screen waits for none of their answers: the agent list
+                // waits for every agent, which can take long right after the Host starts.
+                Task {
+                    if let watching { await watch(watching) }
+                }
+                Task {
+                    if let watchingBeside, watchingBeside != watching { await watchBeside(watchingBeside) }
+                }
+                for id in watchingPages where id != watching && id != watchingBeside { Task { await watchPage(id) } }
                 if offers("requests.list"), let listed: MachineRequests = try? await connection.request("requests.list"), listed.requests != machineRequests {
                     machineRequests = listed.requests
                 }
                 onRequests?()
                 onInstalls?()
-                if let watching { await watch(watching) }
-                if let watchingBeside, watchingBeside != watching { await watchBeside(watchingBeside) }
-                for id in watchingPages where id != watching && id != watchingBeside { await watchPage(id) }
                 loadArchived()
             } catch {
-                // A dropped connection retries and calls back here.
+                // A dropped connection calls back here once it is up again.
+                try? await Task.sleep(for: .seconds(3))
+                if isConnected, current == connections { catchUp() }
             }
         }
     }

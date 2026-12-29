@@ -23,6 +23,7 @@ import { occupied, subagentTaskName } from './mapping.ts';
 import { codexProgram, findCodex } from './program.ts';
 import { lentThread, NO_ENVIRONMENT, remoteConfig } from './remote.ts';
 import { CodexSession, PERMISSION_MODE_NAMES, PERMISSION_MODES } from './session.ts';
+import { CodexWork } from './work.ts';
 import { errorText } from '../../contracts/errors.ts';
 import { parseObject } from '../jsonl.ts';
 import { lightModel } from '../light.ts';
@@ -53,6 +54,7 @@ export class CodexDriver implements AgentDriver {
   #defaultListed: string | null = null;
   #parents = new Map<string, string>();
   #activeThreads = new Set<string>();
+  #work: CodexWork | null = null;
   #generations = new Map<string, number>();
   #oneShots = new Map<string, (method: string, params: Record<string, any>) => void>();
   #status = new ProbeCache(() => this.#check(), status => status.available, { gone: () => this.program.version().then(version => !version, () => true) });
@@ -160,6 +162,8 @@ export class CodexDriver implements AgentDriver {
       history => server.request('thread/inject_items', { threadId, items: codexItems(history) }));
     const session = new CodexSession({
       threadId, cwd: options.cwd, server, emit: listener, log: this.#options.log,
+      stopWork: turnIds => this.#work?.stopTurns(turnIds) ?? Promise.resolve(),
+      oneTurn: turnIds => this.#work?.oneTurn(turnIds),
       threadModel: typeof response.model === 'string' ? response.model : null,
       model: options.model, effort: options.effort, fast: options.fast === true,
       defaultModel: () => this.#defaultModel(server, options.cwd),
@@ -206,6 +210,10 @@ export class CodexDriver implements AgentDriver {
       return { nativeId: threadId, kept };
     }
     throw new Error('这个对话没有可以分支的位置');
+  }
+
+  async endWork(nativeId: string, turns?: string[]): Promise<void> {
+    await (turns ? this.#work?.stopTurns(new Set(turns)) : this.#work?.stopThread(nativeId));
   }
 
   async deleteSession(nativeId: string): Promise<void> {
@@ -373,6 +381,8 @@ export class CodexDriver implements AgentDriver {
     const executable = await findCodex(this.#options);
     if (!executable) throw new Error('未找到 codex 命令');
     const server = await CodexAppServer.start({ ...this.#options, executable });
+    const work = new CodexWork(server, id => this.#parents.get(id), this.#options.log);
+    this.#work = work;
     server.on('notification', (method, params) => {
       if (method === 'account/rateLimits/updated' && params.rateLimits) {
         const limits = this.#limits.report(params.rateLimits as Record<string, unknown>);
@@ -395,6 +405,7 @@ export class CodexDriver implements AgentDriver {
           for (const receiver of item.receiverThreadIds) if (typeof receiver === 'string') this.#linkSubagent(receiver, threadId);
         }
       }
+      work.note(method, params);
       if (method === 'thread/status/changed' && !this.#sessions.has(threadId)) {
         const active = (params.status as Record<string, unknown> | undefined)?.type === 'active';
         if (active) this.#activeThreads.add(threadId);
@@ -424,6 +435,7 @@ export class CodexDriver implements AgentDriver {
     server.on('exit', code => {
       this.#options.log('codex.exited', { code });
       this.#server = null;
+      this.#work = null;
       this.#parents.clear();
       this.#activeThreads.clear();
       for (const session of this.#sessions.values()) session.serverExited(code);

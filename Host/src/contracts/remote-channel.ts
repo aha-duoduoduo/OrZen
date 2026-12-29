@@ -32,7 +32,7 @@ const LENT = {
   lends: false, projectRules: 'status', open: false, forSession: false, sessionElsewhere: false, limits: 'call', onLimits: false, rulesFile: false, resetLimits: 'call', queryResets: 'call',
   login: false, startLogin: false, commands: 'call', generate: 'call', contextLimit: 'call', directory: false, memoryFolder: false,
   readsMemory: false, program: false, signedIn: false, updated: false, compactionSummary: 'call', branch: 'call', listSessions: 'call',
-  readSession: 'call', sessionMetadata: 'call', historyAttachments: 'status', deleteSession: 'call', moveSession: 'call', nativeConfig: false, stop: false
+  readSession: 'call', sessionMetadata: 'call', historyAttachments: 'status', endWork: 'call', deleteSession: 'call', moveSession: 'call', nativeConfig: false, stop: false
 } as const satisfies { readonly [K in keyof AgentDriver]-?: 'call' | 'status' | false };
 
 type Lent<Kind> = { [K in keyof typeof LENT]: typeof LENT[K] extends Kind ? K : never }[keyof typeof LENT];

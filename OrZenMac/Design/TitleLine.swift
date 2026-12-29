@@ -20,6 +20,7 @@ final class TitleLine: NSView {
 
     override var isFlipped: Bool { true }
     var text: String { line.string }
+    var wordsWidth: CGFloat { min(max(LineText.width(line), reveal == nil ? 0 : LineText.width(old)), max(0, bounds.width - Self.margin * 2)) }
 
     func setFont(_ newFont: NSFont) {
         font = newFont

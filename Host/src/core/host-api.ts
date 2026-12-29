@@ -3,7 +3,7 @@ import * as transitions from './transitions/index.ts';
 import { mkdirSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, join } from 'node:path';
-import type { HostApi, HostEvents, HostReader, SendInput, SessionOf, SessionOpenContext, TurnStartContext } from '../contracts/extensions.ts';
+import type { HostApi, HostEvents, HostReader, SendInput, SessionOf, SessionOpenContext, EndWorkContext, TurnStartContext } from '../contracts/extensions.ts';
 import type { AttachmentRef, Conversation, Sender } from '../contracts/records.ts';
 import type { Store } from '../store/store.ts';
 import { agentStatuses, programHere } from './agent-options.ts';
@@ -178,7 +178,9 @@ export function hostApi(name: string, extensions: ExtensionHost, options: Extens
       ext: input.meta === undefined ? {} : { [name]: input.meta }
     }),
     createConversation: (input, title) => service.createConversation(input, title, { kind: 'extension', name }),
-    interrupt: conversationId => service.interrupt(conversationId, { kind: 'extension', name }),
+    interrupt: (conversationId, options) => service.interrupt(conversationId, { kind: 'extension', name }, options),
+    removeQueued: turnId => service.removeQueued(turnId),
+    endWork: (conversationId, turns, when) => service.endWork(conversationId, turns, when),
     rewind: (conversationId, turnId, by, options = {}) => service.rewind(conversationId, turnId, by, options.message, options.first),
     move: (conversationId, cwd, expectedCwd) => service.move(conversationId, cwd, expectedCwd),
     delete: conversationId => service.delete(conversationId),
@@ -274,6 +276,7 @@ export function hostApi(name: string, extensions: ExtensionHost, options: Extens
     hooks: {
       sessionOpen: (run, options) => register(extensions.sessionHooks as Hook<SessionOpenContext, unknown>[], { extension: name, run, ...(options?.last ? { last: true } : {}) }),
       turnStart: run => register(extensions.turnHooks as Hook<TurnStartContext, unknown>[], { extension: name, run }),
+      endWork: run => register(extensions.endWorkHooks as Hook<EndWorkContext, unknown>[], { extension: name, run }),
       coordinates: run => register(extensions.coordinatorHooks as Hook<Conversation, unknown>[], { extension: name, run }),
       projectName: run => register(extensions.projectNameHooks as Hook<string, unknown>[], { extension: name, run })
     },

@@ -115,6 +115,12 @@ class Borrowable implements Pick<AgentDriver, Both> {
     return this.local;
   }
 
+  /// Asked when it cannot be told where the session is: one that does not have it has nothing to end.
+  async endWork(nativeId: string, turns?: string[]): Promise<void | 'away'> {
+    const [, there] = await Promise.all([this.local.endWork?.(nativeId, turns), this.remote.has('endWork') ? this.remote.endWork(nativeId, turns) : undefined]);
+    return there;
+  }
+
   async login(): Promise<AgentLogin | null> {
     return this.usesLocal ? await this.local.login?.() ?? null : null;
   }
@@ -195,7 +201,7 @@ const ROUTES = {
   lends: 'here', projectRules: 'used', open: 'both', forSession: 'both', sessionElsewhere: 'both', limits: 'used', onLimits: 'both', rulesFile: 'both', resetLimits: 'used', queryResets: 'used',
   login: 'both', startLogin: 'both', commands: 'used', generate: 'used', contextLimit: 'used', directory: 'both', memoryFolder: 'both',
   readsMemory: 'both', program: 'here', signedIn: 'both', updated: 'both', compactionSummary: 'used', branch: 'used', listSessions: 'both',
-  readSession: 'used', sessionMetadata: 'used', historyAttachments: 'used', deleteSession: 'used', moveSession: 'used', nativeConfig: 'here', stop: 'both'
+  readSession: 'used', sessionMetadata: 'used', historyAttachments: 'used', endWork: 'both', deleteSession: 'used', moveSession: 'used', nativeConfig: 'here', stop: 'both'
 } as const satisfies { readonly [K in keyof AgentDriver]-?: K extends LentMethod | LentHeld | 'capabilities' ? 'used' | 'both' : 'here' | 'both' };
 
 type Both = { [K in keyof typeof ROUTES]: typeof ROUTES[K] extends 'both' ? K : never }[keyof typeof ROUTES];

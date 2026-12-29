@@ -27,7 +27,8 @@ export interface CommandsHere {
   onRunning: (conversationId: string, running: BackgroundCommand[]) => void;
   running(conversationId: string): BackgroundCommand[];
   checkIn(conversationId: string, ids: string[]): CommandNote | null;
-  stop(conversationId: string): void;
+  /// `begun` picks them by when they began; without it, all.
+  stop(conversationId: string, begun?: (at: number) => boolean): Promise<void>;
   /// Whether anything runs in the process group a command had, its own or not.
   groupRuns(command: BackgroundCommand): boolean;
 }

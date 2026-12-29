@@ -8,50 +8,22 @@
 //
 //   node --disable-warning=ExperimentalWarning scripts/delete-e2e.ts
 import assert from 'node:assert/strict';
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
-import { createServer } from 'node:http';
-import type { AddressInfo } from 'node:net';
-import { homedir, tmpdir } from 'node:os';
+import { existsSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { antigravityAgent } from '../src/agents/acp/antigravity.ts';
 import { deepSeekAgent } from '../src/agents/acp/deepseek.ts';
 import { AcpDriver } from '../src/agents/acp/driver.ts';
 import { openCodeAgent } from '../src/agents/acp/opencode.ts';
-import { loginEnvironment } from '../src/agents/login-environment.ts';
 import { startHost } from '../src/app.ts';
 import { handoff } from '../src/extensions/handoff/index.ts';
 import { hostVersion } from '../src/server/version.ts';
 import { e2eConfig, runE2E, step, turn } from './e2e-client.ts';
+import { separateHomes } from './separate-homes.ts';
 
 const MODELS: Record<string, string | null> = { deepseek: null, opencode: 'standin/echo', antigravity: 'gemini-4-hydrogen' };
 const AGENTS = (process.env.E2E_AGENTS ?? 'deepseek,opencode,antigravity').split(',');
 
-const scratch = mkdtempSync(join(tmpdir(), 'orzen-delete-'));
-const dshHome = join(scratch, 'dsh');
-mkdirSync(join(dshHome, 'profiles'), { recursive: true });
-for (const name of ['.env', 'cordis.patch.yml']) symlinkSync(join(homedir(), '.dsh', name), join(dshHome, name));
-cpSync(join(homedir(), '.dsh', 'profiles', 'acp'), join(dshHome, 'profiles', 'acp'), { recursive: true });
-/// Says the code word when asked for it and the history it is sent has it, else OK.
-const model = createServer((request, response) => {
-  let body = '';
-  request.on('data', chunk => { body += chunk; }).on('end', () => {
-    const content = body.includes('TANGO') && /What was the code word|Say the code word/.test(body) ? 'TANGO' : 'OK';
-    const part = (delta: object, finish: string | null) => `data: ${JSON.stringify({ id: 'x', object: 'chat.completion.chunk', created: 0, model: 'echo', choices: [{ index: 0, delta, finish_reason: finish }] })}\n\n`;
-    response.writeHead(200, { 'content-type': 'text/event-stream' });
-    response.end(`${part({ role: 'assistant', content }, null)}${part({}, 'stop')}data: [DONE]\n\n`);
-  });
-});
-await new Promise<void>(resolve => model.listen(0, '127.0.0.1', resolve));
-mkdirSync(join(scratch, 'opencode', 'config', 'opencode'), { recursive: true });
-writeFileSync(join(scratch, 'opencode', 'config', 'opencode', 'opencode.json'), JSON.stringify({
-  provider: { standin: { npm: '@ai-sdk/openai-compatible', name: 'Stand-in', options: { baseURL: `http://127.0.0.1:${(model.address() as AddressInfo).port}/v1`, apiKey: 'none' }, models: { echo: { name: 'Echo' } } } }
-}));
-const base = loginEnvironment();
-const environments: Record<string, () => Promise<NodeJS.ProcessEnv>> = {
-  antigravity: base,
-  deepseek: async () => ({ ...(await base()), DSH_HOME: dshHome }),
-  opencode: async () => ({ ...(await base()), ...Object.fromEntries(['DATA', 'CONFIG', 'STATE', 'CACHE'].map(kind => [`XDG_${kind}_HOME`, join(scratch, 'opencode', kind.toLowerCase())])) })
-};
+const { environments, dshHome, close } = await separateHomes(body => (body.includes('TANGO') && /What was the code word|Say the code word/.test(body) ? { text: 'TANGO' } : { text: 'OK' }));
 const drivers: Record<string, AcpDriver> = {};
 /// The same agents without a folder of their own, so they list the sessions made in it too.
 const lists: Record<string, AcpDriver> = {};
@@ -116,7 +88,6 @@ await runE2E('delete', {
   },
   cleanup: async () => {
     for (const driver of Object.values(lists)) await driver.stop();
-    model.close();
-    rmSync(scratch, { recursive: true, force: true });
+    close();
   }
 });

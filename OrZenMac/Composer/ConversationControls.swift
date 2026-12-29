@@ -4,6 +4,8 @@ import AppKit
 final class ConversationControls: NSView {
     let location = MenuButton()
     let status = MenuButton()
+    /// What came lately is awaited: the light over the title goes over the project too.
+    var awaiting = false { didSet { if awaiting != oldValue { sweep() } } }
 
     private static let gap: CGFloat = 2
 
@@ -37,6 +39,11 @@ final class ConversationControls: NSView {
             view.frame = CGRect(x: x, y: round((bounds.height - height) / 2), width: width, height: height)
             x += width + Self.gap
         }
+        sweep()
+    }
+
+    private func sweep() {
+        if let layer = location.layer { Shimmer.show(awaiting, over: layer) }
     }
 
     func changed() {

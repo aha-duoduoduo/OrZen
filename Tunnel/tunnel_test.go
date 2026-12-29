@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -77,6 +78,20 @@ func through(port int, line string) error {
 	return nil
 }
 
+// logs is t.Logf until the test ends: clients close behind it, and a log line then ends the run.
+func logs(t *testing.T) func(string, ...any) {
+	var mu sync.Mutex
+	over := false
+	t.Cleanup(func() { mu.Lock(); over = true; mu.Unlock() })
+	return func(format string, args ...any) {
+		mu.Lock()
+		defer mu.Unlock()
+		if !over {
+			t.Logf(format, args...)
+		}
+	}
+}
+
 func waitFor(t *testing.T, what string, seconds int, ok func() bool) {
 	t.Helper()
 	for i := 0; i < seconds*4; i++ {
@@ -97,7 +112,7 @@ func TestCarriesTheHostAndFindsADirectPath(t *testing.T) {
 	relay(t)
 	server := serving(t, t.TempDir(), host(t), false)
 	defer server.Close()
-	m := NewManager(Auto, t.Logf)
+	m := NewManager(Auto, logs(t))
 	m.measure = func(context.Context, *tailcat.Client) (int, error) { return 0, nil }
 	defer m.CloseAll()
 	status, err := m.Open(server.Address())
@@ -117,8 +132,8 @@ func TestRelayOnlyStaysOnTheRelay(t *testing.T) {
 	relay(t)
 	server := serving(t, t.TempDir(), host(t), false)
 	defer server.Close()
-	m := NewManager(Relay, t.Logf)
-	defer func() { m.CloseAll(); setRelayOnly(false) }()
+	m := NewManager(Relay, logs(t))
+	defer m.CloseAll()
 	status, err := m.Open(server.Address())
 	if err != nil {
 		t.Fatal(err)
@@ -142,8 +157,8 @@ func TestLossyDirectPathFallsBackUntilTheNetworkChanges(t *testing.T) {
 	relay(t)
 	server := serving(t, t.TempDir(), host(t), false)
 	defer server.Close()
-	m := NewManager(Auto, t.Logf)
-	defer func() { m.CloseAll(); setRelayOnly(false) }()
+	m := NewManager(Auto, logs(t))
+	defer m.CloseAll()
 	var loss atomic.Int32
 	loss.Store(27)
 	m.measure = func(context.Context, *tailcat.Client) (int, error) { return int(loss.Load()), nil }
@@ -173,12 +188,71 @@ func TestLossyDirectPathFallsBackUntilTheNetworkChanges(t *testing.T) {
 	}
 }
 
+// One host behind a proxy that loses packets put every host on the relay, and cut what the others
+// carried (until 2026-12-29).
+func TestALossyPathToOneHostLeavesTheOthersDirect(t *testing.T) {
+	relay(t)
+	bad, good := serving(t, t.TempDir(), host(t), false), serving(t, t.TempDir(), host(t), false)
+	defer bad.Close()
+	defer good.Close()
+	m := NewManager(Auto, logs(t))
+	defer m.CloseAll()
+	var lossy atomic.Bool
+	m.measure = func(_ context.Context, client *tailcat.Client) (int, error) {
+		if lossy.Load() && string(client.Server) == bad.Address() {
+			return 27, nil
+		}
+		return 0, nil
+	}
+	if _, err := m.Open(bad.Address()); err != nil {
+		t.Fatal(err)
+	}
+	status, err := m.Open(good.Address())
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "both direct", 40, func() bool {
+		return path(m, bad.Address()) == "direct" && path(m, good.Address()) == "direct"
+	})
+	open, err := net.Dial("tcp4", fmt.Sprintf("127.0.0.1:%d", status.Port))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer open.Close()
+	echo := func() error {
+		open.SetDeadline(time.Now().Add(10 * time.Second))
+		if _, err := open.Write([]byte("x")); err != nil {
+			return err
+		}
+		_, err := io.ReadFull(open, make([]byte, 1))
+		return err
+	}
+	if err := echo(); err != nil {
+		t.Fatal(err)
+	}
+	lossy.Store(true)
+	m.NetworkChanged()
+	waitFor(t, "the lossy one on the relay", 40, func() bool {
+		s, _ := m.Status(bad.Address())
+		return s.Path == "relay" && s.Why == Lossy && s.Loss != nil && *s.Loss == 27
+	})
+	for i := 0; i < 10; i++ {
+		if s, _ := m.Status(good.Address()); s.Path != "direct" || s.RelayOnly {
+			t.Fatalf("the other one: %+v", s)
+		}
+		time.Sleep(time.Second)
+	}
+	if err := echo(); err != nil {
+		t.Fatal("the other one's connection was cut:", err)
+	}
+}
+
 func TestADirectPathThatKeepsStoppingFallsBackToTheRelay(t *testing.T) {
 	relay(t)
 	server := serving(t, t.TempDir(), host(t), false)
 	defer server.Close()
-	m := NewManager(Auto, t.Logf)
-	defer func() { m.CloseAll(); setRelayOnly(false) }()
+	m := NewManager(Auto, logs(t))
+	defer m.CloseAll()
 	// Clean whenever it is measured, as a path whose loss comes in bursts measures between them.
 	m.measure = func(context.Context, *tailcat.Client) (int, error) { return 0, nil }
 	var stops atomic.Int32
@@ -198,7 +272,7 @@ func TestADirectPathThatKeepsStoppingFallsBackToTheRelay(t *testing.T) {
 	stops.Store(2)
 	waitFor(t, "falling back", 60, func() bool {
 		s, _ := m.Status(server.Address())
-		return s.RelayOnly && s.Path == "relay"
+		return s.Why == Unsteady && s.Path == "relay"
 	})
 	if err := through(status.Port, "over the relay"); err != nil {
 		t.Fatal(err)
@@ -209,8 +283,8 @@ func TestAForwardCarryingDataIsKeptWhenItsChecksFail(t *testing.T) {
 	relay(t)
 	server := serving(t, t.TempDir(), host(t), false)
 	defer server.Close()
-	m := NewManager(Auto, t.Logf)
-	defer func() { m.CloseAll(); setRelayOnly(false) }()
+	m := NewManager(Auto, logs(t))
+	defer m.CloseAll()
 	m.measure = func(context.Context, *tailcat.Client) (int, error) { return 0, nil }
 	var failing atomic.Bool
 	real := m.ping
@@ -256,8 +330,8 @@ func TestChangingPathClosesWhatRunsThroughTheOldOneAtOnce(t *testing.T) {
 	relay(t)
 	server := serving(t, t.TempDir(), host(t), false)
 	defer server.Close()
-	m := NewManager(Auto, t.Logf)
-	defer func() { m.CloseAll(); setRelayOnly(false) }()
+	m := NewManager(Auto, logs(t))
+	defer m.CloseAll()
 	m.measure = func(context.Context, *tailcat.Client) (int, error) { return 0, nil }
 	status, err := m.Open(server.Address())
 	if err != nil {
@@ -288,7 +362,7 @@ func TestOpenFindsAListenerTakenAwayWithoutNotice(t *testing.T) {
 	relay(t)
 	server := serving(t, t.TempDir(), host(t), false)
 	defer server.Close()
-	m := NewManager(Auto, t.Logf)
+	m := NewManager(Auto, logs(t))
 	m.measure = func(context.Context, *tailcat.Client) (int, error) { return 0, nil }
 	journal := filepath.Join(t.TempDir(), "journal")
 	m.KeepJournal(journal)
@@ -321,15 +395,17 @@ func TestOpenFindsAListenerTakenAwayWithoutNotice(t *testing.T) {
 	}
 }
 
-func TestABadMeasurementHasToHappenTwice(t *testing.T) {
+// US and HK from the Mac lost 22 and 42% in the first seconds and 2 to 7% after: two bad measurements
+// in a row put such a path on the relay, and there it stayed (until 2026-12-29).
+func TestABurstOfLossIsNotAPathsUsualLoss(t *testing.T) {
 	relay(t)
 	server := serving(t, t.TempDir(), host(t), false)
 	defer server.Close()
-	m := NewManager(Auto, t.Logf)
-	defer func() { m.CloseAll(); setRelayOnly(false) }()
+	m := NewManager(Auto, logs(t))
+	defer m.CloseAll()
 	var measured atomic.Int32
 	m.measure = func(context.Context, *tailcat.Client) (int, error) {
-		if measured.Add(1) == 1 {
+		if measured.Add(1) <= 2 {
 			return 30, nil
 		}
 		return 0, nil
@@ -337,9 +413,37 @@ func TestABadMeasurementHasToHappenTwice(t *testing.T) {
 	if _, err := m.Open(server.Address()); err != nil {
 		t.Fatal(err)
 	}
-	waitFor(t, "measured enough", 40, func() bool { return measured.Load() >= 4 })
+	waitFor(t, "measured enough", 40, func() bool { return measured.Load() >= 6 })
 	if s, _ := m.Status(server.Address()); s.RelayOnly {
 		t.Fatal("one burst moved it to the relay")
+	}
+}
+
+func TestADirectPathThatWasLeftIsTriedAgain(t *testing.T) {
+	relay(t)
+	server := serving(t, t.TempDir(), host(t), false)
+	defer server.Close()
+	m := NewManager(Auto, logs(t))
+	defer m.CloseAll()
+	m.retryDirect = time.Second
+	var loss atomic.Int32
+	loss.Store(27)
+	m.measure = func(context.Context, *tailcat.Client) (int, error) { return int(loss.Load()), nil }
+	status, err := m.Open(server.Address())
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "falling back", 40, func() bool {
+		s, _ := m.Status(server.Address())
+		return s.Why == Lossy && s.Path == "relay"
+	})
+	loss.Store(3)
+	waitFor(t, "direct again on the same network", 60, func() bool {
+		s, _ := m.Status(server.Address())
+		return s.Why == "" && s.Path == "direct"
+	})
+	if err := through(status.Port, "direct again"); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -347,7 +451,7 @@ func TestMeasuresARealDirectPath(t *testing.T) {
 	relay(t)
 	server := serving(t, t.TempDir(), host(t), false)
 	defer server.Close()
-	m := NewManager(Auto, t.Logf)
+	m := NewManager(Auto, logs(t))
 	defer m.CloseAll()
 	if _, err := m.Open(server.Address()); err != nil {
 		t.Fatal(err)
@@ -367,7 +471,7 @@ func TestSurvivesTheServerRestarting(t *testing.T) {
 	dir, target := t.TempDir(), host(t)
 	server := serving(t, dir, target, false)
 	address := server.Address()
-	m := NewManager(Auto, t.Logf)
+	m := NewManager(Auto, logs(t))
 	m.measure = func(context.Context, *tailcat.Client) (int, error) { return 0, nil }
 	defer m.CloseAll()
 	status, err := m.Open(address)
@@ -393,7 +497,7 @@ func TestSeveralClientsShareAnAddress(t *testing.T) {
 	relay(t)
 	server := serving(t, t.TempDir(), host(t), false)
 	defer server.Close()
-	first, second := NewManager(Auto, t.Logf), NewManager(Auto, t.Logf)
+	first, second := NewManager(Auto, logs(t)), NewManager(Auto, logs(t))
 	for _, m := range []*Manager{first, second} {
 		m.measure = func(context.Context, *tailcat.Client) (int, error) { return 0, nil }
 		defer m.CloseAll()
@@ -425,7 +529,7 @@ func TestAClosedForwardTakesNoConnectionAndChecksNothing(t *testing.T) {
 	relay(t)
 	server := serving(t, t.TempDir(), host(t), false)
 	defer server.Close()
-	m := NewManager(Auto, t.Logf)
+	m := NewManager(Auto, logs(t))
 	m.measure = func(context.Context, *tailcat.Client) (int, error) { return 0, nil }
 	if _, err := m.Open(server.Address()); err != nil {
 		t.Fatal(err)
@@ -446,8 +550,8 @@ func TestADirectPathIsNotLeftWhileItCarriesNorForAFailureOnAnotherNetwork(t *tes
 	relay(t)
 	server := serving(t, t.TempDir(), host(t), false)
 	defer server.Close()
-	m := NewManager(Auto, t.Logf)
-	defer func() { m.CloseAll(); setRelayOnly(false) }()
+	m := NewManager(Auto, logs(t))
+	defer m.CloseAll()
 	m.measure = func(context.Context, *tailcat.Client) (int, error) { return 0, nil }
 	var failing atomic.Bool
 	var checks atomic.Int32

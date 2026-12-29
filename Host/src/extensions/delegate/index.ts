@@ -4,8 +4,9 @@ import type { Conversation, Turn } from '../../contracts/records.ts';
 import { HostError } from '../../contracts/errors.ts';
 import { toGoOn, withContinued } from '../shared/conversations.ts';
 import { optional } from '../../contracts/extensions.ts';
+import { GivenWork, type StopTask } from './given.ts';
 import { stateLine, taskState } from './inspect.ts';
-import { cleanup, descendants, isTask, lastStarted, record, report, start, stillWorking, taskData, taskTitle, titleTasks, tree } from './tasks.ts';
+import { cleanup, descendants, isTask, lastStarted, record, report, start, stillWorking, taskData, taskTitle, titleTasks, tree, type TaskInput } from './tasks.ts';
 import { delegateTools } from './tools.ts';
 import { mergeWorktree } from '../shared/worktree.ts';
 
@@ -138,21 +139,40 @@ export function delegate(): Extension {
         quietCheck.unref();
       };
 
-      const stopTask = async (id: string) => {
+      /// `stop` ends it as a whole unless given; `which` is the turn it is about.
+      const stopTask: StopTask = async (id, which = () => host.read.runningTurn(id) ?? host.read.latestTurn(id), stop = when => host.interrupt(id, { when })) => {
         const conversation = host.read.conversation(id);
-        const turn = host.read.runningTurn(id) ?? host.read.latestTurn(id);
-        if (!conversation || !turn) return;
-        if (dataOf(id).held) setHeld(id, false);
-        watched.delete(id);
-        const running = turn.status === 'running' || turn.status === 'queued';
-        await host.interrupt(id);
-        if (running) await wait(id, turn.id, STOP_WAIT_SECONDS, new AbortController().signal);
+        if (!conversation) return;
+        const stopping: Turn[] = [];
+        await stop(() => {
+          const turn = which();
+          if (!turn) return false;
+          stopping.push(turn);
+          if (dataOf(id).held) setHeld(id, false);
+          watched.delete(id);
+          return true;
+        });
+        const [turn] = stopping;
+        if (!turn) return;
+        if (turn.status === 'running' || turn.status === 'queued') await wait(id, turn.id, STOP_WAIT_SECONDS, new AbortController().signal);
         else {
           host.setConversationData(id, { ...dataOf(id), stoppedTurn: turn.id });
           release(id, turn);
           record(host, conversation, turn, 'interrupted');
         }
       };
+
+      /// One that shows nothing may have left a command running.
+      const stopWhole = (child: Conversation) => (stillWorking(child) ? stopTask(child.id) : host.interrupt(child.id));
+
+      const given = new GivenWork(host, stopTask);
+      const sendFor = <T>(parentId: string, send: () => Promise<T>) => given.send(host.read.runningTurn(parentId)?.id, send);
+      const startFor = (parent: Conversation, input: TaskInput) => {
+        // The turn that asks: a worktree takes a while to make, and by then it may be another.
+        const turnId = host.read.runningTurn(parent.id)?.id;
+        return start(host, parent, input, { asAgent: parent.id }, send => given.send(turnId, send));
+      };
+      host.hooks.endWork(({ conversation, turns }) => given.end(conversation, turns));
 
       host.method('tree', params => tree(host, host.read.requireConversation(params.conversationId)));
 
@@ -168,8 +188,9 @@ export function delegate(): Extension {
       });
 
       host.method('stop', async params => {
-        const running = descendants(host, host.read.requireConversation(params.parentId)).filter(stillWorking);
-        await Promise.all(running.map(child => stopTask(child.id)));
+        const all = descendants(host, host.read.requireConversation(params.parentId));
+        const running = all.filter(stillWorking);
+        await Promise.all(all.map(stopWhole));
         return { stopped: running.map(child => child.id) };
       });
 
@@ -234,7 +255,7 @@ export function delegate(): Extension {
         return report(host, child, turn);
       };
 
-      delegateTools(host, { maxDepth, watch, answer, stopTask });
+      delegateTools(host, { maxDepth, watch, answer, stopTask, stopWhole, start: startFor, send: sendFor });
     }
   };
 }

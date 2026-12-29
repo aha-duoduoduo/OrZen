@@ -4,7 +4,7 @@ import type { AgentDriver, McpServer } from '../contracts/agents.ts';
 import {
   MCP_SERVER_NAME,
   type Extension, type HostInfo, type Log, type MethodHandler, type PushTarget, type SessionAdditions, type SessionOpenContext, type ToolDefinition,
-  type TurnAddition, type TurnStartContext
+  type EndWorkContext, type TurnAddition, type TurnStartContext
 } from '../contracts/extensions.ts';
 import type { AttachmentRef, Conversation } from '../contracts/records.ts';
 import type { Readable } from 'node:stream';
@@ -82,6 +82,7 @@ export class ExtensionHost {
   readonly routeProviders = new Set<() => string[]>();
   readonly sessionHooks: Hook<SessionOpenContext, SessionAdditions | null>[] = [];
   readonly turnHooks: Hook<TurnStartContext, string | TurnAddition | null>[] = [];
+  readonly endWorkHooks: Hook<EndWorkContext, void>[] = [];
   readonly coordinatorHooks: Hook<Conversation, boolean>[] = [];
   readonly projectNameHooks: Hook<string, string | null>[] = [];
   push: (target: PushTarget, message: Record<string, unknown>) => void = () => undefined;
@@ -238,6 +239,11 @@ export class ExtensionHost {
       attachments.push(...(addition?.attachments ?? []));
     }
     return { text, attachments };
+  }
+
+  /// Fails when an extension could not see the work end.
+  async endWork(context: EndWorkContext): Promise<void> {
+    await Promise.all(this.endWorkHooks.map(hook => hook.run(context)));
   }
 
   conversationForToken(token: string): string | null {

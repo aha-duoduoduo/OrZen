@@ -215,7 +215,12 @@ public struct HeldRecords: Sendable {
     /// after `since`: their records are out of date.
     public func outdated(by patch: SectionOutline, since: Int) -> [Int] {
         let next = (patch.epoch == epoch ? Array(outline.prefix(patch.keep)) : []) + patch.sections
-        let stretches = outline.indices.filter { held.contains(outline[$0].start) }.map { outline[$0].start..<end(of: $0) }
+        let stretches = outline.indices.filter { held.contains(outline[$0].start) }.map { index in
+            // The last one ends at what is here of it: with no end, every section begun since
+            // counted as held before, and a phone some days away fetched them all (2026-12-29).
+            let last = index + 1 < outline.count ? nil : members[outline[index].start]?.lazy.filter { !self.local.contains($0) }.compactMap { self.items[$0]?.position }.max()
+            return outline[index].start..<(last.map { max($0, outline[index].start) + 1 } ?? end(of: index))
+        }
         return next.indices.filter { index in
             let end = index + 1 < next.count ? next[index + 1].start : Int.max
             return next[index].seq > since && stretches.contains { $0.overlaps(next[index].start..<end) }

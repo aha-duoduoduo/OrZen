@@ -22,7 +22,7 @@ func TestNoFileGrowsLongEnoughToHoldSeveralJobs(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		if entry.IsDir() && (path == "dist" || path == "build" || strings.HasPrefix(entry.Name(), ".")) && path != "." {
+		if entry.IsDir() && (path == "dist" || path == "build" || path == "tailcat" || strings.HasPrefix(entry.Name(), ".")) && path != "." {
 			return filepath.SkipDir
 		}
 		if entry.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {

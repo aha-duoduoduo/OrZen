@@ -40,6 +40,10 @@ export interface CodexSessionState {
   server: CodexAppServer;
   emit: (event: AgentEvent) => void;
   log: Log;
+  /// Ends what the turn started and stopping it leaves running.
+  stopWork?: (turnIds: ReadonlySet<string>) => Promise<void>;
+  /// The turns Codex went on in for one of the conversation's, which knows the last alone.
+  oneTurn?: (turnIds: string[]) => void;
   trustedServers: Set<string>;
   permissionMode?: string | null;
   /// Run for another machine: every turn without an execution environment, its `machine` tools asked for here.
@@ -55,6 +59,10 @@ export class CodexSession implements AgentSession {
   readonly canSteer = true;
   #state: CodexSessionState;
   #turnId: string | null = null;
+  /// Codex's turns the Host's turn went on in: a message that came as one ended began another.
+  #turnIds = new Set<string>();
+  /// Those told to stop whose work is not seen to have ended.
+  #unstopped: Set<string> | null = null;
   #model: string | null;
   #resetModel = false;
   #effort: string | null;
@@ -104,6 +112,7 @@ export class CodexSession implements AgentSession {
 
   async send(input: AgentTurnInput): Promise<void> {
     this.#usage.reset();
+    this.#turnIds.clear();
     const { server } = this.#state;
     const command = parseCommand(input.text);
     if (command?.name === 'compact') {
@@ -184,8 +193,19 @@ export class CodexSession implements AgentSession {
   }
 
   async interrupt(): Promise<void> {
-    if (!this.#turnId) return;
-    await this.#state.server.request('turn/interrupt', { threadId: this.nativeId, turnId: this.#turnId });
+    const turnId = this.#turnId;
+    if (!turnId) return;
+    const turns = this.#unstopped = new Set([...this.#turnIds, turnId]);
+    // At once, as Codex may take long to answer; then again, for what came to run until it did.
+    const stop = async () => this.#state.stopWork?.(turns);
+    await Promise.all([
+      this.#state.server.request('turn/interrupt', { threadId: this.nativeId, turnId }).catch(error => {
+        this.#state.log('codex.interrupt.failed', { threadId: this.nativeId, error: errorText(error) });
+      }),
+      stop().catch(() => undefined)
+    ]);
+    await stop();
+    if (this.#unstopped === turns) this.#unstopped = null;
   }
 
   async update(settings: AgentSettings): Promise<'applied' | 'restart'> {
@@ -199,6 +219,9 @@ export class CodexSession implements AgentSession {
   }
 
   async close(): Promise<void> {
+    // Before it is let go of: until then Codex says what has ended.
+    if (this.#unstopped) await this.#state.stopWork?.(this.#unstopped);
+    this.#unstopped = null;
     this.#activeSubagents.clear();
     this.#state.onClose();
     if (!this.#state.server.alive) return;
@@ -217,6 +240,7 @@ export class CodexSession implements AgentSession {
     switch (method) {
       case 'turn/started':
         this.#turnId = String(params.turn?.id ?? this.#turnId);
+        this.#turnIds.add(this.#turnId);
         this.#open.clear();
         return;
       case 'item/started':
@@ -385,7 +409,7 @@ export class CodexSession implements AgentSession {
     const running = Boolean(this.#turnId);
     this.#turnId = null;
     this.#activeSubagents.clear();
-    for (const event of exitEvents('Codex', code, { running, usage: running ? this.#usage.take() : null })) this.#state.emit(event);
+    for (const event of exitEvents('Codex', code, { running, stopped: this.#unstopped !== null, usage: running ? this.#usage.take() : null })) this.#state.emit(event);
   }
 
   async #turnCompleted(turn: Record<string, any>): Promise<void> {
@@ -394,7 +418,7 @@ export class CodexSession implements AgentSession {
     await Promise.all(this.#steering);
     const late = this.#late;
     this.#late = [];
-    if (late.length && turn.status === 'completed') {
+    if (late.length && turn.status === 'completed' && !this.#unstopped) {
       this.#state.log('codex.turn.continues', { threadId: this.nativeId, joined: late.length });
       try {
         await this.#start(late.flatMap(input => userInput(input)), late[0]!.messageId);
@@ -409,6 +433,7 @@ export class CodexSession implements AgentSession {
     const resetAt = turn.status === 'failed' && isUsageLimit(turn.error)
       ? await this.#state.usageLimitReset().catch(() => null)
       : null;
+    this.#state.oneTurn?.([...this.#turnIds]);
     this.#state.emit(turnEnded(turn, usage, resetAt));
   }
 

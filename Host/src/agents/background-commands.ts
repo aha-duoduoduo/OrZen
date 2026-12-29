@@ -4,6 +4,7 @@ import { createWriteStream, existsSync, mkdirSync, mkdtempSync, rmSync, type Wri
 import { constants as osConstants, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { BackgroundCommand, CommandNote } from '../contracts/commands.ts';
+import { WorkLeft } from '../contracts/errors.ts';
 
 export interface BackgroundLimits {
   moveAfterMs: number;
@@ -22,6 +23,7 @@ const DEFAULT_LIMITS: BackgroundLimits = {
 
 export const MISTAKEN_TIMEOUT = 10_000;
 const EXIT_STDIO_GRACE_MS = 100;
+const GROUP_END_MS = 3_000;
 const MESSAGE_MOVE_AFTER_MS = 10_000;
 const TAIL_CHARACTERS = 2_000;
 
@@ -233,15 +235,25 @@ export class BackgroundCommands {
     this.#directory = null;
   }
 
-  /// Ends all of them, with nothing said of those in the background. Each is let go of as its shell
-  /// ends: the group's number may be another's later.
-  drop(): void {
-    for (const job of this.#jobs) {
+  /// Ends all of them, or those begun at `since` or later, with nothing said of those in the
+  /// background, and answers once they have ended; one that does not is kept, and this fails. Each is
+  /// let go of as its shell ends: the group's number may be another's later.
+  async drop(begun: (at: number) => boolean = () => true): Promise<void> {
+    const dropped = [...this.#jobs].filter(job => begun(job.startedAt));
+    for (const job of dropped) {
       job.dropped = true;
       killGroup(job);
       if (job.shellExit !== null) this.#forget(job);
     }
     this.#changed();
+    const left = await groupsLeft(dropped.map(job => job.pid));
+    if (!left.length) return;
+    for (const job of dropped) if (left.includes(job.pid)) {
+      job.dropped = false;
+      this.#jobs.add(job);
+    }
+    this.#changed();
+    throw new WorkLeft(`${left.length} commands still run`);
   }
 
   kill(): void {
@@ -415,6 +427,24 @@ export function groupMembers(group: number): string[] {
     const match = /^\s*(\d+)\s+(\d+)\s+(.*)$/.exec(line);
     return match && Number(match[2]) === group ? [`${match[1]} ${clip(match[3]!, 120)}`] : [];
   });
+}
+
+async function groupsLeft(groups: number[]): Promise<number[]> {
+  const deadline = Date.now() + GROUP_END_MS;
+  for (;;) {
+    const left = groups.filter(runs);
+    if (!left.length || Date.now() > deadline) return left;
+    await new Promise(resolve => setTimeout(resolve, 20));
+  }
+}
+
+function runs(group: number): boolean {
+  if (group <= 0) return false;
+  try {
+    return process.kill(-group, 0);
+  } catch {
+    return false;
+  }
 }
 
 function killGroup(job: Job): void {

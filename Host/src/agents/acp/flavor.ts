@@ -31,6 +31,9 @@ export interface AcpFlavor {
   /// of `session/fork`. Such an agent's conversations are branched with it.
   forkAfter?(messageId: string): Record<string, unknown>;
   compactAlone?: boolean;
+  /// Its commands and subagents in the background go on after a cancel, with no way to end one or
+  /// tell which turn it is from: a stop ends its process, and the next message resumes the session.
+  stopEndsProcess?: true;
   /// Environment variable carrying the auto-compaction threshold in tokens, and the first version
   /// that honors it over ACP.
   compactAt?: { env: string; since?: number[] };

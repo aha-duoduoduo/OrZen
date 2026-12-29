@@ -1,9 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import type { HostApi, ToolContext } from '../../contracts/extensions.ts';
 import { optional } from '../../contracts/extensions.ts';
+import type { Conversation } from '../../contracts/records.ts';
 import { recentSteps, taskState } from './inspect.ts';
 import {
-  cleanup, depth, descendants, isTask, lastStatus, ownChild, start, stillWorking, taskData, taskStatus, taskTitle
+  cleanup, depth, descendants, isTask, lastStatus, ownChild, stillWorking, taskData, taskStatus, taskTitle, type start, type TaskInput
 } from './tasks.ts';
 
 export interface Delegation {
@@ -11,6 +12,9 @@ export interface Delegation {
   watch(id: string): void;
   answer(child: string, turnId: string, args: Record<string, unknown>, context: ToolContext): Promise<string>;
   stopTask(id: string): Promise<void>;
+  stopWhole(child: Conversation): Promise<void>;
+  start(parent: Conversation, input: TaskInput): ReturnType<typeof start>;
+  send<T>(parentId: string, send: () => Promise<T>): Promise<T>;
 }
 
 export function delegateTools(host: HostApi, delegation: Delegation): void {
@@ -51,10 +55,10 @@ export function delegateTools(host: HostApi, delegation: Delegation): void {
       if (depth(host, parent) >= delegation.maxDepth()) return { text: `Subagents may only go ${delegation.maxDepth()} levels deep.`, isError: true };
       const prompt = String(args.prompt ?? '').trim();
       if (!prompt) return { text: 'The task needs a prompt.', isError: true };
-      const { child, turnId, worktree } = await start(host, parent, {
+      const { child, turnId, worktree } = await delegation.start(parent, {
         prompt, title: optional(args.title), agent: optional(args.agent) ?? parent.agent, model: optional(args.model),
         effort: optional(args.effort), worktree: args.worktree === true, startedBy: 'agent'
-      }, { asAgent: parent.id });
+      });
       delegation.watch(child.id);
       const result = await delegation.answer(child.id, turnId, args, context);
       return worktree ? `${result}\n\nIt worked on branch ${worktree.branch} in ${worktree.path}.` : result;
@@ -91,9 +95,9 @@ export function delegateTools(host: HostApi, delegation: Delegation): void {
     },
     async call(args, context) {
       const child = ownChild(host, context.conversationId, args.conversationId);
-      const sent = await host.send({
+      const sent = await delegation.send(context.conversationId, () => host.send({
         requestId: `delegate:${randomUUID()}`, conversationId: child.id, asAgent: context.conversationId, text: String(args.text ?? '')
-      });
+      }));
       host.putItem({ conversationId: context.conversationId, key: child.id, kind: 'x.delegate.task', status: 'running', data: {} });
       delegation.watch(child.id);
       return delegation.answer(child.id, sent.turnId, args, context);
@@ -131,8 +135,9 @@ export function delegateTools(host: HostApi, delegation: Delegation): void {
     inputSchema: { type: 'object', properties: { conversationId: { type: 'string' } }, required: ['conversationId'] },
     async call(args, context) {
       const child = ownChild(host, context.conversationId, args.conversationId);
-      const under = descendants(host, child).filter(stillWorking).reverse();
-      for (const task of under) await delegation.stopTask(task.id);
+      const all = descendants(host, child).reverse();
+      const under = all.filter(stillWorking);
+      for (const task of all) await delegation.stopWhole(task);
       await delegation.stopTask(child.id);
       return `Stopped the task in conversation ${child.id}${under.length ? ` and ${under.length} under it` : ''}. delegate_send has it go on from where it was.`;
     }

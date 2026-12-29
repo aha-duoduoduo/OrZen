@@ -116,6 +116,7 @@ final class ScaleProbe: NSObject {
         result["sections"] = rows.model?.records.outline.count ?? 0
         result["heightAtOpen"] = Int(rows.probeRange.upperBound - rows.probeRange.lowerBound)
         result["memoryMB"] = Self.memory
+        result["heldMB"] = Self.held
 
         // A coordinator's, most of it folded into lines, is only gone through; opened again after the
         // others, its page is a new one, and the one before must not be there to let go of what it reads.
@@ -130,7 +131,7 @@ final class ScaleProbe: NSObject {
         }
         if !long {
             result["scroll"] = await scroll(rows, speed: 3000, for: 8)
-            result["fling"] = await scroll(rows, speed: 12000, for: 4)
+            result["fling"] = await scroll(rows, speed: 12000, for: 4, back: true)
             try? await Task.sleep(for: .seconds(1))
             rows.probeToFoot()
             try? await Task.sleep(for: .seconds(1.5))
@@ -163,6 +164,7 @@ final class ScaleProbe: NSObject {
         if !long, result["items"] as? Int ?? 0 < 20_000 { await walk(rows) }
         result["heightAtEnd"] = Int(rows.probeRange.upperBound - rows.probeRange.lowerBound)
         result["memoryEndMB"] = Self.memory
+        result["heldEndMB"] = Self.held
         result["heldItems"] = rows.model?.records.items.count ?? 0
         result["rows"] = rows.rows.count
         rows.probeToFoot()
@@ -170,8 +172,8 @@ final class ScaleProbe: NSObject {
 
     /// The text goes by at a constant speed, up from the foot. `jumps`: how often what was on screen
     /// was not where the scrolling had put it; `blank`, the share of frames with a stretch not here yet.
-    private func scroll(_ rows: any Scrolls, speed: CGFloat, for seconds: Double) async -> [String: Any] {
-        var gaps: [Double] = [], blank = 0, jumps = 0, farthest: CGFloat = 0, last = 0.0, held: (id: String, top: CGFloat)?
+    private func scroll(_ rows: any Scrolls, speed: CGFloat, for seconds: Double, back: Bool = false) async -> [String: Any] {
+        var speed = speed, gaps: [Double] = [], work: [Double] = [], spent = 0.0, blank = 0, jumps = 0, farthest: CGFloat = 0, last = 0.0, held: (id: String, top: CGFloat)?
         let started = CACurrentMediaTime()
         rows.pinned = false
         Self.again = [:]
@@ -180,16 +182,19 @@ final class ScaleProbe: NSObject {
         defer { Self.isMoving = false }
         await withCheckedContinuation { done in
             let ticker = FrameTicker { now in
-                defer { last = now }
-                if last > 0 { gaps.append((now - last) * 1000) }
+                let busy = Self.work
+                defer { last = now; spent = busy }
+                if last > 0 { gaps.append((now - last) * 1000); work.append(busy - spent) }
                 if let mark = held, let index = rows.index(of: mark.id) {
                     let moved = abs(rows.probeTop(ofRow: index) - mark.top)
                     if moved > 1.5 { jumps += 1; farthest = max(farthest, moved) }
                 }
                 if !self.filled(rows) { blank += 1 }
                 most = max(most, rows.model?.records.items.count ?? 0)
-                guard now - started < seconds, rows.probePlace > rows.probeRange.lowerBound + 1 else { done.resume(); return false }
-                if last > 0 { rows.probePlace = max(rows.probeRange.lowerBound, rows.probePlace - speed * min(0.05, now - last)) }
+                let ends = rows.probeRange
+                if back, speed > 0 ? rows.probePlace <= ends.lowerBound + 1 : rows.probePlace >= ends.upperBound - 1 { speed = -speed }
+                guard now - started < seconds, back || rows.probePlace > ends.lowerBound + 1 else { done.resume(); return false }
+                if last > 0 { rows.probePlace = min(ends.upperBound, max(ends.lowerBound, rows.probePlace - speed * min(0.05, now - last))) }
                 held = nil
                 if let seen = rows.visibleRows(), let index = seen.rows.first(where: { rows.blank(rows.rows[$0]) == nil }) {
                     held = (rows.rows[index].id, rows.probeTop(ofRow: index))
@@ -198,7 +203,7 @@ final class ScaleProbe: NSObject {
             }
             ticker.start()
         }
-        return ["frames": Self.spread(gaps), "late": gaps.filter { $0 > 25 }.count, "of": gaps.count, "blank": blank, "jumps": jumps, "farthest": Int(farthest),
+        return ["work": Self.spread(work), "frames": Self.spread(gaps), "late": gaps.filter { $0 > 25 }.count, "of": gaps.count, "blank": blank, "jumps": jumps, "farthest": Int(farthest),
                 "held": most, "again": Self.again.count, "rounds": Self.again.values.count { $0 > 1 }]
     }
 
@@ -282,10 +287,12 @@ final class ScaleProbe: NSObject {
             result["stepsMs"] = await timed(300) {} until: { model.items.values.contains { $0.kind == "assistant" && $0.text.count > 200 && $0.status == "running" } }
         }
         let cpu = Self.processor, started = CACurrentMediaTime(), memory = Self.memory
-        var frames: [Double] = [], last = 0.0, going = true
+        var frames: [Double] = [], work: [Double] = [], last = 0.0, spent = 0.0, going = true
         let ticker = FrameTicker { now in
-            if last > 0 { frames.append((now - last) * 1000) }
+            let busy = Self.work
+            if last > 0 { frames.append((now - last) * 1000); work.append(busy - spent) }
             last = now
+            spent = busy
             return going
         }
         ticker.start()
@@ -293,7 +300,7 @@ final class ScaleProbe: NSObject {
         going = false
         let took = CACurrentMediaTime() - started
         result["answer"] = [
-            "seconds": took, "processor": (Self.processor - cpu) / took * 100, "memoryMB": memory, "frames": Self.spread(frames), "late": frames.filter { $0 > 25 }.count,
+            "seconds": took, "processor": (Self.processor - cpu) / took * 100, "memoryMB": memory, "work": Self.spread(work), "frames": Self.spread(frames), "late": frames.filter { $0 > 25 }.count,
             "of": frames.count, "gap": Self.spread(answers.flatMap(\.gaps)), "build": Self.spread(answers.flatMap(\.builds)), "main": Self.spread(answers.flatMap(\.mains)),
             "steps": answers.reduce(0) { $0 + $1.builds.count }
         ]
@@ -378,8 +385,13 @@ final class ScaleProbe: NSObject {
         let sorted = values.sorted()
         guard let most = sorted.last else { return [:] }
         func at(_ share: Double) -> Double { (sorted[min(sorted.count - 1, Int(Double(sorted.count) * share))] * 10).rounded() / 10 }
-        return ["p50": at(0.5), "p95": at(0.95), "max": (most * 10).rounded() / 10]
+        return ["p50": at(0.5), "p95": at(0.95), "max": (most * 10).rounded() / 10, "mean": (values.reduce(0, +) / Double(values.count) * 100).rounded() / 100]
     }
+
+    /// The processor's time the main thread has had, in milliseconds: what the app does for a frame,
+    /// however late the system brings the frame (2026-12-28: the same build dropped no frame at all or
+    /// one in twenty, by the minute, and did the same work).
+    static var work: Double { Double(clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)) / 1e6 }
 
     static var processor: Double {
         var usage = rusage()
@@ -393,6 +405,14 @@ final class ScaleProbe: NSObject {
         var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<natural_t>.size)
         let read = withUnsafeMutablePointer(to: &info) { $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) { task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count) } }
         return read == KERN_SUCCESS ? Int(info.phys_footprint / 1_048_576) : 0
+    }
+
+    /// What is in use of the memory, without what the system keeps for the app to use again: that
+    /// moves `memory` by tens of MB from run to run, this by one or two.
+    static var held: Double {
+        var found = malloc_statistics_t()
+        malloc_zone_statistics(nil, &found)
+        return (Double(found.size_in_use) / 104_857.6).rounded() / 10
     }
 
     private func write(_ line: [String: Any]) {

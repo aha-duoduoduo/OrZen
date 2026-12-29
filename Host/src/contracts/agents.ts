@@ -323,9 +323,17 @@ export interface AgentSession {
   /// `signal` aborts as the message is waited for no more: one that did not go must not go later.
   send(input: AgentTurnInput, signal?: AbortSignal): Promise<void>;
   steer(input: AgentTurnInput, signal?: AbortSignal): Promise<void>;
-  interrupt(): Promise<void>;
+  /// Stops the turn and all it started, in the background or detached from its command too, and
+  /// answers once that has ended; what an earlier turn left running goes on.
+  /// `keepOthers` matters to one that `stopsWhole`: it stops the turn alone, and what that left stays.
+  interrupt(keepOthers?: boolean): Promise<void>;
+  /// A stop ends all it runs, as it cannot tell what a turn started, nor whether anything still runs.
+  readonly stopsWhole?: boolean;
   update(settings: AgentSettings): Promise<'applied' | 'restart'>;
   permissionNow?(permissionMode: string | null): void;
+  /// Ends the work in the background that `begun` picks by when it began, and waits for it; the rest
+  /// goes on. Only where the agent can end one without the others.
+  endBackground?(begun: (at: number) => boolean): Promise<void>;
   close(): Promise<void>;
 }
 
@@ -522,6 +530,9 @@ export interface AgentDriver {
   /// for one (`cwd`).
   sessionMetadata?(nativeId: string, options?: { cwd?: string }): Promise<NativeSessionMetadata | null>;
   historyAttachments?: true;
+  /// Ends what a session's turns, or only `turns` of them, left running and closing the session does not end.
+  /// 'away': its machine cannot be told; what it runs can change nothing here once its session is closed.
+  endWork?(nativeId: string, turns?: string[]): Promise<void | 'away'>;
   /// 'kept': it stays where it is, as whose it is cannot be told there or the agent deletes none.
   deleteSession?(nativeId: string, cwd: string): Promise<void | 'kept'>;
   moveSession?(nativeId: string, from: string, to: string): Promise<string>;

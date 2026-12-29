@@ -11,7 +11,8 @@ import { BACKGROUND_MESSAGE, BACKGROUND_STATUS } from './protocol.ts';
 interface Api {
   registerTool(tool: Record<string, unknown>): void;
   sendMessage(message: Record<string, unknown>, options: { triggerTurn: boolean; deliverAs: 'followUp' }): Promise<void> | void;
-  on(event: 'session_shutdown' | 'agent_start' | 'agent_settled', handler: () => void): void;
+  on(event: 'session_shutdown' | 'agent_start', handler: () => void): void;
+  on(event: 'agent_settled', handler: (event: { aborted: boolean }) => Promise<void>): void;
   on(event: 'tool_result', handler: (event: ToolResult) => ToolResult | undefined): void;
   on(event: 'input', handler: (event: { streamingBehavior?: 'steer' | 'followUp' }) => undefined): void;
 }
@@ -52,8 +53,21 @@ export default function backgroundBash(pi: Api): void {
     limits, notify: note => notes.add(note),
     count: running => context?.ui.setStatus(BACKGROUND_STATUS, running.length ? String(running.length) : undefined)
   });
-  pi.on('agent_start', () => notes.running(true));
-  pi.on('agent_settled', () => notes.running(false));
+  // Several starts and ends may come before it has settled, as when a message joins.
+  let began: number | null = null;
+  pi.on('agent_start', () => {
+    began ??= Date.now();
+    notes.running(true);
+  });
+  // The one event a stop always brings, while a retry or a compaction is waited for too; what Pi
+  // tells the Host of it waits for this (1.12.0).
+  pi.on('agent_settled', async event => {
+    const since = began ?? 0;
+    began = null;
+    // One that does not end still counts as running.
+    if (event.aborted) await commands.drop(at => at >= since).catch(() => undefined);
+    notes.running(false);
+  });
   pi.on('tool_result', event => {
     if (event.parentToolCallId) return undefined;
     const text = notes.forTool();

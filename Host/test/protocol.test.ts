@@ -115,6 +115,37 @@ test('a subagent that finished and works again is running until it reports again
   client.socket.close();
 });
 
+// All 450 changes of a phone some days away were 1.7 MB in one answer, which a slow relay never got
+// through before the connection was cut (2026-12-29).
+test('a client long away gets what the conversation opens with, not all that changed', async () => {
+  const first = await connect(host.port);
+  await first.call('sync', { since: 0 });
+  const sent = await first.call('message.send', { requestId: 'r0', create: { agent: 'fake', kind: 'chat' }, text: '开始' });
+  await waitFor(() => driver.sessions[0]?.sent.length === 1);
+  driver.latest.end();
+  const { epoch } = await first.call('conversation.outline', { id: sent.conversationId });
+  const opened = await first.call('conversation.open', { id: sent.conversationId });
+  first.socket.close();
+  const second = await connect(host.port);
+  await second.call('sync', { since: 0 });
+  for (let turn = 1; turn <= 6; turn += 1) {
+    await second.call('message.send', { requestId: `r${turn}`, conversationId: sent.conversationId, text: `第 ${turn} 轮` });
+    await waitFor(() => driver.sessions.reduce((total, session) => total + session.sent.length, 0) === turn + 1);
+    for (let step = 0; step < 60; step += 1) driver.latest.emit({ type: 'item', nativeId: `s${turn}-${step}`, kind: 'command', status: 'completed', data: { command: 'x', output: '无' } });
+    driver.latest.end();
+  }
+  const id = sent.conversationId, known = { epoch, since: opened.seq };
+  await waitFor(async () => (await second.call('conversation.open', { id })).turns.every((turn: { status: string }) => turn.status === 'completed'));
+  const late = await second.call('conversation.watch', { id, since: opened.seq, known });
+  assert.equal(late.mode, 'window');
+  const items = late.sections.flatMap((section: { items: { id: string }[] }) => section.items);
+  assert.ok(items.length < 250, `${items.length} 条`);
+  assert.equal(items.at(-1).data.command, 'x');
+  const soon = await second.call('conversation.watch', { id, since: late.seq - 5, known: { epoch, since: late.seq - 5 } });
+  assert.equal(soon.mode, 'delta');
+  second.socket.close();
+});
+
 test('a client that reconnects receives only what changed while it was away', async () => {
   const first = await connect(host.port);
   await first.call('sync', { since: 0 });

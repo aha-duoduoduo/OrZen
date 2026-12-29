@@ -13,7 +13,7 @@ import type { ConversationPatch, ConversationService } from '../core/service.ts'
 import type { TaskRunner } from '../core/tasks.ts';
 import type { Store } from '../store/store.ts';
 import { languageOf, type Language } from '../contracts/language.ts';
-import { knownOutline, lastSections, sectionMethods, wireOutline } from './sections.ts';
+import { knownOutline, lastOf, readSections, sectionMethods, wireOutline } from './sections.ts';
 import { wireItem, wireTask } from './wire.ts';
 import { HostError } from '../contracts/errors.ts';
 import type { Access, Devices } from './devices.ts';
@@ -356,8 +356,9 @@ function kernelMethods(
   };
 }
 
-/// A conversation's state for a client: the changes after `since` when they are few, otherwise
-/// the latest window of items.
+/// A conversation's state for a client: the changes after `since` when they are no more than what
+/// it opens with, otherwise the latest window of items. All 450 changes of a phone some days away
+/// were 1.7 MB, over a minute on a slow relay; what it opens with is at most two sections.
 /// With `known` (what the app has of the outline, empty for none), what changed of it comes too,
 /// and a window is whole sections rather than items (`sections.ts`). A conversation whose sections
 /// are still to be made opens by items, and the app asks for the outline next.
@@ -369,18 +370,20 @@ function openConversation(store: Store, params: Record<string, unknown>) {
   const since = integer(params.since, 0);
   const known = knownOutline(params.known);
   const outline = known && store.sections.outline(id, seq, known);
+  const last = outline && lastOf(outline.keep ? store.sections.outline(id, seq)!.sections : outline.sections);
   if (since > 0 && !(known?.epoch === '' && outline?.sections.length)) {
-    const items = store.itemsSince(id, since, MAX_DELTA_ITEMS + 1);
-    if (items.length <= MAX_DELTA_ITEMS) {
+    const most = last?.length ? last.reduce((total, section) => total + section.items, 0) : MAX_DELTA_ITEMS;
+    const items = store.itemsSince(id, since, most + 1);
+    if (items.length <= most) {
       return {
         seq, mode: 'delta', conversation, items: items.map(wireItem),
         turns: store.turnsSince(id, since), tasks: store.tasksSince(id, since).map(wireTask), ...(outline ? { outline: wireOutline(outline) } : {})
       };
     }
   }
-  if (outline) {
+  if (outline && last) {
     const held = new Set<string>();
-    const sections = lastSections(store, id, outline.keep ? store.sections.outline(id, seq)!.sections : outline.sections);
+    const sections = readSections(store, id, last);
     for (const section of sections) for (const item of section.items) held.add(item.id);
     return {
       seq, mode: 'window', conversation, items: [], turns: store.openTurns(id), outline: wireOutline(outline), sections,

@@ -56,11 +56,23 @@ export class CommandResults {
   }
 
   /// Ends what the conversation runs, and drops what is still to be told, also one just being sent.
-  stop(conversationId: string): void {
+  /// With `begun`, only commands it picks by when they began, and what those came to. Answers once they ended:
+  /// until then they may write files, and count as under way; fails when some did not.
+  async stop(conversationId: string, begun: (at: number) => boolean = () => true): Promise<void> {
     const { commands, store, service } = this.#options;
-    commands.stop(conversationId);
-    for (const task of store.openTasks(conversationId)) if (task.kind === COMMAND) this.#drop(task);
-    service.backgroundChanged(conversationId);
+    const stopped = store.openTasks(conversationId).filter(task => task.kind === COMMAND
+      && begun((task.input as CommandTask).command?.startedAt ?? 0));
+    const running = new Set(commands.running(conversationId).map(command => command.id));
+    const runs = (task: Task) => running.has((task.input as CommandTask).command?.id ?? '');
+    for (const task of stopped) if (!runs(task)) this.#drop(task);
+    try {
+      await commands.stop(conversationId, begun);
+    } finally {
+      // One that did not end keeps its record.
+      const left = new Set(commands.running(conversationId).map(command => command.id));
+      for (const task of stopped) if (runs(task) && !left.has((task.input as CommandTask).command!.id)) this.#drop(task);
+      service.backgroundChanged(conversationId);
+    }
   }
 
   /// Before the conversations go on after a start, and after what a Host that was killed left

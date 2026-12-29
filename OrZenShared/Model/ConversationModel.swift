@@ -30,6 +30,9 @@ final class ConversationModel {
     private(set) var otherRevision = 0
     @ObservationIgnored private(set) var seq = 0
     @ObservationIgnored private var isBehind = true
+    /// What came lately is awaited longer than the eye takes for at once, or did not come.
+    private(set) var awaiting = false
+    @ObservationIgnored private var waiting: Task<Void, Never>?
     @ObservationIgnored var hasMoreBefore = false
     @ObservationIgnored private(set) var loadedFrom: Int?
     @ObservationIgnored private(set) var windows = 0
@@ -188,11 +191,36 @@ final class ConversationModel {
     }
 
     /// What came since `seq` is being asked for: changes may arrive before the answer.
-    func willCatchUp() { isBehind = true }
+    func willCatchUp() {
+        isBehind = true
+        awaitNews()
+    }
+
+    func awaitNews() {
+        guard waiting == nil, !awaiting else { return }
+        waiting = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(1))
+            guard !Task.isCancelled, let self else { return }
+            waiting = nil
+            awaiting = true
+        }
+    }
+
+    func newsFailed() {
+        stopAwaiting()
+        awaiting = true
+    }
+
+    func stopAwaiting() {
+        waiting?.cancel()
+        waiting = nil
+        if awaiting { awaiting = false }
+    }
 
     /// `fresh`: sections on screen that changed since the records here, fetched with the window so
     /// that they do not go blank meanwhile.
     func replace(with watch: WatchResult, fresh: [SectionContent] = []) {
+        stopAwaiting()
         // Returning to a conversation, its subscription's answer often brings nothing new. Counted
         // as a catch-up and a change, it built the whole transcript again just after the first
         // frame, which scale-check took for a stale return, and the next words of an answer showed

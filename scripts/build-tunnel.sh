@@ -82,7 +82,8 @@ relay_packages() {
   local work dist="$SOURCE/dist/relay" target goarch arch module folder file
   work="$(mktemp -d)"
   trap 'rm -rf "$work"' RETURN
-  cp "$SOURCE/go.mod" "$SOURCE/go.sum" "$work/"
+  # go.mod replaces tailcat with the copy beside it, which the build here needs too.
+  cp -R "$SOURCE/go.mod" "$SOURCE/go.sum" "$SOURCE/tailcat" "$work/"
   rm -rf "$dist"; mkdir -p "$dist"
   for target in amd64/x64 arm64/arm64; do
     IFS=/ read -r goarch arch <<< "$target"

@@ -7,9 +7,11 @@ import { afterEach, beforeEach, test } from 'node:test';
 import { AgentProcesses } from '../src/agents/processes.ts';
 import { RemoteDriver } from '../src/agents/remote/driver.ts';
 import { startHost, type Host } from '../src/app.ts';
+import { WorkLeft } from '../src/contracts/errors.ts';
 import { automation } from '../src/extensions/automation/index.ts';
+import { delegate } from '../src/extensions/delegate/index.ts';
 import { packageVersion } from '../src/server/version.ts';
-import { cuttableRoute, enrollMachines, FakeDriver, freePort, machineConfig, temporaryDirectory, waitFor, type FakeSession } from './helpers.ts';
+import { callTool, cuttableRoute, enrollMachines, FakeDriver, freePort, machineConfig, temporaryDirectory, waitFor, type FakeSession } from './helpers.ts';
 
 // Commands an agent borrowed from another machine runs here. What breaks here is not seen: a result
 // lost, told twice, or a process of another's killed.
@@ -40,7 +42,7 @@ const startHere = async (own?: number, { limits = {}, resumeMs = 50 }: { limits?
   codex = new RemoteDriver({ agent: 'codex', name: 'Codex', environment, log: () => {} });
   pi = new FakeDriver('pi');
   here = await startHost({
-    config: { ...await machineConfig(join(directory.path, 'here'), 'HK', own), routes: [] }, agents: [driver, codex, pi], extensions: [automation({ afterRestartMs: resumeMs, followUpRecheckMs: 50 })],
+    config: { ...await machineConfig(join(directory.path, 'here'), 'HK', own), routes: [] }, agents: [driver, codex, pi], extensions: [delegate(), automation({ afterRestartMs: resumeMs, followUpRecheckMs: 50 })],
     processes: new AgentProcesses(join(directory.path, 'here', 'agent-processes'), () => undefined),
     remote: { uses: [driver, codex], commandLimits: { moveAfterMs: 400, pollMs: 50, ...limits }, commandResults: { recheckMs: 100, afterRestartMs: 50 } }, log: () => undefined, version: packageVersion()
   });
@@ -165,18 +167,22 @@ test('commands cut by a restart of the Host here are told, once, and not run aga
   assert.equal(told(id).length, 1);
 });
 
-test('stopping a turn leaves the conversation\'s commands running, as an agent\'s own; deleting it ends its own and nobody else\'s', { timeout: 30_000 }, async () => {
+test('stopping a turn ends the commands it began and leaves those of an earlier one; deleting the conversation ends its own and nobody else\'s', { timeout: 30_000 }, async () => {
   const a = await say('一');
   const b = await say('二');
   const stranger = spawn('sleep', ['60'], { detached: true });
   try {
     const long = { command: 'sleep 60; true', run_in_background: true };
     const one = group(await bash(a.session, long)), two = group(await bash(b.session, long));
-    const foreground = bash(a.session, { command: `echo $$ > ${cwd}/pid; sleep 61; true`, timeout: 60_000 });
+    await over(a.session, a.turnId);
+    const later = await say('三', a.conversationId);
+    const begun = group(await bash(later.session, { command: 'sleep 62; true', run_in_background: true }));
+    const foreground = bash(later.session, { command: `echo $$ > ${cwd}/pid; sleep 61; true`, timeout: 60_000 });
     await waitFor(() => existsSync(join(cwd, 'pid')));
     await here.service.interrupt(a.conversationId, user);
-    await waitFor(() => here.store.turn(a.turnId)?.status === 'interrupted');
-    assert.ok(alive(one));
+    assert.ok(alive(one) && !alive(begun));
+    await waitFor(() => here.store.turn(later.turnId)?.status === 'interrupted');
+    assert.equal(here.store.conversation(a.conversationId)?.continues, 'background');
     await foreground;
     await here.service.delete(a.conversationId);
     await waitFor(() => !alive(one));
@@ -479,4 +485,98 @@ test('a search stopped at its limit says that what it found is not all', async (
   const found = await tool(session, 'Grep', { pattern: 'one' });
   assert.equal(found.isError, true);
   assert.match(found.content[0]!.text, /^a\.txt:1:one\n.*not all/s);
+});
+
+test('what a borrowed agent asks for while it is being stopped does not run here', async () => {
+  const { conversationId: id, session } = await say('zebra');
+  let asked = false;
+  session.interrupt = async () => {
+    await tool(session, 'Bash', { command: 'touch late' });
+    asked = true;
+    session.end('interrupted');
+  };
+  await here.service.interrupt(id, user);
+  assert.deepEqual([asked, existsSync(join(cwd, 'late'))], [true, false]);
+  // Told, though something there goes on: an earlier turn's work calls again, before any message.
+  session.interrupt = async () => { session.end('interrupted'); throw new WorkLeft('still runs'); };
+  await say('plum', id);
+  await here.service.interrupt(id, user);
+  await tool(session, 'Bash', { command: 'touch after' });
+  assert.ok(existsSync(join(cwd, 'after')));
+  session.interrupt = async () => session.end('interrupted');
+  await say('quartz', id);
+  await tool(session, 'Bash', { command: 'touch next' });
+  assert.ok(existsSync(join(cwd, 'next')), 'the next turn works here again');
+});
+
+test('a machine that is away does not keep its conversation from going back', { timeout: 30_000 }, async () => {
+  Object.assign(mac, { endWork: async () => undefined });
+  const { conversationId: id, turnId, session } = await say('zebra');
+  session.end();
+  await waitFor(() => here.store.turn(turnId)?.status === 'completed');
+  way.cut();
+  await waitFor(() => !here.machines.find(lender.info.id)?.online, 10_000);
+  let restored = false;
+  await here.service.rewind(id, turnId, user, undefined, async () => { restored = true; });
+  assert.ok(restored);
+});
+
+test('what a borrowed agent starts here as its conversation is archived ends too', { timeout: 30_000 }, async () => {
+  let session: FakeSession | undefined;
+  let pid = 0;
+  Object.assign(mac, { endWork: async () => {
+    await tool(session!, 'Bash', { command: 'echo $$ > late.pid; exec sleep 60', run_in_background: true });
+    pid = Number(await waitFor(() => existsSync(join(cwd, 'late.pid')) && readFileSync(join(cwd, 'late.pid'), 'utf8').trim()));
+  }, listSessions: async () => session ? [{ nativeId: session.nativeId, cwd: session.options.cwd, title: null, updatedAt: null }] : [] });
+  const sent = await say('zebra');
+  session = sent.session;
+  session.end();
+  await waitFor(() => here.store.turn(sent.turnId)?.status === 'completed');
+  await here.service.update(sent.conversationId, { archived: true });
+  assert.ok(pid > 0);
+  await waitFor(() => { try { process.kill(pid, 0); return false; } catch { return true; } });
+});
+
+test('files go back in a conversation only once the task it gave a borrowed agent can start nothing more here', { timeout: 60_000 }, async () => {
+  const alive = (pid: number) => { try { return process.kill(pid, 0); } catch { return false; } };
+  const run = async (session: FakeSession, name: string) => {
+    await tool(session, 'Bash', { command: `echo $$ > ${name}.pid; exec sleep 60`, run_in_background: true });
+    const path = join(cwd, `${name}.pid`);
+    return Number(await waitFor(() => existsSync(path) && readFileSync(path, 'utf8').trim(), 1_000).catch(() => 0));
+  };
+  let late = 0;
+  Object.assign(macCodex, {
+    endWork: async () => { late = await run(macCodex.sessions.at(-1)!, 'late'); },
+    listSessions: async () => macCodex.sessions.map(({ nativeId, options }) => ({ nativeId, cwd: options.cwd, title: null, updatedAt: null }))
+  });
+  const parent = await here.service.send({ requestId: 'p1', from: user, create: { agent: 'pi', kind: 'project', cwd }, text: 'zebra' });
+  const main = await waitFor(() => pi.sessions[0]);
+  const give = async (from: FakeSession, prompt: string) => {
+    const before = macCodex.sessions.length;
+    await callTool(from, 'delegate_task', { agent: 'codex', prompt, wait: false });
+    const session = await waitFor(() => macCodex.sessions[before]);
+    session.end('completed', { nativeTurnId: prompt });
+    await waitFor(() => here.store.children(parent.conversationId).every(child => child.status === 'idle'));
+    // The task's answer comes to it as a turn of its own.
+    await waitFor(() => {
+      const last = here.store.latestTurn(parent.conversationId)!;
+      if (here.store.runningTurn(parent.conversationId)) from.end();
+      return last.from.kind === 'agent' && last.status === 'completed';
+    });
+    return session;
+  };
+  await give(main, 'a');
+  let then: boolean | undefined;
+  await here.service.rewind(parent.conversationId, parent.turnId, user, undefined, async () => { then = await waitFor(() => !alive(late), 1_000).then(() => false, () => true); });
+  assert.deepEqual([late > 0, then], [true, false]);
+
+  const again = await here.service.send({ requestId: 'p2', from: user, conversationId: parent.conversationId, text: 'plum' });
+  await waitFor(() => here.store.runningTurn(parent.conversationId));
+  const away = await give(await waitFor(() => pi.sessions.find(session => session.sent.some(input => input.text === 'plum'))), 'b');
+  way.cut();
+  await waitFor(() => !here.machines.find(lender.info.id)?.online, 10_000);
+  await here.service.rewind(parent.conversationId, again.turnId, user);
+  way.reopen();
+  assert.ok(await here.machines.ready(lender.info.id, 10_000));
+  assert.equal(await run(away, 'back'), 0, 'the session was given up here');
 });
